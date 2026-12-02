@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -348,13 +348,18 @@ body:has(#setup) #setup{padding-top:calc(var(--banner-h,0px) + 24px)}
   /* Phone: forms open as full-screen panels — fixed header (title + close) and footer (Save / Cancel), only the body scrolls.
      Short yes/no boxes (.modal.dialog) and the More sheet stay small. The safe-area top is a navy strip (status bar). */
   .overlay:not(.sheet):has(> .modal:not(.dialog)){padding:0; align-items:stretch}
-  .overlay .modal:not(.dialog){width:100%; height:100%; max-height:none; border-radius:0; border:0; align-self:stretch; border-top:env(safe-area-inset-top,0px) solid var(--navy); padding-left:env(safe-area-inset-left,0px); padding-right:env(safe-area-inset-right,0px); animation:fade .15s ease}
+  .overlay:not(.sheet) .modal:not(.dialog){width:100%; height:100%; max-height:none; border-radius:0; border:0; align-self:stretch; border-top:env(safe-area-inset-top,0px) solid var(--navy); padding-left:env(safe-area-inset-left,0px); padding-right:env(safe-area-inset-right,0px); animation:fade .15s ease}
   .overlay:not(.sheet) .modal:not(.dialog) > *{display:flex; flex-direction:column}
   .overlay:not(.sheet) .modal:not(.dialog) .mf{margin-top:auto}
   .overlay:not(.sheet) .modal:not(.dialog) > * > .mh + *{margin-top:0}
+  /* Buttons placed straight in the form (e.g. "Add licence") keep their own width; footer buttons are in .mf. */
+  .overlay:not(.sheet) .modal:not(.dialog) > * > .btn{align-self:flex-start}
+  /* On-screen keyboard (where the browser doesn't resize the page itself): --kb / --vvt are set by the keyboard script,
+     so the full-screen form and the job action bar stay in the visible part above the keyboard. */
+  .overlay:not(.sheet):has(> .modal:not(.dialog)){top:var(--vvt,0px); bottom:var(--kb,0px)}
   .hbar{grid-template-columns:100px 1fr 36px}
   /* Job action bar: fixed in the frame just above the tab bar (--tabbar-h / --sticky-h kept by syncTopH); #main keeps room for it. */
-  .mobile-sticky{position:fixed; left:0; right:0; bottom:var(--tabbar-h,60px); z-index:35; background:color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); border-top:1px solid var(--border); padding:6px calc(12px + env(safe-area-inset-right,0px)) 6px calc(12px + env(safe-area-inset-left,0px)); margin:0; gap:6px; flex-wrap:nowrap}
+  .mobile-sticky{position:fixed; left:0; right:0; bottom:max(var(--tabbar-h,60px), var(--kb,0px)); z-index:35; background:color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); border-top:1px solid var(--border); padding:6px calc(12px + env(safe-area-inset-right,0px)) 6px calc(12px + env(safe-area-inset-left,0px)); margin:0; gap:6px; flex-wrap:nowrap}
   /* Phone: the job action bar stays compact (buttons side by side) so it covers little of the page. */
   .mobile-sticky .btn.lg{flex:1 1 0; min-width:0; padding:8px 6px; font-size:13px; gap:5px; border-radius:10px; white-space:normal; line-height:1.15; text-align:center}
   .mobile-sticky > .hint, .mobile-sticky > .pill{flex:1 1 0; min-width:0; white-space:normal; font-size:11.5px; line-height:1.25}
@@ -365,14 +370,15 @@ body:has(#setup) #setup{padding-top:calc(var(--banner-h,0px) + 24px)}
   body:has(#overlays .overlay) #toasts{top:calc(10px + env(safe-area-inset-top,0px)); bottom:auto}
   /* ...and only the newest one shows there, with room kept above the form so it doesn't cover the first field. */
   body:has(#overlays .overlay) #toasts .toast:not(:last-child){display:none}
-  /* Full-screen form open: the toast sits just above its Save / Cancel footer instead, so it never covers the title or close button. */
-  body:has(#overlays .modal:not(.dialog)) #toasts{top:auto; bottom:calc(84px + env(safe-area-inset-bottom,0px))}
+  /* Full-screen form on top: the toast sits just above its Save / Cancel footer instead, so it never covers the title or close button.
+     (A small yes/no box or the More sheet on top: the toast stays at the top, away from its buttons.) */
+  body:has(#overlays > .overlay:not(.sheet):last-child > .modal:not(.dialog)) #toasts{top:auto; bottom:calc(84px + env(safe-area-inset-bottom,0px))}
 }
 @media (max-width:520px){ .g4{grid-template-columns:repeat(2,minmax(0,1fr))} .kpi .num{font-size:24px} h1{font-size:22px} .steps .lb{font-size:10px} }
 @media print{
   html,body,#app,#mainwrap,#main{height:auto!important; overflow:visible!important}
   #app,#mainwrap{display:block}
-  #side,#top,#tabbar,.btn,.tabs{display:none!important} #main{padding:0} .card{box-shadow:none}
+  #side,#top,#tabbar,.btn,.tabs{display:none!important} #main{padding:0!important} .card{box-shadow:none}
   .mobile-sticky,#newDataHint{position:static}
 }
 </style>
@@ -570,12 +576,9 @@ function mapsUrl(addr){ return "https://www.google.com/maps/search/?api=1&query=
 const MAX_TOASTS = 2, MAX_KEEP = 4;
 let TOAST_N = 0, ACTION_START = 0, BUSY_N = 0, ACTION_N = 0;
 const markActionStart = ()=>{ if (!BUSY_N) ACTION_START = TOAST_N; };
-let toastObs = null;
 function toast(msg, kind){
   const t = el(`<div class="toast ${kind||""}">${icon(kind==="bad"?"alert":"check","sm")}<span>${esc(msg)}</span></div>`);
   const box = $("#toasts"); t._at = ++TOAST_N; t._act = BUSY_N > 0;
-  /* Phone: the height of the toasts is kept in --toast-h, so an open form starts below them (see CSS). */
-  if (!toastObs && window.ResizeObserver){ toastObs = new ResizeObserver(()=>document.documentElement.style.setProperty("--toast-h", box.offsetHeight+"px")); toastObs.observe(box); }
   /* The same message already showing (e.g. a retry with the same mistake) is replaced, not shown twice. */
   $$(".toast", box).forEach(x=>{ if (x.classList.contains("bad")===(kind==="bad") && x.textContent===t.textContent) x.remove(); });
   /* A success (e.g. after a form was saved and closed) clears only error toasts shown BEFORE the current action started —
@@ -1010,12 +1013,14 @@ async function freshMe(u, opts){
   if (roleChanged){ S.role = u.role; lsSet("sr_role", u.role); }
   /* A quiet read must not use up a role change: the next action (requireMe) is refused once so the person sees it. */
   if (roleChanged) S.roleChangedPending = opts.quiet ? u.role : null;
+  /* A refused action after a role change also closes any open form: it was drawn for the old role. */
+  const hadForm = roleChanged && !opts.quiet && closeFormsForRole();
   if (!opts.noRender && (roleChanged || sig(u)!==before)){
     /* Don't wipe text the user has started typing: redraw the side and offer a refresh (a role change on a non-quiet
        read is a refused action, so the page is redrawn for the new role). */
     if ((roleChanged && !opts.quiet) || !hasDraft($("#main"))) render(); else { renderSide(); renderTabbar(); showRefreshHint(); }
   }
-  if (roleChanged && !opts.quiet){ toast(`Your role was changed to ${ROLE_LABELS[u.role]} on another device. Check the page, then try again.`,"bad"); return false; }
+  if (roleChanged && !opts.quiet){ toast(roleChangedMsg(u.role, hadForm),"bad"); return false; }
   return true;
 }
 const OFF_MSG = "Your account is turned off. Choose who you are again.";
@@ -1030,15 +1035,24 @@ async function requireMe(){
   if (!me()){ toast("Choose who you are first.","bad"); return false; }
   if (S.roleChangedPending){
     const r = S.roleChangedPending; S.roleChangedPending = null;
-    toast(`Your role was changed to ${ROLE_LABELS[r]||r} on another device. Check the page, then try again.`,"bad");
+    toast(roleChangedMsg(r, closeFormsForRole()),"bad");
     if (hasDraft($("#main"))) showRefreshHint(); else render();
     return false;
   }
   ME_READ_N = ACTION_N;
   return true;
 }
+/* Closes any open form or box (returns true if one was open). */
+function closeFormsForRole(){ const had = $("#overlays").children.length > 0; clearOverlays(); return had; }
+const roleChangedMsg = (r, hadForm)=> `Your role was changed to ${ROLE_LABELS[r]||r} on another device. ${hadForm ? "Your form was closed; check the page and try again." : "Check the page, then try again."}`;
 /* Role-gated actions: after requireMe, check the (fresh) role still allows it — the page may be from before a role change. */
 function roleGate(ok, msg){ if (ok) return true; toast(msg, "bad"); clearOverlays(); render(); return false; }
+/* Job writes: after freshJob (fresh status and technician), check this person may still do it — the job may have been
+   reassigned or closed, or the role changed, since the page or form was drawn. pred defaults to can.fieldWork. */
+function jobGate(j, pred){
+  const ok = (pred||can.fieldWork)(j);
+  return roleGate(ok, isClosed(j) ? "This job is closed — nothing was saved." : (isField() && j.technicianId!==S.userId) ? "This job is no longer assigned to you." : "Your role can't make this change on this job.");
+}
 const fieldRoles = ["technician","apprentice"];
 const isField = ()=> fieldRoles.includes(S.role);
 const activeUsers = ()=> S.users.filter(u=>u.active!==false);
@@ -1059,6 +1073,10 @@ const can = {
   approve: j=> j.status==="completion_review" && ["owner","supervisor"].includes(S.role),
   qr: ()=> S.role!=="accountant",
   manage: ()=> S.role==="owner",
+  /* Same roles the screens already show these to: Customers tab (owner, dispatcher); equipment and red-tag buttons (not accountant). */
+  customers: ()=> ["owner","dispatcher"].includes(S.role),
+  equipment: ()=> S.role!=="accountant",
+  redTag: ()=> S.role!=="accountant",
   expenses: ()=> ["owner","accountant"].includes(S.role),
 };
 function leakRelevant(j){ return j.jobType==="installation" || j.jobType==="replacement" || !!THEMES[j.requiredTrade]?.gas; }
@@ -1196,7 +1214,8 @@ function openJob(id, tab){
     if (S.view.jobId!==id) return;
     /* Don't wipe what the user has started typing: skip the main re-render while a field has unsaved text. */
     if (hasDraft($("#main"))){ renderSide(); renderTabbar(); showRefreshHint(); return; }
-    render();
+    /* The whole page is now drawn for the current role, so a role change read quietly here has been shown: don't refuse the next action. */
+    render(); S.roleChangedPending = null;
   });
 }
 function showRefreshHint(){
@@ -1283,10 +1302,9 @@ function goBack(){
   else if (S.view.customerId){ S.view.customerId = null; }
   render(); scrollMainTop();
 }
-/* The sticky banner sits just below the sticky top bar; keep its offset equal to the bar's real height. */
+/* Keeps the CSS sizes in step with the real layout: --banner-h (room above the first-start setup screen). */
 function syncTopH(){
-  const t = $("#top"), b = $("#banner"), root = document.documentElement.style;
-  if (t) root.setProperty("--top-h", t.offsetHeight+"px");
+  const b = $("#banner"), root = document.documentElement.style;
   if (b) root.setProperty("--banner-h", (b.hidden ? 0 : b.offsetHeight + (parseFloat(getComputedStyle(b).marginTop)||0))+"px");
   /* Phone: the tab bar height (0 on desktop) and the job action bar height place the fixed action bar and the toasts. */
   const tb = $("#tabbar"), sb = $("#main .mobile-sticky");
@@ -1295,6 +1313,26 @@ function syncTopH(){
 }
 if (window.ResizeObserver){ const ro = new ResizeObserver(syncTopH); ro.observe(document.getElementById("top")); ro.observe(document.getElementById("banner")); ro.observe(document.getElementById("tabbar")); }
 window.addEventListener("resize", syncTopH);
+/* Phone on-screen keyboard. Where the browser doesn't shrink the page for the keyboard (e.g. iPhone Safari),
+   --kb is the height it covers and --vvt how far the visible part is scrolled; the CSS keeps the full-screen form and the
+   job action bar above it. Pinch-zoom is not a keyboard (scale > 1). */
+if (window.visualViewport){
+  const vv = window.visualViewport;
+  const setKb = ()=>{
+    let kb = Math.round(window.innerHeight - vv.height - vv.offsetTop);
+    if (vv.scale > 1.05 || kb < 80) kb = 0;
+    const root = document.documentElement.style;
+    root.setProperty("--kb", kb+"px"); root.setProperty("--vvt", (kb ? Math.max(0, Math.round(vv.offsetTop)) : 0)+"px");
+  };
+  vv.addEventListener("resize", setKb); vv.addEventListener("scroll", setKb); setKb();
+}
+/* Phone: a field that gets focus in the page or in a full-screen form is scrolled to the middle once the keyboard is up. */
+document.addEventListener("focusin", e=>{
+  const t = e.target;
+  if (!t.matches?.("input:not([type=checkbox]):not([type=radio]):not([type=file]),textarea,select")) return;
+  if (!window.matchMedia("(max-width:860px)").matches || !t.closest("#main, .overlay:not(.sheet) > .modal:not(.dialog)")) return;
+  setTimeout(()=>{ if (document.activeElement===t) t.scrollIntoView({block:"center"}); }, 350);
+});
 function renderBanner(){
   const b = $("#banner"); const rows = [];
   /* .long on wider screens, .short on phones (the banner stays on screen, so it must stay small there). */
@@ -1934,7 +1972,7 @@ async function advanceJob(j){
   return once("status:"+j.id, async ()=>{
     const shown = j.status;
     if (!(await freshJob(j, [shown]))) return;
-    if (!roleGate(can.advance(j), "Your role can't move this job to the next step.")) return;
+    if (!roleGate(can.advance(j), ["owner","supervisor"].includes(S.role) || isField() ? "This job was reassigned or closed — check the page." : "Your role can't move this job.")) return;
     const idx = STATUSES.indexOf(j.status); const next = STATUSES[idx+1];
     if (!next || next==="completed") return;
     if (next==="completion_review"){
@@ -2116,6 +2154,7 @@ function openJobForm(j){
   const formVal = k=> k==="siteAddress" ? f.siteAddress.value.trim() : f[k].value;
   const open0 = {}; FIELDS.forEach(k=> open0[k] = formVal(k));
   onSubmit(b, async ()=>{
+    if (!roleGate(editing ? can.editJob() : can.createJob(), editing ? "Your role can't change jobs." : "Your role can't create jobs.")) return;
     let customerId = f.customerId.value;
     const siteAddress = f.siteAddress.value.trim();
     if (!customerId && !f.customerId.disabled){ fieldErr(f.customerId, "Choose a customer."); return; }
@@ -2136,6 +2175,7 @@ function openJobForm(j){
       const touched = FIELDS.filter(k=> formVal(k)!==open0[k]);
       if (!touched.length){ closeOverlay(); return; }
       if (!(await freshJob(j, OPEN_STATUSES))){ closeOverlay(); return; }
+      if (!jobGate(j, can.editJob)) return;
       /* The address was edited here, and also changed on another device since the form was opened: don't replace it silently. */
       const dbAddr = String(j.siteAddress??"").trim();
       if (touched.includes("siteAddress") && dbAddr!==open0.siteAddress && dbAddr!==siteAddress){
@@ -2263,6 +2303,7 @@ function jobReadings(j, s){
     const bad = def.fields.filter(([k])=> out[k]!==undefined && parseNum(out[k], NEG_OK_READINGS.has(k))===null);
     if (bad.length){ fieldErr(form[bad[0][0]], `“${bad[0][1]}” must be a plain number${NEG_OK_READINGS.has(bad[0][0])?"":" (0 or more)"}, e.g. 3.5.`); return; }
     if (!(await freshJob(j, EDITABLE_READING_STATUSES))) return;
+    if (!jobGate(j)) return;
     if (!(await freshHazards({noRender:true}))) return;
     /* A red tag was removed (here or on another device) since the form was drawn: the tick must be given again.
        Untick only that box — the typed readings stay in the form. */
@@ -2300,6 +2341,7 @@ function jobNotes(j, s){
     addBtn.addEventListener("click", withBusy(addBtn, async ()=>{
       const ta = $("#nt", wrap); const text = ta.value.trim(); if (!text){ fieldErr(ta, "Type a note first."); return; }
       if (!(await freshJob(j, OPEN_STATUSES))) return;
+      if (!jobGate(j, can.note)) return;
       const rec = {text, by:me()?.name||ROLE_LABELS[S.role], byId:S.userId, at:now()};
       const id = await addDoc("jobs/"+j.id+"/notes", rec); if (!id) return;
       sub(j.id).notes.unshift(Object.assign({id}, rec)); ta.value = "";
@@ -2357,6 +2399,7 @@ function jobMedia(j, s){
       if (!(await requireMe())) return;
       if (!can.fieldWork(j)){ toast("You can't add photos to this job.","bad"); render(); return; }
       if (!(await freshJob(j, OPEN_STATUSES))) return;
+      if (!jobGate(j)) return;
       toast(`Uploading ${files.length} file(s)…`);
       for (const file of files){
         const up = await uploadFile(file); if (!up) continue;
@@ -2441,6 +2484,7 @@ function jobLeak(j){
     r.addEventListener("click", withBusy(r, async ()=>{
       if (!(await confirmBox("Change the leak test?", `The current result (${leakSummary(lt)}) will be moved to “Earlier results” and logged in the timeline. You then record a new result or skip.`, "Change"))) return;
       if (!(await freshJob(j, EDITABLE_READING_STATUSES))) return;
+      if (!jobGate(j)) return;
       const before = leakSummary(j.leakTest);
       const patch = leakPatch(j, {status:"not_set"});
       if (!(await writeDoc("jobs/"+j.id, patch, true))) return;
@@ -2461,6 +2505,7 @@ function leakForm(j){
   showModal(b);
   onSubmit(b, async ()=>{
     if (!(await freshJob(j, EDITABLE_READING_STATUSES))){ closeOverlay(); return; }
+    if (!jobGate(j)) return;
     const lt = {status:"completed", result:b.result.value, method:b.method.value, notes:b.notes.value.trim(), at:now(), by:me()?.name||""};
     const patch = leakPatch(j, lt);
     if (!(await writeDoc("jobs/"+j.id, patch, true))) return;
@@ -2479,6 +2524,7 @@ function leakSkip(j){
   onSubmit(b, async ()=>{
     const reason = b.reason.value.trim(); if (!reason){ fieldErr(b.reason, "Give a reason for skipping the leak test."); return; }
     if (!(await freshJob(j, EDITABLE_READING_STATUSES))){ closeOverlay(); return; }
+    if (!jobGate(j)) return;
     if (!(await freshHazards({noRender:true}))) return;
     if (leakNotPassed(j) && !jobHazards(j).length){ toast(LEAK_SKIP_BLOCKED, "bad"); closeOverlay(); renderMain(); return; }
     const lt = {status:"skipped", reason, at:now(), by:me()?.name||""};
@@ -2541,6 +2587,8 @@ function jobMaterials(j, s){
         const repBtn = $("button", rep);
         repBtn.addEventListener("click", withBusy(repBtn, async ()=>{
           const v = $("input", rep).value.trim(); if (!v){ fieldErr($("input", rep), "Type your answer first."); return; }
+          if (!(await freshJob(j))) return;
+          if (!jobGate(j, x=> (isField() && x.technicianId===S.userId) || S.role==="owner")) return;
           const patch = {status:"pending", reply:v, repliedAt:now()};
           if (!(await writeDoc("jobs/"+j.id+"/materials/"+m.id, patch, true))) return;
           Object.assign(m, patch);
@@ -2572,6 +2620,8 @@ function materialForm(j){
     if (unitCost===null){ fieldErr(b.unitCost, "Unit cost must be a number, 0 or more."); return; }
     if (b.qty.validity.stepMismatch){ fieldErr(b.qty, "Quantity: use at most 2 decimal places."); return; }
     if (b.unitCost.validity.stepMismatch){ fieldErr(b.unitCost, "Unit cost: use at most 2 decimal places (cents)."); return; }
+    if (!(await freshJob(j, OPEN_STATUSES))){ closeOverlay(); return; }
+    if (!jobGate(j)) return;
     const file = b.receipt.files[0]; let up = {url:null, assetId:null};
     if (file){ up = await uploadFile(file); if (!up) return; }
     const rec = {description, qty, unitCost, source:b.source.value, receiptUrl:up.url, receiptAssetId:up.assetId, receiptType:file?String(file.type||""):null, status:"pending", by:me()?.name||"", byId:S.userId, at:now()};
@@ -2685,6 +2735,7 @@ function stepForm(h, st, audit, tagName){
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
   showModal(b);
   onSubmit(b, async ()=>{
+    if (!roleGate(can.redTag(), "Your role can't record red tag steps.")) return;
     const d = stepTime(b.when, h, st.label); if (!d) return;
     if (!(await freshHazard(h))) return;
     if (stepOk(h[st.k])){ toast("This step was already recorded on another device.","bad"); closeOverlay(); render(); return; }
@@ -2789,6 +2840,7 @@ function clearRule(h){
 }
 const unkHtml = r=> r.known ? "" : `<div class="callout warn mt">${icon("alert","sm")}<div>${esc(r.unknownWhy)} Until then a G2 or G1 is needed; if the appliance is over 400,000 BTU/h, only a G1 may remove this red tag.</div></div>`;
 async function clearForm(h, audit, tagName){
+  if (!roleGate(can.redTag(), "Your role can't remove a red tag.")) return;
   if (immStepsMissing(h)){ toast(IMM_REMOVE_BLOCKED,"bad"); return; }
   /* Opened after a re-read: if another window opened or the page changed meanwhile, don't open the form on top of it. */
   const viewKey = ()=> [S.view.tab, S.view.jobId, S.view.jobTab, S.view.equipmentId].join("|");
@@ -2849,6 +2901,7 @@ async function clearForm(h, audit, tagName){
     /* Re-read the current user too (already done when Remove was pressed: onSubmit → requireMe): the licence may have
        been lowered, or the account turned off, on another device. */
     if (!(await freshMe(null, {once:true})) || gone()) return;
+    if (!roleGate(can.redTag(), "Your role can't remove a red tag.")) return;
     const rcNow = ratingChangesSince(h).length, eqNow = !!equipmentById(ruleEquipmentId(h));
     if (eqSeen && !eqNow){ eqSeen = false; rcSeen = rcNow; const off = redraw(); if (off) toast(off,"bad"); toast("The appliance record couldn't be found (it may have been deleted on another device). Check the rating plate, then press Remove again.","bad"); return; }
     if (rcNow!==rcSeen){ rcSeen = rcNow; eqSeen = eqNow; toast(redraw() || "The input rating was just changed on another device. Check it, then press Remove again.","bad"); return; }
@@ -2900,6 +2953,8 @@ function hazardForm(j){
     if (!(await freshMe(null, {once:true}))) return;
     if (!me()){ toast("Choose who you are first.","bad"); return; }
     if (!hasLic(me(), "G3")){ toast("Only a licensed gas technician (G3 or higher) can red-tag.","bad"); render(); return; }
+    if (!(await freshJob(j))) return;
+    if (!jobGate(j)) return;
     const description = b.description.value.trim(); if (!description){ fieldErr(b.description, "Describe what you found."); return; }
     const imm = b.level.value==="immediate";
     let notified = null;
@@ -3006,6 +3061,8 @@ function openHelpForm(j){
   showModal(b);
   onSubmit(b, async ()=>{
     const message = b.m.value.trim(); if (!message){ fieldErr(b.m, "Describe what you need help with."); return; }
+    if (!(await freshJob(j, OPEN_STATUSES))){ closeOverlay(); return; }
+    if (!jobGate(j, x=> !isClosed(x) && isField() && x.technicianId===S.userId)) return;
     const rec = {message, by:me()?.name||"", byId:S.userId, at:now(), status:"open"};
     const id = await addDoc("jobs/"+j.id+"/help", rec); if (!id) return;
     sub(j.id).help.unshift(Object.assign({id}, rec));
@@ -3086,6 +3143,7 @@ function equipmentForm(e, presetCustomer){
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">${editing?"Save":"Add equipment"}</button></div></form>`);
   showModal(b, {wide:true});
   onSubmit(b, async ()=>{
+    if (!roleGate(can.equipment(), "Your role can't change equipment records.")) return;
     const data = {}; ["manufacturer","model","serial","type","fuel","refrigerant","filterSize","installDate","warrantyUntil","notes"].forEach(k=>data[k]=b[k].value.trim());
     data.siteCustomerId = b.siteCustomerId.value||null;
     /* Whole number only ("60000", "60,000" or "60 000"). A dot is refused: "500.000" could mean 500 or 500,000. */
@@ -3187,6 +3245,7 @@ function qrCard(e){
   $("#rq", card)?.addEventListener("click", ()=>qrConsentForm(e));
   const wd = $("#wd", card);
   wd?.addEventListener("click", withBusy(wd, async ()=>{
+    if (!roleGate(can.qr(), "Your role can't change the equipment QR.")) return;
     if (!(await confirmBox("Deactivate QR?", "Use this when the homeowner asks to stop sharing. The QR stops working right away and the withdrawal is recorded.", "Deactivate", true))) return;
     const ok = await saveQr(e, {qrStatus:"withdrawn", qrToken:null, qrConsent:{result:"withdrawn", method:qc.method||"Signature", policyVersion:QR_CONSENT_VERSION, at:now(), recordedBy:me()?.name||""}}, {method:qc.method||"Signature", result:"withdrawn"});
     if (ok) toast("QR deactivated.");
@@ -3230,10 +3289,12 @@ function qrConsentForm(e){
   $("#clr", b).addEventListener("click", ()=>{ ctx.clearRect(0,0,cv.width,cv.height); inked = false; });
   const noBtn = $("#no", b), yesBtn = $("#yes", b);
   noBtn.addEventListener("click", withBusy([noBtn, yesBtn], async ()=>{
+    if (!roleGate(can.qr(), "Your role can't change the equipment QR.")) return;
     if (!(await saveQr(e, {qrStatus:"declined", qrToken:null, qrConsent:{result:"declined", method:"Signature", policyVersion:QR_CONSENT_VERSION, at:now(), recordedBy:me()?.name||""}}, {method:"Signature", result:"declined"}))) return;
     closeOverlay(); toast("Recorded: homeowner declined. Nothing is shared and no QR was created."); render();
   }));
   yesBtn.addEventListener("click", withBusy([yesBtn, noBtn], async ()=>{
+    if (!roleGate(can.qr(), "Your role can't change the equipment QR.")) return;
     const name = $("#nm", b).value.trim();
     if (!name) return fieldErr($("#nm", b), "Type the homeowner's full name.");
     if (!inked) return fieldErr(cv, "The homeowner needs to sign in the box.");
@@ -3271,6 +3332,7 @@ function customerForm(c){
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
   showModal(b);
   onSubmit(b, async ()=>{
+    if (!roleGate(can.customers(), "Your role can't change customer records.")) return;
     const d = {name:b.name.value.trim(), address:b.address.value.trim(), phone:b.phone.value.trim(), email:b.email.value.trim(), notes:b.notes.value.trim()};
     if (!d.name){ fieldErr(b.name, "Enter the customer's name."); return; }
     if (b.email.validity.typeMismatch){ fieldErr(b.email, "Enter a valid email address, or leave it empty."); return; }
@@ -3621,6 +3683,7 @@ function renderFeedback(){
       if (sel.dataset.busy) return; sel.dataset.busy = "1"; sel.disabled = true;
       try{
         if (!(await requireMe())){ sel.value = prev; return; }
+        if (!roleGate(can.manage(), "Only an owner can change the feedback status.")){ sel.value = prev; return; }
         if (await writeDoc("feedback/"+f.id, {status:next}, true)){ f.status = next; toast("Status updated."); renderSide(); }
         else sel.value = prev; /* show the saved value again */
       }finally{ delete sel.dataset.busy; sel.disabled = false; }
