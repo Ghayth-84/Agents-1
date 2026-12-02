@@ -49,6 +49,14 @@ Where the rule came from:
 | R16 | "Removed by a TSSA inspector" option — who may record it and what ID is needed | Open | O.Reg 212/01 | | **Not decided** | **Owner asked: re-ask before publishing.** For now: any user except accountant, name only (a known way around R8) |
 | R17 | Who may change an appliance's input rating (BTU/hr) while it has an open red tag | Open | O.Reg 215/01 | | **Not decided** | **Owner asked: ask later.** For now anyone except accountant can change it — a known way around R9 (G1-only) |
 | R18 | Who may remove a red tag when the rating is written but can't be read clearly (e.g. "450.5 MBH") | Open | O.Reg 215/01 | | **Not decided** | **Owner asked: ask later.** For now: treated as unknown → G2 or G1 with a warning |
+| R19 | Red tag can be saved even if the job was reassigned or closed meanwhile (licensed G3+ only) | Owner | O.Reg 212/01 | | Not checked | |
+| R20 | Red tag record: physical tag attached (photos of the tag), OR unsafe but no physical tag (reason required), OR no tag needed | Owner | O.Reg 212/01 | | Not checked | What does the code require when a physical tag can't be attached? |
+| R21 | Gas shut-off recorded: appliance valve / main gas (house or building) / both; if main is off, the whole address shows MAIN GAS OFF | Owner | O.Reg 212/01, B149.1 | | Not checked | |
+| R22 | Restoring the main gas is a separate recorded step (who, when, what was checked) | Owner | O.Reg 212/01, B149.1 | | Not checked | What checks does the code require before restoring gas? |
+| R23 | Homeowner/customer told verbally, and whether a written copy was left | Owner | O.Reg 212/01 | | Not checked | Is a written copy for the customer required? |
+| R24 | An incomplete red tag never blocks saving or closing; it stays flagged + notified until completed | Owner | O.Reg 212/01 | | Not checked | |
+| R25 | Open red tag on a customer/address/appliance: warn only, new jobs still allowed (removing a tag is itself a job) | Owner | O.Reg 212/01 | | Not checked | |
+| R26 | Records are never truly deleted: edits/removals keep a visible history (grey = old, bold = current) | Owner | O.Reg 212/01 | | Not checked | How long must gas work / red tag records be kept? |
 
 ## Leak test
 
