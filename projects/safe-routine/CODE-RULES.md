@@ -51,8 +51,8 @@ Where the rule came from:
 | R18 | Who may remove a red tag when the rating is written but can't be read clearly (e.g. "450.5 MBH") | Open | O.Reg 215/01 | | **Not decided** | **Owner asked: ask later.** For now: treated as unknown → G2 or G1 with a warning |
 | R19 | Red tag can be saved even if the job was reassigned or closed meanwhile (licensed G3+ only) | Owner | O.Reg 212/01 | | Not checked | |
 | R20 | Red tag record: physical tag attached (photos of the tag), OR unsafe but no physical tag (reason required), OR no tag needed | Owner | O.Reg 212/01 | | Not checked | What does the code require when a physical tag can't be attached? |
-| R21 | Gas shut-off recorded: appliance valve / main gas (house or building) / both; if main is off, the whole address shows MAIN GAS OFF | Owner | O.Reg 212/01, B149.1 | | Not checked | |
-| R22 | Restoring the main gas is a separate recorded step (who, when, what was checked) | Owner | O.Reg 212/01, B149.1 | | Not checked | What checks does the code require before restoring gas? |
+| R21 | Gas shut-off recorded (one or more): appliance valve / main gas at the meter by the technician / shut off by the gas distributor (utility); if main is off, the whole address shows MAIN GAS OFF | Owner | O.Reg 212/01, B149.1 | | Not checked | |
+| R22 | Restoring gas is a separate recorded step for each shut-off: at the meter by the technician, or by the distributor (who, when, reference, what was checked) | Owner | O.Reg 212/01, B149.1 | | Not checked | What checks does the code require before restoring gas? |
 | R23 | Homeowner/customer told verbally, and whether a written copy was left | Owner | O.Reg 212/01 | | Not checked | Is a written copy for the customer required? |
 | R24 | An incomplete red tag never blocks saving or closing; it stays flagged + notified until completed | Owner | O.Reg 212/01 | | Not checked | |
 | R25 | Open red tag on a customer/address/appliance: warn only, new jobs still allowed (removing a tag is itself a job) | Owner | O.Reg 212/01 | | Not checked | |
