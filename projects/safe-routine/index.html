@@ -963,11 +963,11 @@ async function freshMe(u, opts){
   if (opts.once && BUSY_N && ME_READ_N===ACTION_N && u.id===S.userId) return true;
   let snap;
   try{ snap = await db.doc("users/"+u.id).get(); }
-  catch(e){ console.error(e); if (!opts.quiet) toast("Couldn't check your latest account details (licence and role). Try again.","bad"); return false; }
+  catch(e){ console.error(e); if (!opts.quiet) toast("Couldn't reach the server to check your account (licence and role). Check your connection and try again.","bad"); return false; }
   const self = u.id===S.userId;
   if (!snap || !snap.exists){
     S.users = S.users.filter(x=>x.id!==u.id);
-    if (self) dropMe(GONE_MSG, GONE_MSG); else if (!opts.quiet) toast("This user record no longer exists. Choose who you are again.","bad");
+    if (self){ lsRemove("sr_user"); dropMe(GONE_MSG, GONE_MSG); } else if (!opts.quiet) toast("This user record no longer exists. Choose who you are again.","bad");
     return false;
   }
   const sig = x=> [x.role, licOf(x), x.active!==false].join("|"), before = sig(u);
@@ -977,9 +977,12 @@ async function freshMe(u, opts){
   if (u.active===false || !ROLE_LABELS[u.role]){ dropMe(OFF_MSG, OFF_PICK_MSG); return false; }
   const roleChanged = S.role!==u.role;
   if (roleChanged){ S.role = u.role; lsSet("sr_role", u.role); }
+  /* A quiet read must not use up a role change: the next action (requireMe) is refused once so the person sees it. */
+  if (roleChanged) S.roleChangedPending = opts.quiet ? u.role : null;
   if (!opts.noRender && (roleChanged || sig(u)!==before)){
-    /* Don't wipe text the user has started typing on the page for a licence change: redraw the side and offer a refresh. */
-    if (roleChanged || !hasDraft($("#main"))) render(); else { renderSide(); renderTabbar(); showRefreshHint(); }
+    /* Don't wipe text the user has started typing: redraw the side and offer a refresh (a role change on a non-quiet
+       read is a refused action, so the page is redrawn for the new role). */
+    if ((roleChanged && !opts.quiet) || !hasDraft($("#main"))) render(); else { renderSide(); renderTabbar(); showRefreshHint(); }
   }
   if (roleChanged && !opts.quiet){ toast(`Your role was changed to ${ROLE_LABELS[u.role]} on another device. Check the page, then try again.`,"bad"); return false; }
   return true;
@@ -994,9 +997,17 @@ async function requireMe(){
   if (!userById(S.userId)){ toast("Choose who you are first.","bad"); return false; }
   if (!(await freshMe())) return false;
   if (!me()){ toast("Choose who you are first.","bad"); return false; }
+  if (S.roleChangedPending){
+    const r = S.roleChangedPending; S.roleChangedPending = null;
+    toast(`Your role was changed to ${ROLE_LABELS[r]||r} on another device. Check the page, then try again.`,"bad");
+    if (hasDraft($("#main"))) showRefreshHint(); else render();
+    return false;
+  }
   ME_READ_N = ACTION_N;
   return true;
 }
+/* Role-gated actions: after requireMe, check the (fresh) role still allows it — the page may be from before a role change. */
+function roleGate(ok, msg){ if (ok) return true; toast(msg, "bad"); clearOverlays(); render(); return false; }
 const fieldRoles = ["technician","apprentice"];
 const isField = ()=> fieldRoles.includes(S.role);
 const activeUsers = ()=> S.users.filter(u=>u.active!==false);
@@ -1115,7 +1126,7 @@ function userOptions(compact){
 function setUser(userId, silent){
   const u = pickableUsers().find(x=>x.id===userId);
   if (!u) return false;
-  S.userId = u.id; S.role = u.role;
+  S.userId = u.id; S.role = u.role; S.roleChangedPending = null;
   lsSet("sr_user", u.id); lsSet("sr_role", u.role);
   S.view = {tab:"dashboard", jobId:null, jobTab:"overview", equipmentId:null, customerId:null};
   render();
@@ -1286,6 +1297,7 @@ function renderMain(){
   let node;
   try{
     if (!me() && pickableUsers().length) node = pickPersonCard();
+    else if (!me() && S.users.length) node = el(`<div class="card">${emptyState("user","No active team members — ask the owner to turn an account back on.")}</div>`);
     else if (S.view.jobId) node = renderJob(S.view.jobId);
     else {
       const map = { dashboard:renderDashboard, schedule:renderDispatch, review:renderReview, help:renderHelp, customers:renderCustomers,
@@ -1410,6 +1422,8 @@ function openNotifications(){
 }
 /* One combined error message, not one per failed notification. */
 async function markRead(items){
+  /* A turned-off or deleted account must not write (quiet: no toast if offline; freshMe acts on a turned-off account). */
+  if (!items.some(n=>!isRead(n)) || !me() || !(await freshMe(null, {quiet:true}))) return;
   let failed = 0;
   await Promise.all(items.filter(n=>!isRead(n)).map(async n=>{
     const readBy = (n.readBy||[]).concat(S.userId||"anon");
@@ -1740,6 +1754,7 @@ function answerHelp(job, h){
   showModal(b);
   onSubmit(b, async ()=>{
     const response = b.r.value.trim(); if (!response){ fieldErr(b.r, "Type an answer first."); return; }
+    if (!roleGate(["owner","supervisor"].includes(me()?.role), "Only an owner or supervisor can answer help requests.")) return;
     const patch = {status:"resolved", response, resolvedBy:me()?.name||"Supervisor", resolvedAt:now()};
     if (!(await writeDoc("jobs/"+job.id+"/help/"+h.id, patch, true))) return;
     Object.assign(sub(job.id).help.find(x=>x.id===h.id)||{}, patch);
@@ -1881,6 +1896,7 @@ async function advanceJob(j){
   return once("status:"+j.id, async ()=>{
     const shown = j.status;
     if (!(await freshJob(j, [shown]))) return;
+    if (!roleGate(can.advance(j), "Your role can't move this job to the next step.")) return;
     const idx = STATUSES.indexOf(j.status); const next = STATUSES[idx+1];
     if (!next || next==="completed") return;
     if (next==="completion_review"){
@@ -1963,6 +1979,7 @@ function sendBackJob(j){
   showModal(b);
   onSubmit(b, ()=> once("status:"+j.id, async ()=>{
     const reason = b.r.value.trim(); if (!reason){ fieldErr(b.r, "Say what needs fixing."); return; }
+    if (!roleGate(["owner","supervisor"].includes(me()?.role), "Only an owner or supervisor can send a job back.")) return;
     if (!(await freshJob(j, ["completion_review"]))){ closeOverlay(); return; }
     const patch = {status:"working", review:{decision:"sent_back", reason, by:me()?.name||"Supervisor", at:now()}, sendBacks:(j.sendBacks||0)+1};
     if (!(await writeDoc("jobs/"+j.id, patch, true))) return;
@@ -2296,7 +2313,11 @@ function jobMedia(j, s){
     const category = $("#cat", wrap).value, caption = $("#capt", wrap).value.trim();
     const label = fileIn.closest("label"); fileIn.dataset.busy = "1"; fileIn.disabled = true; label?.setAttribute("aria-disabled","true"); if (label) label.style.opacity = ".45";
     let added = 0;
+    markActionStart(); BUSY_N++; ACTION_N++;
     try{
+      /* Same account check as every other action: a turned-off or deleted account must not add files. */
+      if (!(await requireMe())) return;
+      if (!can.fieldWork(j)){ toast("You can't add photos to this job.","bad"); render(); return; }
       if (!(await freshJob(j, OPEN_STATUSES))) return;
       toast(`Uploading ${files.length} file(s)…`);
       for (const file of files){
@@ -2310,7 +2331,8 @@ function jobMedia(j, s){
       else if (added) toast(`Added ${added} of ${files.length} file(s). The others were not saved.`, "bad");
       else toast("Nothing was added.", "bad");
       if (added) renderMain();
-    }finally{ delete fileIn.dataset.busy; fileIn.disabled = false; fileIn.value = ""; label?.removeAttribute("aria-disabled"); if (label) label.style.opacity = ""; }
+    }catch(e){ console.error(e); toast("Something went wrong. Check the result before trying again.", "bad"); }
+    finally{ BUSY_N--; delete fileIn.dataset.busy; fileIn.disabled = false; fileIn.value = ""; label?.removeAttribute("aria-disabled"); if (label) label.style.opacity = ""; }
   });
   return wrap;
 }
@@ -3305,6 +3327,7 @@ function expenseTable(list){
   return t;
 }
 async function decideExpense(job, item, status, msg){
+  if (!roleGate(can.expenses(), "Only an owner or accountant can decide expenses.")) return false;
   const patch = {status, decidedBy:me()?.name||"Accounting", decidedAt:now()}; if (msg) patch.clarifyMsg = msg;
   if (!(await writeDoc("jobs/"+job.id+"/materials/"+item.id, patch, true))) return false;
   Object.assign(item, patch);
@@ -3390,6 +3413,7 @@ function userForm(u){
   /* Values when the form was opened: on save only the fields the editor changed are written (another device may have changed the rest). */
   const open0 = formData();
   onSubmit(b, async ()=>{
+    if (!roleGate(can.manage(), "Only an owner can change the team.")) return;
     const d = formData();
     if (!d.name){ fieldErr(b.name, "Enter the person's full name."); return; }
     if (b.email.validity.typeMismatch){ fieldErr(b.email, "Enter a valid email address, or leave it empty."); return; }
@@ -3445,6 +3469,7 @@ function renderSkills(){
 }
 
 /* ------------------------------ SETTINGS ------------------------------ */
+const SETTINGS_ROLE_MSG = "Only an owner can change settings.";
 function renderSettings(){
   const t = S.ui.settingsTab;
   const wrap = el(`<div><div class="pagehead"><div><h1>Settings</h1><div class="sub">Company, modules and location policy.</div></div></div>
@@ -3459,6 +3484,7 @@ function renderSettings(){
       <div class="hint">Each person can still switch light/dark for themselves with the button at the top.</div>
       <div class="mf" style="margin-top:4px"><button class="btn primary">Save</button></div></div></form>`);
     onSubmit(f, async ()=>{
+      if (!roleGate(can.manage(), SETTINGS_ROLE_MSG)) return;
       const next = {companyName:f.companyName.value.trim(), activeTheme:f.activeTheme.value, theme:f.theme.value};
       if (!next.companyName){ fieldErr(f.companyName, "Enter the company name."); return; }
       const patch = {}; Object.keys(next).forEach(k=>{ if (S.config[k]!==next[k]) patch[k] = next[k]; });
@@ -3474,7 +3500,7 @@ function renderSettings(){
       const on = !!S.config.modules[k];
       const r = el(`<div class="card row between" style="margin-bottom:10px"><div><b>${esc(l)}</b><div class="hint">${esc(d)}</div></div><button class="btn ${on?"go":""} sm">${on?"On":"Off"}</button></div>`);
       const tb = $("button", r);
-      tb.addEventListener("click", withBusy(tb, async ()=>{ const modules = Object.assign({}, S.config.modules, {[k]:!on}); if (!(await writeConfig({modules}))) return; S.config.modules = modules; toast(`${l} turned ${!on?"on":"off"}.`); render(); }));
+      tb.addEventListener("click", withBusy(tb, async ()=>{ if (!roleGate(can.manage(), SETTINGS_ROLE_MSG)) return; const modules = Object.assign({}, S.config.modules, {[k]:!on}); if (!(await writeConfig({modules}))) return; S.config.modules = modules; toast(`${l} turned ${!on?"on":"off"}.`); render(); }));
       box.appendChild(r);
     });
   } else {
@@ -3487,7 +3513,7 @@ function renderSettings(){
       <div class="field"><label>Policy shown to technicians</label><textarea name="notes">${esc(p.notes)}</textarea></div>
       <div class="hint">Version ${esc(p.version||1)}${p.updatedAt?" · updated "+esc(fmtDateOnly(p.updatedAt)):""}</div>
       <div class="mf" style="margin-top:4px"><button class="btn primary">Save policy</button></div></div></form>`);
-    onSubmit(f, async ()=>{ const gpsPolicy = {enabled:f.enabled.checked, activeJobOnly:f.activeJobOnly.checked, scope:f.scope.value.trim(), notes:f.notes.value.trim(), version:(p.version||1)+1, updatedAt:now()}; if (!(await writeConfig({gpsPolicy}))) return; S.config.gpsPolicy = gpsPolicy; await notify("The location policy was updated. Please read it.", {toRole:"all"}); toast("Policy saved."); render(); });
+    onSubmit(f, async ()=>{ if (!roleGate(can.manage(), SETTINGS_ROLE_MSG)) return; const gpsPolicy = {enabled:f.enabled.checked, activeJobOnly:f.activeJobOnly.checked, scope:f.scope.value.trim(), notes:f.notes.value.trim(), version:(p.version||1)+1, updatedAt:now()}; if (!(await writeConfig({gpsPolicy}))) return; S.config.gpsPolicy = gpsPolicy; await notify("The location policy was updated. Please read it.", {toRole:"all"}); toast("Policy saved."); render(); });
     box.appendChild(f);
   }
   return wrap;
