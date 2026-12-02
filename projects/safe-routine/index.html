@@ -932,7 +932,11 @@ async function writeDoc(path, data, merge, quiet){
     if (merge) await db.doc(path).update(data); else await db.doc(path).set(data);
     return true;
   }catch(e){
-    console.error("write failed", path, e); if (!quiet) toast("Couldn't save — check your connection and try again.", "bad"); return false;
+    console.error("write failed", path, e);
+    /* A record over the database size limit is not a connection problem: say what to do instead. */
+    const big = /exceed|too large|too big|maximum.*size|size.*(limit|maximum)/i.test(String(e?.message||""));
+    if (!quiet) toast(big ? "Couldn't save — this record is too big (too many photos stored without the file service). Remove some, or add them in a later save." : "Couldn't save — check your connection and try again.", "bad");
+    return false;
   }
 }
 /* Settings: update only the changed fields. If the config doc doesn't exist yet, read it and set the merged object. */
@@ -1196,7 +1200,7 @@ function rtMissing(h){
   if (!any && !so.none && !stepOk(h.gasShutOffAt)) add("shutoff", "gas shut-off");
   if (so.none && !any && !String(so.noneReason||"").trim()) add("shutoff", "reason the gas was not shut off");
   if ((so.appliance || so.meter) && !stepOk(so.at) && !stepOk(h.gasShutOffAt)) add("shutoff", "shut-off time");
-  if (so.utility && !stepOk(so.utilityAt)) add("shutoff", "time the gas utility shut off the gas");
+  if (so.utility && !stepOk(so.utilityAt)) add("shutoff", "time the gas utility confirmed the gas is off");
   if (!stepOk(h.distributorNotifiedAt)) add("told", "gas utility told verbally");
   if (!stepOk(h.customerInformedAt)) add("told", "homeowner / customer told verbally");
   if (typeof h.told?.copyLeft!=="boolean") add("told", "written copy left with the customer (yes / no)");
@@ -1893,17 +1897,19 @@ function rtDashEl(filter){
 function ownerAlerts(){
   const out = [];
   /* Open red tags, plus removed ones whose written notice is still overdue. */
-  out.push(...rtDashItems(()=>true));
-  S.hazards.filter(h=>tagOpen(h) || noticeOverdue(h)).forEach(h=>{
+  /* MAIN GAS OFF items; incomplete tags are listed once below (with what is missing), not twice. */
+  out.push(...rtDashItems(()=>true).filter(a=>a.ic==="flame"));
+  S.hazards.filter(h=>tagOpen(h) || noticeOverdue(h) || (isV2(h) && rtMissing(h).length)).forEach(h=>{
     const due = noticeDue(h); const d = due ? Math.ceil((ts(due)-Date.now())/DAY) : null;
     const missing = tagOpen(h) && isImmediate(h) ? HZ_STEPS.slice(0,3).filter(st=>!stepOk(h[st.k])).length : 0;
     const parts = [];
+    if (isV2(h) && rtMissing(h).length) parts.push(`INCOMPLETE — missing: ${missingText(h)}.`);
     if (isImmediate(h)) parts.push("Immediate hazard.");
     if (missing) parts.push(`${missing} of steps 1–3 not recorded.`);
     if (noticeOverdue(h)) parts.push(`Overdue — written notice to the gas utility was due ${dueText(due)}.`);
     else if (!h.writtenNoticeSentAt && d!==null) parts.push(`Written notice to the gas utility due in ${d} day(s).`);
     else if (!h.writtenNoticeSentAt) parts.push("Record when the gas utility was told.");
-    out.push({c:"bad", ic:"tag", t:`${h.status==="resolved"?"Removed red tag":"Red tag"}: ${equipmentLabel(equipmentById(h.equipmentId))} at ${customerById(h.customerId)?.name||"site"}`,
+    out.push({c:"bad", ic:"tag", t:`${h.status==="resolved"?"Removed red tag":h.status==="no_tag"?"No-red-tag check":"Red tag"}${isV2(h) && rtMissing(h).length?" (INCOMPLETE)":""}: ${equipmentLabel(equipmentById(h.equipmentId))} at ${customerById(h.customerId)?.name||"site"}`,
       s:parts.join(" "), go:()=>openTag(h)});
   });
   activeUsers().forEach(u=> (u.credentials||[]).forEach(c=>{
@@ -2610,19 +2616,21 @@ function addBar(opts){
     /* Items that would be saved (empty Text items are skipped). */
     pending: ()=> items.filter(it=> it.kind!=="text" || String(it.text||"").trim()),
     clear: ()=>{ items.forEach(it=>revokeLocalBlob(it.preview)); items.length = 0; draw(); },
+    /* Put back items kept on this phone (red tag draft): files and Text items, with their label and note. */
+    addItems: list=>{ (list||[]).forEach(x=>{ if (x.kind==="text") items.push({kind:"text", text:x.text||"", label:x.label||"", note:x.note||""}); else if (x.file){ const kind = attKind(x.file.type); items.push({kind, file:x.file, label:x.label||"", note:x.note||"", preview: kind==="photo" && /^image\/(jpeg|png|webp|gif)$/i.test(x.file.type) ? localBlobUrl(x.file) : null}); } }); draw(); },
     stop: ()=>{ try{ recState?.stop(); }catch(e){} try{ dict?.stop(); }catch(e){} },
   };
 }
 /* Uploads the waiting items and returns attachment records {saved, failed}. Call only after the person / permission checks. */
 async function saveAttachments(items){
-  const saved = []; let failed = 0;
+  const saved = [], failedItems = []; let failed = 0;
   for (const it of items){
     const base = {id:uid("att"), kind:it.kind, label:it.label||"", note:String(it.note||"").trim(), at:now(), by:me()?.name||"", byId:S.userId||null};
     if (it.kind==="text"){ const t = String(it.text||"").trim(); if (t) saved.push(Object.assign(base, {text:t})); continue; }
-    const up = await uploadFile(it.file); if (!up){ failed++; continue; }
+    const up = await uploadFile(it.file); if (!up){ failed++; failedItems.push(it); continue; }
     saved.push(Object.assign(base, {url:up.url, assetId:up.assetId, contentType:String(it.file.type||""), name:String(it.file.name||"")}));
   }
-  return {saved, failed};
+  return {saved, failed, failedItems};
 }
 /* Full-size view of a photo or video. Stacks on top (an open form underneath stays as it is). */
 function viewAttachment(a){
@@ -2715,6 +2723,10 @@ function noteEl(j, n, editable){
 async function changeNote(j, n, ch){
   if (!(await freshJob(j, OPEN_STATUSES))) return;
   if (!jobGate(j, can.note)) return;
+  /* Re-read the note: an edit made on another device must end up in the versions, not be lost. */
+  try{ const snap = await db.doc("jobs/"+j.id+"/notes/"+n.id).get(); if (!snap || !snap.exists){ toast("This note no longer exists.", "bad"); renderMain(); return; } const d = snap.data()||{}; Object.keys(n).forEach(k=>{ if (k!=="id") delete n[k]; }); Object.assign(n, d); }
+  catch(e){ console.error(e); toast("Couldn't check the latest version of this note. Try again.", "bad"); return; }
+  if (n.removed){ toast("This note was already removed on another device.", "bad"); renderMain(); return; }
   if (n.byId!==S.userId){ toast("Only the person who wrote this note can change it.", "bad"); return; }
   const who = me()?.name||"";
   const patch = ch.removed ? {removed:true, removedAt:now(), removedBy:who, removedById:S.userId}
@@ -2892,8 +2904,9 @@ function jobLeak(j){
     ${lt.status!=="completed" && eff && leakNotPassed(j)?`<div class="callout bad mt">${icon("alert","sm")}<div><b>Last completed result: ${esc(eff.result||"not recorded")}</b> (${esc(fmtDate(eff.at))}). It still counts until a passing re-test is recorded${jobHazards(j).length?" — the appliance is red-tagged.":" or the appliance is red-tagged."}</div></div>`:""}
     ${locked && !isClosed(j)?`<div class="callout mt">${icon("lock","sm")}<div>The leak test is locked while the job is in review. A supervisor can send it back if a re-test is needed.</div></div>`:""}
     <div class="actionbar mt" id="a"></div>
-    ${hist.length?`<h4 class="mt2" style="margin-bottom:6px">Earlier results</h4><div class="stack tight">${hist.slice().reverse().map(h=>`<div class="note"><div class="meta">${esc(h.by||"")} · ${esc(fmtDate(h.at))} · replaced ${esc(fmtDate(h.replacedAt))}${h.replacedBy?" by "+esc(h.replacedBy):""}</div>${esc(leakSummary(h))}${h.method?" · "+esc(h.method):""}${h.notes?" — "+esc(h.notes):""}</div>`).join("")}</div>`:""}</div>`);
+    ${hist.length?`<h4 class="mt2" style="margin-bottom:6px">Earlier results</h4><div class="stack tight">${hist.slice().reverse().map((h,i)=>`<div class="note" data-lh="${i}"><div class="meta">${esc(h.by||"")} · ${esc(fmtDate(h.at))} · replaced ${esc(fmtDate(h.replacedAt))}${h.replacedBy?" by "+esc(h.replacedBy):""}</div>${esc(leakSummary(h))}${h.method?" · "+esc(h.method):""}${h.notes?" — "+esc(h.notes):""}</div>`).join("")}</div>`:""}</div>`);
   { const al = attListEl(lt.attachments); if (al) $("#a", wrap).before(al); }
+  hist.slice().reverse().forEach((h,i)=>{ const al = attListEl(h.attachments); const box = $(`[data-lh="${i}"]`, wrap); if (al && box) box.appendChild(al); });
   const a = $("#a", wrap);
   if (editable && lt.status==="not_set"){
     const c = el(`<button class="btn primary">${icon("droplet","sm")} Record leak test</button>`); c.addEventListener("click", ()=>leakForm(j));
@@ -3091,6 +3104,67 @@ async function freshHazard(h){
   Object.assign(h, data);
   return h;
 }
+/* "Now" button next to each date-and-time field: the current time is filled in only when it is pressed — never automatically.
+   The time stays editable. */
+function addNowBtns(root){
+  $$("input[type=datetime-local]", root).forEach(inp=>{
+    if (inp.dataset.nowb) return; inp.dataset.nowb = "1";
+    const w = el(`<div class="row" style="gap:6px"></div>`), btn = el(`<button type="button" class="btn sm" data-now>Now</button>`);
+    inp.parentNode.insertBefore(w, inp); inp.style.flex = "1"; inp.style.minWidth = "0"; w.append(inp, btn);
+    btn.addEventListener("click", ()=>{ inp.value = toLocalInput(now()); inp.dispatchEvent(new Event("input", {bubbles:true})); inp.dispatchEvent(new Event("change", {bubbles:true})); });
+  });
+}
+/* A red tag record must stay under the database size limit (about 1 MB). Photos stored inline (no file service) count fully.
+   Checked only when a save adds attachments, so text changes on a large record are never blocked. */
+const RT_MAX_BYTES = 800*1024;
+const RT_BIG = "Too many photos stored on this tag without the file service — remove some or add them in a later save.";
+const rtTooBig = rec=>{ try{ return JSON.stringify(rec).length > RT_MAX_BYTES; }catch(e){ return false; } };
+/* ---- red tag kept on this phone: "I had to leave the site" when the save couldn't reach the server, or files that
+   couldn't be uploaded. Offered again as "Send saved red tag" on the job / red tag. ---- */
+const RT_DRAFT = "sr_rtdraft_";
+const RT_DRAFT_MAX = 700*1024;
+function rtDrafts(pred){
+  const out = [];
+  try{
+    for (let i=0; i<localStorage.length; i++){
+      const k = localStorage.key(i); if (!k || !k.startsWith(RT_DRAFT)) continue;
+      let d = null; try{ d = JSON.parse(localStorage.getItem(k)); }catch(e){}
+      if (d && typeof d==="object" && pred(d)) out.push(Object.assign(d, {key:k}));
+    }
+  }catch(e){}
+  return out.sort((a,b)=>ts(a.at)-ts(b.at));
+}
+/* Waiting Add-bar items as data URLs small enough to keep on the phone. {list, dropped} */
+async function draftItems(items){
+  const list = []; let dropped = 0;
+  for (const it of items||[]){
+    if (it.kind==="text"){ if (String(it.text||"").trim()) list.push({kind:"text", text:it.text, label:it.label||"", note:it.note||""}); continue; }
+    let url = null;
+    try{ url = await shrinkImage(it.file); }catch(e){ url = null; }
+    if (!url && it.file && it.file.size <= RT_DRAFT_MAX){ try{ url = await new Promise((res, rej)=>{ const r = new FileReader(); r.onload=()=>res(r.result); r.onerror=()=>rej(r.error); r.readAsDataURL(it.file); }); }catch(e){ url = null; } }
+    if (typeof url==="string" && /^data:[^;,]*;base64,/.test(url) && url.length <= RT_DRAFT_MAX*1.4) list.push({kind:it.kind, url, type:url.slice(5, url.indexOf(";")), name:String(it.file?.name||"file"), label:it.label||"", note:it.note||""});
+    else dropped++;
+  }
+  return {list, dropped};
+}
+/* Save a draft (photos are dropped first if the phone is full). {ok, key, dropped} */
+function rtKeepDraft(d){
+  const key = d.key || RT_DRAFT+uid("d"); delete d.key;
+  const put = x=>{ try{ localStorage.setItem(key, JSON.stringify(x)); return true; }catch(e){ return false; } };
+  if (put(d)) return {ok:true, key, dropped:d.itemsDropped||0};
+  const n = (d.items||[]).filter(x=>x.kind!=="text").length;
+  d.items = (d.items||[]).filter(x=>x.kind==="text"); d.itemsDropped = (d.itemsDropped||0)+n;
+  return put(d) ? {ok:true, key, dropped:d.itemsDropped} : {ok:false, dropped:0};
+}
+/* Draft items back to Add-bar items (files rebuilt from their data URLs). */
+function draftToItems(list){
+  return (list||[]).map(x=>{
+    if (x.kind==="text") return x;
+    try{ const bin = atob(String(x.url).slice(String(x.url).indexOf(",")+1)); const a = new Uint8Array(bin.length); for (let i=0; i<bin.length; i++) a[i] = bin.charCodeAt(i);
+      return {kind:x.kind, label:x.label, note:x.note, file:new File([a], x.name||"file", {type:x.type||""})}; }catch(e){ console.error(e); return null; }
+  }).filter(Boolean);
+}
+const draftMsg = r=> r.ok ? `Saved on this phone — it will be sent when you're back online. Open the job and press “Send saved red tag”.${r.dropped?` ${r.dropped} file(s) were too big to keep on this phone.`:""}` : "Couldn't save on this phone either (storage full or blocked). Don't close this page — try again.";
 /* A step time from a datetime field: required, not in the future, not before the red tag was recorded. */
 function stepTime(input, h, what){
   const d = input.value ? validDate(input.value) : null;
@@ -3108,6 +3182,11 @@ function jobSafety(j){
     <div class="hint">Based on a summary of Ontario O. Reg. 212/01 ss. 13–14 (immediate hazard vs. no immediate hazard). Always follow the regulation and CSA B149.1 themselves.</div></div>`);
   if (licOk) $("#add", head)?.addEventListener("click", ()=>hazardForm(j));
   wrap.appendChild(head);
+  /* New red tags kept on this phone ("I had to leave the site" without a connection). */
+  if (can.redTag()) rtDrafts(d=>!d.hazardId && d.jobId===j.id).forEach(d=>{
+    const c = el(`<div class="callout bad">${icon("alert","sm")}<div style="flex:1"><b>Red tag saved on this phone</b> by ${esc(d.by||"?")} · ${esc(fmtDate(d.at))} — not sent yet.</div><button type="button" class="btn danger solid sm">Send saved red tag</button></div>`);
+    $("button", c).addEventListener("click", ()=>redTagPage(j, null, d)); wrap.appendChild(c);
+  });
   if (!list.length) wrap.appendChild(el(`<div class="card">${emptyState("shield","No unsafe conditions recorded for this job or its equipment.")}</div>`));
   list.forEach(h=> wrap.appendChild(hazardCard(h, j)));
   return wrap;
@@ -3115,7 +3194,8 @@ function jobSafety(j){
 function hazardCard(h, j){
   const resolved = h.status==="resolved", noTag = h.status==="no_tag", v2 = isV2(h), so = h.shutoff||{}, rs = h.restored||{};
   const due = noticeDue(h); const days = due ? Math.ceil((ts(due)-Date.now())/DAY) : null;
-  const soTxt = [so.appliance&&"Appliance valve", so.meter&&"Main gas at the meter / main valve", so.utility&&`By the gas utility${so.utilityWho?" ("+so.utilityWho+")":""}${so.utilityRef?" · ref "+so.utilityRef:""}`].filter(Boolean);
+  const soTxt = [so.appliance&&"Appliance valve", so.meter&&"Main gas at the meter / main valve", so.utility&&`Gas utility confirmed the gas is off${so.utilityWho?" ("+so.utilityWho+")":""}${so.utilityRef?" · ref "+so.utilityRef:""}`,
+    so.utilityAsked&&!so.utility&&`Gas utility asked to shut off${stepOk(so.utilityAskedAt)?" "+fmtDate(so.utilityAskedAt):""}${so.utilityWho?" ("+so.utilityWho+")":""}${so.utilityRef?" · ref "+so.utilityRef:""} — not confirmed off`].filter(Boolean);
   const restTxt = ["meter","utility"].filter(k=>rs[k] && stepOk(rs[k].at)).map(k=>{ const x = rs[k]; return `<div class="callout ok mt">${icon("check","sm")}<div><b>${k==="meter"?`Main gas restored at the meter by ${esc(x.who||x.by||"")}`:`Gas restored by the gas utility${x.who?" ("+esc(x.who)+")":""}`}</b> · ${esc(fmtDate(x.at))}${x.ref?` · ref ${esc(x.ref)}`:""}${x.checked?`<div>Checked: ${esc(x.checked)}</div>`:""}<div class="hint">Recorded by ${esc(x.by||"")} · ${esc(fmtDate(x.recordedAt))}</div><div data-ratt="${k}"></div></div></div>`; }).join("");
   const c = el(`<div class="${resolved||noTag?"card pasttag":"redtag"}">
     <div class="row between wrap"><div class="tagh">${icon("tag","sm")} ${resolved?"Red tag removed":noTag?"Checked — no red tag needed":esc(rtLabel(h))} · ${isImmediate(h)?"Immediate hazard":"No immediate hazard"}</div><span class="row wrap">${noticeOverdue(h)?`<span class="pill bad">Overdue — written notice</span>`:""}${mainGasOff(h)?`<span class="pill bad">MAIN GAS OFF</span>`:""}<span class="hint">${esc(h.by)} · ${esc(fmtDate(h.at))}</span></span></div>
@@ -3165,6 +3245,9 @@ function hazardCard(h, j){
     $("[data-steps]", c).appendChild(row);
   });
   if (rtCanEdit(h)){ const e = el(`<button type="button" class="btn sm">${icon("pencil","sm")} ${isV2(h)&&rtMissing(h).length?"Complete / add details":"Add or change details"}</button>`); e.addEventListener("click", ()=>redTagPage(j||jobById(h.jobId)||null, h)); ab.appendChild(e); }
+  /* Kept on this phone (had to leave / files not uploaded): send it now. */
+  if (can.redTag()) rtDrafts(d=>d.hazardId===h.id).forEach(d=>{ const s = el(`<button type="button" class="btn sm danger solid">${icon("alert","sm")} Send saved red tag</button>`); s.addEventListener("click", ()=>redTagPage(j||jobById(h.jobId)||null, h, d)); ab.appendChild(s); });
+  if (rtCanEdit(h) && mainKinds(so).length){ const x = el(`<button type="button" class="btn sm ghost">${icon("x","sm")} Correct a wrong shut-off entry</button>`); x.addEventListener("click", ()=>shutoffFixForm(h, audit, tagName)); ab.appendChild(x); }
   if (can.redTag()) mainOffKinds(h).forEach(k=>{ const r = el(`<button type="button" class="btn sm">${icon("flame","sm")} ${k==="meter"?"Record main gas restored (meter)":"Record gas restored by the utility"}</button>`); r.addEventListener("click", ()=>restoreForm(h, k, audit, tagName)); ab.appendChild(r); });
   if (!resolved && !noTag && S.role!=="accountant" && jobOpen){
     const blocked = immStepsMissing(h);
@@ -3181,7 +3264,7 @@ function stepForm(h, st, audit, tagName){
     <div class="field"><label>Date and time *</label><input type="datetime-local" name="when"></div>
     <div class="hint mt">Not in the future, and not before the red tag was recorded (${esc(fmtDate(hazardAt(h)))}).</div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
-  showModal(b);
+  addNowBtns(b); showModal(b);
   onSubmit(b, async ()=>{
     if (!rtGate(can.redTag(), "Your role can't record red tag steps.")) return;
     const d = stepTime(b.when, h, st.label); if (!d) return;
@@ -3323,6 +3406,7 @@ async function clearForm(h, audit, tagName){
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn go">${icon("check","sm")} Remove red tag</button></div></form>`);
   const bar = addBar({labels:["Repaired appliance","Tag removed","Other"], defaultLabel:"Repaired appliance", textarea:b.safeReason});
   $("[data-bar]", b).appendChild(bar.node);
+  addNowBtns(b);
   const ov = showModal(b, {wide:true}); ov._keep = true;
   const sync = ()=>{ const w = b.who.value; $("[data-me]", b).hidden = w!=="me"; $("[data-in]", b).hidden = w!=="inspector"; };
   /* Once a choice is picked, the "you can no longer remove it yourself" box has done its job. */
@@ -3377,6 +3461,7 @@ async function clearForm(h, audit, tagName){
       correctiveAction:action, clearedAt:at, distributorClearNoticeAt:notice.toISOString(), clearRecordedBy:me()?.name||"", clearRecordedById:S.userId||null,
       resolution:action, safeReason, resolvedBy:who==="me"?removerName:"TSSA inspector "+removerName, resolvedAt:at};
     if (up.saved.length) p.removalAttachments = up.saved;
+    if (up.saved.length && rtTooBig(Object.assign({}, h, p))){ toast(RT_BIG+RT_KEEP, "bad"); return; }
     if (!(await writeDoc("hazards/"+h.id, p, true))) return;
     Object.assign(h, p); ov._keep = false;
     await audit(`Red tag removed by ${p.resolvedBy}. Corrective action: ${action}. Why it is safe: ${safeReason}${up.saved.length?` · ${up.saved.length} photo(s)/attachment(s)`:""}${mainGasOff(h)?" · MAIN GAS OFF stays until the restore is recorded":""}`, `Red tag on ${tagName} was removed by ${p.resolvedBy}: ${action}`);
@@ -3401,7 +3486,9 @@ const RT_FIELD_NAMES = {rtv:"record format", tagOutcome:"what happened", noTagRe
 function rtFormState(h){
   if (!h) return {tagOutcome:"", noTagReason:"", noTagNote:"", equipmentId:null, hazardLevel:"immediate", description:"", codeRef:"", tssaNotified:false, shutoff:{}, told:{utilityVerbal:{}, utilityWritten:{}, customerVerbal:{}, copyLeft:null}};
   const so = Object.assign({}, h.shutoff||{});
-  if (!isV2(h) && (h.gasShutOff || stepOk(h.gasShutOffAt))){ so.appliance = true; so.at = stepOk(h.gasShutOffAt) ? h.gasShutOffAt : null; }
+  /* A shut-off time recorded with the "Record" button (or on an older record) is loaded into the form, so an edit never wipes it. */
+  if (stepOk(h.gasShutOffAt) && !stepOk(so.at) && !(so.utility && stepOk(so.utilityAt))){ if (!so.meter) so.appliance = true; so.at = h.gasShutOffAt; so.none = false; }
+  else if (!isV2(h) && h.gasShutOff && !so.meter && !so.utility) so.appliance = true;
   const t = h.told||{};
   const tv = (k, field)=> ({done: stepOk(h[field]) ? true : (t[k]?.done===false ? false : null), at: stepOk(h[field]) ? h[field] : null, method: t[k]?.method||""});
   return {tagOutcome: h.tagOutcome || (!isV2(h) && h.tagAffixed ? "attached" : ""), noTagReason:h.noTagReason||"", noTagNote:h.noTagNote||"",
@@ -3410,6 +3497,7 @@ function rtFormState(h){
       copyLeft: typeof t.copyLeft==="boolean" ? t.copyLeft : (!isV2(h) && h.userNoticeGiven ? true : null)}};
 }
 /* The new answers mapped onto the 4-step fields, so the existing rules (R12 hard block, R13, overdue, checklist) keep working. */
+/* shutoff.utility = the gas utility CONFIRMED the gas is off (counts). shutoff.utilityAsked = only asked them (does not count). */
 function rtMapped(r){
   const so = r.shutoff||{}, t = r.told||{};
   const times = [(so.appliance||so.meter) ? so.at : null, so.utility ? so.utilityAt : null].filter(stepOk).sort((a,b)=>ts(a)-ts(b));
@@ -3455,7 +3543,11 @@ async function rtIncompleteNotify(h, jobId, leave){
   /* Also to the technician who recorded it (shown to them even though they sent it). */
   if (h.byId) await notify(msg+" Add the missing parts when you can.", Object.assign({toUser:h.byId, fromId:null}, t));
 }
-function redTagPage(j, h){
+/* Keys that are filled in together on the page (a refreshed key refreshes its whole group). */
+const RT_GROUPS = [["shutoff","gasShutOff","gasShutOffAt"], ["told","customerInformedAt","distributorNotifiedAt","writtenNoticeSentAt","userNoticeGiven"], ["tagOutcome","tagAffixed"]];
+const rtGroupKeys = keys=>{ const out = new Set(keys); RT_GROUPS.forEach(g=>{ if (g.some(k=>out.has(k))) g.forEach(k=>out.add(k)); }); return [...out]; };
+/* draft: a red tag kept on this phone (rtKeepDraft) — its entries and files are put back into the page. */
+function redTagPage(j, h, draft){
   const editing = !!h;
   j = j || (h && jobById(h.jobId)) || null;
   if (!editing && !j) return;
@@ -3469,14 +3561,21 @@ function redTagPage(j, h){
     : S.equipment.filter(e=>e.siteCustomerId===j.customerId || e.id===j.equipmentId);
   const eqSel = editing ? st.equipmentId : (j.equipmentId||null);
   const dtv = iso=> stepOk(iso) ? toLocalInput(iso) : "";
+  /* Who started this page (a draft: the person who saved it on this phone). A different saver is asked and recorded. */
+  const opened = draft ? {id:draft.byId||null, name:draft.by||""} : {id:S.userId||null, name:me()?.name||""};
+  /* Main gas shut-offs already saved can't be unticked here: only "Record main gas restored", or "Correct a wrong shut-off entry". */
+  const lockOf = k=> editing && !!(h.shutoff||{})[k];
+  const LOCK_TXT = "Saved — can't be unticked here. Use “Record main gas restored” on the red tag to record turning it back on, or “Correct a wrong shut-off entry” if it was entered by mistake.";
   const yn = (name, v)=> `<div class="yn"><label><input type="radio" name="${name}" value="yes" ${v===true?"checked":""}> Yes</label><label><input type="radio" name="${name}" value="no" ${v===false?"checked":""}> No</label></div>`;
   const dueHint = editing && noticeDue(h) ? `Due by ${esc(dueText(noticeDue(h)))}.` : "Due within 14 days (of the red tag for an immediate hazard, else of the verbal notice).";
   const toldRow = T=>{ const v = st.told[T.k]||{}; return `<div class="toldrow" data-told="${T.k}"><b>${esc(T.label)}</b>${yn("t_"+T.k, v.done)}
     <div class="grid g2" data-tdet="${T.k}"><div class="field"><label>${esc(T.label)} — time</label><input type="datetime-local" name="t_${T.k}_at" value="${dtv(v.at)}"></div>
     <div class="field"><label>How</label><select name="t_${T.k}_m"><option value="">Choose…</option>${TOLD_METHODS.map(m=>`<option ${v.method===m?"selected":""}>${esc(m)}</option>`).join("")}</select></div></div>
     ${T.k==="utilityWritten"?`<div class="hint">${dueHint}</div>`:""}</div>`; };
-  const so = st.shutoff;
+  let so = st.shutoff;
   const b = el(`<form class="rtpage">${modalHead(editing?"Red tag — add or change details":"Red tag", [j?.refNumber, cust?.name].filter(Boolean).join(" · "))}
+    <div class="callout warn" data-who hidden>${icon("user","sm")}<div style="flex:1"><b>Choose who you are</b> to save this red tag. Nothing you entered is lost.<div class="field mt"><select data-whosel aria-label="Person"></select></div></div></div>
+    ${draft?`<div class="callout warn">${icon("alert","sm")}<div><b>Saved on this phone</b> by ${esc(draft.by||"?")} · ${esc(fmtDate(draft.at))}. Check it, then save to send it.</div></div>`:""}
     <div class="callout bad" style="align-items:center"><div style="flex:1"><b>Had to leave?</b> One tap saves everything entered so far, marked INCOMPLETE.</div><button type="button" class="btn danger solid sm" data-leave>${icon("alert","sm")} I had to leave the site</button></div>
     <div data-edit>
       <section class="rtsec" data-sec="outcome"><h4>1. What happened *</h4>
@@ -3500,18 +3599,20 @@ function redTagPage(j, h){
         <div data-oldatt class="stack tight mt"></div><div data-bar1 class="mt"></div>
       </section>
       <section class="rtsec" data-sec="shutoff"><h4>4. Gas shut-off</h4>
-        <div class="hint">Tick every one that applies.</div>
+        <div class="hint">Tick every one that applies. A shut-off counts only with its time (use “Now” or type it).</div>
         <div class="stack tight mt">
           <label class="check"><input type="checkbox" name="so_appliance" ${so.appliance?"checked":""}><span>Appliance valve shut off</span></label>
-          <label class="check"><input type="checkbox" name="so_meter" ${so.meter?"checked":""}><span>Main gas shut off at the meter / main valve by the technician (whole house or building)</span></label>
-          <label class="check"><input type="checkbox" name="so_utility" ${so.utility?"checked":""}><span>Shut off by the gas distributor / utility (requested or done by them)</span></label>
+          <label class="check"><input type="checkbox" name="so_meter" ${so.meter?"checked":""}><span>Main gas shut off at the meter / main valve by the technician (whole house or building)<div class="hint" data-lock="meter" hidden>${esc(LOCK_TXT)}</div></span></label>
+          <label class="check"><input type="checkbox" name="so_uask" ${so.utilityAsked?"checked":""}><span>Asked the gas utility to shut off the gas<div class="hint">A request only — this does NOT count as the gas being shut off.</div></span></label>
+          <label class="check"><input type="checkbox" name="so_utility" ${so.utility?"checked":""}><span>Gas utility confirmed the gas is off<div class="hint">Counts as gas shut off (MAIN GAS OFF). Enter the time they confirmed it.</div><div class="hint" data-lock="utility" hidden>${esc(LOCK_TXT)}</div></span></label>
           <label class="check"><input type="checkbox" name="so_none" ${so.none?"checked":""}><span>Gas was NOT shut off</span></label>
         </div>
         <div class="field mt" data-so-at hidden><label>Time shut off (appliance valve / meter)</label><input type="datetime-local" name="so_at" value="${dtv(so.at)}"></div>
-        <div class="grid g2 mt" data-so-util hidden>
+        <div class="grid g2 mt" data-so-uwho hidden>
           <div class="field"><label>Who at the utility (if known)</label><input name="so_uwho" value="${esc(so.utilityWho||"")}"></div>
-          <div class="field"><label>Reference / ticket # (optional)</label><input name="so_uref" value="${esc(so.utilityRef||"")}"></div>
-          <div class="field"><label>Time the utility shut it off</label><input type="datetime-local" name="so_uat" value="${dtv(so.utilityAt)}"></div></div>
+          <div class="field"><label>Reference / ticket # (optional)</label><input name="so_uref" value="${esc(so.utilityRef||"")}"></div></div>
+        <div class="field mt" data-so-uask hidden><label>Time the gas utility was asked</label><input type="datetime-local" name="so_uaskat" value="${dtv(so.utilityAskedAt)}"></div>
+        <div class="field mt" data-so-util hidden><label>Time the gas utility confirmed the gas is off</label><input type="datetime-local" name="so_uat" value="${dtv(so.utilityAt)}"></div>
         <div class="field mt" data-so-none hidden><label>Why was the gas not shut off? *</label><textarea name="so_noneReason"></textarea></div>
         <div class="mt"><div class="hint" style="margin-bottom:6px">Photo of the closed valve or the meter (optional).</div><div data-bar2></div></div>
       </section>
@@ -3525,6 +3626,7 @@ function redTagPage(j, h){
   </form>`);
   b.description.value = st.description; b.so_noneReason.value = so.noneReason||"";
   b.noValidate = true; b.addEventListener("submit", e=>e.preventDefault());
+  addNowBtns(b);
   const bar1 = addBar({labels:RT_ATT_LABELS, defaultLabel:"Other"});
   const bar2 = addBar({labels:RT_ATT_LABELS, defaultLabel:"Gas valve (closed)"});
   $("[data-bar1]", b).appendChild(bar1.node); $("[data-bar2]", b).appendChild(bar2.node);
@@ -3546,22 +3648,49 @@ function redTagPage(j, h){
     const out = b.querySelector("input[name=outcome]:checked")?.value || "";
     $("[data-notag]", b).hidden = out!=="not_attached";
     $("[data-so-at]", b).hidden = !(b.so_appliance.checked || b.so_meter.checked);
+    $("[data-so-uwho]", b).hidden = !(b.so_uask.checked || b.so_utility.checked);
+    $("[data-so-uask]", b).hidden = !b.so_uask.checked;
     $("[data-so-util]", b).hidden = !b.so_utility.checked;
     $("[data-so-none]", b).hidden = !b.so_none.checked;
     TOLD.forEach(T=>{ $(`[data-tdet="${T.k}"]`, b).hidden = b.querySelector(`input[name="t_${T.k}"]:checked`)?.value!=="yes"; });
   };
+  const applyLocks = ()=>{
+    ["meter","utility"].forEach(k=>{ const x = b["so_"+k], L = lockOf(k); if (L) x.checked = true; x.disabled = L; $(`[data-lock="${k}"]`, b).hidden = !L; });
+    b.so_none.disabled = lockOf("meter") || lockOf("utility"); if (b.so_none.disabled) b.so_none.checked = false;
+  };
+  /* Ticking never fills in a time: each time is entered on purpose ("Now" or typed). */
   b.addEventListener("change", e=>{
     const n = e.target.name;
-    if (n==="so_none" && e.target.checked) ["so_appliance","so_meter","so_utility"].forEach(k=> b[k].checked = false);
+    if (n==="so_none" && e.target.checked) ["so_appliance","so_meter","so_utility"].forEach(k=>{ if (!b[k].disabled) b[k].checked = false; });
     if (["so_appliance","so_meter","so_utility"].includes(n) && e.target.checked) b.so_none.checked = false;
-    /* "Yes" with no time yet: fill in now (can be changed). */
-    const m = /^t_(utilityVerbal|utilityWritten|customerVerbal)$/.exec(n||"");
-    if (m && e.target.value==="yes" && !b["t_"+m[1]+"_at"].value) b["t_"+m[1]+"_at"].value = toLocalInput(now());
-    if ((n==="so_appliance" || n==="so_meter") && e.target.checked && !b.so_at.value) b.so_at.value = toLocalInput(now());
-    if (n==="so_utility" && e.target.checked && !b.so_uat.value) b.so_uat.value = toLocalInput(now());
     sync();
   });
-  sync();
+  applyLocks(); sync();
+  /* Show the values of a form state for these keys (a refreshed field, or a draft put back). */
+  const fill = (s, keys)=>{
+    const K = new Set(keys), has = (...a)=> a.some(k=>K.has(k));
+    if (has("tagOutcome","tagAffixed")) $$("input[name=outcome]", b).forEach(x=>{ x.checked = x.value===s.tagOutcome; });
+    if (K.has("noTagReason")) b.noTagReason.value = s.noTagReason||"";
+    if (K.has("noTagNote")) b.noTagNote.value = s.noTagNote||"";
+    if (K.has("equipmentId") && !lockCore) b.equipmentId.value = s.equipmentId||"";
+    if (K.has("hazardLevel") && !lockCore) b.level.value = s.hazardLevel==="not_immediate" ? "not_immediate" : "immediate";
+    if (K.has("description")) b.description.value = s.description||"";
+    if (K.has("codeRef")) b.codeRef.value = s.codeRef||"";
+    if (K.has("tssaNotified")) b.tssa.checked = !!s.tssaNotified;
+    if (has("shutoff","gasShutOff","gasShutOffAt")){
+      const x = Object.assign({}, s.shutoff||{}); so = st.shutoff = x;
+      b.so_appliance.checked = !!x.appliance; b.so_meter.checked = !!x.meter; b.so_uask.checked = !!x.utilityAsked; b.so_utility.checked = !!x.utility; b.so_none.checked = !!x.none;
+      b.so_at.value = dtv(x.at); b.so_uaskat.value = dtv(x.utilityAskedAt); b.so_uat.value = dtv(x.utilityAt);
+      b.so_uwho.value = x.utilityWho||""; b.so_uref.value = x.utilityRef||""; b.so_noneReason.value = x.noneReason||"";
+    }
+    if (has("told","customerInformedAt","distributorNotifiedAt","writtenNoticeSentAt","userNoticeGiven")){
+      const t = s.told||{}; st.told = t;
+      TOLD.forEach(T=>{ const v = t[T.k]||{}; $$(`input[name="t_${T.k}"]`, b).forEach(x=>{ x.checked = (x.value==="yes" && v.done===true) || (x.value==="no" && v.done===false); });
+        b.elements["t_"+T.k+"_at"].value = dtv(v.at); b.elements["t_"+T.k+"_m"].value = v.method||""; });
+      $$('input[name="t_copyLeft"]', b).forEach(x=>{ x.checked = (x.value==="yes" && t.copyLeft===true) || (x.value==="no" && t.copyLeft===false); });
+    }
+    applyLocks(); sync();
+  };
   const radio = n=> b.querySelector(`input[name="${n}"]:checked`)?.value || "";
   const ynv = n=>{ const v = radio(n); return v==="yes" ? true : v==="no" ? false : null; };
   /* Read the page. lenient ("had to leave"): a time that can't be read is left out instead of stopping. */
@@ -3575,14 +3704,16 @@ function redTagPage(j, h){
       if (stepOk(keep) && toLocalInput(keep)===x.value) return keep;
       const d = validDate(x.value); if (!d) return fail("this date can't be read.");
       if (d.getTime() > Date.now()+5*60000) return fail("that time is in the future.");
+      if (!lenient && editing && hazardAt(h) && d.getTime() < ts(hazardAt(h))-60000) return fail(`that time is before the red tag was recorded (${fmtDate(hazardAt(h))}).`);
       return d.toISOString();
     };
-    const sh = {appliance:b.so_appliance.checked, meter:b.so_meter.checked, utility:b.so_utility.checked, none:b.so_none.checked,
-      noneReason:b.so_noneReason.value.trim(), at:null, utilityWho:b.so_uwho.value.trim(), utilityRef:b.so_uref.value.trim(), utilityAt:null};
+    const sh = {appliance:b.so_appliance.checked, meter:b.so_meter.checked || lockOf("meter"), utility:b.so_utility.checked || lockOf("utility"), utilityAsked:b.so_uask.checked, none:b.so_none.checked,
+      noneReason:b.so_noneReason.value.trim(), at:null, utilityWho:b.so_uwho.value.trim(), utilityRef:b.so_uref.value.trim(), utilityAskedAt:null, utilityAt:null};
     if (sh.appliance || sh.meter) sh.at = dt("so_at", so.at);
+    if (sh.utilityAsked) sh.utilityAskedAt = dt("so_uaskat", so.utilityAskedAt);
     if (sh.utility) sh.utilityAt = dt("so_uat", so.utilityAt);
     if (!sh.none) sh.noneReason = "";
-    if (!sh.utility){ sh.utilityWho = ""; sh.utilityRef = ""; }
+    if (!sh.utility && !sh.utilityAsked){ sh.utilityWho = ""; sh.utilityRef = ""; }
     const told = {copyLeft:ynv("t_copyLeft")};
     TOLD.forEach(T=>{ const done = ynv("t_"+T.k); told[T.k] = {done, at: done ? dt("t_"+T.k+"_at", st.told[T.k]?.at) : null, method: done ? (b.elements["t_"+T.k+"_m"].value||"") : ""}; });
     const r = {rtv:2, tagOutcome:radio("outcome"), noTagReason:b.noTagReason.value, noTagNote:b.noTagNote.value.trim(), equipmentId:b.equipmentId.value||null,
@@ -3591,6 +3722,13 @@ function redTagPage(j, h){
     if (lockCore){ r.hazardLevel = h.hazardLevel; r.equipmentId = h.equipmentId||null; if (r.tagOutcome==="none_needed" && h.tagOutcome!=="none_needed") r.tagOutcome = h.tagOutcome||""; }
     return {r, err};
   };
+  /* Editing: what the record and the page held when the page was opened. Only keys this person changes are written, and a
+     key also changed on the server since then is refused (never overwritten with old data). */
+  const KEYS = Object.keys(RT_FIELD_NAMES);
+  const raw0 = {}; if (editing) KEYS.forEach(k=>{ raw0[k] = canonJ(h[k]); });
+  const snapOpen = ()=>{ const {r} = collect(true); return Object.assign({}, r, rtMapped(r)); };
+  const open = editing ? snapOpen() : null;
+  if (draft?.r) fill(Object.assign(rtFormState(null), draft.r), KEYS);
   /* The record as it would be after saving (for the missing-items check and the summary). */
   const candidate = r=>{
     const atts = curAtts(h?.attachments).filter(a=>!attEd[a.id]?.remove).map(a=>Object.assign({}, a, {label:attEd[a.id]?.label ?? a.label}))
@@ -3598,24 +3736,24 @@ function redTagPage(j, h){
     return Object.assign({}, h||{}, r, rtMapped(r), {attachments:atts});
   };
   const showEdit = ()=>{ $("[data-edit]", b).hidden = false; $("[data-confirm]", b).hidden = true; $("[data-mfe]", b).hidden = false; $("[data-mfc]", b).hidden = true; };
-  let lastMissing = [];
   const showConfirm = ()=>{
     const {r, err} = collect(false);
     if (err){ showEdit(); fieldErr(err.input, err.msg); return; }
-    const c = candidate(r), miss = rtMissing(c); lastMissing = miss;
+    const c = candidate(r), miss = rtMissing(c);
     const mk = new Set(miss.map(m=>m.k));
     $$(".rtsec", b).forEach(sec=> sec.classList.toggle("miss", mk.has(sec.dataset.sec)));
     const row = (sec, k, v)=> `<div class="sumrow ${mk.has(sec)?"miss":""}" data-sum="${sec}"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`;
     const s2 = c.shutoff||{}, t = c.told||{};
     const tv = x=> x?.done===true ? `Yes · ${stepOk(x.at)?esc(fmtDate(x.at)):"time missing"}${x.method?" · "+esc(x.method):""}` : x?.done===false ? "No" : "Not answered";
-    const soTxt = [s2.appliance&&"appliance valve", s2.meter&&"main gas at the meter / main valve", s2.utility&&`by the gas utility${s2.utilityWho?" ("+s2.utilityWho+")":""}${s2.utilityRef?" · ref "+s2.utilityRef:""}`].filter(Boolean);
+    const soTxt = [s2.appliance&&"appliance valve", s2.meter&&"main gas at the meter / main valve", s2.utility&&`gas utility confirmed the gas is off${s2.utilityWho?" ("+s2.utilityWho+")":""}${s2.utilityRef?" · ref "+s2.utilityRef:""}`].filter(Boolean);
+    const askTxt = s2.utilityAsked ? ` · Gas utility asked to shut off${stepOk(s2.utilityAskedAt)?" ("+fmtDate(s2.utilityAskedAt)+")":""} — not a shut-off` : "";
     const none = c.tagOutcome==="none_needed";
     $("[data-confirm]", b).innerHTML = `<h4 style="margin-bottom:8px">Check before saving</h4>
       ${miss.length?`<div class="callout bad" role="alert">${icon("alert","sm")}<div><b>Missing (${miss.length}):</b> ${esc(miss.map(m=>m.t).join(", "))}. Go back and fix it, or save it as INCOMPLETE — it stays flagged until completed. Saving incomplete never blocks the job.</div></div>`:`<div class="callout ok">${icon("check","sm")}<div>Everything is filled in.</div></div>`}
       ${row("outcome","1. What happened", esc(OUTCOMES[c.tagOutcome]||"Not chosen")+(c.tagOutcome==="not_attached"?" — "+esc(NO_TAG_REASONS[c.noTagReason]||"reason missing")+(c.noTagNote?": "+esc(c.noTagNote):""):""))}
       ${row("hazard","2. Hazard", `${c.hazardLevel==="immediate"?"Immediate hazard":"No immediate hazard"} · ${esc(c.equipmentId?equipmentLabel(equipmentById(c.equipmentId)):"no appliance linked")}<br>${esc(c.description||"(no description)")}`)}
       ${row("photos","3. Photos / attachments", `${c.attachments.length} item(s)${c.attachments.length?": "+esc(c.attachments.map(a=>a.label||a.kind).join(", ")):""}`)}
-      ${none?"":row("shutoff","4. Gas shut-off", s2.none ? "NOT shut off — "+esc(s2.noneReason||"reason missing") : soTxt.length ? esc(soTxt.join(", "))+` · ${stepOk(c.gasShutOffAt)?esc(fmtDate(c.gasShutOffAt)):"time missing"}${mainKinds(s2).length?" · <b>MAIN GAS OFF</b>":""}` : "Not recorded")}
+      ${none?"":row("shutoff","4. Gas shut-off", (s2.none ? "NOT shut off — "+esc(s2.noneReason||"reason missing") : soTxt.length ? esc(soTxt.join(", "))+` · ${stepOk(c.gasShutOffAt)?esc(fmtDate(c.gasShutOffAt)):"time missing"}${mainKinds(s2).length?" · <b>MAIN GAS OFF</b>":""}` : "Not recorded")+esc(askTxt))}
       ${none?"":row("told","5. Who was told", TOLD.map(T=>`${esc(T.label)}: ${tv(t[T.k])}`).join("<br>")+`<br>Written copy left with the customer: ${t.copyLeft===true?"Yes":t.copyLeft===false?"No":"Not answered"}`)}`;
     $("[data-edit]", b).hidden = true; $("[data-confirm]", b).hidden = false; $("[data-mfe]", b).hidden = true; $("[data-mfc]", b).hidden = false;
     $("[data-inc]", b).hidden = !miss.length; $("[data-ok]", b).hidden = !!miss.length;
@@ -3629,27 +3767,56 @@ function redTagPage(j, h){
     const first = $(".rtsec.miss", b);
     if (first){ try{ first.scrollIntoView({block:"start"}); }catch(e){} }
   });
+  /* Person picker inside the page (the account was turned off or removed while it was open): pick, then save again. */
+  const showWho = ()=>{ const w = $("[data-who]", b); $("[data-whosel]", w).innerHTML = userOptions(false); w.hidden = false; showEdit(); try{ w.scrollIntoView({block:"center"}); }catch(e){} };
+  $("[data-whosel]", b).addEventListener("change", e=>{ if (setUser(e.target.value)) $("[data-who]", b).hidden = true; });
+  if (draft?.items?.length) bar1.addItems(draftToItems(draft.items));
   const ov = showModal(b, {wide:true, noFocus:true});
   ov._keep = true;
+  const finishOk = ()=>{ ov._keep = false; bar1.stop(); bar2.stop(); if (draft?.key) lsRemove(draft.key); };
+  /* "I had to leave the site" and the server can't be reached: keep everything on this phone. */
+  const keepDraft = async (r, leave)=>{
+    const di = await draftItems(bar1.pending().concat(bar2.pending()));
+    const res = rtKeepDraft({key:draft?.key, at:now(), by:me()?.name||opened.name||"", byId:S.userId||opened.id||null, jobId:j?.id||h?.jobId||null,
+      hazardId:editing?h.id:null, r, leave:leave||draft?.leave||null, items:di.list, itemsDropped:di.dropped});
+    toast(draftMsg(res), res.ok?undefined:"bad");
+    if (res.ok){ ov._keep = false; bar1.stop(); bar2.stop(); closeOverlay(); render(); }
+    return res.ok;
+  };
+  /* Files that couldn't be uploaded (or didn't fit in the record) on a saved "had to leave": kept on this phone for this tag. */
+  const keepFiles = async (items, hazardId, jobId, at, who)=>{
+    if (!items.length) return "";
+    const di = await draftItems(items);
+    const res = rtKeepDraft({at, by:who, byId:S.userId, jobId, hazardId, r:null, leave:null, items:di.list, itemsDropped:di.dropped});
+    return res.ok ? ` ${di.list.length} file(s) kept on this phone — send them later with “Send saved red tag”.${di.dropped?` ${di.dropped} file(s) were too big to keep.`:""}` : ` ${items.length} file(s) couldn't be uploaded or kept on this phone.`;
+  };
   const save = async (mode, leave)=>{
     const {r, err} = collect(mode==="leave");
     if (err){ showEdit(); fieldErr(err.input, err.msg); return; }
-    /* Fresh licence and role (no second read if the button press already did it). A refusal keeps the page open. */
-    if (!(await freshMe(null, {once:true}))) return;
-    const u = me(); if (!u){ toast("Choose who you are first."+RT_KEEP, "bad"); return; }
+    /* Fresh licence and role. A refusal keeps the page open; "had to leave" keeps it on this phone instead. */
+    if (!(await requireMe())){ if (mode==="leave" && await keepDraft(r, leave)) return; if (!me()) showWho(); return; }
+    const u = me(); if (!u){ showWho(); toast("Choose who you are first."+RT_KEEP, "bad"); return; }
     if (!rtGate(can.redTag(), "Your role can't record red tags.")) return;
     if (!editing && !rtGate(hasLic(u, "G3"), "Only a licensed gas technician (G3 or higher) can red-tag.")) return;
     if (editing && !rtGate(rtCanEdit(h), "Only the person who recorded this red tag, a supervisor or an owner can change it.")) return;
-    const up = await saveAttachments(bar1.pending().concat(bar2.pending()));
-    if (up.failed && mode!=="leave"){ toast(`${up.failed} file(s) couldn't be uploaded.${RT_KEEP} Remove them or try again.`, "bad"); return; }
+    let startedBy = null;
+    if (opened.id && opened.id!==S.userId){
+      if (!(await confirmBox("Save as you?", `This page was started by ${opened.name||"someone else"}. Save it as you (${u.name||"?"})?`, "Save as me"))) return;
+      startedBy = {name:opened.name||"", id:opened.id};
+    }
     const at = now(), who = u.name||"";
-    const leftSite = mode==="leave" ? {at, reason:leave.reason, note:leave.note, by:who, byId:S.userId} : null;
+    const leftSite = mode==="leave" ? {at, reason:leave.reason, note:leave.note, by:who, byId:S.userId}
+      : draft?.leave ? {at:draft.at, reason:draft.leave.reason, note:draft.leave.note, by:draft.by||"", byId:draft.byId||null} : null;
+    const pendingAll = bar1.pending().concat(bar2.pending());
     if (!editing){
+      const up = await saveAttachments(pendingAll);
+      if (up.failed && mode!=="leave"){ toast(`${up.failed} file(s) couldn't be uploaded.${RT_KEEP} Remove them or try again.`, "bad"); return; }
       /* Re-read the job only to log a late red tag. A closed or reassigned job never stops the save. */
       try{ const snap = await db.doc("jobs/"+j.id).get(); if (snap && snap.exists){ const d = snap.data()||{}; Object.keys(j).forEach(k=>{ if (k!=="id") delete j[k]; }); Object.assign(j, d); } }catch(e){ console.error(e); }
       const closed = isClosed(j), reassigned = (j.technicianId||null)!==tech0 || (isField() && j.technicianId!==S.userId);
       const rec = Object.assign({}, r, rtMapped(r), {jobId:j.id, customerId:j.customerId||null, siteAddress:String(j.siteAddress||""), attachments:up.saved,
-        status:r.tagOutcome==="none_needed" ? "no_tag" : "open", by:who, byId:S.userId, at, createdAt:at, history:[]});
+        status:r.tagOutcome==="none_needed" ? "no_tag" : "open", by:who, byId:S.userId, at, createdAt:at,
+        history:startedBy ? [{at, by:who, byId:S.userId, startedBy:startedBy.name, startedById:startedBy.id}] : []});
       HZ_STEPS.forEach(s=>{ if (stepOk(rec[s.k])){ rec[s.by] = who; rec[s.rec] = at; } });
       const markEq = rec.equipmentId || j.equipmentId || null;
       if (markEq){ await freshEquipment(markEq, true); const e0 = equipmentById(markEq); rec.ratingMark = {equipmentId:markEq, n:Array.isArray(e0?.ratingChanges) ? e0.ratingChanges.length : 0}; }
@@ -3660,15 +3827,18 @@ function redTagPage(j, h){
       }
       if (stepOk(rec.writtenNoticeSentAt)){ const due = noticeDue(rec); if (due && (badDate(due) || ts(rec.writtenNoticeSentAt) > ts(due))) rec.writtenNoticeLate = true; }
       if (leftSite) rec.leftSite = leftSite;
-      if (up.failed) rec.uploadFailedCount = up.failed;
+      let keepItems = up.failedItems||[];
+      if (up.saved.length && rtTooBig(rec)){ if (mode!=="leave"){ toast(RT_BIG+RT_KEEP, "bad"); return; } rec.attachments = []; keepItems = pendingAll; }
+      if (keepItems.length) rec.uploadFailedCount = keepItems.length;
       const miss = rtMissing(rec); rec.incomplete = miss.length>0; rec.missingAtSave = miss.map(m=>m.t);
       const id = uid("hz");
-      if (!(await writeDoc("hazards/"+id, rec))) return;
+      if (!(await writeDoc("hazards/"+id, rec, false, mode==="leave"))){ if (mode==="leave") await keepDraft(r, leave); return; }
       const hz = Object.assign({id}, rec); S.hazards.push(hz);
-      ov._keep = false; bar1.stop(); bar2.stop();
-      await logEvent(j.id, "hazard", {note:(rec.status==="no_tag"?"Checked — no red tag needed: ":imm?"Immediate hazard: ":"Unsafe condition: ")+(rec.description||"(no description yet)")+(rec.incomplete?" · saved INCOMPLETE":""), hazardId:id});
+      finishOk();
+      const kept = await keepFiles(keepItems, id, j.id, at, who);
+      await logEvent(j.id, "hazard", {note:(rec.status==="no_tag"?"Checked — no red tag needed: ":imm?"Immediate hazard: ":"Unsafe condition: ")+(rec.description||"(no description yet)")+(rec.incomplete?" · saved INCOMPLETE":"")+(startedBy?` · page started by ${startedBy.name}, saved by ${who}`:""), hazardId:id});
       if (closed || reassigned) await logEvent(j.id, "hazard", {note:"Red tag recorded after the job was reassigned/closed.", hazardId:id});
-      if (leftSite) await logEvent(j.id, "hazard", {note:`Had to leave the site (${LEAVE_REASONS[leftSite.reason]||"Other"}${leftSite.note?": "+leftSite.note:""}) — red tag saved INCOMPLETE${up.failed?` · ${up.failed} file(s) couldn't be uploaded`:""}`, hazardId:id});
+      if (leftSite) await logEvent(j.id, "hazard", {note:`Had to leave the site (${LEAVE_REASONS[leftSite.reason]||"Other"}${leftSite.note?": "+leftSite.note:""}) — red tag saved INCOMPLETE${keepItems.length?` · ${keepItems.length} file(s) not in the record (kept on the phone)`:""}`, hazardId:id});
       /* Immediate hazard: an earlier "left in safe operating condition" tick on this (open) job no longer holds. */
       if (imm && rec.status==="open" && !closed && j.readings?.leftSafe){
         const rr = Object.assign({}, j.readings); delete rr.leftSafe;
@@ -3677,20 +3847,49 @@ function redTagPage(j, h){
       if (rec.status!=="no_tag") await notify(`Red tag on ${j.refNumber}: ${rec.description||"(no description yet)"}${mainGasOff(rec)?" · MAIN GAS OFF":""}${closed||reassigned?" (recorded after the job was reassigned/closed)":""}`, {toRole:"managers", jobId:j.id});
       if (rec.incomplete) await rtIncompleteNotify(hz, j.id, leave);
       closeOverlay();
-      toast(leftSite ? "Saved as INCOMPLETE. Stay safe — complete it later." : rec.incomplete ? "Red tag saved as INCOMPLETE. It stays flagged until completed." : rec.status==="no_tag" ? "Saved: no red tag needed." : "Red tag saved.");
+      toast((leftSite ? "Saved as INCOMPLETE. Stay safe — complete it later." : rec.incomplete ? "Red tag saved as INCOMPLETE. It stays flagged until completed." : rec.status==="no_tag" ? "Saved: no red tag needed." : "Red tag saved.")+kept);
       render(); return;
     }
-    /* Editing: re-read the record, write only what changed, and keep the old values in its history. */
-    if (!(await freshHazard(h))) return;
+    /* Editing: re-read the record; write only what this person changed since the page was opened. */
+    if (!(await freshHazard(h))){ if (mode==="leave") await keepDraft(r, leave); return; }
     const next = Object.assign({}, r, rtMapped(r));
-    const KEYS = Object.keys(RT_FIELD_NAMES);
+    const userKeys = KEYS.filter(k=> !sameVal(open[k], next[k]));
+    let wkeys = userKeys.slice();
+    /* An older record that is being changed is saved in the new format: its converted values go with it. */
+    if (!isV2(h) && userKeys.length) KEYS.forEach(k=>{ if (!wkeys.includes(k) && canonJ(open[k])!==raw0[k]) wkeys.push(k); });
+    wkeys = wkeys.filter(k=> !sameVal(h[k], next[k]));
+    const clash = wkeys.filter(k=> canonJ(h[k])!==raw0[k]);
+    if (clash.length){
+      /* Show the newer values for those fields; other changes on the page stay. Saving again writes what is then shown. */
+      const ks = rtGroupKeys(clash);
+      KEYS.forEach(k=>{ raw0[k] = canonJ(h[k]); });
+      fill(rtFormState(h), ks);
+      const o2 = snapOpen(); ks.forEach(k=>{ open[k] = o2[k]; });
+      showEdit();
+      const names = [...new Set(clash.map(k=>RT_FIELD_NAMES[k]||k))].join(", ");
+      toast(`Someone else changed ${names} while you were editing. Check and save again.`, "bad");
+      if (mode==="leave") await keepDraft(r, leave);
+      return;
+    }
     const patch = {}, changes = {};
-    KEYS.forEach(k=>{ if (!sameVal(h[k], next[k])){ patch[k] = next[k]; changes[k] = {from:h[k]??null, to:next[k]??null}; } });
+    wkeys.forEach(k=>{ patch[k] = next[k]; changes[k] = {from:h[k]??null, to:next[k]??null}; });
     HZ_STEPS.forEach(s=>{ if (Object.hasOwn(patch, s.k) && stepOk(patch[s.k])){ patch[s.by] = who; patch[s.rec] = at; } });
     const after0 = Object.assign({}, h, patch);
     if (Object.hasOwn(patch, "distributorNotifiedAt") && stepOk(patch.distributorNotifiedAt) && !isImmediate(after0) && !h.writtenNoticeDue) patch.writtenNoticeDue = new Date(ts(patch.distributorNotifiedAt)+14*DAY).toISOString();
     if (Object.hasOwn(patch, "writtenNoticeSentAt") && stepOk(patch.writtenNoticeSentAt)){ const due = noticeDue(Object.assign({}, h, patch)); patch.writtenNoticeLate = !!(due && (badDate(due) || ts(patch.writtenNoticeSentAt) > ts(due))); }
-    if (h.status==="no_tag" && next.tagOutcome && next.tagOutcome!=="none_needed"){ patch.status = "open"; if (next.hazardLevel==="immediate") patch.writtenNoticeDueAt = new Date(ts(at)+14*DAY).toISOString(); }
+    /* "No red tag needed" changed to a red tag: the same as recording a new red tag (G3+, notice due, rating mark, managers told). */
+    const reopen = h.status==="no_tag" && Object.hasOwn(patch, "tagOutcome") && !!OUTCOMES[patch.tagOutcome] && patch.tagOutcome!=="none_needed";
+    if (reopen){
+      if (!rtGate(hasLic(u, "G3"), "Only a licensed gas technician (G3 or higher) can red-tag.")) return;
+      patch.status = "open";
+      if (isImmediate(after0)) patch.writtenNoticeDueAt = new Date(ts(at)+14*DAY).toISOString();
+      else if (!h.writtenNoticeDue && stepOk(after0.distributorNotifiedAt)) patch.writtenNoticeDue = new Date(ts(after0.distributorNotifiedAt)+14*DAY).toISOString();
+      const markEq = after0.equipmentId || jobById(h.jobId)?.equipmentId || null;
+      if (markEq){ await freshEquipment(markEq, true); const e0 = equipmentById(markEq); patch.ratingMark = {equipmentId:markEq, n:Array.isArray(e0?.ratingChanges) ? e0.ratingChanges.length : 0}; }
+    }
+    const up = await saveAttachments(pendingAll);
+    if (up.failed && mode!=="leave"){ toast(`${up.failed} file(s) couldn't be uploaded.${RT_KEEP} Remove them or try again.`, "bad"); return; }
+    let keepItems = up.failedItems||[];
     const all = objList(h.attachments).map(a=>Object.assign({}, a)); let attChanged = 0;
     all.forEach(a=>{
       const e = attEd[a.id]; if (!e || a.removed) return;
@@ -3701,26 +3900,78 @@ function redTagPage(j, h){
         Object.assign(a, {label:lbl, note:nt, editedAt:at, editedBy:who}); attChanged++;
       }
     });
-    if (up.saved.length || attChanged) patch.attachments = all.concat(up.saved);
+    let added = up.saved;
+    if (added.length || attChanged) patch.attachments = all.concat(added);
+    if (added.length && rtTooBig(Object.assign({}, h, patch))){
+      if (mode!=="leave"){ toast(RT_BIG+RT_KEEP, "bad"); return; }
+      added = []; keepItems = pendingAll; if (attChanged) patch.attachments = all; else delete patch.attachments;
+    }
     if (leftSite) patch.leftSite = leftSite;
-    if (!Object.keys(patch).length){ ov._keep = false; closeOverlay(); toast("Nothing was changed."); return; }
-    patch.history = objList(h.history).concat([{at, by:who, byId:S.userId, changes, attAdded:up.saved.length, attChanged, leftSite:!!leftSite}]);
-    const wasInc = rtMissing(h).length>0;
+    if (!Object.keys(patch).length && !keepItems.length){ finishOk(); closeOverlay(); toast("Nothing was changed."); return; }
+    const hist = {at, by:who, byId:S.userId, changes, attAdded:added.length, attChanged, leftSite:!!leftSite};
+    if (startedBy){ hist.startedBy = startedBy.name; hist.startedById = startedBy.id; }
+    patch.history = objList(h.history).concat([hist]);
+    const missOld = rtMissing(h).map(m=>m.t), wasInc = missOld.length>0;
     const miss = rtMissing(Object.assign({}, h, patch)); patch.incomplete = miss.length>0; patch.missingAtSave = miss.map(m=>m.t);
-    if (!(await writeDoc("hazards/"+h.id, patch, true))) return;
+    if (!(await writeDoc("hazards/"+h.id, patch, true, mode==="leave"))){ if (mode==="leave") await keepDraft(r, leave); return; }
     Object.assign(h, patch);
-    ov._keep = false; bar1.stop(); bar2.stop();
+    finishOk();
     const logId = (h.jobId && jobById(h.jobId)) ? h.jobId : (j?.id || null);
+    const kept = await keepFiles(keepItems, h.id, logId, at, who);
     const what = Object.keys(changes).map(k=>RT_FIELD_NAMES[k]||k);
-    if (logId) await logEvent(logId, "hazard", {note:`Red tag details changed by ${who}${what.length?": "+what.join(", "):""}${up.saved.length?` · ${up.saved.length} attachment(s) added`:""}${attChanged?` · ${attChanged} attachment(s) edited/removed (kept in history)`:""}${leftSite?" · had to leave the site":""} · ${miss.length?"still INCOMPLETE":"complete"}`, hazardId:h.id});
-    if (miss.length && (mode!=="ok" || !wasInc)) await rtIncompleteNotify(h, logId, leave);
+    if (logId) await logEvent(logId, "hazard", {note:`Red tag details changed by ${who}${what.length?": "+what.join(", "):""}${added.length?` · ${added.length} attachment(s) added`:""}${attChanged?` · ${attChanged} attachment(s) edited/removed (kept in history)`:""}${leftSite?" · had to leave the site":""}${startedBy?` · page started by ${startedBy.name}`:""} · ${miss.length?"still INCOMPLETE":"complete"}`, hazardId:h.id});
+    if (reopen){
+      const jj = h.jobId ? jobById(h.jobId) : null;
+      if (jj){ try{ const snap = await db.doc("jobs/"+jj.id).get(); if (snap && snap.exists){ const d = snap.data()||{}; Object.keys(jj).forEach(k=>{ if (k!=="id") delete jj[k]; }); Object.assign(jj, d); } }catch(e){ console.error(e); } }
+      if (jj && isImmediate(h) && !isClosed(jj) && jj.readings?.leftSafe){
+        const rr = Object.assign({}, jj.readings); delete rr.leftSafe;
+        if (await writeDoc("jobs/"+jj.id, {readings:rr}, true)){ jj.readings = rr; await logEvent(jj.id, "readings", {note:"“Left in safe operating condition” cleared — immediate hazard red tag"}); }
+      }
+      if (logId) await logEvent(logId, "hazard", {note:`“No red tag needed” changed to a red tag by ${who}: ${h.description||"(no description yet)"}`, hazardId:h.id});
+      await notify(`Red tag on ${jj?.refNumber || tagAddress(h) || "site"}: ${h.description||"(no description yet)"}${mainGasOff(h)?" · MAIN GAS OFF":""} (changed from “no red tag needed”)`, logId?{toRole:"managers", jobId:logId}:{toRole:"managers"});
+    }
+    /* Incomplete: tell the managers on the first incomplete save, on "had to leave", or when what is missing changed. */
+    if (miss.length && (!wasInc || leftSite || canonJ(missOld)!==canonJ(miss.map(m=>m.t)))) await rtIncompleteNotify(h, logId, leave);
     else if (wasInc && !miss.length) await notify(`Red tag now complete: ${h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"no appliance linked"} at ${tagAddress(h)||"site"}.`, logId?{toRole:"managers", jobId:logId}:{toRole:"managers"});
-    closeOverlay(); toast(miss.length ? "Saved. Still INCOMPLETE — "+missingText(h)+"." : "Saved. The red tag is complete."); render();
+    closeOverlay(); toast((miss.length ? "Saved. Still INCOMPLETE — "+missingText(h)+"." : "Saved. The red tag is complete.")+kept); render();
   };
   const okB = $("[data-ok]", b), incB = $("[data-inc]", b), backB = $("[data-back]", b), leaveB = $("[data-leave]", b);
-  okB.addEventListener("click", withBusy([okB, incB, backB, leaveB], ()=>save("ok")));
-  incB.addEventListener("click", withBusy([incB, okB, backB, leaveB], ()=>save("incomplete")));
-  leaveB.addEventListener("click", withBusy([leaveB, okB, incB], async ()=>{ const lv = await leaveBox(); if (!lv) return; await save("leave", lv); }));
+  /* The person is checked inside save (requireMe), so a failed check can keep the page on this phone or show the picker here. */
+  okB.addEventListener("click", withBusy([okB, incB, backB, leaveB], ()=>save("ok"), {noUser:true}));
+  incB.addEventListener("click", withBusy([incB, okB, backB, leaveB], ()=>save("incomplete"), {noUser:true}));
+  leaveB.addEventListener("click", withBusy([leaveB, okB, incB], async ()=>{ const lv = await leaveBox(); if (!lv) return; await save("leave", lv); }, {noUser:true}));
+}
+/* "Correct a wrong shut-off entry" (like crossing it out on paper): a main gas shut-off entered by mistake is marked as
+   entered in error, with a required reason. The old entry stays in the record (shutoffErrors) and in the history (grey). */
+function shutoffFixForm(h, audit, tagName){
+  const kinds = mainKinds(h.shutoff);
+  const lbl = k=> k==="meter" ? "Main gas shut off at the meter / main valve" : "Gas utility confirmed the gas is off";
+  const b = el(`<form>${modalHead("Correct a wrong shut-off entry", tagName)}
+    <div class="hint">Only for a shut-off entered by mistake. It is kept in the history (crossed out) with your name and reason. To record turning the gas back on, use “Record main gas restored” instead.</div>
+    <div class="stack tight mt">${kinds.map(k=>`<label class="check"><input type="radio" name="kind" value="${k}" ${kinds.length===1?"checked":""}><span>${esc(lbl(k))}</span></label>`).join("")}</div>
+    <div class="field mt"><label>Why is this entry wrong? *</label><textarea name="reason"></textarea></div>
+    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn danger solid">Mark as entered in error</button></div></form>`);
+  showModal(b);
+  onSubmit(b, async ()=>{
+    const kind = b.querySelector("input[name=kind]:checked")?.value; if (!kind){ toast("Choose which entry is wrong.", "bad"); return; }
+    const reason = b.reason.value.trim(); if (!reason){ fieldErr(b.reason, "Write why the entry is wrong."); return; }
+    if (!(await freshHazard(h))) return;
+    if (!rtGate(rtCanEdit(h), "Only the person who recorded this red tag, a supervisor or an owner can correct it.")) return;
+    if (!mainKinds(h.shutoff).includes(kind)){ toast("This entry was already changed on another device. Close this form and check the red tag.", "bad"); render(); return; }
+    const at = now(), who = me()?.name||"", so0 = Object.assign({}, h.shutoff||{});
+    const so1 = Object.assign({}, so0, {[kind]:false}); if (kind==="utility") so1.utilityAt = null;
+    const patch = {shutoff:so1, shutoffErrors:objList(h.shutoffErrors).concat([{kind, at, by:who, byId:S.userId, reason, was:kind==="meter" ? {at:so0.at||null} : {at:so0.utilityAt||null, who:so0.utilityWho||"", ref:so0.utilityRef||""}}])};
+    /* The step time came only from this entry (not from "Record" or another shut-off): it is taken back too. */
+    const m0 = rtMapped({shutoff:so0}), m1 = rtMapped({shutoff:so1});
+    if (stepOk(h.gasShutOffAt) && h.gasShutOffAt===m0.gasShutOffAt && m1.gasShutOffAt!==m0.gasShutOffAt){ patch.gasShutOffAt = m1.gasShutOffAt; if (!m1.gasShutOff) patch.gasShutOff = false; }
+    const changes = {shutoff:{from:so0, to:so1}}; if (Object.hasOwn(patch, "gasShutOffAt")) changes.gasShutOffAt = {from:h.gasShutOffAt, to:patch.gasShutOffAt};
+    patch.history = objList(h.history).concat([{at, by:who, byId:S.userId, note:`${lbl(kind)} — marked as entered in error. Reason: ${reason}`, changes}]);
+    if (isV2(h)){ const miss = rtMissing(Object.assign({}, h, patch)); patch.incomplete = miss.length>0; patch.missingAtSave = miss.map(m=>m.t); }
+    if (!(await writeDoc("hazards/"+h.id, patch, true))) return;
+    Object.assign(h, patch);
+    await audit(`${lbl(kind)} marked as entered in error by ${who}. Reason: ${reason}`, `Red tag on ${tagName}: “${lbl(kind)}” was marked as entered in error by ${who} (${reason}).${mainGasOff(h)?"":" MAIN GAS OFF cleared."}`);
+    closeOverlay(); toast("Corrected. The wrong entry is kept in the history."); render();
+  });
 }
 /* Restoring the main gas is its own recorded step (who, when, what was checked, optional photo), per shut-off:
    at the meter by the technician, or by the gas utility. Until recorded, MAIN GAS OFF stays on. No code rule is checked here. */
@@ -3737,6 +3988,7 @@ function restoreForm(h, kind, audit, tagName){
     <div class="field mt" data-bar><label>Photo or other attachment (optional)</label></div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
   const bar = addBar({textarea:b.checked}); $("[data-bar]", b).appendChild(bar.node);
+  addNowBtns(b);
   const ov = showModal(b); ov._keep = true;
   onSubmit(b, async ()=>{
     const who = b.who.value.trim(); if (meter && !who){ fieldErr(b.who, "Enter who restored the gas."); return; }
@@ -3751,6 +4003,7 @@ function restoreForm(h, kind, audit, tagName){
     if (up.saved.length) rec.attachments = up.saved;
     const what = meter ? `Main gas restored at the meter by ${who}` : `Gas restored by the gas utility${who?" ("+who+")":""}${rec.ref?" · ref "+rec.ref:""}`;
     const patch = {restored:Object.assign({}, h.restored||{}, {[kind]:rec}), history:objList(h.history).concat([{at:rec.recordedAt, by:rec.by, byId:S.userId, note:what+" — "+fmtDate(rec.at)}])};
+    if (up.saved.length && rtTooBig(Object.assign({}, h, patch))){ toast(RT_BIG+RT_KEEP, "bad"); return; }
     if (!(await writeDoc("hazards/"+h.id, patch, true))) return;
     Object.assign(h, patch); ov._keep = false;
     await audit(`${what} — ${fmtDate(rec.at)}${checked?" · checked: "+checked:""}`, `${tagName}: ${what.toLowerCase()} (${fmtDate(rec.at)}).${mainGasOff(h)?"":" MAIN GAS OFF cleared."}`);
@@ -3763,7 +4016,7 @@ function rtHistoryEl(h){
   const w = el(`<div class="stack tight"></div>`);
   objList(h.history).slice().reverse().forEach(e=>{
     const ch = e.changes && typeof e.changes==="object" ? Object.entries(e.changes) : [];
-    w.appendChild(el(`<div class="note old"><div class="meta">${esc(e.by||"")} · ${esc(fmtDate(e.at))}</div>${e.note?`<div>${esc(e.note)}</div>`:""}${ch.map(([k,v])=>`<div><b>${esc(RT_FIELD_NAMES[k]||k)}:</b> <span class="struck">${esc(shortVal(v?.from))}</span> → ${esc(shortVal(v?.to))}</div>`).join("")}${e.attAdded?`<div>${e.attAdded} attachment(s) added</div>`:""}${e.attChanged?`<div>${e.attChanged} attachment(s) edited or removed</div>`:""}${e.leftSite?`<div>Saved with “I had to leave the site”</div>`:""}</div>`));
+    w.appendChild(el(`<div class="note old"><div class="meta">${esc(e.by||"")} · ${esc(fmtDate(e.at))}</div>${e.note?`<div>${esc(e.note)}</div>`:""}${ch.map(([k,v])=>`<div><b>${esc(RT_FIELD_NAMES[k]||k)}:</b> <span class="struck">${esc(shortVal(v?.from))}</span> → ${esc(shortVal(v?.to))}</div>`).join("")}${Number(e.attAdded)>0?`<div>${Number(e.attAdded)} attachment(s) added</div>`:""}${Number(e.attChanged)>0?`<div>${Number(e.attChanged)} attachment(s) edited or removed</div>`:""}${e.leftSite?`<div>Saved with “I had to leave the site”</div>`:""}${e.startedBy?`<div>Page started by ${esc(e.startedBy)}, saved by ${esc(e.by||"?")}</div>`:""}</div>`));
   });
   const ah = attHistoryEl(h.attachments); if (ah) w.appendChild(ah);
   return w;
