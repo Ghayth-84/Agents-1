@@ -362,6 +362,7 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 .burstcheck svg{width:34px; height:34px; stroke-width:3}
 @keyframes pop2{0%{transform:scale(.2); opacity:0}25%{transform:scale(1.1); opacity:1}75%{transform:scale(1); opacity:1}100%{transform:scale(.9); opacity:0}}
 .net{position:fixed; left:50%; transform:translateX(-50%); top:calc(12px + env(safe-area-inset-top,0px)); z-index:250; background:#7a1d12; color:#fff; padding:9px 14px; border-radius:12px; font-size:13px; display:flex; gap:8px; align-items:center; box-shadow:var(--shadow-lg); max-width:calc(100% - 32px)}
+.net.stale{top:calc(60px + env(safe-area-inset-top,0px)); background:#6b4a00; z-index:249}
 @media (prefers-reduced-motion: reduce){.jobcard,.kpi,.hero,.kbcard{transform:none!important}}
 .calm{display:flex; flex-direction:column; gap:22px}
 .calmhero{padding:22px}
@@ -4283,6 +4284,8 @@ function redTagPage(j, h, draft){
   const finishOk = ()=>{ ov._keep = false; bar1.stop(); bar2.stop(); if (draft?.key) lsRemove(draft.key); };
   /* "I had to leave the site" and the server can't be reached: keep everything on this phone. */
   const keepDraft = async (r, leave)=>{
+    /* Example data shown because the server couldn't be reached (round 14d): nothing is kept on the phone — the form stays open. */
+    if (PREVIEW_FALLBACK){ toast("Example data only — this red tag is NOT kept. Reconnect and record it again.", "bad"); return false; }
     const di = await draftItems(bar1.pending().concat(bar2.pending()));
     const res = rtKeepDraft({key:draft?.key, at:now(), by:me()?.name||opened.name||"", byId:S.userId||opened.id||null, jobId:j?.id||h?.jobId||null,
       hazardId:editing?h.id:null, r, leave:leave||draft?.leave||null, items:di.list, itemsDropped:di.dropped});
@@ -4293,6 +4296,7 @@ function redTagPage(j, h, draft){
   /* Files that couldn't be uploaded (or didn't fit in the record) on a saved "had to leave": kept on this phone for this tag. */
   const keepFiles = async (items, hazardId, jobId, at, who)=>{
     if (!items.length) return "";
+    if (PREVIEW_FALLBACK) return ` Example data only — ${items.length} file(s) not kept.`;
     const di = await draftItems(items);
     const res = rtKeepDraft({at, by:who, byId:S.userId, jobId, hazardId, r:null, leave:null, items:di.list, itemsDropped:di.dropped});
     return res.ok ? ` ${di.list.length} file(s) kept on this phone — send them later with “Send saved red tag”.${di.dropped?` ${di.dropped} file(s) were too big to keep.`:""}` : ` ${items.length} file(s) couldn't be uploaded or kept on this phone.`;
@@ -4540,7 +4544,7 @@ function rtHistoryEl(h){
    Owner decisions (rounds 14b / 14c): work recorded → normal "left safe" for every option except "Left unsafe" (an open red
    tag) and "Left OFF" (the technician's own statement). No work recorded → "Did not touch" and "Other" both need the
    technician's statement "I did not work on or change the appliance" ("Other" also needs its reason). All are safety items. */
-const STMT_WHO = "Only the technician on this job (or the person who recorded the cancel) can confirm this. A supervisor can send the job back so the technician confirms it.";
+const STMT_WHO = "Only a person who was on site for this job (the person who recorded the cancel, or someone with field work recorded on it) can confirm this. A supervisor can send the job back so that person confirms it.";
 function cancelLeftSafeItem(j){
   const c = j.canceled, lv = c.leave||{};
   if (lv.kind==="partial" && lv.state==="off") return {label:"appliance left OFF (not operating) — technician's statement", ok:!!c.leftOff, safety:true, tab:"tasks", hint:"The technician confirms “I left the appliance OFF and not operating” on the To-do tab. "+STMT_WHO};
@@ -4555,7 +4559,8 @@ function cancelLeftSafeItem(j){
 function workStartAt(j){
   const t = sub(j.id).events.filter(x=>x.type==="status" && x.status==="working").map(x=>ts(x.at)).filter(n=>n>0);
   if (t.length) return Math.min(...t);
-  return (j.status==="working" || j.canceled?.status==="working") ? 0 : null;
+  /* A canceled job: the status when it was canceled — a later send-back sets "working" but is not the start of work (round 14d). */
+  return (j.canceled ? j.canceled.status==="working" : j.status==="working") ? 0 : null;
 }
 /* No work recorded on the appliance (owner decision round 14c). Work = readings saved, a leak test result, a red tag record on
    this job, a "Work done" entry, materials / parts, photos or attachments added after work started, a finished (ticked)
@@ -5743,8 +5748,9 @@ function jobTasks(j){ return tasksCard(j, false); }
      applies) / left OFF (the technician's statement "I left the appliance OFF and not operating") / left unsafe (an open red
      tag on this job's appliance must be recorded — the red tag page opens; red tag rules apply).
    - "Other": a written reason; with no work recorded, also the "did not work on or change the appliance" statement.
-   Round 14c: the statements can only be made by the technician on the job or the person who recorded the cancel (also
-   while the job is in review); a supervisor / owner can't make them for the technician.
+   Round 14d: the statements can only be made by a person who was on site — the person who recorded the cancel or someone
+   with field work on this job (see onSiteOnJob; also while the job is in review). A newly assigned technician with no
+   field events, a supervisor or an owner can't make them.
    Details are required in every case. Everything is saved with who/when; a later change keeps the earlier version (history). */
 const CANCEL_REASONS = ["Customer not home","Customer canceled on site","No access to the equipment","Wrong address or job details","Unsafe to work","Leave the job / other situation","Other"];
 const LEAVE_KINDS = {none:"Did not touch the appliance", partial:"Worked on it partly", other:"Other"};
@@ -5756,8 +5762,19 @@ function unsafeTagOk(j){
   return S.hazards.some(h=> tagOpen(h) && (!j.equipmentId || !h.equipmentId || h.equipmentId===j.equipmentId)
     && (h.jobId===j.id || (!!j.equipmentId && h.equipmentId===j.equipmentId && ts(hazardAt(h)) >= t0)));
 }
-/* The technician's own statements on a cancel record (no work / left OFF): the assigned technician or the person who recorded it. */
-const canStateCancel = (j, c)=> !!S.userId && (S.userId===j.technicianId || (!!c && S.userId===c.byId));
+/* The on-site statements on a cancel record (no work / left OFF) — owner decision round 14d: only a person who was on site:
+   the person who recorded the cancel, or someone with a field event on this job (their own En route / Arrived / Working
+   step, readings, a leak test, a red tag, a note, a photo / file or a "Work done" entry). Being assigned is not enough.
+   Uses the loaded job records — call freshWork() first before saving. */
+const ONSITE_STATUSES = new Set(["en_route","arrived","working"]);
+function onSiteOnJob(j, userId){
+  if (!userId) return false;
+  const s = sub(j.id), mine = x=> !!x && x.byId===userId;
+  if ((s.events||[]).some(e=> mine(e) && (FIELD_EVENTS.has(e.type) || (e.type==="status" && ONSITE_STATUSES.has(e.status) && !/^Undone/.test(String(e.note||"")))))) return true;
+  if (["notes","media"].some(k=>objList(s[k]).some(mine))) return true;
+  return workLog(j).some(t=> t.addedById===userId || t.doneById===userId);
+}
+const canStateCancel = (j, c)=> !!S.userId && ((!!c && S.userId===c.byId) || onSiteOnJob(j, S.userId));
 const STMT_STATUSES = EDITABLE_READING_STATUSES.concat("completion_review");
 /* Who may change the cancel record later (like correcting paper): the person who recorded it, a supervisor or an owner. */
 const canEditCancel = j=> !!j.canceled && !isClosed(j) && (j.canceled.byId===S.userId || ["owner","supervisor"].includes(S.role));
@@ -5783,15 +5800,17 @@ function cancelInfoEl(j){
   const act = $("[data-cact]", x);
   if (canEditCancel(j)){ const e = el(`<button type="button" class="btn sm">${icon("pencil","sm")} Change details</button>`); e.addEventListener("click", ()=>cancelJobForm(j, true)); act.appendChild(e); }
   if (lv.state==="unsafe" && !unsafeTagOk(j) && can.redTag()){ const r = el(`<button type="button" class="btn sm danger solid">${icon("tag","sm")} Record the red tag</button>`); r.addEventListener("click", ()=>hazardForm(j)); act.appendChild(r); }
-  /* The technician's own statements (round 14c): only the technician on the job or the person who recorded the cancel, while
+  /* The on-site statements (round 14d): only the person who recorded the cancel or someone with field work on the job, while
      the job is open or in review. Each save re-reads the job, the person, red tags and the job records; it is logged. */
   const stmt = (key, label, why)=>{
     const nb = el(`<button type="button" class="btn sm">${icon("check","sm")} ${esc(label)}</button>`);
     nb.addEventListener("click", withBusy(nb, ()=> once("status:"+j.id, async ()=>{
       if (!(await confirmBox("Confirm", label+" on this job. This is saved with your name and the time.", "Confirm"))) return;
       if (!(await freshJob(j, STMT_STATUSES))) return;
-      if (!jobGate(j, x=> !!x.canceled && !x.canceled[key] && canStateCancel(x, x.canceled))) return;
+      if (!jobGate(j, x=> !!x.canceled && !x.canceled[key])) return;
       if (!(await freshWork(j))) return;
+      /* Re-checked on the fresh job and fresh job records (round 14d). */
+      if (!canStateCancel(j, j.canceled)){ toast(STMT_WHO+" Nothing was saved.", "bad"); renderMain(); return; }
       const no = why(j); if (no){ toast(no, "bad"); renderMain(); return; }
       const c2 = Object.assign({}, j.canceled, {[key]:{by:me()?.name||"", byId:S.userId, at:now()}});
       if (!(await writeDoc("jobs/"+j.id, {canceled:c2}, true))) return;
@@ -5817,8 +5836,8 @@ function cancelInfoEl(j){
 /* edit=true: change the saved cancel record (status is not changed; the earlier version goes to history). */
 function cancelJobForm(j, edit){
   const c0 = edit ? (j.canceled||{}) : {}, lv0 = c0.leave||{};
-  /* Only the technician on the job / the person who recorded the cancel can make the statements (round 14c). */
-  const may = canStateCancel(j, edit ? c0 : {byId:S.userId});
+  /* Only a person who was on site can make the statements (round 14d). Re-checked after the fresh read on save. */
+  let may = canStateCancel(j, edit ? c0 : {byId:S.userId});
   const opt = (name, v, label, on)=> `<label class="check"><input type="radio" name="${name}" value="${v}" ${on?"checked":""}><span>${esc(label)}</span></label>`;
   const b = el(`<form>${modalHead(edit?"Change cancel details":"Job canceled / leaving the job", j.refNumber)}
     <div class="field"><label>Reason *</label><select name="r"><option value="">Choose…</option>${CANCEL_REASONS.map(r=>`<option ${c0.reason===r?"selected":""}>${esc(r)}</option>`).join("")}</select></div>
@@ -5869,6 +5888,8 @@ function cancelJobForm(j, edit){
     }
     /* Fresh red tags and job records too: "no work recorded" must be true now, not when the form was opened. */
     if (!(await freshWork(j))) return;
+    { const mayBefore = may; may = canStateCancel(j, edit ? j.canceled : {byId:S.userId});
+      if (mayBefore && !may && (((kind==="none" || kind==="other") && b.nw.checked && !c0.noWork) || (kind==="partial" && leave.state==="off" && b.lo.checked && !c0.leftOff))){ sync(); toast(STMT_WHO+" Nothing was saved.", "bad"); return; } }
     if (kind==="none" && !noWorkRecorded(j)){ sync(); fieldErr($("input[name=ap]", b), WORK_MSG+" — choose “Worked on it partly” and say what state it was left in."); return; }
     /* The statements: required from the technician; a supervisor / owner can't make them (the checklist item stays open). */
     const nwNeeded = kind==="none" || (kind==="other" && noWorkRecorded(j));
@@ -6216,11 +6237,27 @@ async function syncRead(full){
   const subs = await Promise.all(ids.map(id=>readJobSub(id).catch(e=>{ console.error("sync sub", id, e); return null; })));
   return {names, snaps, vs, cfg, ids, subs};
 }
-/* Reads still running (a timed-out read keeps going): no new sync starts until they finish, so reads don't pile up. */
-let SYNC_READS = 0;
-function syncTrack(p){ SYNC_READS++; const done = ()=>{ SYNC_READS--; }; p.then(done, done); return p; }
+/* Reads still running (a timed-out read keeps going): no new sync starts until they finish, so reads don't pile up.
+   Round 14d: each read's start time is kept; a read still running after 3× SYNC_TIMEOUT is treated as stuck and ignored,
+   so one hung read can't stop live updates for good. */
+const SYNC_READS = new Map(); let SYNC_READ_SEQ = 0;
+function syncTrack(p){ const id = ++SYNC_READ_SEQ; SYNC_READS.set(id, Date.now()); const done = ()=>{ SYNC_READS.delete(id); }; p.then(done, done); return p; }
+function syncReadsBusy(){
+  const t = Date.now();
+  SYNC_READS.forEach((at, id)=>{ if (t-at > 3*SYNC_TIMEOUT){ console.warn("sync read stuck — ignored"); SYNC_READS.delete(id); } });
+  return SYNC_READS.size > 0;
+}
+/* "Live updates paused" notice: live mode, page in front, and no finished sync for over 3 minutes (since the page loaded). */
+const SYNC_STALE_MS = 180000, SYNC_LOADED = Date.now();
+function syncStaleCheck(){
+  let b = $("#syncStale");
+  const stale = mode==="live" && !document.hidden && !!me() && Date.now()-Math.max(LAST_SYNC, SYNC_LOADED) > SYNC_STALE_MS;
+  if (!stale){ if (b) b.remove(); return; }
+  if (!b){ b = el(`<div id="syncStale" class="net stale" role="status">${icon("alert","sm")} Live updates paused — <button type="button" class="btn sm">Reload</button></div>`); $("button", b).addEventListener("click", ()=>location.reload()); document.body.appendChild(b); }
+}
+setInterval(syncStaleCheck, 15000);
 async function syncLive(force){
-  if (mode!=="live" || SYNCING || SYNC_READS || (document.hidden && !force) || !me() || BUSY_N) return;
+  if (mode!=="live" || SYNCING || syncReadsBusy() || (document.hidden && !force) || !me() || BUSY_N) return;
   SYNCING = true; SYNC_N++;
   const a0 = ACTION_N;
   try{
@@ -6235,7 +6272,7 @@ async function syncLive(force){
     if (cfg && cfg.exists){ const c = cfg.data()||{}; S.config = Object.assign({}, S.config, c, {modules:Object.assign({}, S.config.modules, c.modules||{}), gpsPolicy:Object.assign({}, S.config.gpsPolicy, c.gpsPolicy||{})}); }
     ids.forEach((id,i)=>{ if (subs[i]) applyJobSub(id, subs[i].snaps); });
     await withTimeout(syncTrack(freshMe(null, {quiet:true, noRender:true})), SYNC_TIMEOUT).catch(e=>console.error("sync me", e));
-    LAST_SYNC = Date.now();
+    LAST_SYNC = Date.now(); syncStaleCheck();
     if (ACTION_N!==a0 || BUSY_N) return;
     if (quietPage()){ const m = $("#main"), y = m ? m.scrollTop : 0; render(); if (m) m.scrollTop = y; }
     else { renderTop(); renderSide(); renderTabbar(); }
@@ -6251,6 +6288,8 @@ function fakePhoto(label, hue){
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue},35%,30%)"/><stop offset="1" stop-color="hsl(${hue+30},30%,14%)"/></linearGradient></defs><rect width="640" height="480" fill="url(#g)"/><rect x="200" y="110" width="240" height="260" rx="18" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="6"/><circle cx="320" cy="210" r="46" fill="none" stroke="rgba(255,255,255,.45)" stroke-width="6"/><text x="320" y="430" font-family="Arial" font-size="30" fill="rgba(255,255,255,.75)" text-anchor="middle">${label}</text></svg>`;
   return "data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg);
 }
+/* The fixed example job ids (seedPreview). Real jobs get "job…" ids (uid("job")), so these never name a real job. */
+const PV_SEED_JOB_IDS = new Set(["j1","j2","j3","j4","j5","j6","j7","j8"]);
 async function seedPreview(){
   const at = (days, hours)=> new Date(Date.now()+days*DAY+(hours||0)*3600000).toISOString();
   const todayAt = h=>{ const d = new Date(); d.setHours(h, h%1?30:0, 0, 0); return d.toISOString(); };
@@ -6342,7 +6381,9 @@ async function resetExampleData(){
   await seedPreview(); await loadAll();
   clearOverlays();
   /* Red tags kept on this phone for the old example data (preview drafts only): remove them too. Start again on the home screen. */
-  rtDrafts(d=> d.mode==="preview" && ((d.jobId && pvJobs.has(d.jobId)) || (d.hazardId && pvHz.has(d.hazardId))), true).forEach(d=>lsRemove(d.key));
+  /* Round 14d: also drafts with no mode (made before round 14c) whose job is one of the fixed example job ids. */
+  rtDrafts(d=> (d.mode==="preview" && ((d.jobId && pvJobs.has(d.jobId)) || (d.hazardId && pvHz.has(d.hazardId))))
+    || (!d.mode && !!d.jobId && PV_SEED_JOB_IDS.has(d.jobId)), true).forEach(d=>lsRemove(d.key));
   S.view = {tab:"dashboard", jobId:null, jobTab:"overview", equipmentId:null, customerId:null};
   if (keepUser && pickableUsers().some(u=>u.id===keepUser)) setUser(keepUser, true); else restoreUser();
   render(); scrollMainTop();
