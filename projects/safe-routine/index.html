@@ -436,6 +436,115 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 .vanrow .pill{display:inline-flex!important}
 .vanopt{justify-content:flex-start; padding:14px 16px; font-size:15px}
 
+/* ---------- round 14: app-style screens ---------- */
+/* Home = one fixed screen: compact hero (Up next), one "needs you" strip, and tiles that share the rest of the height. */
+#main:has(> .home){padding-bottom:calc(16px + env(safe-area-inset-bottom,0px))}
+.home{display:flex; flex-direction:column; gap:10px; height:100%; min-height:0}
+.homehero{flex:none; padding:14px 18px}
+.homehero h1{font-size:21px; margin:2px 0 8px}
+.homehero .nxaddr{font-size:13.5px}
+.upnext.compact{padding:10px 12px}
+.upnext.compact .nxname{font-size:19px; margin-top:6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.upnext.compact .nxaddr,.upnext.compact .nxmeta{white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0}
+.upnext.compact .nxact{margin-top:10px; gap:8px}
+.upnext.compact .nxact .btn.lg{padding:9px 10px; font-size:14px; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.upnext.compact .roundbtn{width:42px; height:42px}
+.astrip{flex:none; display:flex; gap:10px; align-items:center; width:100%; text-align:left; padding:8px 12px; border-radius:12px; border:1px solid color-mix(in srgb, var(--c) 40%, transparent); background:color-mix(in srgb, var(--c) 10%, var(--surface)); color:var(--text); font:inherit; cursor:pointer}
+.astrip .lic{width:30px; height:30px; border-radius:9px}
+.astrip .atx{flex:1; min-width:0; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:13.5px; line-height:1.3}
+.hometiles{flex:1 1 0; min-height:0; max-height:420px; grid-auto-rows:minmax(0,1fr)}
+.hometiles.n3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.hometiles .tile{min-height:0; overflow:hidden; justify-content:center; padding:12px 14px; gap:8px}
+/* Lists: search + chips on top, compact rows, "Show all" for the rest. */
+.lpage .pagehead{margin-bottom:10px}
+.lsearch{display:block; width:100%; max-width:480px; margin-bottom:8px}
+.lchips{display:flex; margin-bottom:10px}
+.lmore{margin:0 0 8px; font-size:13.5px}
+.lmore summary{cursor:pointer; color:var(--text-dim); font-weight:650; padding:2px 4px}
+.lrow > .pill{flex:none}
+.lrow.old .ltx b{color:var(--text-faint); font-weight:500}
+.kbrow .pill{white-space:normal; text-align:center; max-width:170px}
+/* Job page: compact header; key facts on the Overview; the tab row stays at the top while a long tab scrolls (#main scrolls). */
+.jobhead{padding:12px 16px}
+.jhname{font-size:21px; margin-top:0}
+.jhsub{font-size:13px; font-weight:600; margin-top:5px; gap:6px; color:var(--text-dim)}
+.jhrow{margin:10px -4px 0}
+.jhnav{min-width:0; max-width:72%; flex:none}
+.jhnav .jhaddr{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:inherit; color:inherit; margin:0}
+.jobhead .steps{margin:10px 0 0}
+.jobhead .steps .bar{height:4px}
+.jobhead .steps .s.cur .lb{display:none}
+/* top = minus #main's top padding, so the row sits flush with the top edge (no content shows above it). */
+.jobtabs{position:sticky; top:-20px; z-index:6; background:var(--bg); margin:10px 0 12px}
+#main:has(.jobtabs){scroll-padding-top:56px}
+.ovgrid{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px}
+.fact{display:flex; flex-direction:column; gap:3px; align-items:flex-start; text-align:left; padding:10px 12px; border-radius:12px; border:1px solid var(--border); background:var(--surface); box-shadow:var(--shadow); color:var(--text); font:inherit; cursor:pointer; min-width:0}
+.fact:hover{border-color:color-mix(in srgb, var(--brand-blue) 50%, var(--border))}
+.fact .fk{font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--text-dim); display:flex; align-items:center; gap:6px}
+.fact .vdot{width:8px; height:8px}
+.fact .fv{font-weight:650; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%}
+/* Step forms: indicator under the title; Back / Next in the footer. */
+.fsteps{margin:-4px 0 14px}
+.fstepbar{display:flex; gap:4px}
+.fstepbar i{flex:1; height:4px; border-radius:4px; background:var(--surface3)}
+.fstepbar i.done{background:var(--ok)}
+.fstepbar i.cur{background:linear-gradient(90deg,var(--brand-blue),var(--brand-red))}
+.fsteplb{font-size:12.5px; font-weight:650; color:var(--text-dim); margin-top:6px}
+/* Knowledge: numbers not yet checked against the code. */
+.nv{white-space:nowrap}
+.nvtag{display:inline-block; margin-left:4px; padding:0 6px; border-radius:20px; font-size:10.5px; font-weight:650; font-family:"Archivo",system-ui,sans-serif; letter-spacing:0; line-height:1.5; color:var(--text-faint); background:var(--surface2); border:1px solid var(--border); vertical-align:middle; white-space:nowrap}
+@media (max-width:860px){
+  .home{gap:8px}
+  .hometiles{grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px}
+  .hometiles.n1,.hometiles.n2,.hometiles.n4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .hometiles.n3,.hometiles.n5,.hometiles.n6{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .homehero:has(.upnext) h1{display:none}
+  .homehero .eyebrow{font-size:10.5px}
+  .upnext.compact{margin-top:6px; padding:9px 11px}
+  .upnext.compact .nxname{font-size:18px; margin-top:4px}
+  .upnext.compact .nxact{margin-top:8px}
+  .upnext.compact #nxOpen{flex:0 0 auto}
+  .upnext.compact .nxjob{display:none}
+  .upnext.compact .nxact{gap:6px}
+  .upnext.compact .nxact .btn.lg{font-size:13px; padding:9px 9px}
+  .upnext.compact .roundbtn{width:40px; height:40px}
+  .jhsub .pill{font-size:11px; padding:2px 8px}
+  .hometiles .tile{align-items:center; text-align:center; padding:6px; gap:5px; border-radius:14px}
+  .hometiles .tile b{font-size:12.5px; line-height:1.2}
+  .hometiles .tile .lic{width:34px; height:34px; border-radius:10px}
+  .hometiles .tile .count{top:5px; right:5px}
+  .homehero{padding:12px 14px}
+  .homehero h1{font-size:18px; margin:0 0 6px}
+  .ovgrid{grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px}
+  #headActions .btn.sm{padding:6px 8px}
+  #headActions .edl{display:none}
+  .jobhead{padding:10px 14px}
+  .jhsub{flex-wrap:nowrap; margin-top:4px}
+  .jhsub > span:last-child{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .jhrow{margin-top:8px}
+  .jhrow .pillbtn{padding:6px 10px}
+  .jobhead .steps{margin-top:8px}
+  .jobtabs{margin:8px 0 8px}
+  .jobwrap .rtban:not(.gasoff) > div > div{-webkit-line-clamp:1}
+  .fact .fk{white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%}
+  #main:has(> .jobwrap){padding-top:10px}
+  .jobwrap .jobtabs{top:-10px}
+  .ovgrid .fact{padding:6px 8px; gap:1px}
+  .jobtabs{top:-16px}
+  /* Job page on a phone: the red tag / MAIN GAS OFF banners stay big and red but shorter (details on the Red tag tab). */
+  .jobwrap .rtbanners{margin-top:10px}
+  .jobwrap .rtban{padding:9px 12px; gap:9px}
+  .jobwrap .rtban > svg{width:20px; height:20px}
+  .jobwrap .rtban b.big{font-size:14.5px}
+  .jobwrap .rtban .hint{display:none}
+  .jobwrap .rtban > div > div{display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:13px; line-height:1.3}
+  .fact{padding:7px 9px; gap:2px}
+  .fact .fv{font-size:13px}
+  .fact .fk{font-size:10.5px; letter-spacing:.03em}
+  .jhname{font-size:19px}
+  .kbrow .pill{max-width:110px; font-size:11px}
+}
+
 /* ---------- overlays ---------- */
 .overlay{position:fixed; inset:0; background:rgba(6,12,26,.55); backdrop-filter:blur(3px); z-index:100; display:flex; align-items:center; justify-content:center; padding:16px; animation:fade .15s ease}
 /* Every modal has one child (the form / body). That child is the scroller; its header (.mh) and footer (.mf) stay pinned. */
@@ -524,7 +633,7 @@ body:has(#setup) #setup{padding-top:calc(var(--banner-h,0px) + 24px)}
   .mobile-sticky > .hint, .mobile-sticky > .pill{flex:1 1 0; min-width:0; white-space:normal; font-size:11.5px; line-height:1.25}
   /* Phone: the self-approval hint is one short line, so the bar stays low (full text in the title and on the Review page). */
   .selfhint .long{display:none} .selfhint .short{display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
-  #main:has(.mobile-sticky){padding-bottom:calc(var(--sticky-h,64px) + 24px); scroll-padding-bottom:calc(var(--sticky-h,64px) + 16px)}
+  #main:has(.mobile-sticky){padding-bottom:calc(var(--sticky-h,64px) + 10px); scroll-padding-bottom:calc(var(--sticky-h,64px) + 16px)}
   /* A modal is open: toasts go to the top so they don't cover the form fields or its buttons. */
   body:has(#overlays .overlay) #toasts{top:calc(10px + env(safe-area-inset-top,0px)); bottom:auto}
   /* ...and only the newest one shows there, with room kept above the form so it doesn't cover the first field. */
@@ -663,7 +772,9 @@ const READINGS = {
   handyman:{ fields:[["measure","Key measurement","in"]], checks:[["leftSafe","Work area left clean and safe", true]] },
   gc:{ fields:[["measure","Key measurement","ft"]], checks:[["leftSafe","Site left clean and safe", true]] },
 };
-const ROLE_LABELS = {owner:"Owner / Admin", dispatcher:"Dispatcher", supervisor:"Supervisor", technician:"Technician", apprentice:"Apprentice", accountant:"Accountant"};
+const ROLE_LABELS = {owner:"Owner / Admin", dispatcher:"Dispatcher", supervisor:"Supervisor", solo:"Self-employed (Solo)", technician:"Technician", apprentice:"Apprentice", accountant:"Accountant"};
+/* Contractor registration (Solo role, rule R27): province or territory where the contractor is registered. */
+const PROVINCES = ["Ontario","Alberta","British Columbia","Manitoba","New Brunswick","Newfoundland and Labrador","Nova Scotia","Prince Edward Island","Quebec","Saskatchewan","Northwest Territories","Nunavut","Yukon"];
 const STATUSES = ["assigned","en_route","arrived","working","completion_review","completed"];
 const STATUS = {
   assigned:{label:"Assigned", c:"slate", next:"Start driving"},
@@ -760,6 +871,8 @@ function toast(msg, kind){
 function fieldErr(input, msg){
   toast(msg, "bad")._val = true;
   if (!input || typeof input.focus!=="function") return;
+  /* Step form: first show the step that holds this field. */
+  goStep(input);
   try{ input.scrollIntoView({block:"center"}); }catch(e){}
   try{ input.focus({preventScroll:true}); }catch(e){}
 }
@@ -822,6 +935,43 @@ function withBusy(btns, fn, opts){
     finally{ BUSY_N--; list.forEach(b=>{ delete b.dataset.busy; b.disabled = false; }); }
   };
 }
+/* Long forms: one step per screen (round 14). Fields are grouped in <div class="fstep" data-title="…">; only the current step
+   shows, with a step indicator under the title and Back / Next in the footer. The save button shows on the last step, or on
+   every step with opts.saveAny (editing an existing record). Nothing else changes: the form is still submitted as one form,
+   and its own checks run on submit — fieldErr() then jumps to the step with the field in error. */
+function goStep(node){ const st = node && node.closest ? node.closest(".fstep") : null; if (st && st.hidden && st._go) st._go(); }
+function stepWizard(form, opts){
+  opts = opts||{};
+  const steps = $$(".fstep", form); if (steps.length<2) return;
+  const mh = $(".mh", form), mf = $(".mf", form), submit = $("button:not([type=button])", mf);
+  const ind = el(`<div class="fsteps"><div class="fstepbar" aria-hidden="true">${steps.map(()=>"<i></i>").join("")}</div><div class="fsteplb" aria-live="polite"></div></div>`);
+  if (mh) mh.after(ind); else form.prepend(ind);
+  const back = el(`<button type="button" class="btn" data-back>${icon("back","sm")} Back</button>`);
+  const next = el(`<button type="button" class="btn ${opts.saveAny?"":"primary"}" data-next>Next ${icon("chev","sm")}</button>`);
+  if (submit) submit.before(back, next); else mf.append(back, next);
+  let cur = 0;
+  const show = i=>{
+    cur = Math.max(0, Math.min(steps.length-1, i));
+    steps.forEach((st,k)=>{ st.hidden = k!==cur; });
+    $$(".fstepbar i", ind).forEach((x,k)=>{ x.className = k<cur?"done":k===cur?"cur":""; });
+    $(".fsteplb", ind).textContent = `Step ${cur+1} of ${steps.length} · ${steps[cur].dataset.title||""}`;
+    back.hidden = cur===0; next.hidden = cur===steps.length-1;
+    if (submit) submit.hidden = !(opts.saveAny || cur===steps.length-1);
+    form.scrollTop = 0;
+  };
+  const focusFirst = ()=>{ const f = $$("input:not([type=hidden]):not([type=file]),select,textarea", steps[cur]).find(x=>!x.disabled && x.getClientRects().length); if (f) try{ f.focus({preventScroll:true}); }catch(e){} };
+  steps.forEach((st,k)=>{ st._go = ()=>show(k); });
+  back.addEventListener("click", ()=>{ show(cur-1); focusFirst(); });
+  next.addEventListener("click", ()=>{ show(cur+1); focusFirst(); });
+  /* Enter in a field moves to the next step instead of saving half the form. */
+  form.addEventListener("keydown", e=>{
+    if (e.key!=="Enter" || opts.saveAny || cur>=steps.length-1) return;
+    if (!e.target.matches || !e.target.matches("input:not([type=checkbox]):not([type=radio]):not([type=file])")) return;
+    e.preventDefault(); next.click();
+  });
+  form._step = show;
+  show(0);
+}
 /* App forms skip the browser's own validation bubbles: every submit handler checks its fields itself and shows the app message. */
 function onSubmit(form, fn, opts){
   form.noValidate = true;
@@ -831,7 +981,9 @@ function onSubmit(form, fn, opts){
     markActionStart();
     const btns = $$("button:not([type=button])", form);
     /* A date/time the browser can't read (half typed) would otherwise be saved as empty. Number fields check this themselves. */
-    const bad = $$("input:not([type=number])", form).find(x=>!x.disabled && !x.closest("[hidden]") && x.validity && x.validity.badInput);
+    /* A field on a step that is not shown right now (step forms) is still checked. */
+    const hiddenOff = x=>{ for (let n = x.parentElement; n && n!==form; n = n.parentElement) if (n.hidden && !n.classList.contains("fstep")) return true; return x.hidden; };
+    const bad = $$("input:not([type=number])", form).find(x=>!x.disabled && !hiddenOff(x) && x.validity && x.validity.badInput);
     if (bad){ const l = bad.closest(".field")?.querySelector("label")?.textContent.replace(/\s*\*\s*$/,"") || "A date"; fieldErr(bad, `${l}: this entry is not complete. Finish it or clear it.`); return; }
     form.dataset.busy = "1"; btns.forEach(b=>b.disabled = true); BUSY_N++; ACTION_N++;
     try{ if (!opts?.noUser && !(await requireMe())) return; await fn(e); }
@@ -900,8 +1052,10 @@ let S = {
   jobSub:{}, van:{},
   role:"technician", userId:null, loadErrors:[], configExists:false,
   view:{tab:"dashboard", jobId:null, jobTab:"overview", equipmentId:null, customerId:null},
-  ui:{boardMode:"board", archive:{q:"",from:"",to:"",tech:"",type:""}, expenseFilter:"pending", settingsTab:"company", eqQ:"", custQ:"", auditQ:""},
+  ui:{boardMode:"board", archive:{q:"",from:"",to:"",tech:"",type:""}, expenseFilter:"pending", settingsTab:"company", eqQ:"", custQ:"", auditQ:"", jobsQ:"", jobsF:"today", eqF:"all", custF:"all", vanQ:"", rtF:"open"},
 };
+/* Default settings, kept for "Reset to example data" (preview only). */
+const CONFIG0 = JSON.parse(JSON.stringify(S.config));
 
 async function boot(){
   try{
@@ -1048,6 +1202,8 @@ function normalizeUser(u){
   if (!GAS_LICENCES.includes(u.gasLicence)) u.gasLicence = "none";
   if (typeof u.tssaCertNumber!=="string") u.tssaCertNumber = "";
   if (typeof u.address!=="string") u.address = "";
+  if (typeof u.contractorProvince!=="string" || !PROVINCES.includes(u.contractorProvince)) u.contractorProvince = "";
+  if (typeof u.contractorRegNumber!=="string") u.contractorRegNumber = "";
 }
 async function loadJobSub(jobId){
   if (!S.jobSub[jobId]) S.jobSub[jobId] = emptySub();
@@ -1212,6 +1368,8 @@ async function requireMe(){
   if (!userById(S.userId)){ toast("Choose who you are first.","bad"); return false; }
   if (!(await freshMe())) return false;
   if (!me()){ toast("Choose who you are first.","bad"); return false; }
+  /* R27: a Solo user may act only with a fresh G2/G1 licence and a contractor registration (read just above). */
+  if (me().role==="solo" && !soloEligible(me())){ toast(SOLO_REFUSE+" "+soloWhy(me()),"bad"); renderSide(); renderMain(); return false; }
   if (S.roleChangedPending){
     const r = S.roleChangedPending; S.roleChangedPending = null;
     toast(roleChangedMsg(r, closeFormsForRole()),"bad");
@@ -1237,10 +1395,23 @@ function jobGate(j, pred){
   const ok = (pred||can.fieldWork)(j);
   return roleGate(ok, isClosed(j) ? "This job is closed — nothing was saved." : (isField() && j.technicianId!==S.userId) ? "This job is no longer assigned to you." : "Your role can't make this change on this job.");
 }
-const fieldRoles = ["technician","apprentice"];
+const fieldRoles = ["technician","apprentice","solo"];
+/* R27 (owner decision): Solo (self-employed) = fresh gas licence G2 or G1 AND a contractor registration (province + number).
+   A G3 or unlicensed person can never be Solo. Checked in the Team form and on every Solo action (requireMe re-reads the user). */
+const SOLO_REFUSE = "Solo (self-employed) is only for a G2 or G1 with a contractor registration — nothing was saved.";
+function soloWhy(u){
+  if (!u) return "Choose who you are first.";
+  if (!hasLic(u, "G2")) return licOf(u)==="G3" ? "A G3 can only work under an employer, not as Solo." : "A G2 or G1 gas licence is needed.";
+  if (!PROVINCES.includes(u.contractorProvince)) return "The contractor registration province is missing.";
+  if (!String(u.contractorRegNumber||"").trim()) return "The contractor registration number is missing.";
+  return "";
+}
+const soloEligible = u=> !!u && !soloWhy(u);
+const isSolo = ()=> S.role==="solo";
 const isField = ()=> fieldRoles.includes(S.role);
 const activeUsers = ()=> S.users.filter(u=>u.active!==false);
-const fieldUsers = ()=> activeUsers().filter(u=>fieldRoles.includes(u.role));
+/* People a job can be assigned to by the office (a Solo user works for themselves, so is not listed). */
+const fieldUsers = ()=> activeUsers().filter(u=>u.role==="technician" || u.role==="apprentice");
 function sub(jobId){ return S.jobSub[jobId] || emptySub(); }
 function isClosed(j){ return j.status==="completed"; }
 function visibleJobs(){
@@ -1249,8 +1420,9 @@ function visibleJobs(){
   return S.jobs;
 }
 const can = {
-  editJob: ()=> ["owner","dispatcher","supervisor"].includes(S.role),
-  createJob: ()=> ["owner","dispatcher","supervisor"].includes(S.role),
+  /* Solo edits only their own jobs (j given), and creates jobs for themselves. */
+  editJob: j=> ["owner","dispatcher","supervisor"].includes(S.role) || (isSolo() && (!j || j.technicianId===S.userId)),
+  createJob: ()=> ["owner","dispatcher","supervisor","solo"].includes(S.role),
   fieldWork: j=> !isClosed(j) && (["owner","supervisor"].includes(S.role) || (isField() && j.technicianId===S.userId)),
   note: j=> !isClosed(j) && S.role!=="accountant" && (!isField() || j.technicianId===S.userId),
   advance: j=> !isClosed(j) && j.status!=="completion_review" && (S.role==="owner" || S.role==="supervisor" || (isField() && j.technicianId===S.userId)),
@@ -1258,11 +1430,13 @@ const can = {
   qr: ()=> S.role!=="accountant",
   manage: ()=> S.role==="owner",
   /* Same roles the screens already show these to: Customers tab (owner, dispatcher); equipment and red-tag buttons (not accountant). */
-  customers: ()=> ["owner","dispatcher"].includes(S.role),
+  customers: ()=> ["owner","dispatcher","solo"].includes(S.role),
   equipment: ()=> S.role!=="accountant",
   redTag: ()=> S.role!=="accountant",
-  expenses: ()=> ["owner","accountant"].includes(S.role),
+  expenses: ()=> ["owner","accountant","solo"].includes(S.role),
 };
+/* Who can open the Customers screen. A supervisor sees it read-only (owner decision round 14: Customers tile); only can.customers() edits. */
+const canSeeCustomers = ()=> can.customers() || S.role==="supervisor";
 function leakRelevant(j){ return j.jobType==="installation" || j.jobType==="replacement" || !!THEMES[j.requiredTrade]?.gas; }
 function isLate(j){ return ["assigned","en_route"].includes(j.status) && ts(j.scheduledAt) < Date.now()-30*60000; }
 /* Open red tag: not removed, and not a "no red tag needed" record (status "no_tag"). Only open tags count for the safety rules. */
@@ -1377,7 +1551,7 @@ function openTag(h){
   const j = h.jobId && jobById(h.jobId);
   if (j && (!isField() || j.technicianId===S.userId)) openJob(j.id, "safety");
   else if (h.equipmentId && equipmentById(h.equipmentId)) openEquipment(h.equipmentId);
-  else if (can.customers() && tagCustomer(h) && customerById(tagCustomer(h))) openCustomer(tagCustomer(h));
+  else if (canSeeCustomers() && tagCustomer(h) && customerById(tagCustomer(h))) openCustomer(tagCustomer(h));
   else toast("This red tag is on a job you can't open. Ask a supervisor.", "bad");
 }
 /* Big banners: MAIN GAS OFF and each open red tag (label + INCOMPLETE pill). null if nothing to show. */
@@ -1428,12 +1602,13 @@ const unreadCount = ()=> myNotifs().filter(n=>!isRead(n)).length;
 function navFor(role){
   const m = S.config.modules||{};
   const N = {
-    owner:[["dashboard","Home","home"],["schedule","Dispatch","board"],["review","Review","checkcircle"],["customers","Customers","contact"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["users","Team","users"],["settings","Settings","settings"],["audit","Audit log","file"],["launch","Launch readiness","flag"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    owner:[["dashboard","Home","home"],["schedule","Dispatch","board"],["review","Review","checkcircle"],["redtags","Red tags","tag"],["customers","Customers","contact"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["users","Team","users"],["settings","Settings","settings"],["audit","Audit log","file"],["launch","Launch readiness","flag"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
     dispatcher:[["dashboard","Home","home"],["schedule","Dispatch","board"],["customers","Customers","contact"],["equipment","Equipment","box"],["archive","Archive","archive"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
-    supervisor:[["dashboard","Home","home"],["review","Review","checkcircle"],["help","Help requests","lifebuoy"],["schedule","Dispatch","board"],["apprentices","Apprentices","grad"],["equipment","Equipment","box"],["archive","Archive","archive"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
-    technician:[["dashboard","Today","home"],["van","Van stock","box"],["archive","My archive","archive"],["equipment","Equipment","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
-    apprentice:[["dashboard","Today","home"],["van","Van stock","box"],["skills","Skill passport","grad"],["archive","My archive","archive"],["equipment","Equipment","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
-    accountant:[["dashboard","Home","home"],["expenses","Expenses","receipt"],["archive","Archive","archive"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    supervisor:[["dashboard","Home","home"],["review","Review","checkcircle"],["help","Help requests","lifebuoy"],["schedule","Dispatch","board"],["redtags","Red tags","tag"],["customers","Customers","contact"],["apprentices","Apprentices","grad"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    solo:[["dashboard","Home","home"],["jobs","My jobs","list"],["customers","Customers","contact"],["redtags","Red tags","tag"],["van","Van stock","box"],["equipment","Equipment","box"],["expenses","Expenses","receipt"],["archive","My archive","archive"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    technician:[["dashboard","Today","home"],["jobs","My jobs","list"],["van","Van stock","box"],["archive","My archive","archive"],["redtags","Red tags","tag"],["equipment","Equipment","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    apprentice:[["dashboard","Today","home"],["jobs","My jobs","list"],["van","Van stock","box"],["skills","Skill passport","grad"],["archive","My archive","archive"],["redtags","Red tags","tag"],["equipment","Equipment","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    accountant:[["dashboard","Home","home"],["expenses","Expenses","receipt"],["archive","Archive","archive"],["reports","Reports","chart"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
   }[role] || [];
   return N.filter(([k])=> k!=="skills" || m.skillPassport);
 }
@@ -1447,6 +1622,7 @@ function navCount0(key){
   if (key==="feedback" && S.role==="owner") return S.feedback.filter(f=>(f.status||"New")==="New").length;
   if (key==="dashboard" && isField()) return visibleJobs().filter(j=>!isClosed(j)).reduce((n,j)=>n+jobUnseen(j.id),0);
   if (key==="dashboard" && ["owner","supervisor"].includes(S.role)) return S.hazards.filter(noticeOverdue).length;
+  if (key==="redtags") return rtList("attention").length;
   if (key==="van") return isField() ? vanNeeds(S.userId).length : fieldUsers().reduce((n,u)=>n+vanNeeds(u.id).length, 0);
   return 0;
 }
@@ -1663,6 +1839,11 @@ function openMoreSheet(rest){
   $("input", snd).addEventListener("change", e=>lsSet("sr_sound", e.target.checked?"on":"off"));
   $("button", snd).addEventListener("click", ev=>{ ev.preventDefault(); playChime("message"); });
   body.appendChild(snd);
+  if (mode==="preview"){
+    const rb = el(`<button type="button" class="btn danger block" id="rsb2" style="margin-top:12px">Reset to example data (preview only)</button>`);
+    rb.addEventListener("click", withBusy(rb, ()=>resetExampleData(), {noUser:true}));
+    body.appendChild(rb);
+  }
   showModal(body, {sheet:true});
 }
 function renderMain(){
@@ -1675,7 +1856,7 @@ function renderMain(){
     else {
       const map = { dashboard:renderDashboard, schedule:renderDispatch, review:renderReview, help:renderHelp, customers:renderCustomers,
         equipment:renderEquipment, archive:renderArchive, reports:renderReports, users:renderTeam, settings:renderSettings,
-        audit:renderAudit, launch:renderLaunch, knowledge:renderKnowledge, van:renderVan, feedback:renderFeedback, apprentices:renderApprentices, skills:renderSkills, expenses:renderExpenses };
+        audit:renderAudit, launch:renderLaunch, jobs:renderJobsList, redtags:renderRedTags, knowledge:renderKnowledge, van:renderVan, feedback:renderFeedback, apprentices:renderApprentices, skills:renderSkills, expenses:renderExpenses };
       const allowed = navFor(S.role).some(([k])=>k===S.view.tab);
       node = (allowed && map[S.view.tab] ? map[S.view.tab] : renderDashboard)();
     }
@@ -1824,7 +2005,7 @@ function openPalette(){
     navFor(S.role).forEach(([k,label,ic])=>{ if (match(label)) items.push({g:"Screens", ic, t:label, s:"", go:()=>go(k)}); });
     visibleJobs().filter(j=>match(j.refNumber, customerById(j.customerId)?.name, j.siteAddress, userById(j.technicianId)?.name, j.jobType)).slice(0,8)
       .forEach(j=> items.push({g:"Jobs", ic:isClosed(j)?"archive":"wrench", t:`${j.refNumber} · ${customerById(j.customerId)?.name||""}`, s:`${STATUS[j.status]?.label||j.status} · ${fmtDay(j.scheduledAt)}`, go:()=>openJob(j.id)}));
-    if (!isField() && S.role!=="accountant") S.customers.filter(c=>match(c.name, c.address, c.phone)).slice(0,6)
+    if ((!isField() || isSolo()) && S.role!=="accountant") S.customers.filter(c=>match(c.name, c.address, c.phone)).slice(0,6)
       .forEach(c=> items.push({g:"Customers", ic:"contact", t:c.name, s:c.address||"", go:()=>openCustomer(c.id)}));
     if (S.role!=="accountant") S.equipment.filter(e=>match(e.manufacturer, e.model, e.serial, e.type)).slice(0,6)
       .forEach(e=> items.push({g:"Equipment", ic:"box", t:`${e.manufacturer||""} ${e.model||""}`, s:`${e.type||""} · S/N ${e.serial||"—"}`, go:()=>openEquipment(e.id)}));
@@ -1883,166 +2064,176 @@ const byTimeDesc = (a,b)=> ts(b.scheduledAt)-ts(a.scheduledAt);
 <script>
 /* ------------------------------ DASHBOARDS ------------------------------ */
 function greeting(){ const h = new Date().getHours(); return h<12?"Good morning":h<18?"Good afternoon":"Good evening"; }
-function renderDashboard(){
-  const r = S.role;
-  if (r==="technician"||r==="apprentice") return dashField();
-  if (r==="dispatcher") return dashDispatch();
-  if (r==="supervisor") return dashSupervisor();
-  if (r==="accountant") return dashAccountant();
-  return dashOwner();
+/* Home = one fixed screen (round 14): a compact Up-next card (field / Solo) or greeting, a one-line "needs you" strip
+   (tap to open the list) and big tiles by role. Nothing on it scrolls; every list lives behind a tile. */
+function renderDashboard(){ return renderHome(); }
+const todayJob = j=> { const d = validDate(j.scheduledAt); return !!d && sameDay(d.toISOString(), now()); };
+/* "Needs you" items for the home strip (most urgent first). Each: {c, ic, t, s, go, rt}. */
+function homeAlerts(){
+  const u = me(); if (!u) return [];
+  const out = [];
+  if (isField()){
+    const mine = visibleJobs().filter(j=>!isClosed(j));
+    const myHelp = S.jobs.flatMap(j=>sub(j.id).help.map(h=>Object.assign({job:j},h))).filter(h=>h.byId===u.id || h.by===u.name);
+    out.push(...rtDashItems(h=>rtMine(h)).map(a=>Object.assign(a, {rt:true})));
+    mine.filter(j=>j.review?.decision==="sent_back" && j.status==="working").forEach(j=> out.push({c:"bad", ic:"undo", t:`${j.refNumber} sent back by ${j.review.by||"supervisor"}`, s:j.review.reason||"", go:()=>openJob(j.id)}));
+    allExpenses().filter(x=>x.job.technicianId===u.id && x.item.status==="clarify").forEach(x=> out.push({c:"warn", ic:"receipt", t:`Accounting question · ${x.job.refNumber}`, s:`${x.item.description||""}: ${x.item.clarifyMsg||""}`, go:()=>openJob(x.job.id, "materials")}));
+    myHelp.filter(h=>h.status==="resolved" && Date.now()-ts(h.resolvedAt||h.at)<3*DAY).forEach(h=> out.push({c:"ok", ic:"lifebuoy", t:`Supervisor answered · ${h.job.refNumber}`, s:h.response||"", go:()=>openJob(h.job.id)}));
+  } else if (["owner","supervisor"].includes(S.role)){
+    out.push(...ownerAlerts().filter(a=>S.role==="owner" || a.ic!=="shield").map(a=>Object.assign(a, {rt:a.ic==="tag"||a.ic==="flame"})));
+    if (S.role==="supervisor") S.jobs.forEach(j=> sub(j.id).help.filter(h=>h.status!=="resolved").forEach(h=> out.push({c:"warn", ic:"lifebuoy", t:`Help request · ${j.refNumber}`, s:h.message||"", go:()=>openJob(j.id)})));
+  } else if (S.role==="dispatcher"){
+    out.push(...rtDashItems(mainGasOff).map(a=>Object.assign(a, {rt:true})));
+    S.jobs.filter(j=>!isClosed(j) && !j.technicianId).forEach(j=> out.push({c:"warn", ic:"user", t:`${j.refNumber} has no technician`, s:`${customerById(j.customerId)?.name||""} · ${fmtDate(j.scheduledAt)}`, go:()=>openJob(j.id)}));
+    S.jobs.filter(j=>!isClosed(j) && isLate(j)).forEach(j=> out.push({c:"warn", ic:"clock", t:`${j.refNumber} is running late`, s:`${userById(j.technicianId)?.name||"unassigned"} · ${fmtDate(j.scheduledAt)}`, go:()=>openJob(j.id)}));
+  } else if (S.role==="accountant"){
+    const q = allExpenses().filter(x=>x.item.status==="clarify").length;
+    if (q) out.push({c:"warn", ic:"message", t:`${q} expense question(s) waiting on a technician`, s:"", go:()=>{ S.ui.expenseFilter="clarify"; go("expenses"); }});
+  }
+  const rank = {bad:0, warn:1, info:2, ok:3};
+  return out.sort((a,b)=>(rank[a.c]??2)-(rank[b.c]??2));
 }
-function dashField(){
-  const u = me(); const wrap = el(`<div class="calm"></div>`);
+function openAlertList(items){
+  const body = el(`<div>${modalHead("Needs you", items.length+" item(s)")}<div class="stack tight" id="al"></div></div>`);
+  items.forEach(a=>{ const r = el(`<div class="alertrow" style="--c:var(--${esc(a.c)})" ${a.rt?"data-rtdash":""} tabindex="0" role="button"><div class="ic">${icon(a.ic,"sm")}</div><div style="flex:1;min-width:0"><div style="font-weight:650">${esc(a.t)}</div>${a.s?`<div class="hint">${esc(a.s)}</div>`:""}</div>${icon("chev","sm")}</div>`);
+    const goA = ()=>{ closeOverlay(); a.go(); }; r.addEventListener("click", goA); r.addEventListener("keydown", e=>{ if (e.key==="Enter") goA(); }); $("#al", body).appendChild(r); });
+  showModal(body, {sheet:true, noFocus:true});
+}
+function homeTiles(){
+  const u = me(), r = S.role, T = (k, label, ic, c, n, fn)=>({k, label, ic, c, n:n||0, go:fn||(()=>go(k))});
+  const rtN = rtList("attention").length, unread = unreadCount();
+  const openToday = visibleJobs().filter(j=>!isClosed(j) && (todayJob(j) || isLate(j))).length;
+  const newJob = T("newjob","New job","plus","primary",0, ()=>openJobForm());
+  if (r==="solo") return [newJob, T("jobs","Today's jobs","calendar","info",openToday), T("redtags","Red tags","tag","bad",rtN), T("van","Van stock","box","warn",vanNeeds(u.id).length), T("customers","Customers","contact","violet")];
+  if (isField()) return [T("jobs","Today's jobs","calendar","info",openToday), T("redtags","Red tags","tag","bad",rtN), T("van","Van stock","box","warn",vanNeeds(u.id).length), T("knowledge","Knowledge","book","info"), T("equipment","Equipment","box","violet"), T("archive","My archive","archive","ok"), T("notifications","Notifications","bell","slate",unread, openNotifications)];
+  const review = S.jobs.filter(j=>j.status==="completion_review").length, unassigned = S.jobs.filter(j=>!isClosed(j) && !j.technicianId).length;
+  if (r==="owner") return [T("review","Review queue","checkcircle","info",review), T("redtags","Red tags","tag","bad",rtN), T("schedule","Dispatch","board","primary",unassigned), T("customers","Customers","contact","violet"), T("equipment","Equipment","box","warn",S.equipment.filter(maintDueOrUnreadable).length), T("users","Team","users","ok"), T("reports","Reports","chart","slate")];
+  if (r==="supervisor") return [T("review","Review queue","checkcircle","info",review), T("redtags","Red tags","tag","bad",rtN), T("schedule","Dispatch","board","primary",unassigned), T("customers","Customers","contact","violet"), T("equipment","Equipment","box","warn"), T("reports","Reports","chart","slate"), T("help","Help requests","lifebuoy","warn",navCount("help"))];
+  if (r==="dispatcher") return [T("schedule","Dispatch","board","primary",unassigned), newJob, T("customers","Customers","contact","violet"), T("equipment","Equipment","box","warn")];
+  if (r==="accountant") return [T("expenses","Expenses","receipt","warn",navCount("expenses")), T("archive","Archive","archive","ok"), T("reports","Reports","chart","slate")];
+  return [];
+}
+function renderHome(){
+  const u = me(); const wrap = el(`<div class="home"></div>`);
   if (!u){ wrap.appendChild(el(`<div class="card">${emptyState("user","No team member has this role yet. Add one under Team.")}</div>`)); return wrap; }
-  const mine = visibleJobs().filter(j=>!isClosed(j)).sort(byTime);
-  const next = mine.find(j=>j.status!=="completion_review");
-  const rest = mine.filter(j=>j!==next);
-  const closedWeek = visibleJobs().filter(j=>isClosed(j) && Date.now()-ts(j.closedAt||j.scheduledAt) < 7*DAY).length;
-  const myHelp = S.jobs.flatMap(j=>sub(j.id).help.map(h=>Object.assign({job:j},h))).filter(h=>h.byId===u.id || h.by===u.name);
-  const answered = myHelp.filter(h=>h.status==="resolved" && Date.now()-ts(h.resolvedAt||h.at)<3*DAY);
-  const clarify = allExpenses().filter(x=>x.job.technicianId===u.id && x.item.status==="clarify");
-  const sentBack = mine.filter(j=>j.review?.decision==="sent_back" && j.status==="working");
-
-  /* 1. One hero: greeting + the job you're going to now (Up next card with Open / Navigate / Call, and the next status step). */
-  const hero = el(`<section class="hero calmhero">
-    <div class="eyebrow">${esc(new Date().toLocaleDateString(undefined,{weekday:"long", month:"long", day:"numeric"}))}</div>
-    <h1>${greeting()}, ${esc(firstName(u.name))}</h1>
-    <div id="nextJob"></div></section>`);
-  if (next){
-    const c = customerById(next.customerId);
-    const nj = el(`<div class="upnext">
-      <div class="row wrap" style="gap:8px"><span class="upnext-tag">${icon("nav","sm")} Up next</span><span class="nxmeta">${esc(fmtDate(next.scheduledAt))} · ${esc(STATUS[next.status]?.label||next.status)}</span>${next.canceled?`<span class="pill bad">Canceled</span>`:""}</div>
-      <div class="nxname">${esc(c?.name||next.refNumber||"")}</div>
-      <div class="nxaddr">${esc(next.siteAddress)}${next.jobType?" · "+esc(cap(next.jobType)):""}</div>
-      <div class="nxact"><button class="btn primary lg" id="nxOpen">Open job ${icon("chev","sm")}</button>
-        <a class="roundbtn" href="${esc(mapsUrl(next.siteAddress))}" target="_blank" rel="noopener noreferrer" aria-label="Navigate">${icon("nav")}</a>
-        ${c?.phone?`<a class="roundbtn" href="tel:${esc(c.phone)}" aria-label="Call ${esc(c.phone)}">${icon("phone")}</a>`:""}</div>
-      ${can.advance(next)?`<button class="btn go lg block" id="nxAdv" style="margin-top:10px">${esc(STATUS[next.status].next)}</button>`:""}</div>`);
-    $("#nxOpen", nj).addEventListener("click", ()=>openJob(next.id));
-    { const nb = $("#nxAdv", nj); nb?.addEventListener("click", withBusy(nb, ()=>advanceJob(next))); }
-    $("#nextJob", hero).appendChild(nj);
-  } else $("#nextJob", hero).appendChild(el(`<div class="nxaddr" style="margin-top:6px">Nothing assigned right now.</div>`));
+  const day = new Date().toLocaleDateString(undefined,{weekday:"long", month:"long", day:"numeric"});
+  const hero = el(`<section class="hero homehero"><div class="eyebrow">${esc(day)}${!isField()?" · "+esc(S.config.companyName||""):""}</div><h1>${greeting()}, ${esc(firstName(u.name))}</h1><div id="nextJob"></div></section>`);
+  if (isSolo() && !soloEligible(u)) hero.appendChild(el(`<div class="callout bad" style="margin-top:8px">${icon("lock","sm")}<div><b>Solo is not allowed for this account.</b> ${esc(soloWhy(u))} Ask the owner to fix it under Team. Nothing can be saved until then.</div></div>`));
+  if (isField()){
+    const mine = visibleJobs().filter(j=>!isClosed(j)).sort(byTime);
+    const next = mine.find(j=>j.status!=="completion_review");
+    if (next){
+      const c = customerById(next.customerId);
+      const adv = can.advance(next) ? (isSolo() && next.status==="working" ? "Finish & close" : STATUS[next.status].next) : "";
+      const nj = el(`<div class="upnext compact">
+        <div class="row" style="gap:8px;min-width:0"><span class="upnext-tag">${icon("nav","sm")} Up next</span><span class="nxmeta">${esc(fmtDate(next.scheduledAt))} · ${esc(STATUS[next.status]?.label||next.status)}</span>${next.canceled?`<span class="pill bad">Canceled</span>`:""}</div>
+        <div class="nxname">${esc(c?.name||next.refNumber||"")}</div>
+        <div class="nxaddr">${esc(next.siteAddress)}${next.jobType?" · "+esc(cap(next.jobType)):""}</div>
+        <div class="nxact"><button class="btn primary lg" id="nxOpen">Open<span class="nxjob"> job</span> ${icon("chev","sm")}</button>${adv?`<button class="btn go lg" id="nxAdv">${esc(adv)}</button>`:""}
+          <a class="roundbtn" href="${esc(mapsUrl(next.siteAddress))}" target="_blank" rel="noopener noreferrer" aria-label="Navigate">${icon("nav")}</a>
+          ${c?.phone?`<a class="roundbtn" href="tel:${esc(c.phone)}" aria-label="Call ${esc(c.phone)}">${icon("phone")}</a>`:""}</div></div>`);
+      $("#nxOpen", nj).addEventListener("click", ()=>openJob(next.id));
+      { const nb = $("#nxAdv", nj); nb?.addEventListener("click", withBusy(nb, ()=>advanceJob(next))); }
+      $("#nextJob", hero).appendChild(nj);
+    } else $("#nextJob", hero).appendChild(el(`<div class="nxaddr">Nothing assigned right now.</div>`));
+  } else {
+    const open = S.jobs.filter(j=>!isClosed(j));
+    const line = S.role==="accountant" ? `${navCount("expenses")} expense(s) pending · ${allExpenses().filter(x=>x.item.status==="clarify").length} question(s) open`
+      : `${open.length} open job(s) · ${open.filter(todayJob).length} today · ${open.filter(j=>j.status==="completion_review").length} in review · ${openHazards().length} open red tag(s)`;
+    $("#nextJob", hero).appendChild(el(`<div class="nxaddr">${esc(line)}</div>`));
+  }
   wrap.appendChild(hero);
-
-  /* 2. Needs you: one line each. */
-  const items = [];
-  sentBack.forEach(j=> items.push({c:"bad", ic:"undo", t:`${j.refNumber} sent back by ${j.review.by||"supervisor"}`, s:j.review.reason||"", job:j.id}));
-  clarify.forEach(x=> items.push({c:"warn", ic:"receipt", t:`Accounting question · ${x.job.refNumber}`, s:`${x.item.description||""}: ${x.item.clarifyMsg||""}`, job:x.job.id, tab:"materials"}));
-  answered.forEach(h=> items.push({c:"ok", ic:"lifebuoy", t:`Supervisor answered · ${h.job.refNumber}`, s:h.response||"", job:h.job.id}));
+  /* Needs you: one compact strip (max 2 lines); tap opens the full list. */
+  const items = homeAlerts();
   if (items.length){
-    const sec = el(`<section class="sec"><div class="sech"><h2>Needs you</h2><span class="count">${items.length}</span></div><div class="card list"></div></section>`);
-    items.forEach(it=>{ const r = el(`<button class="lrow" style="--c:var(--${it.c})"><span class="lic">${icon(it.ic,"sm")}</span><span class="ltx"><b>${esc(it.t)}</b><span>${esc(it.s)}</span></span>${icon("chev","sm")}</button>`); r.addEventListener("click", ()=>openJob(it.job, it.tab)); $(".list", sec).appendChild(r); });
-    wrap.appendChild(sec);
+    const bad = items.some(a=>a.c==="bad");
+    const s = el(`<button type="button" class="astrip" style="--c:var(--${bad?"bad":"warn"})" id="needsYou"><span class="lic">${icon(items[0].ic,"sm")}</span><span class="atx"><b>${items.length} need${items.length>1?"":"s"} you</b> · ${esc(items[0].t)}${items.length>1?` · +${items.length-1} more`:""}</span>${icon("chev","sm")}</button>`);
+    s.addEventListener("click", ()=>openAlertList(items));
+    wrap.appendChild(s);
   }
-  /* Red tags this person recorded that are INCOMPLETE or have the MAIN GAS OFF (safety follow-up stays on the home screen). */
-  { const rd = rtDashEl(h=>h.byId===u.id); if (rd){ rd.classList.remove("mt"); wrap.appendChild(rd); } }
-
-  /* 3. Big buttons. */
-  const vanN = vanNeeds(u.id).length, openHelp = myHelp.filter(h=>h.status!=="resolved").length;
-  const tiles = el(`<div class="tiles">
-    <button class="tile" data-go="van" style="--c:var(--warn)"><span class="lic">${icon("box")}</span><b>Van stock</b>${vanN?`<span class="count">${vanN}</span>`:""}</button>
-    <button class="tile" data-go="knowledge" style="--c:var(--info)"><span class="lic">${icon("book")}</span><b>Knowledge</b></button>
-    <button class="tile" data-go="equipment" style="--c:var(--violet)"><span class="lic">${icon("box")}</span><b>Equipment</b></button>
-    <button class="tile" data-go="archive" style="--c:var(--ok)"><span class="lic">${icon("archive")}</span><b>My archive</b></button></div>`);
-  $$("[data-go]", tiles).forEach(b=>b.addEventListener("click", ()=>go(b.dataset.go)));
-  wrap.appendChild(tiles);
-
-  /* 4. The rest of the list (short; "Show all" for more). */
-  const sec = el(`<section class="sec"><div class="sech"><h2>${rest.length?"Later":"Your day"}</h2><span class="sechint">${mine.length} open · ${closedWeek} closed this week${openHelp?` · ${openHelp} waiting on help`:""}</span></div></section>`);
-  if (!rest.length) sec.appendChild(el(`<div class="card">${emptyState("calendar", next?"That's the only job on your list.":"No jobs on your list.")}</div>`));
-  else {
-    const list = el(`<div class="card list"></div>`); const SHOW = 4;
-    rest.forEach((j,i)=>{
-      const c = customerById(j.customerId); const n = jobUnseen(j.id);
-      const r = el(`<button class="jrow" ${i>=SHOW?"hidden":""}><span class="jt"><b class="mono">${esc(fmtTime(j.scheduledAt))}</b><span>${esc(fmtDay(j.scheduledAt))}</span></span>
-        <span class="ltx"><b>${esc(c?.name||j.refNumber)}${j.priority==="emergency"?` <span class="pill bad">Emergency</span>`:""}${j.canceled?` <span class="pill bad">Canceled</span>`:""}</b><span>${esc(j.siteAddress)}</span></span>
-        ${n?`<span class="count">${n}</span>`:""}${statusPill(j.status)}</button>`);
-      r.addEventListener("click", ()=>openJob(j.id)); list.appendChild(r);
-    });
-    sec.appendChild(list);
-    if (rest.length>SHOW){ const m = el(`<button class="btn ghost sm" style="align-self:flex-start">Show all ${rest.length}</button>`); m.addEventListener("click", ()=>{ $$(".jrow[hidden]", list).forEach(x=>x.hidden=false); m.remove(); }); sec.appendChild(m); }
-  }
-  wrap.appendChild(sec);
-  return wrap;
-}
-function dashDispatch(){
-  const wrap = el(`<div></div>`);
-  const open = S.jobs.filter(j=>!isClosed(j));
-  const unassigned = open.filter(j=>!j.technicianId);
-  const late = open.filter(isLate);
-  wrap.appendChild(el(`<div class="pagehead"><div><h1>Dispatch overview</h1><div class="sub">${esc(new Date().toLocaleDateString(undefined,{weekday:"long", month:"long", day:"numeric"}))}</div></div>${can.createJob()?`<button class="btn primary" id="nj">${icon("plus","sm")} New job</button>`:""}</div>`));
-  $("#nj", wrap)?.addEventListener("click", ()=>openJobForm());
-  wrap.appendChild(el(`<div class="grid g4">${kpi("Open jobs", open.length, "wrench")}${kpi("Unassigned", unassigned.length, "user", "", unassigned.length>0)}${kpi("Emergencies", open.filter(j=>j.priority==="emergency").length, "alert","", open.some(j=>j.priority==="emergency"))}${kpi("Running late", late.length, "clock", "30+ min past start", late.length>0)}</div>`));
-  { const rd = rtDashEl(mainGasOff); if (rd) wrap.appendChild(rd); }
-  wrap.appendChild(el(`<h3 class="mt2" style="margin-bottom:10px">Crew today</h3>`));
-  wrap.appendChild(crewLanes());
-  if (unassigned.length){ wrap.appendChild(el(`<h3 class="mt2" style="margin-bottom:10px">Needs a technician</h3>`)); wrap.appendChild(jobGrid(unassigned.sort(byTime))); }
-  return wrap;
-}
-function crewLanes(){
-  const card = el(`<div class="card"></div>`);
-  const techs = fieldUsers();
-  if (!techs.length){ card.innerHTML = emptyState("users","No technicians on the team yet."); return card; }
-  techs.forEach(t=>{
-    const jobs = S.jobs.filter(j=>j.technicianId===t.id && !isClosed(j) && (sameDay(j.scheduledAt, now()) || ts(j.scheduledAt)<Date.now())).sort(byTime);
-    const active = jobs.find(j=>["en_route","arrived","working"].includes(j.status));
-    const lane = el(`<div class="lane"><div class="row">${avatar(t)}<div><div style="font-weight:700">${esc(t.name)}</div><div class="tiny faint">${active?esc(STATUS[active.status].label+" · "+active.refNumber):jobs.length?"Scheduled":"Free today"}</div></div></div><div class="chips"></div></div>`);
-    const chips = $(".chips", lane);
-    if (!jobs.length) chips.appendChild(el(`<span class="hint">No jobs today.</span>`));
-    jobs.forEach(j=>{ const c = el(`<span class="chip"><span class="mono">${esc(fmtTime(j.scheduledAt))}</span> ${esc(customerById(j.customerId)?.name||j.refNumber)} ${statusPill(j.status)}</span>`); c.addEventListener("click", ()=>openJob(j.id)); chips.appendChild(c); });
-    card.appendChild(lane);
+  const tl = homeTiles();
+  const tiles = el(`<div class="tiles hometiles n${Math.min(tl.length, 8)}"></div>`);
+  tl.forEach(t=>{
+    const b = el(`<button type="button" class="tile" data-go="${esc(t.k)}" style="--c:var(--${esc(t.c)})"><span class="lic">${icon(t.ic)}</span><b>${esc(t.label)}</b>${t.n?`<span class="count">${esc(t.n)}</span>`:""}</button>`);
+    b.addEventListener("click", t.go); tiles.appendChild(b);
   });
-  return card;
-}
-function dashSupervisor(){
-  const wrap = el(`<div><div class="pagehead"><div><h1>Field oversight</h1><div class="sub">Reviews, help requests and crew status.</div></div></div></div>`);
-  const review = S.jobs.filter(j=>j.status==="completion_review");
-  const help = S.jobs.flatMap(j=>sub(j.id).help.filter(h=>h.status!=="resolved").map(h=>Object.assign({job:j},h)));
-  const onsite = S.jobs.filter(j=>["en_route","arrived","working"].includes(j.status));
-  wrap.appendChild(el(`<div class="grid g4">${kpi("Awaiting review", review.length, "checkcircle","",review.length>0)}${kpi("Open help requests", help.length, "lifebuoy","",help.length>0)}${kpi("Crew active now", onsite.length, "users")}${kpi("Open red tags", openHazards().length, "tag","",openHazards().length>0)}</div>`));
-  const od = S.hazards.filter(noticeOverdue);
-  if (od.length){
-    const a = el(`<div class="stack mt">${od.map(h=>`<div class="callout bad" data-hz="${esc(h.id)}" style="cursor:pointer">${icon("tag")}<div><b>Overdue — written notice to the gas utility.</b> ${esc(equipmentLabel(equipmentById(h.equipmentId)))} at ${esc(customerById(h.customerId)?.name||"site")} · was due ${esc(dueText(noticeDue(h)))}</div></div>`).join("")}</div>`);
-    $$("[data-hz]", a).forEach(n=>n.addEventListener("click", ()=>{ const h = S.hazards.find(x=>x.id===n.dataset.hz); if (!h) return; if (h.jobId && jobById(h.jobId)) openJob(h.jobId, "safety"); else if (h.equipmentId) openEquipment(h.equipmentId); }));
-    wrap.appendChild(a);
-  }
-  { const rd = rtDashEl(()=>true); if (rd) wrap.appendChild(rd); }
-  const g = el(`<div class="grid g-main mt2"><div><h3 style="margin-bottom:10px">Ready for your review</h3><div id="rv"></div></div><div><h3 style="margin-bottom:10px">Help requests</h3><div id="hp"></div></div></div>`);
-  $("#rv", g).appendChild(jobGrid(review, "Nothing waiting for review."));
-  const hp = $("#hp", g);
-  if (!help.length) hp.appendChild(el(`<div class="card">${emptyState("lifebuoy","No open help requests.")}</div>`));
-  help.slice(0,5).forEach(h=> hp.appendChild(helpCard(h)));
-  wrap.appendChild(g);
-  wrap.appendChild(el(`<h3 class="mt2" style="margin-bottom:10px">Crew today</h3>`)); wrap.appendChild(crewLanes());
+  wrap.appendChild(tiles);
   return wrap;
 }
-function dashAccountant(){
-  const all = allExpenses(); const pend = all.filter(x=>(x.item.status||"pending")==="pending");
-  const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0,0,0,0);
-  const approvedMonth = all.filter(x=>x.item.status==="approved" && ts(x.item.decidedAt||x.item.at)>=monthStart.getTime());
-  const wrap = el(`<div><div class="pagehead"><div><h1>Accounting</h1><div class="sub">Job materials and expenses submitted by the crew.</div></div><button class="btn primary" id="toExp">${icon("receipt","sm")} Open expense queue</button></div></div>`);
-  $("#toExp", wrap).addEventListener("click", ()=>go("expenses"));
-  wrap.appendChild(el(`<div class="grid g4">${kpi("Pending review", pend.length, "receipt","",pend.length>0)}${kpi("Pending total", money(pend.reduce((n,x)=>n+lineTotal(x.item),0)), "receipt")}${kpi("Approved this month", money(approvedMonth.reduce((n,x)=>n+lineTotal(x.item),0)), "checkcircle", approvedMonth.length+" item(s)")}${kpi("Waiting on tech reply", all.filter(x=>x.item.status==="clarify").length, "message")}</div>`));
-  wrap.appendChild(el(`<h3 class="mt2" style="margin-bottom:10px">Most recent</h3>`));
-  wrap.appendChild(expenseTable(all.slice(0,6)));
-  return wrap;
+/* ------------------------------ RED TAGS (list) ------------------------------ */
+/* Which red tags this person follows: field / Solo — recorded by them or on their jobs / appliances; office — all. */
+function rtMine(h){
+  if (!isField()) return true;
+  if (h.byId===S.userId) return true;
+  const j = h.jobId && jobById(h.jobId); if (j && j.technicianId===S.userId) return true;
+  return !!h.equipmentId && visibleJobs().some(x=>x.equipmentId===h.equipmentId);
 }
-function dashOwner(){
-  const wrap = el(`<div></div>`);
-  const open = S.jobs.filter(j=>!isClosed(j));
-  const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0,0,0,0);
-  const closedMonth = S.jobs.filter(j=>isClosed(j) && ts(j.closedAt||j.scheduledAt)>=monthStart.getTime());
-  wrap.appendChild(el(`<div class="hero"><div class="eyebrow">${esc(S.config.companyName||"Company")}</div><h1 style="margin-top:6px">${greeting()}${me()?", "+esc(firstName(me().name)):""}</h1><div class="dim" style="margin-top:4px">Here's where the business stands today.</div></div>`));
-  wrap.appendChild(el(`<div class="grid g4 mt">${kpi("Open jobs", open.length, "wrench")}${kpi("Closed this month", closedMonth.length, "checkcircle")}${kpi("Awaiting review", open.filter(j=>j.status==="completion_review").length, "clipboard")}${kpi("Open red tags", openHazards().length, "tag","",openHazards().length>0)}</div>`));
-  const g = el(`<div class="grid g-main mt2"><div class="card"><div class="card-h"><h3>Needs attention</h3></div><div id="al"></div></div><div class="card"><div class="card-h"><h3>Recent activity</h3></div><div id="act"></div></div></div>`);
-  const al = $("#al", g); const alerts = ownerAlerts();
-  if (!alerts.length) al.innerHTML = emptyState("checkcircle","Nothing urgent. Nice.");
-  alerts.forEach(a=>{ const r = el(`<div class="alertrow" style="--c:var(--${a.c})"><div class="ic">${icon(a.ic,"sm")}</div><div style="flex:1"><div style="font-weight:650">${esc(a.t)}</div><div class="hint">${esc(a.s)}</div></div>${icon("chev","sm")}</div>`); r.addEventListener("click", a.go); al.appendChild(r); });
-  const act = $("#act", g); const feed = activityFeed().slice(0,8);
-  if (!feed.length) act.innerHTML = emptyState("history","No activity yet.");
-  else { const tl = el(`<div class="tl"></div>`); feed.forEach(f=>tl.appendChild(timelineItem(f))); act.appendChild(tl); }
-  wrap.appendChild(g);
-  return wrap;
+const rtAttention = h=> tagOpen(h) || mainGasOff(h) || noticeOverdue(h) || (isV2(h) && rtMissing(h).length>0);
+function rtList(f){
+  const list = S.hazards.filter(rtMine);
+  const pick = {attention:rtAttention, open:tagOpen, incomplete:h=>isV2(h) && rtMissing(h).length>0, overdue:noticeOverdue, gasoff:mainGasOff, all:()=>true}[f] || rtAttention;
+  return list.filter(h=>{ try{ return pick(h); }catch(e){ return true; } });
+}
+function renderRedTags(){
+  const f = ["open","incomplete","overdue","gasoff","all"].includes(S.ui.rtF) ? S.ui.rtF : "open";
+  const chips = [["open","Open"],["incomplete","Incomplete"],["overdue","Overdue notice"],["gasoff","Main gas off"],["all","All"]];
+  const wrap = el(`<div class="lpage"><div class="pagehead"><div><h1>Red tags</h1><div class="sub">${isField()?"Red tags you recorded or on your jobs.":"Every red tag, open ones first."}</div></div></div>
+    <input class="in lsearch" id="q" data-nodraft="1" placeholder="Search address, appliance, description…" value="${esc(S.ui.rtQ||"")}" aria-label="Search red tags">
+    <div class="seg lchips">${chips.map(([k,l])=>`<button data-f="${k}" class="${f===k?"active":""}">${esc(l)} <span class="faint">${rtList(k).length}</span></button>`).join("")}</div>
+    <div id="list"></div></div>`);
+  $$("[data-f]", wrap).forEach(b=>b.addEventListener("click", ()=>{ S.ui.rtF = b.dataset.f; render(); }));
+  const draw = ()=>{
+    const q = String(S.ui.rtQ||"").trim().toLowerCase();
+    const list = rtList(f).filter(h=>!q || [tagAddress(h), h.description, h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"", customerById(tagCustomer(h))?.name, h.by].filter(Boolean).some(v=>String(v).toLowerCase().includes(q)))
+      .sort((a,b)=> (rtAttention(b)-rtAttention(a)) || ts(b.at)-ts(a.at));
+    const box = $("#list", wrap); box.innerHTML = "";
+    if (!list.length){ box.appendChild(el(`<div class="card">${emptyState("shield", f==="all"?"No red tags recorded.":"Nothing here.")}</div>`)); return; }
+    box.appendChild(listRows(list, h=>{
+      const past = !tagOpen(h);
+      const r = el(`<button type="button" class="lrow ${past && !rtAttention(h)?"old":""}" style="--c:var(--${tagOpen(h)?"bad":"slate"})"><span class="lic">${icon(mainGasOff(h)?"flame":"tag","sm")}</span><span class="ltx"><b>${esc(tagOpen(h)?rtLabel(h):h.status==="no_tag"?"No red tag needed":"Removed")}${mainGasOff(h)?" · MAIN GAS OFF":""}${noticeOverdue(h)?" · notice overdue":""}</b><span>${esc(h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"No appliance linked")} · ${esc(tagAddress(h)||"site")}</span><span>${esc(h.by||"")} · ${esc(fmtDate(h.at))}${isV2(h)&&rtMissing(h).length?" · INCOMPLETE — "+esc(missingText(h)):""}</span></span>${icon("chev","sm")}</button>`);
+      r.addEventListener("click", ()=>openTag(h)); return r;
+    }));
+  };
+  $("#q", wrap).addEventListener("input", e=>{ S.ui.rtQ = e.target.value; draw(); });
+  draw(); return wrap;
+}
+/* Compact rows inside one card: the first SHOW rows, then "Show all N". */
+function listRows(list, rowFn, show){
+  const SHOW = show||20;
+  const w = el(`<div class="stack tight"></div>`), card = el(`<div class="card list"></div>`);
+  list.forEach((x,i)=>{ const r = rowFn(x); if (i>=SHOW) r.hidden = true; card.appendChild(r); });
+  w.appendChild(card);
+  if (list.length>SHOW){ const m = el(`<button type="button" class="btn ghost sm showall" style="align-self:flex-start">Show all ${list.length}</button>`); m.addEventListener("click", ()=>{ $$(":scope > [hidden]", card).forEach(x=>x.hidden=false); m.remove(); }); w.appendChild(m); }
+  return w;
+}
+/* ------------------------------ JOBS (list) ------------------------------ */
+function jobRow(j){
+  const c = customerById(j.customerId); const n = jobUnseen(j.id); const hz = jobHazards(j).length;
+  const r = el(`<button type="button" class="jrow"><span class="jt"><b class="mono">${esc(fmtTime(j.scheduledAt))}</b><span>${esc(fmtDay(j.scheduledAt))}</span></span>
+    <span class="ltx"><b>${esc(c?.name||j.refNumber)}${j.priority==="emergency"?` <span class="pill bad">Emergency</span>`:""}${j.canceled?` <span class="pill bad">Canceled</span>`:""}${hz?` <span class="pill bad">Red tag</span>`:""}</b><span>${esc(j.refNumber)} · ${esc(j.siteAddress)}</span></span>
+    ${n?`<span class="count">${n}</span>`:""}${statusPill(j.status)}</button>`);
+  r.addEventListener("click", ()=>openJob(j.id)); return r;
+}
+function renderJobsList(){
+  const f = ["today","open","closed","all"].includes(S.ui.jobsF) ? S.ui.jobsF : "today";
+  const base = visibleJobs();
+  const pick = {today:j=>!isClosed(j) && (todayJob(j) || isLate(j)), open:j=>!isClosed(j), closed:isClosed, all:()=>true};
+  const wrap = el(`<div class="lpage"><div class="pagehead"><div><h1>${isField()?"My jobs":"Jobs"}</h1><div class="sub">Today and open jobs first.</div></div>${can.createJob()?`<button class="btn primary" id="nj">${icon("plus","sm")} New job</button>`:""}</div>
+    <input class="in lsearch" id="q" data-nodraft="1" placeholder="Search customer, address, ref…" value="${esc(S.ui.jobsQ||"")}" aria-label="Search jobs">
+    <div class="seg lchips">${[["today","Today"],["open","Open"],["closed","Closed"],["all","All"]].map(([k,l])=>`<button data-f="${k}" class="${f===k?"active":""}">${l} <span class="faint">${base.filter(pick[k]).length}</span></button>`).join("")}</div>
+    <div id="list"></div></div>`);
+  $("#nj", wrap)?.addEventListener("click", ()=>openJobForm());
+  $$("[data-f]", wrap).forEach(b=>b.addEventListener("click", ()=>{ S.ui.jobsF = b.dataset.f; render(); }));
+  const draw = ()=>{
+    const q = String(S.ui.jobsQ||"").trim().toLowerCase();
+    const list = base.filter(pick[f]).filter(j=>!q || [j.refNumber, customerById(j.customerId)?.name, j.siteAddress, j.jobType].filter(Boolean).some(v=>String(v).toLowerCase().includes(q)))
+      .sort((a,b)=> (isClosed(a)-isClosed(b)) || (todayJob(b)-todayJob(a)) || (isClosed(a) ? byTimeDesc(a,b) : byTime(a,b)));
+    const box = $("#list", wrap); box.innerHTML = "";
+    if (!list.length){ box.appendChild(el(`<div class="card">${emptyState("calendar", f==="today"?"No jobs today.":"No jobs match.")}</div>`)); return; }
+    box.appendChild(listRows(list, jobRow));
+  };
+  $("#q", wrap).addEventListener("input", e=>{ S.ui.jobsQ = e.target.value; draw(); });
+  draw(); return wrap;
 }
 /* Dashboard items for red tags: INCOMPLETE (until completed) and MAIN GAS OFF (until the restore is recorded). */
 function rtDashItems(filter){
@@ -2193,20 +2384,19 @@ function renderJob(id){
   }
   const c = customerById(j.customerId), t = userById(j.technicianId), e = equipmentById(j.equipmentId), s = sub(id);
   const closed = isClosed(j);
-  const wrap = el(`<div></div>`);
+  const wrap = el(`<div class="jobwrap"></div>`);
   const idx = STATUSES.indexOf(j.status);
+  /* Compact header (round 14): the Overview tab must fit one phone screen. The address is the Navigate button. */
   const head = el(`<div class="card jobhead">
     <div class="row between top">
       <div style="min-width:0">
-        <div class="row wrap" style="gap:6px">${statusPill(j.status)}${["high","emergency"].includes(j.priority)?prioPill(j.priority):""}${isLate(j)?`<span class="pill bad">Late</span>`:""}${j.canceled?`<span class="pill bad">Canceled</span>`:""}</div>
         <h1 class="jhname">${esc(c?.name||"No customer")}</h1>
-        <div class="jhsub">${esc(fmtDate(j.scheduledAt))} · ${esc(cap(j.jobType))}</div>
-        <div class="jhaddr">${esc(j.siteAddress)}</div>
+        <div class="jhsub row wrap">${statusPill(j.status)}${["high","emergency"].includes(j.priority)?prioPill(j.priority):""}${isLate(j)?`<span class="pill bad">Late</span>`:""}${j.canceled?`<span class="pill bad">Canceled</span>`:""}<span>${esc(fmtDate(j.scheduledAt))} · ${esc(cap(j.jobType))}</span></div>
       </div>
       <div class="row" id="headActions"></div>
     </div>
     <div class="jhrow">
-      <a class="pillbtn" href="${esc(mapsUrl(j.siteAddress))}" target="_blank" rel="noopener noreferrer">${icon("nav","sm")} Navigate</a>
+      <a class="pillbtn jhnav" href="${esc(mapsUrl(j.siteAddress))}" target="_blank" rel="noopener noreferrer" title="Navigate to ${esc(j.siteAddress)}">${icon("nav","sm")} <span class="jhaddr">Navigate · ${esc(j.siteAddress)}</span></a>
       ${c?.phone && S.role!=="accountant"?`<a class="pillbtn" href="tel:${esc(c.phone)}">${icon("phone","sm")} ${esc(c.phone)}</a>`:""}
       ${e?`<a class="pillbtn" href="#" id="eqLink">${icon("box","sm")} ${esc(equipmentLabel(e))}</a>`:`<span class="pillbtn static faint">${icon("box","sm")} No equipment linked</span>`}
       ${!isField()?`<span class="pillbtn static">${t?avatar(t,"sm")+" "+esc(t.name):`<span class="pill warn">Unassigned</span>`}</span>`:""}
@@ -2216,7 +2406,7 @@ function renderJob(id){
   </div>`);
   $("#eqLink", head)?.addEventListener("click", ev=>{ ev.preventDefault(); openEquipment(e.id); });
   const ha = $("#headActions", head);
-  if (can.editJob() && !closed){ const b = el(`<button class="btn sm">${icon("pencil","sm")} Edit</button>`); b.addEventListener("click", ()=>openJobForm(j)); ha.appendChild(b); }
+  if (can.editJob(j) && !closed){ const b = el(`<button class="btn sm" aria-label="Edit job" title="Edit job">${icon("pencil","sm")}<span class="edl"> Edit</span></button>`); b.addEventListener("click", ()=>openJobForm(j)); ha.appendChild(b); }
   wrap.appendChild(head);
 
   if (closed) wrap.appendChild(el(`<div class="lock">${icon("lock")}<span><b>Closed and read-only.</b> Approved by ${esc(j.review?.by||"supervisor")}${j.closedAt?" on "+esc(fmtDateOnly(j.closedAt)):""}. Nothing can be added or changed. Everything in this job stays private to the trade team.</span></div>`));
@@ -2227,7 +2417,8 @@ function renderJob(id){
   // primary action bar
   const bar = el(`<div class="actionbar mt mobile-sticky jobbar"></div>`);
   if (can.advance(j)){
-    const label = STATUS[j.status].next;
+    /* Solo: "Finish & close" is the self-approval (approveJob with all safety hard blocks). */
+    const label = isSolo() && j.status==="working" ? "Finish & close" : STATUS[j.status].next;
     const b = el(`<button class="btn ${j.status==="working"?"primary":"go"} lg">${icon(j.status==="working"?"send":"chev")} ${esc(label)}</button>`);
     b.addEventListener("click", withBusy(b, ()=>advanceJob(j))); bar.appendChild(b);
   }
@@ -2237,20 +2428,23 @@ function renderJob(id){
     else { const a = el(`<button class="btn go lg">${icon("check")} Approve &amp; close</button>`); a.addEventListener("click", withBusy(a, ()=>approveJob(j))); bar.append(a, r); }
   }
   if (!closed && j.status==="completion_review" && !can.approve(j)) bar.appendChild(el(`<span class="pill info">Waiting for a supervisor to review</span>`));
-  if (!closed && isField() && j.technicianId===S.userId){ const h = el(`<button class="btn lg helpbtn" aria-label="Ask supervisor" title="Ask supervisor">${icon("lifebuoy")}<span>Ask supervisor</span></button>`); h.addEventListener("click", ()=>openHelpForm(j)); bar.appendChild(h); }
+  if (!closed && isField() && !isSolo() && j.technicianId===S.userId){ const h = el(`<button class="btn lg helpbtn" aria-label="Ask supervisor" title="Ask supervisor">${icon("lifebuoy")}<span>Ask supervisor</span></button>`); h.addEventListener("click", ()=>openHelpForm(j)); bar.appendChild(h); }
   if (bar.children.length) wrap.appendChild(bar);
 
   const leakOn = !!S.config.modules.leakTest || leakNotPassed(j); /* a failed result stays reachable for a re-test */
   const tabs = [["overview","Overview","home"],["tasks","To-do","list"],["readings","Readings","gauge"],["notes","Notes","pencil","notes"],["media","Photos","image","media"]]
     .concat(leakOn?[["leak","Leak test","droplet"]]:[])
-    .concat([["materials","Materials","receipt","materials"],["safety","Safety","tag"],["completion","Checklist","clipboard"],["timeline","Timeline","history"]]);
+    .concat([["materials","Materials","receipt","materials"],["safety","Red tag / Safety","tag"],["completion","Checklist","clipboard"]])
+    .concat(s.help.length?[["help","Help","lifebuoy"]]:[])
+    .concat([["timeline","Timeline","history"]]);
   if (!tabs.some(t=>t[0]===S.view.jobTab)) S.view.jobTab = "overview";
-  const tb = el(`<div class="tabs" role="tablist"></div>`);
+  /* The tab row stays at the top of the page while a long tab (timeline, notes) scrolls. */
+  const tb = el(`<div class="tabs jobtabs" role="tablist"></div>`);
   tabs.forEach(([k,label,ic,sec])=>{
     const n = sec ? sectionUnseen(id, sec).length : 0;
     const extra = k==="safety" && hz.length ? `<span class="count">!</span>` : "";
     const b = el(`<button role="tab" class="${S.view.jobTab===k?"active":""}">${icon(ic,"sm")} ${esc(label)}${n?`<span class="count">${n}</span>`:""}${extra}</button>`);
-    b.addEventListener("click", ()=>{ S.view.jobTab = k; if (sec) markSeen(id, sec); renderMain(); renderSide(); renderTabbar();
+    b.addEventListener("click", ()=>{ S.view.jobTab = k; if (sec) markSeen(id, sec); renderMain(); renderSide(); renderTabbar(); scrollMainTop();
       /* Safety tab: re-read the current user once, so the red-tag button matches the latest licence (redraws only on a change). */
       if (k==="safety") freshMe(null, {quiet:true}); });
     tb.appendChild(b);
@@ -2258,29 +2452,44 @@ function renderJob(id){
   wrap.appendChild(tb);
   const sec = (tabs.find(t=>t[0]===S.view.jobTab)||[])[3];
   if (sec) markSeen(id, sec);
-  const R = {overview:jobOverview, tasks:jobTasks, readings:jobReadings, notes:jobNotes, media:jobMedia, leak:jobLeak, materials:jobMaterials, safety:jobSafety, completion:jobChecklist, timeline:jobTimeline};
+  const R = {overview:jobOverview, help:jobHelp, tasks:jobTasks, readings:jobReadings, notes:jobNotes, media:jobMedia, leak:jobLeak, materials:jobMaterials, safety:jobSafety, completion:jobChecklist, timeline:jobTimeline};
   wrap.appendChild((R[S.view.jobTab]||jobOverview)(j, s));
   return wrap;
 }
 function equipmentLabel(e){ return e ? `${e.manufacturer||""} ${e.model||""}`.trim() + (e.type?` (${e.type})`:"") : "—"; }
 
+/* Overview (round 14): key facts as small tiles that fit one phone screen; each opens its tab. */
 function jobOverview(j, s){
-  const g = el(`<div class="grid g-main"><div class="stack" id="l"></div><div class="stack" id="r"></div></div>`);
   const items = completionItems(j); const done = items.filter(i=>i.ok).length;
-  const prog = el(`<div class="card"><div class="row" style="gap:14px"><div class="ring" style="--p:${Math.round(done/items.length*100)}"><span>${done}/${items.length}</span></div><div style="flex:1"><h3>Closing checklist</h3><div class="hint">${done===items.length?"Everything needed to close is in.":(items.length-done)+" item"+(items.length-done>1?"s":"")+" left before you can submit."}</div></div><button class="btn sm" id="ck">View</button></div></div>`);
-  $("#ck", prog).addEventListener("click", ()=>{ S.view.jobTab="completion"; renderMain(); });
-  $("#l", g).appendChild(tasksCard(j, true));
-  $("#l", g).appendChild(prog);
-  const notes = el(`<div class="card"><div class="card-h"><h3>Latest notes</h3><button class="btn sm ghost" id="an">All notes ${icon("chev","sm")}</button></div><div class="stack tight" id="nl"></div></div>`);
-  $("#an", notes).addEventListener("click", ()=>{ S.view.jobTab="notes"; renderMain(); });
-  if (!liveNotes(s).length) $("#nl", notes).innerHTML = `<div class="hint">No notes yet.</div>`;
-  liveNotes(s).slice(0,3).forEach(n=> $("#nl", notes).appendChild(el(`<div class="note"><div class="meta">${esc(n.by)} · ${esc(ago(n.at))}</div>${esc(n.text)}</div>`)));
-  $("#l", g).appendChild(notes);
-  if (s.media.length){
-    const ph = el(`<div class="card"><div class="card-h"><h3>Photos</h3><span class="hint">${s.media.length}</span></div><div class="thumbs"></div></div>`);
-    s.media.slice(0,4).forEach(m=> $(".thumbs", ph).appendChild(thumb(m)));
-    $("#l", g).appendChild(ph);
-  }
+  const todo = todoTasks(j), tdone = todo.filter(t=>t.done||t.skipped).length;
+  const notes = liveNotes(s), hz = jobHazards(j), e = equipmentById(j.equipmentId);
+  const openHelp = s.help.filter(h=>h.status!=="resolved").length;
+  const leakOn = !!S.config.modules.leakTest || leakNotPassed(j);
+  const lk = leakResultKind(effectiveLeak(j));
+  const F = [
+    {k:"completion", t:"Checklist", v:`${done}/${items.length} done`, c:done===items.length?"ok":items.some(i=>!i.ok && i.safety)?"bad":"warn"},
+    {k:"tasks", t:"To-do", v:todo.length?`${tdone}/${todo.length} done`:`${workLog(j).length} work item(s)`, c:todo.length && tdone<todo.length?"warn":"ok"},
+    {k:"notes", t:"Notes", v:notes.length?`${notes.length} · ${notes[0].text}`:"None yet", c:notes.length?"ok":"warn"},
+    {k:"media", t:"Photos", v:s.media.length?`${s.media.length} photo(s)`:"None yet", c:s.media.length?"ok":"warn"},
+  ];
+  if (leakOn) F.push({k:"leak", t:"Leak test", v:lk ? cap(lk==="pass"?"pass":lk==="fail"?"FAIL":lk) : j.leakTest?.status==="skipped" ? "Skipped" : "Not recorded", c:lk==="pass"||j.leakTest?.status==="skipped"?"ok":lk?"bad":"warn"});
+  F.push({k:"safety", t:"Red tag", v:hz.length?`${hz.length} open`:"None open", c:hz.length?"bad":"ok"});
+  if (s.help.length) F.push({k:"help", t:"Help", v:openHelp?`${openHelp} waiting`:"Answered", c:openHelp?"warn":"ok"});
+  /* No equipment linked: a tile to link it (the linked unit is the button in the header). */
+  if (!e && can.editJob(j) && !isClosed(j)) F.push({k:"equipment", t:"Equipment", v:"Not linked", c:"slate"});
+  const g = el(`<div class="ovgrid"></div>`);
+  F.forEach(f=>{
+    const b = el(`<button type="button" class="fact" data-tab="${esc(f.k)}" style="--c:var(--${f.c})"><span class="fk"><i class="vdot"></i>${esc(f.t)}</span><span class="fv">${esc(f.v)}</span></button>`);
+    b.addEventListener("click", ()=>{
+      if (f.k==="equipment"){ if (e) openEquipment(e.id); else if (can.editJob(j) && !isClosed(j)) openJobForm(j); else toast("No equipment linked to this job."); return; }
+      S.view.jobTab = f.k; renderMain(); scrollMainTop();
+    });
+    g.appendChild(b);
+  });
+  return g;
+}
+/* Help requests on this job (supervisor answers here). */
+function jobHelp(j, s){
   const help = el(`<div class="card"><div class="card-h"><h3>Supervisor help</h3></div><div class="stack tight" id="hl"></div></div>`);
   if (!s.help.length) $("#hl", help).innerHTML = `<div class="hint">No help requested on this job.</div>`;
   s.help.forEach(h=>{
@@ -2289,12 +2498,7 @@ function jobOverview(j, s){
     if (h.status!=="resolved" && ["owner","supervisor"].includes(S.role) && !isClosed(j)){ const b = el(`<button class="btn sm primary" style="margin-top:8px">Answer</button>`); b.addEventListener("click", ()=>answerHelp(j,h)); n.appendChild(b); }
     $("#hl", help).appendChild(n);
   });
-  $("#r", g).appendChild(help);
-  if (S.config.modules.leakTest || leakNotPassed(j)) $("#r", g).appendChild(el(`<div class="card"><div class="card-h"><h3>Leak test</h3></div>${leakChip(j)}</div>`));
-  const e = equipmentById(j.equipmentId);
-  if (e){ const ec = el(`<div class="card"><div class="card-h"><h3>Equipment</h3><button class="btn sm ghost">Passport ${icon("chev","sm")}</button></div><div style="font-weight:700">${esc(equipmentLabel(e))}</div><div class="hint mono">S/N ${esc(e.serial||"—")}</div><div class="hint">${esc(equipmentAge(e))}</div></div>`); $("button", ec).addEventListener("click", ()=>openEquipment(e.id)); $("#r", g).appendChild(ec); }
-  else if (can.editJob() && !isClosed(j)){ const ec = el(`<div class="card"><div class="card-h"><h3>Equipment</h3></div><div class="hint">No equipment linked. Linking builds the unit's service history.</div><button class="btn sm mt">${icon("plus","sm")} Link equipment</button></div>`); $("button", ec).addEventListener("click", ()=>openJobForm(j)); $("#r", g).appendChild(ec); }
-  return g;
+  return help;
 }
 
 /* ---- status flow ---- */
@@ -2317,6 +2521,8 @@ async function freshJob(j, allowed){
 const OPEN_STATUSES = STATUSES.filter(s=>s!=="completed");
 const EDITABLE_READING_STATUSES = STATUSES.filter(s=>s!=="completed" && s!=="completion_review");
 async function advanceJob(j){
+  /* Solo "Finish & close" = self-approval: the same checks as approving (fresh job, fresh user, every safety item). */
+  if (isSolo() && j.status==="working") return approveJob(j, true);
   return once("status:"+j.id, async ()=>{
     const shown = j.status;
     if (!(await freshJob(j, [shown]))) return;
@@ -2372,7 +2578,10 @@ const SELF_APPROVE_MSG = "Only a G2 or G1 can approve a job they worked on. Anot
 const SELF_APPROVE_SHORT = "Another G2+ must approve";
 /* The person viewing worked on this job and isn't G2/G1: the Approve button is not shown (approveJob still checks). */
 const cantSelfApprove = j=>{ const u = me(); return !!u && workedOnJob(j, u.id) && !hasLic(u, "G2"); };
-async function approveJob(j){
+/* solo=true: a Solo user's "Finish & close" on their own job (status Working). Self-approval: R27 checked on a fresh read,
+   every safety item still hard-blocks, other missing items need a typed reason (saved in the timeline). */
+async function approveJob(j, solo){
+  solo = solo===true;
   return once("status:"+j.id, async ()=>{
     /* The approver is fixed when the button is pressed, even if "Viewing as" changes while a box is open. */
     const approver = me();
@@ -2380,14 +2589,19 @@ async function approveJob(j){
     /* Re-read the job, its details and the red tags, then check who may approve and what is missing. null = stop. */
     /* reread: always read again (second check). The first check skips the read if the button press already did it (requireMe). */
     const check = async (reread)=>{
-      if (!(await freshJob(j, ["completion_review"]))) return null;
+      if (!(await freshJob(j, solo ? ["working"] : ["completion_review"]))) return null;
       if (!(await loadJobSub(j.id))){ toast("Couldn't check the latest job details. Try again.", "bad"); return null; }
       if (!(await freshHazards({noRender:true}))) return null;
       /* Re-read the approver: the licence may have been lowered (or the account turned off) on another device. */
       if (!(await freshMe(approver, {once:!reread}))) return null;
       if (approver.active===false){ toast(OFF_MSG, "bad"); render(); return null; }
-      if (!["owner","supervisor"].includes(approver.role)){ toast("Only an owner or supervisor can approve a job.", "bad"); render(); return null; }
-      const self = workedOnJob(j, approver.id);
+      if (solo){
+        if (approver.role!=="solo"){ toast("Only a Solo user can finish and close their own job.", "bad"); render(); return null; }
+        if (!soloEligible(approver)){ toast(SOLO_REFUSE+" "+soloWhy(approver), "bad"); render(); return null; }
+        if (j.technicianId!==approver.id){ toast("This job is not yours — nothing was changed.", "bad"); render(); return null; }
+      }
+      else if (!["owner","supervisor"].includes(approver.role)){ toast("Only an owner or supervisor can approve a job.", "bad"); render(); return null; }
+      const self = solo || workedOnJob(j, approver.id);
       if (self && !hasLic(approver, "G2")){ toast(SELF_APPROVE_MSG, "bad"); render(); return null; }
       const items = completionItems(j);
       const hard = items.filter(i=>!i.ok && i.safety);
@@ -2407,12 +2621,14 @@ async function approveJob(j){
     if (!missing.length) reason = null;
     const review = {decision:"approved", by:approver.name||"Supervisor", byId:approver.id, at:now()};
     if (selfApproved) review.selfApproved = true;
+    if (solo) review.solo = true;
     if (reason){ review.overrideReason = reason; review.overrideItems = missing.map(m=>m.label); }
     const patch = {status:"completed", closedAt:now(), review};
+    if (solo){ patch.submittedAt = review.at; patch.submittedById = approver.id; patch.submittedBy = approver.name||""; }
     if (!(await writeDoc("jobs/"+j.id, patch, true))) return;
     Object.assign(j, patch);
-    await logEvent(j.id, "status", {status:"completed", note:"Approved and closed"+(selfApproved?" · self-approved":"")+(reason?` · closed with items missing (${review.overrideItems.join(", ")}). Reason: ${reason}`:""), by:approver.name||"Supervisor", byId:approver.id});
-    if (j.technicianId) await notify(`${patch.review.by} approved ${j.refNumber}. It's closed and in the archive.`, {toUser:j.technicianId, jobId:j.id, fromId:approver.id});
+    await logEvent(j.id, "status", {status:"completed", note:(solo?"Finished and closed":"Approved and closed")+(solo?" · self-approved (Solo)":selfApproved?" · self-approved":"")+(reason?` · closed with items missing (${review.overrideItems.join(", ")}). Reason: ${reason}`:""), by:approver.name||"Supervisor", byId:approver.id});
+    if (j.technicianId && !solo) await notify(`${patch.review.by} approved ${j.refNumber}. It's closed and in the archive.`, {toUser:j.technicianId, jobId:j.id, fromId:approver.id});
     playChime("success"); celebrate();
     toast(`${j.refNumber} closed and moved to the Archive.`); render();
   });
@@ -2475,26 +2691,31 @@ function openJobForm(j){
   const unknownOpt = id=> `<option value="${esc(id)}" selected>(unknown — ${esc(id)})</option>`;
   /* A customer that isn't loaded keeps a placeholder too, so the address can still be corrected (even while the customer is locked). */
   const custOpts = (j?.customerId && !customerById(j.customerId) ? unknownOpt(j.customerId) : "")+S.customers.slice().sort((a,b)=>String(a.name).localeCompare(b.name)).map(c=>`<option value="${esc(c.id)}" ${j?.customerId===c.id?"selected":""}>${esc(c.name)}</option>`).join("");
-  const techOpts = `<option value="">Unassigned</option>`+(curTech?`<option value="${esc(curTech.id)}" selected>${esc(userLabel(curTech))}</option>`:j?.technicianId && !userById(j.technicianId)?unknownOpt(j.technicianId):"")+fieldUsers().map(u=>`<option value="${esc(u.id)}" ${j?.technicianId===u.id?"selected":""}>${esc(userLabel(u))}</option>`).join("");
+  /* Solo: every job is their own — the technician is always the Solo user (fixed). */
+  const soloMe = isSolo() ? me() : null;
+  const techOpts = soloMe ? `<option value="${esc(soloMe.id)}" selected>${esc(userLabel(soloMe))}</option>` : `<option value="">Unassigned</option>`+(curTech?`<option value="${esc(curTech.id)}" selected>${esc(userLabel(curTech))}</option>`:j?.technicianId && !userById(j.technicianId)?unknownOpt(j.technicianId):"")+fieldUsers().map(u=>`<option value="${esc(u.id)}" ${j?.technicianId===u.id?"selected":""}>${esc(userLabel(u))}</option>`).join("");
   const b = el(`<form>${modalHead(editing?"Edit "+j.refNumber:"New job", editing?"Changes are recorded in the job timeline.":"Fields marked * are required.")}
-    <div class="grid g2">
+    <div class="fstep" data-title="Customer and address"><div class="grid g2">
       <div class="field"><label>Customer *</label><select name="customerId" required ${eqLocked?"disabled":""}><option value="">Choose…</option>${custOpts}<option value="__new">+ New customer</option></select>${eqLocked?`<div class="hint">${esc(lockWhy)}</div>`:""}</div>
       <div class="field"><label>Reference #</label><input name="refNumber" value="${esc(j?.refNumber||nextRef())}" ${editing?"readonly":""}></div>
       <div class="field newc" hidden><label>New customer name *</label><input name="newName"></div>
       <div class="field newc" hidden><label>Phone</label><input name="newPhone" type="tel"></div>
       <div class="field" style="grid-column:1/-1"><label>Service address *</label><input name="siteAddress" required value="${esc(j?.siteAddress||"")}" placeholder="Street, city, province">${editing?`<div class="hint">Can always be corrected. Each change is recorded in the job timeline.</div>`:""}</div>
+    </div></div>
+    <div class="fstep" data-title="When, who and what"><div class="grid g2">
       <div class="field"><label>Date &amp; time *</label><input type="datetime-local" name="scheduledAt" required value="${esc(toLocalInput(j?.scheduledAt))}"></div>
-      <div class="field"><label>Technician</label><select name="technicianId" ${inReview?"disabled":""}>${techOpts}</select>${inReview?`<div class="hint">Locked while waiting for review.</div>`:""}</div>
+      <div class="field"><label>Technician</label><select name="technicianId" ${inReview||soloMe?"disabled":""}>${techOpts}</select>${soloMe?`<div class="hint">Solo: your jobs are always yours.</div>`:inReview?`<div class="hint">Locked while waiting for review.</div>`:""}</div>
       <div class="field"><label>Trade *</label><select name="requiredTrade">${Object.entries(THEMES).map(([k,v])=>`<option value="${k}" ${(j?.requiredTrade||S.config.activeTheme)===k?"selected":""}>${esc(v.label)}</option>`).join("")}</select></div>
       <div class="field"><label>Job type *</label><select name="jobType">${JOB_TYPES.map(t=>`<option value="${t}" ${j?.jobType===t?"selected":""}>${cap(t)}</option>`).join("")}</select></div>
       <div class="field"><label>Priority *</label><select name="priority">${PRIORITIES.map(p=>`<option value="${p}" ${(j?.priority||"normal")===p?"selected":""}>${cap(p)}</option>`).join("")}</select></div>
       <div class="field"><label>Equipment</label><select name="equipmentId" ${eqLocked?"disabled":""}></select>${eqLocked?`<div class="hint">${esc(lockWhy)}</div>`:""}</div>
-    </div>
-    ${editing?"":`<div class="field mt"><label>Notes for the technician</label><textarea name="notes" placeholder="Gate code, parking, what the customer reported…"></textarea></div>
+    </div></div>
+    ${editing?"":`<div class="fstep" data-title="Notes and to-do"><div class="field"><label>Notes for the technician</label><textarea name="notes" placeholder="Gate code, parking, what the customer reported…"></textarea></div>
     <div class="grid g2 mt" style="align-items:end"><div class="field"><label>To-do template</label><select name="tpl"><option value="">None</option>${Object.keys(TASK_TEMPLATES).map(k=>`<option value="${esc(k)}">${esc(k)}</option>`).join("")}</select></div><div class="hint">Pick one to fill the list, then edit it.</div></div>
-    <div class="field mt"><label>To-do for the technician (one per line)</label><textarea name="tasks" placeholder="Leave empty if there's nothing specific"></textarea></div>`}
+    <div class="field mt"><label>To-do for the technician (one per line)</label><textarea name="tasks" placeholder="Leave empty if there's nothing specific"></textarea></div></div>`}
     <div id="warn" class="stack tight mt"></div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">${editing?"Save changes":"Create job"}</button></div></form>`);
+  stepWizard(b, {saveAny:editing});
   showModal(b, {wide:true});
   const f = b;
   function fillEquip(){
@@ -2527,7 +2748,7 @@ function openJobForm(j){
   const formVal = k=> k==="siteAddress" ? f.siteAddress.value.trim() : f[k].value;
   const open0 = {}; FIELDS.forEach(k=> open0[k] = formVal(k));
   onSubmit(b, async ()=>{
-    if (!roleGate(editing ? can.editJob() : can.createJob(), editing ? "Your role can't change jobs." : "Your role can't create jobs.")) return;
+    if (!roleGate(editing ? can.editJob(j) : can.createJob(), editing ? "Your role can't change jobs." : "Your role can't create jobs.")) return;
     let customerId = f.customerId.value;
     const siteAddress = f.siteAddress.value.trim();
     if (!customerId && !f.customerId.disabled){ fieldErr(f.customerId, "Choose a customer."); return; }
@@ -2542,7 +2763,7 @@ function openJobForm(j){
       f.customerId.insertBefore(el(`<option value="${esc(customerId)}">${esc(name)}</option>`), f.customerId.lastElementChild);
       f.customerId.value = customerId; $$(".newc", b).forEach(n=>n.hidden=true);
     }
-    const all = {customerId, siteAddress, scheduledAt:when.toISOString(), technicianId:f.technicianId.value||null,
+    const all = {customerId, siteAddress, scheduledAt:when.toISOString(), technicianId:isSolo() ? S.userId : (f.technicianId.value||null),
       requiredTrade:f.requiredTrade.value, jobType:f.jobType.value, priority:f.priority.value, equipmentId:f.equipmentId.value||null};
     if (editing){
       const touched = FIELDS.filter(k=> formVal(k)!==open0[k]);
@@ -3578,10 +3799,12 @@ async function clearForm(h, audit, tagName){
   const rcHtml = ()=>{ const rc = ratingChangesSince(h); return rc.length ? `<div class="callout bad mt">${icon("alert","sm")}<div>${rc.map(c=>`<div><b>${esc(ratingChangeLine(c))}</b></div>`).join("")}<div class="hint">Check the rating plate before removing this red tag.</div></div></div>` : ""; };
   let rcSeen = ratingChangesSince(h).length;
   const b = el(`<form>${modalHead("Remove red tag", tagName)}
+    <div class="fstep" data-title="Repair">
     <div class="field"><label>Corrective action — what was repaired *</label><textarea name="fixText"></textarea></div>
     <div class="field mt"><label>Why it is safe now *</label><textarea name="safeReason" placeholder="What you checked that shows it is safe to use."></textarea></div>
-    <div class="field mt" data-bar><label>Photos (repaired appliance, tag removed) — optional</label></div>
-    <div class="field mt"><label>Removed by *</label>
+    <div class="field mt" data-bar><label>Photos (repaired appliance, tag removed) — optional</label></div></div>
+    <div class="fstep" data-title="Who removed it" data-whostep>
+    <div class="field"><label>Removed by *</label>
       <label class="check"><input type="radio" name="who" value="me" ${rule.ok?"checked":"disabled"}><span>Me<div class="hint" data-mewhy ${rule.ok?"hidden":""}>${esc(rule.why)}</div></span></label>
       <label class="check"><input type="radio" name="who" value="inspector" ${rule.ok?"":"checked"}><span>A TSSA inspector</span></label></div>
     <div class="callout bad mt" data-meoff hidden>${icon("alert","sm")}<div data-meofftext></div></div>
@@ -3592,12 +3815,14 @@ async function clearForm(h, audit, tagName){
       <div class="field"><label>TSSA certificate number *</label><input name="rcert" value="${esc(u.tssaCertNumber||"")}"></div>
       <div class="field" style="grid-column:1/-1"><label>Your address *</label><input name="raddr" value="${esc(u.address||"")}"></div>
     </div>
-    <div class="field mt" data-in ${rule.ok?"hidden":""}><label>Inspector name *</label><input name="inspector"></div>
-    <div class="field mt"><label>Removal notice sent to the gas distributor at *</label><input type="datetime-local" name="notice"></div>
+    <div class="field mt" data-in ${rule.ok?"hidden":""}><label>Inspector name *</label><input name="inspector"></div></div>
+    <div class="fstep" data-title="Notice to the gas distributor">
+    <div class="field"><label>Removal notice sent to the gas distributor at *</label><input type="datetime-local" name="notice"></div></div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn go">${icon("check","sm")} Remove red tag</button></div></form>`);
   const bar = addBar({labels:["Repaired appliance","Tag removed","Other"], defaultLabel:"Repaired appliance", textarea:b.safeReason});
   $("[data-bar]", b).appendChild(bar.node);
   addNowBtns(b);
+  stepWizard(b);
   const ov = showModal(b, {wide:true}); ov._keep = true;
   const sync = ()=>{ const w = b.who.value; $("[data-me]", b).hidden = w!=="me"; $("[data-in]", b).hidden = w!=="inspector"; };
   /* Once a choice is picked, the "you can no longer remove it yourself" box has done its job. */
@@ -3616,13 +3841,15 @@ async function clearForm(h, audit, tagName){
     if (r.ok) off.hidden = true;
     meIn.disabled = !r.ok; why.hidden = r.ok; why.textContent = r.why;
     $("[data-unk]", b).innerHTML = unkHtml(r); $("[data-rc]", b).innerHTML = rcHtml(); sync();
+    /* Show the "Who removed it" step, so the refusal and the new choices are on screen. */
+    goStep($("[data-whostep] input", b));
     return msg;
   };
   onSubmit(b, async ()=>{
     const action = b.fixText.value.trim(); if (!action){ fieldErr(b.fixText, "Write the corrective action first."); return; }
     const safeReason = b.safeReason.value.trim(); if (!safeReason){ fieldErr(b.safeReason, "Write why it is safe now."); return; }
     const who = b.who.value;
-    if (who!=="me" && who!=="inspector"){ toast("Choose who removed the red tag.","bad"); return; }
+    if (who!=="me" && who!=="inspector"){ goStep($("input[name=who]", b)); toast("Choose who removed the red tag.","bad"); return; }
     let removerName, removerAddress = "", removerTssaCert = "";
     /* Re-read the equipment again: the rating may have been changed on another device while this form was open. */
     if (!(await freshEquipment(ruleEquipmentId(h), true))) return;
@@ -4236,7 +4463,7 @@ function completionItems(j){
   if (imm.length) items.push({label:"red tag steps 1–3 recorded (gas shut off, customer informed, gas utility told)", ok:imm.every(h=>!immStepsMissing(h)), bad:true, safety:true, tab:"safety", hint:"Record each step with its time on the red tag."});
   const other = hz.filter(h=>!isImmediate(h));
   if (other.length) items.push({label:"red tag: distributor notice time recorded", ok:other.every(h=>stepOk(h.distributorNotifiedAt)), tab:"safety", hint:"Record when the gas distributor was told."});
-  items.push({label:"help requests answered", ok:s.help.every(h=>h.status==="resolved"), tab:"overview", hint:"Wait for the supervisor's answer."});
+  items.push({label:"help requests answered", ok:s.help.every(h=>h.status==="resolved"), tab:s.help.length?"help":"overview", hint:"Wait for the supervisor's answer."});
   return items;
 }
 function jobChecklist(j){
@@ -4332,47 +4559,56 @@ function maintenanceDue(e){
 }
 function renderEquipment(){
   if (S.view.equipmentId) return renderEquipmentDetail(S.view.equipmentId);
-  const wrap = el(`<div><div class="pagehead"><div><h1>Equipment passport</h1><div class="sub">Every unit you service, with its history, photos, red tags and QR status.</div></div>${S.role!=="accountant"?`<button class="btn primary" id="add">${icon("plus","sm")} Add equipment</button>`:""}</div>
-    <div class="row wrap" style="margin-bottom:12px"><input class="in" id="q" placeholder="Search make, model, serial, customer…" value="${esc(S.ui.eqQ)}" style="max-width:360px"><label class="row small"><input type="checkbox" id="due" ${S.ui.eqDue?"checked":""}> Maintenance due only</label></div><div id="list"></div></div>`);
+  if (S.ui.eqDue){ S.ui.eqF = "due"; S.ui.eqDue = false; } /* "maintenance due" link from the owner's list */
+  const f = ["all","redtag","due","qr"].includes(S.ui.eqF) ? S.ui.eqF : "all";
+  const redTagged = e=> openHazards(h=>h.equipmentId===e.id).length>0;
+  const pick = {all:()=>true, redtag:redTagged, due:maintDueOrUnreadable, qr:e=>e.qrStatus==="active"};
+  let base = S.equipment;
+  if (isField() && !isSolo()){ const mineCust = new Set(visibleJobs().map(j=>j.customerId)); base = base.filter(e=>mineCust.has(e.siteCustomerId)); }
+  const wrap = el(`<div class="lpage"><div class="pagehead"><div><h1>Equipment passport</h1><div class="sub">Every unit you service, with its history, photos, red tags and QR status.</div></div>${S.role!=="accountant"?`<button class="btn primary" id="add">${icon("plus","sm")} Add equipment</button>`:""}</div>
+    <input class="in lsearch" id="q" data-nodraft="1" placeholder="Search make, model, serial, customer…" value="${esc(S.ui.eqQ)}" aria-label="Search equipment">
+    <div class="seg lchips">${[["all","All"],["redtag","Red-tagged"],["due","Maintenance due"],["qr","QR active"]].map(([k,l])=>`<button data-f="${k}" class="${f===k?"active":""}">${l} <span class="faint">${base.filter(pick[k]).length}</span></button>`).join("")}</div>
+    <div id="list"></div></div>`);
   $("#add", wrap)?.addEventListener("click", ()=>equipmentForm());
+  $$("[data-f]", wrap).forEach(x=>x.addEventListener("click", ()=>{ S.ui.eqF = x.dataset.f; render(); }));
   const draw = ()=>{
     const q = S.ui.eqQ.trim().toLowerCase();
-    let list = S.equipment.filter(e=>!q || [e.manufacturer,e.model,e.serial,e.type,customerById(e.siteCustomerId)?.name].filter(Boolean).some(v=>String(v).toLowerCase().includes(q)));
-    if (isField()){ const mineCust = new Set(visibleJobs().map(j=>j.customerId)); list = list.filter(e=>mineCust.has(e.siteCustomerId)); }
-    if (S.ui.eqDue) list = list.filter(maintDueOrUnreadable);
+    const list = base.filter(pick[f]).filter(e=>!q || [e.manufacturer,e.model,e.serial,e.type,customerById(e.siteCustomerId)?.name].filter(Boolean).some(v=>String(v).toLowerCase().includes(q)))
+      .sort((x,y)=> (redTagged(y)-redTagged(x)) || (maintDueOrUnreadable(y)-maintDueOrUnreadable(x)) || equipmentLabel(x).localeCompare(equipmentLabel(y)));
     const box = $("#list", wrap); box.innerHTML = "";
     if (!list.length){ box.appendChild(el(`<div class="card">${emptyState("box", S.equipment.length?"No equipment matches.":"No equipment recorded yet.")}</div>`)); return; }
-    const t = el(`<div class="card pad0"><div class="tablewrap"><table><thead><tr><th>Equipment</th><th>Serial</th><th>Customer</th><th>Age</th><th>Status</th></tr></thead><tbody></tbody></table></div></div>`);
-    list.forEach(e=>{
-      const md = maintenanceDue(e); const hz = openHazards(h=>h.equipmentId===e.id).length;
-      const tags = [hz?`<span class="pill bad">Red tag</span>`:"", md?.unreadable?`<span class="pill warn">Maintenance date can't be read</span>`:md?.overdue?`<span class="pill warn">Maintenance due</span>`:"", e.qrStatus==="active"?`<span class="pill ok">QR active</span>`:""].join(" ") || `<span class="faint small">—</span>`;
-      const tr = el(`<tr class="click"><td><b>${esc(e.manufacturer)} ${esc(e.model)}</b><div class="tiny faint">${esc(e.type||"")}${e.fuel?" · "+esc(e.fuel):""}</div></td><td class="mono">${esc(e.serial||"—")}</td><td>${esc(customerById(e.siteCustomerId)?.name||"—")}</td><td>${esc(!e.installDate?"—":badDate(e.installDate)?"age unknown":Math.floor((Date.now()-ts(e.installDate))/(365.25*DAY))+" yr")}</td><td>${tags}</td></tr>`);
-      tr.addEventListener("click", ()=>openEquipment(e.id)); $("tbody", t).appendChild(tr);
-    });
-    box.appendChild(t);
+    box.appendChild(listRows(list, e=>{
+      const md = maintenanceDue(e), hz = redTagged(e);
+      const r = el(`<button type="button" class="lrow" style="--c:var(--${hz?"bad":"violet"})"><span class="lic">${icon(hz?"tag":"box","sm")}</span><span class="ltx"><b>${esc(e.manufacturer)} ${esc(e.model)}</b><span>${esc(e.type||"")}${e.fuel?" · "+esc(e.fuel):""} · S/N ${esc(e.serial||"—")} · ${esc(customerById(e.siteCustomerId)?.name||"no customer")}</span></span>${hz?`<span class="pill bad">Red tag</span>`:""}${md?.unreadable?`<span class="pill warn">Date can't be read</span>`:md?.overdue?`<span class="pill warn">Maintenance due</span>`:""}${e.qrStatus==="active"?`<span class="pill ok">QR</span>`:""}${icon("chev","sm")}</button>`);
+      r.addEventListener("click", ()=>openEquipment(e.id)); return r;
+    }));
   };
   $("#q", wrap).addEventListener("input", e=>{ S.ui.eqQ = e.target.value; draw(); });
-  $("#due", wrap).addEventListener("change", e=>{ S.ui.eqDue = e.target.checked; draw(); });
   draw(); return wrap;
 }
 function equipmentForm(e, presetCustomer){
   const editing = !!e;
   const b = el(`<form>${modalHead(editing?"Edit equipment":"Add equipment")}
-    <div class="grid g2">
+    <div class="fstep" data-title="Unit"><div class="grid g2">
       <div class="field"><label>Manufacturer *</label><input name="manufacturer" required value="${esc(e?.manufacturer||"")}"></div>
       <div class="field"><label>Model *</label><input name="model" required value="${esc(e?.model||"")}"></div>
       <div class="field"><label>Serial number *</label><input name="serial" required value="${esc(e?.serial||"")}"></div>
       <div class="field"><label>Type</label><input name="type" list="eqTypes" value="${esc(e?.type||"")}" placeholder="Furnace, A/C, water heater…"><datalist id="eqTypes"><option>Furnace</option><option>Air conditioner</option><option>Heat pump</option><option>Boiler</option><option>Water heater</option><option>Tankless water heater</option><option>HRV / ERV</option><option>Fireplace</option><option>Electrical panel</option></datalist></div>
+    </div></div>
+    <div class="fstep" data-title="Rating and dates"><div class="grid g2">
       <div class="field"><label>Fuel / power</label><input name="fuel" value="${esc(e?.fuel||"")}" placeholder="Natural gas, propane, electric"></div>
       <div class="field"><label>Input rating (BTU/h)</label><input name="inputBtuh" inputmode="numeric" value="${esc(e?.inputBtuh??"")}" placeholder="e.g. 60000"></div>
       <div class="field"><label>Refrigerant</label><input name="refrigerant" value="${esc(e?.refrigerant||"")}" placeholder="R-410A, R-454B…"></div>
       <div class="field"><label>Filter size</label><input name="filterSize" value="${esc(e?.filterSize||"")}" placeholder="16x25x1"></div>
       <div class="field"><label>Install date</label><input name="installDate" type="date" value="${esc(e?.installDate||"")}"></div>
       <div class="field"><label>Warranty until</label><input name="warrantyUntil" type="date" value="${esc(e?.warrantyUntil||"")}"></div>
+    </div></div>
+    <div class="fstep" data-title="Site and notes"><div class="grid g2">
       <div class="field" style="grid-column:1/-1"><label>Customer / site</label><select name="siteCustomerId"><option value="">—</option>${S.customers.map(c=>`<option value="${esc(c.id)}" ${(e?.siteCustomerId||presetCustomer)===c.id?"selected":""}>${esc(c.name)}</option>`).join("")}</select></div>
       <div class="field" style="grid-column:1/-1"><label>Internal notes</label><textarea name="notes" placeholder="Location in house, access, quirks…">${esc(e?.notes||"")}</textarea></div>
-    </div>
+    </div></div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">${editing?"Save":"Add equipment"}</button></div></form>`);
+  stepWizard(b, {saveAny:editing});
   showModal(b, {wide:true});
   onSubmit(b, async ()=>{
     if (!roleGate(can.equipment(), "Your role can't change equipment records.")) return;
@@ -4436,7 +4672,7 @@ function renderEquipmentDetail(id){
   hz.filter(h=>h.status!=="resolved").forEach(h=> wrap.appendChild(hazardCard(h, h.jobId?jobById(h.jobId):null)));
   const g = el(`<div class="grid g-main mt"><div class="stack" id="l"></div><div class="stack" id="r"></div></div>`);
   $("#l", g).appendChild(el(`<div class="card"><div class="card-h"><h3>Details</h3></div><div class="kv">
-    <div><div class="k">Customer</div><div class="v">${c?(isField()||S.role==="accountant"?esc(c.name):`<a href="#" id="cl">${esc(c.name)}</a>`):"—"}</div></div>
+    <div><div class="k">Customer</div><div class="v">${c?(!canSeeCustomers()?esc(c.name):`<a href="#" id="cl">${esc(c.name)}</a>`):"—"}</div></div>
     <div><div class="k">Address</div><div class="v">${esc(c?.address||"—")}</div></div>
     <div><div class="k">Age</div><div class="v">${esc(equipmentAge(e))}</div></div>
     <div><div class="k">Input rating</div><div class="v">${!btuhRecorded(e)?"Not recorded":equipmentBtuh(e)===null?`${esc(rawRating(e))} <span class="hint" style="color:var(--bad)">(rating can't be read — check the rating plate)</span>`:esc(btuText(equipmentBtuh(e)))+(String(e.inputBtuh??"").trim()===""?` <span class="hint">(from the text “${esc(rawRating(e))}” — enter the number in Edit)</span>`:"")}</div></div>
@@ -4540,29 +4776,43 @@ function qrConsentForm(e){
 /* ------------------------------ CUSTOMERS (internal) ------------------------------ */
 function renderCustomers(){
   if (S.view.customerId) return renderCustomerDetail(S.view.customerId);
-  const wrap = el(`<div><div class="pagehead"><div><h1>Customers</h1><div class="sub">Internal records for the team. Customers never see this.</div></div><button class="btn primary" id="add">${icon("plus","sm")} Add customer</button></div>
-    <input class="in" id="q" placeholder="Search name, address, phone…" value="${esc(S.ui.custQ)}" style="max-width:360px;margin-bottom:12px"><div id="list"></div></div>`);
-  $("#add", wrap).addEventListener("click", ()=>customerForm());
+  const f = ["all","open","redtag"].includes(S.ui.custF) ? S.ui.custF : "all";
+  const openN = c=> visibleJobs().filter(j=>j.customerId===c.id && !isClosed(j)).length;
+  const tagged = c=> tagsAt({customerId:c.id, address:c.address}).some(h=>tagOpen(h) || mainGasOff(h));
+  const pick = {all:()=>true, open:c=>openN(c)>0, redtag:tagged};
+  const wrap = el(`<div class="lpage"><div class="pagehead"><div><h1>Customers</h1><div class="sub">Internal records for the team. Customers never see this.${can.customers()?"":" Read-only for your role."}</div></div>${can.customers()?`<button class="btn primary" id="add">${icon("plus","sm")} Add customer</button>`:""}</div>
+    <input class="in lsearch" id="q" data-nodraft="1" placeholder="Search name, address, phone…" value="${esc(S.ui.custQ)}" aria-label="Search customers">
+    <div class="seg lchips">${[["all","All"],["open","Open jobs"],["redtag","Red tag / gas off"]].map(([k,l])=>`<button data-f="${k}" class="${f===k?"active":""}">${l} <span class="faint">${S.customers.filter(pick[k]).length}</span></button>`).join("")}</div>
+    <div id="list"></div></div>`);
+  $("#add", wrap)?.addEventListener("click", ()=>customerForm());
+  $$("[data-f]", wrap).forEach(x=>x.addEventListener("click", ()=>{ S.ui.custF = x.dataset.f; render(); }));
   const draw = ()=>{
     const q = S.ui.custQ.trim().toLowerCase();
-    const list = S.customers.filter(c=>!q || [c.name,c.address,c.phone,c.email].filter(Boolean).some(v=>String(v).toLowerCase().includes(q))).sort((a,b)=>String(a.name).localeCompare(b.name));
+    const list = S.customers.filter(pick[f]).filter(c=>!q || [c.name,c.address,c.phone,c.email].filter(Boolean).some(v=>String(v).toLowerCase().includes(q)))
+      .sort((x,y)=> (tagged(y)-tagged(x)) || (openN(y)>0)-(openN(x)>0) || String(x.name).localeCompare(y.name));
     const box = $("#list", wrap); box.innerHTML = "";
     if (!list.length){ box.appendChild(el(`<div class="card">${emptyState("contact","No customers match.")}</div>`)); return; }
-    const t = el(`<div class="card pad0"><div class="tablewrap"><table><thead><tr><th>Name</th><th>Address</th><th>Phone</th><th>Equipment</th><th>Jobs</th></tr></thead><tbody></tbody></table></div></div>`);
-    list.forEach(c=>{ const tr = el(`<tr class="click"><td><div class="row">${avatar(c,"sm")}<b>${esc(c.name)}</b></div></td><td>${esc(c.address||"—")}</td><td>${esc(c.phone||"—")}</td><td>${S.equipment.filter(e=>e.siteCustomerId===c.id).length}</td><td>${S.jobs.filter(j=>j.customerId===c.id).length}</td></tr>`); tr.addEventListener("click", ()=>openCustomer(c.id)); $("tbody", t).appendChild(tr); });
-    box.appendChild(t);
+    box.appendChild(listRows(list, c=>{
+      const n = openN(c), t = tagged(c);
+      const r = el(`<button type="button" class="lrow">${avatar(c,"sm")}<span class="ltx"><b>${esc(c.name)}</b><span>${esc(c.address||"No address")}${c.phone?" · "+esc(c.phone):""}</span></span>${t?`<span class="pill bad">Red tag</span>`:""}${n?`<span class="pill info">${n} open</span>`:""}${icon("chev","sm")}</button>`);
+      r.addEventListener("click", ()=>openCustomer(c.id)); return r;
+    }));
   };
   $("#q", wrap).addEventListener("input", e=>{ S.ui.custQ = e.target.value; draw(); });
   draw(); return wrap;
 }
 function customerForm(c){
-  const b = el(`<form>${modalHead(c?"Edit customer":"Add customer")}<div class="grid g2">
-    <div class="field" style="grid-column:1/-1"><label>Name *</label><input name="name" required value="${esc(c?.name||"")}"></div>
-    <div class="field" style="grid-column:1/-1"><label>Service address</label><input name="address" value="${esc(c?.address||"")}"></div>
+  const b = el(`<form>${modalHead(c?"Edit customer":"Add customer")}
+    <div class="fstep" data-title="Name and address"><div class="stack">
+    <div class="field"><label>Name *</label><input name="name" required value="${esc(c?.name||"")}"></div>
+    <div class="field"><label>Service address</label><input name="address" value="${esc(c?.address||"")}"></div></div></div>
+    <div class="fstep" data-title="Contact"><div class="stack">
     <div class="field"><label>Phone</label><input name="phone" type="tel" value="${esc(c?.phone||"")}"></div>
-    <div class="field"><label>Email</label><input name="email" type="email" value="${esc(c?.email||"")}"></div>
-    <div class="field" style="grid-column:1/-1"><label>Internal notes</label><textarea name="notes" placeholder="Access, pets, preferred times…">${esc(c?.notes||"")}</textarea></div></div>
+    <div class="field"><label>Email</label><input name="email" type="email" value="${esc(c?.email||"")}"></div></div></div>
+    <div class="fstep" data-title="Notes">
+    <div class="field"><label>Internal notes</label><textarea name="notes" placeholder="Access, pets, preferred times…">${esc(c?.notes||"")}</textarea></div></div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
+  stepWizard(b, {saveAny:!!c});
   showModal(b);
   onSubmit(b, async ()=>{
     if (!roleGate(can.customers(), "Your role can't change customer records.")) return;
@@ -4576,8 +4826,8 @@ function customerForm(c){
 function renderCustomerDetail(id){
   const c = customerById(id); if (!c){ S.view.customerId = null; return renderCustomers(); }
   const wrap = el(`<div><div class="pagehead"><div class="row">${avatar(c,"lg")}<div><h1>${esc(c.name)}</h1><div class="sub">${esc(c.address||"")}</div></div></div>
-    <div class="row wrap"><button class="btn" id="ed">${icon("pencil","sm")} Edit</button>${can.createJob()?`<button class="btn primary" id="nj">${icon("plus","sm")} New job</button>`:""}</div></div></div>`);
-  $("#ed", wrap).addEventListener("click", ()=>customerForm(c));
+    <div class="row wrap">${can.customers()?`<button class="btn" id="ed">${icon("pencil","sm")} Edit</button>`:""}${can.createJob()?`<button class="btn primary" id="nj">${icon("plus","sm")} New job</button>`:""}</div></div></div>`);
+  $("#ed", wrap)?.addEventListener("click", ()=>customerForm(c));
   $("#nj", wrap)?.addEventListener("click", ()=>{ openJobForm(); const f = $("#overlays form"); if (f){ f.customerId.value = c.id; f.customerId.dispatchEvent(new Event("change")); } });
   { const bn = siteBanners(tagsAt({customerId:c.id})); if (bn){ bn.style.marginBottom = "12px"; wrap.appendChild(bn); } }
   const g = el(`<div class="grid g-main"><div class="stack" id="l"></div><div class="stack" id="r"></div></div>`);
@@ -4585,13 +4835,13 @@ function renderCustomerDetail(id){
     ${c.phone?`<a class="btn" href="tel:${esc(c.phone)}">${icon("phone","sm")} ${esc(c.phone)}</a>`:""}${c.email?`<a class="btn" href="mailto:${esc(c.email)}">${icon("send","sm")} ${esc(c.email)}</a>`:""}
     ${c.address?`<a class="btn" href="${esc(mapsUrl(c.address))}" target="_blank" rel="noopener noreferrer">${icon("nav","sm")} Directions</a>`:""}${c.notes?`<div class="note">${esc(c.notes)}</div>`:""}</div></div>`));
   const eqs = S.equipment.filter(e=>e.siteCustomerId===c.id);
-  const ec = el(`<div class="card"><div class="card-h"><h3>Equipment</h3><button class="btn sm" id="ae">${icon("plus","sm")} Add</button></div><div class="stack tight" id="el"></div></div>`);
-  $("#ae", ec).addEventListener("click", ()=>equipmentForm(null, c.id));
+  const ec = el(`<div class="card"><div class="card-h"><h3>Equipment</h3>${can.equipment()?`<button class="btn sm" id="ae">${icon("plus","sm")} Add</button>`:""}</div><div class="stack tight" id="el"></div></div>`);
+  $("#ae", ec)?.addEventListener("click", ()=>equipmentForm(null, c.id));
   if (!eqs.length) $("#el", ec).innerHTML = `<div class="hint">No equipment yet.</div>`;
   eqs.forEach(e=>{ const r = el(`<div class="chip" style="justify-content:space-between">${icon("box","sm")}<span style="flex:1">${esc(equipmentLabel(e))}</span>${openHazards(h=>h.equipmentId===e.id).map(h=>`<span class="pill bad">${esc(rtLabel(h))}</span>${isV2(h)&&rtMissing(h).length?`<span class="pill bad">INCOMPLETE</span>`:""}`).join("")}</div>`); r.addEventListener("click", ()=>openEquipment(e.id)); $("#el", ec).appendChild(r); });
   $("#r", g).appendChild(ec);
   $("#l", g).appendChild(el(`<h3>Jobs</h3>`));
-  $("#l", g).appendChild(jobTable(S.jobs.filter(j=>j.customerId===c.id).sort(byTimeDesc), "No jobs for this customer yet."));
+  $("#l", g).appendChild(jobTable(visibleJobs().filter(j=>j.customerId===c.id).sort(byTimeDesc), "No jobs for this customer yet."));
   { const tags = tagsAt({customerId:c.id}).sort((a,b)=>ts(b.at)-ts(a.at));
     if (tags.length){ $("#l", g).appendChild(el(`<h3 class="mt">Red tags</h3>`)); tags.forEach(h=> $("#l", g).appendChild(hazardCard(h, h.jobId?jobById(h.jobId):null))); } }
   wrap.appendChild(g); return wrap;
@@ -4602,15 +4852,16 @@ function renderArchive(){
   const own = isField(); const f = S.ui.archive;
   const base = visibleJobs().filter(isClosed);
   const techs = [...new Set(base.map(j=>j.technicianId).filter(Boolean))];
-  const wrap = el(`<div><div class="pagehead"><div><h1>${own?"My archive":"Archive"}</h1><div class="sub">Closed jobs. Read-only and private to the trade team.</div></div><button class="btn" id="csv">${icon("download","sm")} Export CSV</button></div>
-    <div class="card"><div class="grid g4" style="align-items:end">
-      <div class="field"><label>Search</label><input id="q" value="${esc(f.q)}" placeholder="Ref, customer, address"></div>
-      <div class="field"><label>From</label><input type="date" id="from" value="${esc(f.from)}"></div>
-      <div class="field"><label>To</label><input type="date" id="to" value="${esc(f.to)}"></div>
-      <div class="field"><label>Job type</label><select id="type"><option value="">All types</option>${JOB_TYPES.map(t=>`<option value="${t}" ${f.type===t?"selected":""}>${cap(t)}</option>`).join("")}</select></div>
+  const more = !!(f.from || f.to || f.tech);
+  const wrap = el(`<div class="lpage"><div class="pagehead"><div><h1>${own?"My archive":"Archive"}</h1><div class="sub">Closed jobs, newest first. Read-only and private to the trade team.</div></div><button class="btn" id="csv">${icon("download","sm")} Export CSV</button></div>
+    <input class="in lsearch" id="q" data-nodraft="1" value="${esc(f.q)}" placeholder="Search ref, customer, address" aria-label="Search the archive">
+    <div class="seg lchips"><button data-t="" class="${!f.type?"active":""}">All types</button>${JOB_TYPES.map(t=>`<button data-t="${t}" class="${f.type===t?"active":""}">${cap(t)}</button>`).join("")}</div>
+    <details class="lmore" ${more?"open":""}><summary>More filters${more?" (on)":""}</summary><div class="grid g3" style="align-items:end;margin-top:8px">
+      <div class="field"><label>From</label><input type="date" id="from" data-nodraft="1" value="${esc(f.from)}"></div>
+      <div class="field"><label>To</label><input type="date" id="to" data-nodraft="1" value="${esc(f.to)}"></div>
       ${own?"":`<div class="field"><label>Technician</label><select id="tech"><option value="">Everyone</option>${techs.map(t=>`<option value="${esc(t)}" ${f.tech===t?"selected":""}>${esc(userById(t)?.name||t)}</option>`).join("")}</select></div>`}
-      <div><button class="btn ghost" id="clr">Clear filters</button></div></div></div>
-    <div class="row between mt" style="margin-bottom:10px"><span class="hint" id="cnt"></span></div><div id="res"></div></div>`);
+    </div><button class="btn ghost sm mt" id="clr" type="button">Clear filters</button></details>
+    <div class="hint" id="cnt" style="margin:2px 4px 8px"></div><div id="res"></div></div>`);
   let current = [];
   const draw = ()=>{
     const q = f.q.trim().toLowerCase();
@@ -4624,9 +4875,11 @@ function renderArchive(){
       return true;
     }).sort(byTimeDesc);
     $("#cnt", wrap).textContent = `${current.length} closed job(s)`;
-    const r = $("#res", wrap); r.innerHTML = ""; r.appendChild(jobTable(current, base.length?"No closed jobs match these filters.":"No closed jobs yet."));
+    const r = $("#res", wrap); r.innerHTML = "";
+    r.appendChild(current.length ? listRows(current, jobRow) : el(`<div class="card">${emptyState("wrench", base.length?"No closed jobs match these filters.":"No closed jobs yet.")}</div>`));
   };
-  [["#q","q"],["#from","from"],["#to","to"],["#type","type"],["#tech","tech"]].forEach(([s,k])=>{ const n = $(s, wrap); if (n) n.addEventListener(n.tagName==="SELECT"||n.type==="date"?"change":"input", ()=>{ f[k] = n.value; draw(); }); });
+  $$("[data-t]", wrap).forEach(x=>x.addEventListener("click", ()=>{ f.type = x.dataset.t; render(); }));
+  [["#q","q"],["#from","from"],["#to","to"],["#tech","tech"]].forEach(([sel,k])=>{ const n = $(sel, wrap); if (n) n.addEventListener(n.tagName==="SELECT"||n.type==="date"?"change":"input", ()=>{ f[k] = n.value; draw(); }); });
   $("#clr", wrap).addEventListener("click", ()=>{ S.ui.archive = {q:"",from:"",to:"",tech:"",type:""}; render(); });
   $("#csv", wrap).addEventListener("click", ()=>{
     const rows = [["Ref","Scheduled","Closed","Customer","Address","Technician","Type","Priority","Approved by"]].concat(current.map(j=>[j.refNumber, j.scheduledAt, j.closedAt||"", customerById(j.customerId)?.name||"", j.siteAddress, userById(j.technicianId)?.name||"", j.jobType, j.priority, j.review?.by||""]));
@@ -4636,7 +4889,8 @@ function renderArchive(){
 }
 
 /* ------------------------------ EXPENSES ------------------------------ */
-function allExpenses(){ return S.jobs.flatMap(j=>sub(j.id).materials.map(m=>({job:j, item:m}))).sort((a,b)=>ts(b.item.at)-ts(a.item.at)); }
+/* A Solo user sees only the expenses on their own jobs. */
+function allExpenses(){ return (isSolo() ? visibleJobs() : S.jobs).flatMap(j=>sub(j.id).materials.map(m=>({job:j, item:m}))).sort((a,b)=>ts(b.item.at)-ts(a.item.at)); }
 function expenseTable(list){
   if (!list.length) return el(`<div class="card">${emptyState("receipt","Nothing here.")}</div>`);
   const t = el(`<div class="card pad0"><div class="tablewrap"><table><thead><tr><th>Job</th><th>Item</th><th>Amount</th><th>By</th><th>Receipt</th><th>Status</th><th></th></tr></thead><tbody></tbody></table></div></div>`);
@@ -4715,6 +4969,7 @@ function renderTeam(){
   S.users.slice().sort((a,b)=>(b.active!==false)-(a.active!==false) || String(a.name).localeCompare(b.name)).forEach(u=>{
     const creds = (u.credentials||[]).map(c=>{ const d = c.expires?Math.ceil((ts(c.expires)-Date.now())/DAY):null; return `<span class="pill ${d===null?"slate":d<0?"bad":d<=60?"warn":"ok"}" title="${esc(c.number||"")}">${esc(c.name)}${d!==null?` · ${d<0?"expired":"exp. "+fmtDateOnly(c.expires)}`:""}</span>`; }).join(" ");
     const c = el(`<div class="card" style="${u.active===false?"opacity:.55":""}"><div class="row">${avatar(u,"lg")}<div style="flex:1;min-width:0"><b>${esc(u.name)}</b><div class="hint">${esc(ROLE_LABELS[u.role]||u.role)} · ${esc(THEMES[u.trade]?.label||"—")}</div></div><span class="pill nodot ${licOf(u)==="none"?"slate":"info"}" title="${esc(u.tssaCertNumber?"TSSA cert "+u.tssaCertNumber:"")}">${licOf(u)==="none"?"No gas licence":esc(licOf(u))}</span><button class="btn ghost sm" aria-label="Edit">${icon("pencil","sm")}</button></div>
+      ${u.role==="solo"?`<div class="hint mt">Contractor registration: ${esc(u.contractorProvince||"—")} · ${esc(u.contractorRegNumber||"—")}</div>${soloEligible(u)?"":`<div class="mt"><span class="pill bad incpill">Solo not allowed: ${esc(soloWhy(u))}</span></div>`}`:""}
       <div class="row wrap mt">${creds||`<span class="hint">No licences on file.</span>`}</div>${u.active===false?`<div class="mt"><span class="pill slate">Deactivated</span></div>`:""}</div>`);
     $("button", c).addEventListener("click", ()=>userForm(u));
     $("#g", wrap).appendChild(c);
@@ -4723,18 +4978,25 @@ function renderTeam(){
 }
 function userForm(u){
   const creds = (u?.credentials||[]).map(c=>Object.assign({}, c)); /* deep copy: typing must not change the saved user until Save succeeds */
-  const b = el(`<form>${modalHead(u?"Edit "+u.name:"Add person", u?"":"In the real app this sends a sign-in invite.")}<div class="grid g2">
+  const b = el(`<form>${modalHead(u?"Edit "+u.name:"Add person", u?"":"In the real app this sends a sign-in invite.")}
+    <div class="fstep" data-title="Person and role"><div class="grid g2">
     <div class="field"><label>Full name *</label><input name="name" required value="${esc(u?.name||"")}"></div>
     <div class="field"><label>Email</label><input name="email" type="email" value="${esc(u?.email||"")}"></div>
     <div class="field"><label>Role *</label><select name="role">${Object.entries(ROLE_LABELS).map(([k,v])=>`<option value="${k}" ${u?.role===k?"selected":""}>${v}</option>`).join("")}</select></div>
     <div class="field"><label>Trade</label><select name="trade">${Object.entries(THEMES).map(([k,v])=>`<option value="${k}" ${u?.trade===k?"selected":""}>${v.label}</option>`).join("")}</select></div>
+    <div class="callout warn" data-solohint style="grid-column:1/-1" hidden>${icon("alert","sm")}<div>Solo (self-employed) needs a G2 or G1 gas licence and a contractor registration (province and number) — next step. A G3 can only work under an employer.</div></div>
+    </div></div>
+    <div class="fstep" data-title="Licence and registration"><div class="grid g2">
     <div class="field"><label>Gas licence</label><select name="gasLicence">${GAS_LICENCES.map(l=>`<option value="${l}" ${licOf(u)===l?"selected":""}>${l==="none"?"None":l}</option>`).join("")}</select></div>
     <div class="field"><label>TSSA certificate number</label><input name="tssaCertNumber" value="${esc(u?.tssaCertNumber||"")}"></div>
+    <div class="field"><label>Contractor registration — province / territory <span data-soloreq hidden>*</span></label><select name="contractorProvince"><option value="">—</option>${PROVINCES.map(x=>`<option value="${esc(x)}" ${u?.contractorProvince===x?"selected":""}>${esc(x)}</option>`).join("")}</select></div>
+    <div class="field"><label>Contractor registration number <span data-soloreq hidden>*</span></label><input name="contractorRegNumber" maxlength="60" value="${esc(u?.contractorRegNumber||"")}" placeholder="Needed for the Solo role"></div>
     <div class="field" style="grid-column:1/-1"><label>Address</label><input name="address" value="${esc(u?.address||"")}" placeholder="Used on red-tag removal records"></div>
-    <div class="field" style="grid-column:1/-1"><label>Supervisor (for apprentices)</label><select name="supervisorId"><option value="">—</option>${activeUsers().filter(x=>x.role==="supervisor"||x.role==="owner").map(x=>`<option value="${esc(x.id)}" ${u?.supervisorId===x.id?"selected":""}>${esc(x.name)}</option>`).join("")}</select></div></div>
-    <h4 class="mt2" style="margin-bottom:8px">Licences &amp; certificates</h4><div class="stack tight" id="cl"></div>
+    <div class="field" style="grid-column:1/-1"><label>Supervisor (for apprentices)</label><select name="supervisorId"><option value="">—</option>${activeUsers().filter(x=>x.role==="supervisor"||x.role==="owner").map(x=>`<option value="${esc(x.id)}" ${u?.supervisorId===x.id?"selected":""}>${esc(x.name)}</option>`).join("")}</select></div></div></div>
+    <div class="fstep" data-title="Licences and certificates">
+    <div class="stack tight" id="cl"></div>
     <button type="button" class="btn sm mt" id="ac">${icon("plus","sm")} Add licence</button>
-    ${u?`<label class="check mt"><input type="checkbox" name="active" ${u.active!==false?"checked":""}><span>Active (unticking removes them from scheduling but keeps their history)</span></label>`:""}
+    ${u?`<label class="check mt"><input type="checkbox" name="active" ${u.active!==false?"checked":""}><span>Active (unticking removes them from scheduling but keeps their history)</span></label>`:""}</div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
   const drawC = ()=>{ const cl = $("#cl", b); cl.innerHTML = ""; if (!creds.length) cl.innerHTML = `<div class="hint">None yet. e.g. G3, G2, ODP, 313A, 309A, Working at Heights.</div>`;
     creds.forEach((c,i)=>{ const r = el(`<div class="grid g3" style="align-items:end"><div class="field"><label>Licence</label><input value="${esc(c.name)}" data-k="name"></div><div class="field"><label>Number</label><input value="${esc(c.number||"")}" data-k="number"></div><div class="field"><label>Expires</label><div class="row"><input type="date" value="${esc(c.expires||"")}" data-k="expires"><button type="button" class="btn ghost sm" aria-label="Remove">${icon("x","sm")}</button></div></div></div>`);
@@ -4742,9 +5004,13 @@ function userForm(u){
       $("button", r).addEventListener("click", ()=>{ creds.splice(i,1); drawC(); }); cl.appendChild(r); }); };
   drawC();
   $("#ac", b).addEventListener("click", ()=>{ creds.push({name:"", number:"", expires:""}); drawC(); });
+  const soloUi = ()=>{ const on = b.role.value==="solo"; $("[data-solohint]", b).hidden = !on; $$("[data-soloreq]", b).forEach(x=>x.hidden = !on); };
+  b.role.addEventListener("change", soloUi); soloUi();
+  stepWizard(b, {saveAny:!!u});
   showModal(b, {wide:true});
   const formData = ()=> ({name:b.name.value.trim(), email:b.email.value.trim(), role:b.role.value, trade:b.trade.value, supervisorId:b.supervisorId.value||null,
-      gasLicence:GAS_LICENCES.includes(b.gasLicence.value)?b.gasLicence.value:"none", tssaCertNumber:b.tssaCertNumber.value.trim(), address:b.address.value.trim(), credentials:creds.filter(c=>String(c.name||"").trim()).map(c=>Object.assign({}, c, {name:String(c.name).trim()})),
+      gasLicence:GAS_LICENCES.includes(b.gasLicence.value)?b.gasLicence.value:"none", tssaCertNumber:b.tssaCertNumber.value.trim(), address:b.address.value.trim(),
+      contractorProvince:PROVINCES.includes(b.contractorProvince.value)?b.contractorProvince.value:"", contractorRegNumber:b.contractorRegNumber.value.trim(), credentials:creds.filter(c=>String(c.name||"").trim()).map(c=>Object.assign({}, c, {name:String(c.name).trim()})),
       ...(u?{active:b.active.checked}:{})});
   /* Values when the form was opened: on save only the fields the editor changed are written (another device may have changed the rest). */
   const open0 = formData();
@@ -4753,6 +5019,14 @@ function userForm(u){
     const d = formData();
     if (!d.name){ fieldErr(b.name, "Enter the person's full name."); return; }
     if (b.email.validity.typeMismatch){ fieldErr(b.email, "Enter a valid email address, or leave it empty."); return; }
+    /* R27: Solo only for a G2/G1 with a contractor registration. Checked on the record as it will be saved. */
+    const soloCheck = rec=>{
+      if (rec.role!=="solo") return true;
+      const why = soloWhy(rec); if (!why) return true;
+      fieldErr(!hasLic(rec, "G2") ? b.gasLicence : !PROVINCES.includes(rec.contractorProvince) ? b.contractorProvince : b.contractorRegNumber, "Can't make this person Solo: "+why+" Solo needs a G2 or G1 licence and a contractor registration (province and number).");
+      return false;
+    };
+    if (!soloCheck(d)) return;
     if (u){
       const touched = Object.keys(d).filter(k=> JSON.stringify(d[k])!==JSON.stringify(open0[k]));
       if (!touched.length){ closeOverlay(); return; }
@@ -4764,6 +5038,8 @@ function userForm(u){
       const patch = {}; touched.forEach(k=> patch[k] = d[k]);
       /* Turning an account back on also clears the "duplicate setup owner" marker. */
       if (("active" in patch ? patch.active : fresh.active!==false) && fresh.setupDuplicateOf) patch.setupDuplicateOf = null;
+      /* Check again on the latest record + these changes (the licence may have been changed on another device). */
+      { const merged = Object.assign({}, fresh, patch); normalizeUser(merged); if (!soloCheck(merged)) return; }
       if (!(await writeDoc("users/"+u.id, patch, true))) return;
       Object.keys(u).forEach(k=>{ if (k!=="id") delete u[k]; });
       Object.assign(u, fresh, patch); normalizeUser(u);
@@ -4831,6 +5107,11 @@ function renderSettings(){
       Object.assign(S.config, patch); toast("Saved."); render();
     });
     box.appendChild(f);
+    if (mode==="preview"){
+      const rs = el(`<div class="card mt" style="max-width:640px" id="resetCard"><b>Preview / demo</b><div class="hint" style="margin-top:4px">Start again with the example jobs, team and equipment. Only this preview is reset — this button does not exist with real data.</div><div class="mf" style="margin-top:8px"><button type="button" class="btn danger" id="rsb">Reset to example data</button></div></div>`);
+      const rb = $("#rsb", rs); rb.addEventListener("click", withBusy(rb, ()=>resetExampleData(), {noUser:true}));
+      box.appendChild(rs);
+    }
   } else if (t==="modules"){
     [["techTasks","Technicians add their own tasks","When on, technicians can add tasks to their to-do list. When off, only the office adds tasks. Technicians can always record work done."],["leakTest","Leak test","Record or skip a leak test on each job. Part of the closing checklist when on."],["skillPassport","Skill passport","Apprentices see their experience record."],["gps","Location","Show technician location only while on an active job. Off by default."]].forEach(([k,l,d])=>{
       const on = k==="techTasks" ? S.config.modules.techTasks!==false : !!S.config.modules[k];
@@ -4933,6 +5214,10 @@ function renderFeedback(){
 /* ------------------------------ KNOWLEDGE ------------------------------
    Short articles in our own words (no copied code or course text). Static content in the app, not from the database.
    Every article is a DRAFT until the owner marks it reviewed. Limits named in them are NOT checked rules (see CODE-RULES.md). */
+/* Owner decision (round 14, A-4): every specific number or limit in an article carries a visible "not verified" tag until the
+   owner approves it. "Mark reviewed" removes only the Draft label — these tags stay. (Static text, no user input.) */
+function nv(t){ return `<span class="nv">${esc(t)}<small class="nvtag" title="This number is not checked against the code yet">not verified</small></span>`; }
+const KB_DRAFT = "Draft — not checked against the code";
 const KB_CATS = {gas:"Gas appliances", combustion:"Combustion", airflow:"Airflow", safety:"Safety & code", refrigeration:"Refrigeration"};
 const KB = [
  {id:"rating-plate", cat:"gas", slug:"how-to-read-a-furnace-rating-plate", title:"How to read a gas furnace rating plate",
@@ -4977,7 +5262,7 @@ const KB = [
 <li><b>Rise too low</b> — commonly too much airflow or under-firing. Can lead to condensation in the heat exchanger or venting.</li>
 </ul>
 <h3>Estimating airflow</h3>
-<p>A common field estimate at standard air: <span class="mono">CFM ≈ output BTU/h ÷ (1.08 × ΔT)</span>. Example: 60,000 BTU/h output and a 50 °F rise → 60,000 ÷ 54 ≈ 1,110 CFM. It's an estimate, not a substitute for proper airflow measurement.</p>
+<p>A common field estimate at standard air: <span class="mono">CFM ≈ output BTU/h ÷ (${nv("1.08")} × ΔT)</span>. Example: ${nv("60,000 BTU/h")} output and a ${nv("50 °F")} rise → ${nv("60,000 ÷ 54 ≈ 1,110 CFM")}. It's an estimate, not a substitute for proper airflow measurement.</p>
 <h3>In SafeRoutine</h3>
 <p>Record supply, return and ΔT under <b>Readings</b>. The values stay in the job and the equipment history.</p>`,
   sources:[]},
@@ -4987,12 +5272,12 @@ const KB = [
   body:`
 <p>Flue gas is diluted by excess air. The more excess air, the lower the CO reading looks — so a poorly burning appliance can appear fine. <b>Air-free CO</b> removes that dilution so readings can be compared fairly.</p>
 <h3>The conversion</h3>
-<p class="mono">CO air-free = CO measured × 20.9 ÷ (20.9 − O₂%)</p>
-<p>20.9 is the percentage of oxygen in normal air. Most combustion analyzers calculate air-free CO for you — know which number your screen is showing.</p>
+<p class="mono">CO air-free = CO measured × ${nv("20.9")} ÷ (${nv("20.9")} − O₂%)</p>
+<p>${nv("20.9")} is the percentage of oxygen in normal air. Most combustion analyzers calculate air-free CO for you — know which number your screen is showing.</p>
 <h3>Example</h3>
-<p>50 ppm measured with 10.9 % O₂: 50 × 20.9 ÷ 10.0 ≈ <b>105 ppm air-free</b> — more than double what the screen first showed.</p>
+<p>${nv("50 ppm")} measured with ${nv("10.9 % O₂")}: ${nv("50 × 20.9 ÷ 10.0")} ≈ <b>${nv("105 ppm air-free")}</b> — more than double what the screen first showed.</p>
 <h3>Limits</h3>
-<p>Use the limit in the manufacturer's instructions and the standards that apply to the appliance. For furnaces, 400 ppm air-free is a limit commonly cited in North America — confirm what applies to the unit you're working on. Rising CO compared with last year's reading is a warning sign even below a limit.</p>
+<p>Use the limit in the manufacturer's instructions and the standards that apply to the appliance. For furnaces, ${nv("400 ppm air-free")} is a limit commonly cited in North America — confirm what applies to the unit you're working on. Rising CO compared with last year's reading is a warning sign even below a limit.</p>
 <h3>Remember</h3>
 <ul>
 <li>Sample where the manufacturer specifies, before any dilution (e.g. before a draft hood).</li>
@@ -5013,7 +5298,7 @@ const KB = [
 <li><b>No immediate hazard</b> — a condition that breaks the code but isn't immediately dangerous. It is tagged and the user is told what must be corrected and by when.</li>
 </ul>
 <h3>Notices</h3>
-<p>The regulation requires notice to the user and to the gas distributor, including written notice to the distributor within a set time (14 days is the period commonly taught). Incidents such as suspected CO poisoning, fire or explosion involving gas must be reported to TSSA. Confirm the exact steps for your situation in the regulation.</p>
+<p>The regulation requires notice to the user and to the gas distributor, including written notice to the distributor within a set time (${nv("14 days")} is the period commonly taught). Incidents such as suspected CO poisoning, fire or explosion involving gas must be reported to TSSA. Confirm the exact steps for your situation in the regulation.</p>
 <h3>Document it properly</h3>
 <ul>
 <li>Objective observations — what you saw and measured, not opinions.</li>
@@ -5023,7 +5308,7 @@ const KB = [
 </ul>
 <p>A tag stays until the condition is corrected. Don't remove another technician's tag without correcting the condition.</p>
 <h3>In SafeRoutine</h3>
-<p>Use the job's <b>Safety</b> tab. It records the hazard level, gas shut-off, notices and the 14-day written-notice countdown, and the red tag shows on the equipment passport for the next technician.</p>`,
+<p>Use the job's <b>Safety</b> tab. It records the hazard level, gas shut-off, notices and the ${nv("14-day")} written-notice countdown, and the red tag shows on the equipment passport for the next technician.</p>`,
   sources:[["O. Reg. 212/01 — Gaseous Fuels (Ontario e-Laws)","https://www.ontario.ca/laws/regulation/010212"],["TSSA (Technical Standards and Safety Authority)","https://www.tssa.org"]]},
  {id:"a2l-refrigerants", cat:"refrigeration", slug:"a2l-refrigerants-r454b-r32-for-technicians", title:"A2L refrigerants (R-454B, R-32): what changes for technicians",
   description:"What the A2L safety class means, why new air conditioners and heat pumps use R-454B and R-32, and the tool, handling and service changes technicians should know.",
@@ -5033,7 +5318,7 @@ const KB = [
 <h3>What “A2L” means</h3>
 <p>In the refrigerant safety classification, the letter is toxicity (<b>A</b> = lower) and the number is flammability (1 = no flame spread, <b>2L</b> = lower flammability with a low burning velocity, 2 and 3 = higher). R-410A is A1. A2L refrigerants can burn under the right conditions, so they're handled with more care.</p>
 <h3>Why the change</h3>
-<p>The global HFC phase-down (the Kigali Amendment to the Montreal Protocol) and Canadian rules limit high-GWP refrigerants in new equipment. Approximate GWP: R-410A ≈ 2,090, R-32 ≈ 675, R-454B ≈ 470.</p>
+<p>The global HFC phase-down (the Kigali Amendment to the Montreal Protocol) and Canadian rules limit high-GWP refrigerants in new equipment. Approximate GWP: R-410A ≈ ${nv("2,090")}, R-32 ≈ ${nv("675")}, R-454B ≈ ${nv("470")}.</p>
 <h3>What changes on the job</h3>
 <ul>
 <li><b>Tools</b> — recovery machines, vacuum pumps and leak detectors must be rated for A2L refrigerants (spark-resistant, able to detect the gas).</li>
@@ -5067,22 +5352,20 @@ async function openArticle(id){
 function renderKnowledge(){
   if (S.view.articleId) return renderArticle(S.view.articleId);
   const cat = Object.hasOwn(KB_CATS, S.ui.kbCat||"") ? S.ui.kbCat : "";
-  const wrap = el(`<div><div class="pagehead"><div><h1>Knowledge</h1><div class="sub">Short, practical articles for technicians. Drafts until reviewed — always follow the code and the manufacturer's instructions.</div></div></div>
-    <input class="in" id="q" data-nodraft="1" placeholder="Search articles…" value="${esc(S.ui.kbQ||"")}" style="max-width:420px;margin-bottom:12px" aria-label="Search articles">
-    <div class="seg" style="margin-bottom:14px;flex-wrap:wrap"><button data-c="" class="${!cat?"active":""}">All</button>${Object.entries(KB_CATS).map(([k,v])=>`<button data-c="${esc(k)}" class="${cat===k?"active":""}">${esc(v)}</button>`).join("")}</div>
-    <div class="grid g2" id="l"></div></div>`);
+  const wrap = el(`<div class="lpage"><div class="pagehead"><div><h1>Knowledge</h1><div class="sub">Short, practical articles for technicians. Drafts are not checked against the code — always follow the code and the manufacturer's instructions.</div></div></div>
+    <input class="in lsearch" id="q" data-nodraft="1" placeholder="Search articles…" value="${esc(S.ui.kbQ||"")}" aria-label="Search articles">
+    <div class="seg lchips"><button data-c="" class="${!cat?"active":""}">All</button>${Object.entries(KB_CATS).map(([k,v])=>`<button data-c="${esc(k)}" class="${cat===k?"active":""}">${esc(v)}</button>`).join("")}</div>
+    <div id="l"></div></div>`);
   $$("[data-c]", wrap).forEach(b=>b.addEventListener("click", ()=>{ S.ui.kbCat = b.dataset.c; render(); }));
   const draw = ()=>{
     const qq = (S.ui.kbQ||"").trim().toLowerCase();
     const list = KB.filter(a=>(!cat || a.cat===cat) && (!qq || [a.title,a.description,a.tags.join(" "),a.body.replace(/<[^>]+>/g," ")].join(" ").toLowerCase().includes(qq)));
     const box = $("#l", wrap); box.innerHTML = "";
     if (!list.length){ box.appendChild(el(`<div class="card">${emptyState("search","No articles match.")}</div>`)); return; }
-    list.forEach(a=>{
-      const c = el(`<div class="card kbcard" style="cursor:pointer" tabindex="0" role="button"><div class="row between"><span class="pill nodot info">${esc(KB_CATS[a.cat])}</span>${kbReviewed(a.id)?`<span class="pill ok">Reviewed</span>`:`<span class="pill warn">Draft</span>`}</div>
-        <h3 style="margin-top:10px">${esc(a.title)}</h3><p class="hint" style="margin-top:4px">${esc(a.description)}</p></div>`);
-      c.addEventListener("click", ()=>openArticle(a.id)); c.addEventListener("keydown", e=>{ if (e.key==="Enter") openArticle(a.id); });
-      box.appendChild(c);
-    });
+    box.appendChild(listRows(list, a=>{
+      const c = el(`<button type="button" class="lrow kbrow" style="--c:var(--info)"><span class="lic">${icon("book","sm")}</span><span class="ltx"><b>${esc(a.title)}</b><span>${esc(KB_CATS[a.cat])} · ${esc(a.description)}</span></span>${kbReviewed(a.id)?`<span class="pill ok">Reviewed</span>`:`<span class="pill warn kbdraft">${esc(KB_DRAFT)}</span>`}${icon("chev","sm")}</button>`);
+      c.addEventListener("click", ()=>openArticle(a.id)); return c;
+    }));
   };
   $("#q", wrap).addEventListener("input", e=>{ S.ui.kbQ = e.target.value; draw(); });
   draw(); return wrap;
@@ -5092,10 +5375,10 @@ function renderArticle(id){
   const rv = kbReviewed(id);
   const wrap = el(`<div style="max-width:780px">
     <button class="btn ghost sm" id="bk">${icon("back","sm")} All articles</button>
-    <div class="row wrap mt"><span class="pill nodot info">${esc(KB_CATS[a.cat])}</span>${rv?`<span class="pill ok">Reviewed by ${esc(rv.by)} · ${esc(fmtDateOnly(rv.at))}</span>`:`<span class="pill warn">Draft — not yet reviewed by a licensed technician</span>`}</div>
+    <div class="row wrap mt"><span class="pill nodot info">${esc(KB_CATS[a.cat])}</span>${rv?`<span class="pill ok">Reviewed by ${esc(rv.by)} · ${esc(fmtDateOnly(rv.at))}</span>`:`<span class="pill warn kbdraft">${esc(KB_DRAFT)}</span>`}</div>
     <h1 style="margin-top:10px">${esc(a.title)}</h1>
     <p class="sub dim" style="margin-top:6px">${esc(a.description)}</p>
-    <div class="callout warn mt">${icon("shield","sm")}<div>For licensed technicians. This is general information, not a substitute for the code, the regulations, the manufacturer's instructions or your training. Limits named here are not checked app rules.</div></div>
+    <div class="callout warn mt">${icon("shield","sm")}<div>For licensed technicians. This is general information, not a substitute for the code, the regulations, the manufacturer's instructions or your training. Numbers marked “not verified” are not checked against the code yet and are not app rules.</div></div>
     <article class="card mt kb">${a.body}</article>
     ${a.sources.length?`<div class="card mt"><h4 style="margin-bottom:8px">Official sources</h4><div class="stack tight">${a.sources.map(([t,u])=>{ const s = safeUrl(u, "href"); return s ? `<a href="${esc(s)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>` : `<span>${esc(t)}</span>`; }).join("")}</div></div>`:""}
     <div class="card mt" id="rel"><h4 style="margin-bottom:4px">Related</h4></div>
@@ -5151,8 +5434,8 @@ const tasksOpenStatus = j=> EDITABLE_READING_STATUSES.includes(j.status);
 const isMyJob = j=> isField() && j.technicianId===S.userId;
 const can2 = {
   tick: j=> tasksOpenStatus(j) && can.fieldWork(j),
-  addTask: j=> tasksOpenStatus(j) && (can.editJob() || (isMyJob(j) && techCanAddTasks())),
-  removeTask: (j, t)=> tasksOpenStatus(j) && !t.done && (can.editJob() || (isMyJob(j) && t.source==="tech" && t.addedById===S.userId)),
+  addTask: j=> tasksOpenStatus(j) && (can.editJob(j) || (isMyJob(j) && techCanAddTasks())),
+  removeTask: (j, t)=> tasksOpenStatus(j) && !t.done && (can.editJob(j) || (isMyJob(j) && t.source==="tech" && t.addedById===S.userId)),
   log: j=> tasksOpenStatus(j) && can.fieldWork(j),
   cancel: j=> tasksOpenStatus(j) && isMyJob(j) && !j.canceled,
 };
@@ -5232,7 +5515,7 @@ function tasksCard(j, compact){
     <div class="tlist"></div><div class="tadd"></div><div class="tlog"></div><div class="thist"></div></div>`);
   const list = $(".tlist", card);
   if (j.canceled) list.appendChild(el(`<div class="callout bad" style="margin-bottom:6px">${icon("x","sm")}<div><b>Job canceled</b> — ${esc(j.canceled.reason||"")}${j.canceled.details?`. ${esc(j.canceled.details)}`:""}<div class="tiny faint">${esc(j.canceled.by||"")} · ${esc(fmtDate(j.canceled.at))}</div></div></div>`));
-  if (!todo.length) list.appendChild(el(`<div class="tempty">${can.editJob()?"Add tasks below or pick a template.":isTech&&techCanAddTasks()?"Nothing from the office. Add your own tasks below, or record what you did under “Work done”.":"Nothing from the office. Record what you did under “Work done”."}</div>`));
+  if (!todo.length) list.appendChild(el(`<div class="tempty">${can.editJob(j)?"Add tasks below or pick a template.":isTech&&techCanAddTasks()?"Nothing from the office. Add your own tasks below, or record what you did under “Work done”.":"Nothing from the office. Record what you did under “Work done”."}</div>`));
   if (!todo.length && can2.cancel(j)){
     const two = el(`<div class="twobtn"><button type="button" class="btn primary" id="adw">${icon("pencil","sm")} Add work details</button><button type="button" class="btn danger" id="jcx">${icon("x","sm")} Job canceled</button></div>`);
     $("#adw", two).addEventListener("click", ()=>{ const i = $(".worklog input", card); if (i){ i.scrollIntoView({block:"center"}); i.focus({preventScroll:true}); } });
@@ -5241,13 +5524,13 @@ function tasksCard(j, compact){
   }
   todo.forEach(t=> list.appendChild(taskRow(j, t, editable)));
   if (canAdd){
-    const add = el(`<div class="taddrow"><input class="in" placeholder="Add a task…" maxlength="${TASK_MAX}" aria-label="New task">${can.editJob()?`<select class="in tpl" aria-label="Add a template"><option value="">Template…</option>${Object.keys(TASK_TEMPLATES).map(k=>`<option value="${esc(k)}">${esc(k)}</option>`).join("")}</select>`:""}<button type="button" class="btn primary sm">${icon("plus","sm")} Add</button></div>`);
+    const add = el(`<div class="taddrow"><input class="in" placeholder="Add a task…" maxlength="${TASK_MAX}" aria-label="New task">${can.editJob(j)?`<select class="in tpl" aria-label="Add a template"><option value="">Template…</option>${Object.keys(TASK_TEMPLATES).map(k=>`<option value="${esc(k)}">${esc(k)}</option>`).join("")}</select>`:""}<button type="button" class="btn primary sm">${icon("plus","sm")} Add</button></div>`);
     const inp = $("input", add), ab = $("button", add);
     ab.addEventListener("click", withBusy(ab, async ()=>{
       const v = inp.value.trim(); if (!v){ fieldErr(inp, "Type the task first."); return; }
-      const fresh = parseTasks(v, can.editJob() ? "office" : "tech");
+      const fresh = parseTasks(v, can.editJob(j) ? "office" : "tech");
       if (!(await updateTasks(j, can2.addTask, tasks=>{ tasks.push(...fresh); }, "Task added: "+v))){ renderMain(); return; }
-      if (can.editJob() && j.technicianId && j.technicianId!==S.userId) await notify(`New task on ${j.refNumber}: ${v}`, {toUser:j.technicianId, jobId:j.id});
+      if (can.editJob(j) && j.technicianId && j.technicianId!==S.userId) await notify(`New task on ${j.refNumber}: ${v}`, {toUser:j.technicianId, jobId:j.id});
       toast("Task added."); renderMain();
     }));
     inp.addEventListener("keydown", e=>{ if (e.key==="Enter"){ e.preventDefault(); ab.click(); } });
@@ -5255,7 +5538,7 @@ function tasksCard(j, compact){
     tpl?.addEventListener("change", withBusy(tpl, async ()=>{
       const k = tpl.value; if (!k || !Object.hasOwn(TASK_TEMPLATES, k)) return;
       let n = 0;
-      const ok = await updateTasks(j, x=>can2.addTask(x) && can.editJob(), tasks=>{
+      const ok = await updateTasks(j, x=>can2.addTask(x) && can.editJob(x), tasks=>{
         const have = new Set(tasks.filter(t=>!t.removed && t.source!=="log").map(t=>t.text));
         const fresh = TASK_TEMPLATES[k].filter(x=>!have.has(x)).map(x=>({id:uid("t"), text:x, source:"office", done:false, addedBy:me()?.name||"", addedById:S.userId, at:now()}));
         n = fresh.length; if (!n){ toast("Those tasks are already on the list."); return false; }
@@ -5301,7 +5584,7 @@ function cancelJobForm(j){
     <div class="field"><label>Reason *</label><select name="r"><option value="">Choose…</option>${CANCEL_REASONS.map(r=>`<option>${esc(r)}</option>`).join("")}</select></div>
     <div class="callout bad mt" data-unsafe hidden>${icon("tag","sm")}<div>If you found an unsafe condition, record it on the <b>Safety</b> tab (red tag) as well. Canceling the job does not record a red tag.</div></div>
     <div class="field mt"><label>Cancellation details (optional)</label><textarea name="d" maxlength="600" placeholder="What happened? Who did you speak to? e.g. Called customer twice, no answer, left a card."></textarea></div>
-    <div class="hint mt">The job goes to your supervisor to confirm.</div>
+    <div class="hint mt">${isSolo()?"You close it yourself with “Finish & close” — the closing checklist still applies and safety items can't be skipped.":"The job goes to your supervisor to confirm."}</div>
     <div class="mf"><button type="button" class="btn" data-close>Back</button><button class="btn danger solid">Cancel job</button></div></form>`);
   showModal(b);
   b.r.addEventListener("change", ()=>{ $("[data-unsafe]", b).hidden = b.r.value!=="Unsafe to work"; });
@@ -5311,6 +5594,13 @@ function cancelJobForm(j){
     if (!jobGate(j, can2.cancel)) return;
     const who = me();
     const c = {reason, details:b.d.value.trim(), by:who?.name||"", byId:who?.id||null, at:now()};
+    /* Solo: no supervisor — the job stays open and is closed with "Finish & close" (self-approval, same checklist). */
+    if (who?.role==="solo"){
+      if (!(await writeDoc("jobs/"+j.id, {canceled:c}, true))) return;
+      j.canceled = c;
+      await logEvent(j.id, "edited", {note:"Job canceled on site (Solo): "+c.reason+(c.details?" — "+c.details:"")});
+      closeOverlay(); playChime("alert"); toast("Recorded as canceled. Close it with “Finish & close” when the checklist allows."); render(); return;
+    }
     const patch = {canceled:c, status:"completion_review", submittedAt:now(), submittedById:who?.id||null, submittedBy:who?.name||""};
     if (!(await writeDoc("jobs/"+j.id, patch, true))) return;
     Object.assign(j, patch);
@@ -5370,13 +5660,15 @@ function renderVan(){
   const head = el(`<div class="row wrap" style="gap:10px"><div class="seg"><button data-f="all" class="${f==="all"?"active":""}">All <span class="faint">${items.length}</span></button><button data-f="need" class="${f==="need"?"active":""}">Refill list <span class="faint">${need.length}</span></button></div>${need.length?`<button type="button" class="btn sm" id="cp">${icon("clipboard","sm")} Copy refill list</button>`:""}</div>`);
   $$("[data-f]", head).forEach(b=>b.addEventListener("click", ()=>{ S.ui.vanF = b.dataset.f; render(); }));
   $("#cp", head)?.addEventListener("click", async ()=>{ const txt = "Refill list — "+(me()?.name||"")+"\n"+need.map(i=>`- ${i.name}${i.note?" ("+i.note+")":""} — ${vst(i.status).label}`).join("\n"); try{ await navigator.clipboard.writeText(txt); toast("Copied — paste it to your supplier or the office."); }catch(e){ toast("Couldn't copy here.","bad"); } });
-  wrap.appendChild(head);
+  const vq = el(`<input class="in lsearch" data-nodraft="1" id="vq" placeholder="Search your supplies…" value="${esc(S.ui.vanQ||"")}" aria-label="Search supplies">`);
+  vq.addEventListener("input", ()=>{ S.ui.vanQ = vq.value; const q = vq.value.trim().toLowerCase(); $$(".vanrow", card).forEach(r=>{ r.hidden = !!q && !r.dataset.name.includes(q); }); });
+  wrap.append(vq, head);
   const rank = {out:0, low:1, ok:2};
   const list = f==="need" ? need : items.slice().sort((a,b)=>((rank[a.status]??1)-(rank[b.status]??1)) || String(a.name).localeCompare(String(b.name)));
   const card = el(`<div class="card list"></div>`);
   if (!list.length) card.innerHTML = emptyState("box", f==="need"?"Nothing to refill. You're stocked up.":"Your list is empty. Add what you always carry below.");
   list.forEach(it=>{ const st = vst(it.status);
-    const r = el(`<div class="jrow vanrow" tabindex="0"><span class="vdot ${esc(st.c)}"></span><span class="ltx"><b>${esc(it.name)}</b>${it.note?`<span>${esc(it.note)}</span>`:""}</span>${it.status!=="ok"?`<span class="pill ${esc(st.c)}">${esc(st.label)}</span>`:""}<button type="button" class="btn ghost sm" aria-label="Options for ${esc(it.name)}">${icon("more","sm")}</button></div>`);
+    const r = el(`<div class="jrow vanrow" tabindex="0" data-name="${esc(String(it.name||"").toLowerCase()+" "+String(it.note||"").toLowerCase())}"><span class="vdot ${esc(st.c)}"></span><span class="ltx"><b>${esc(it.name)}</b>${it.note?`<span>${esc(it.note)}</span>`:""}</span>${it.status!=="ok"?`<span class="pill ${esc(st.c)}">${esc(st.label)}</span>`:""}<button type="button" class="btn ghost sm" aria-label="Options for ${esc(it.name)}">${icon("more","sm")}</button></div>`);
     let tmr = null;
     r.addEventListener("pointerdown", e=>{ if (e.target.closest("button")) return; r.classList.add("pressing"); tmr = setTimeout(()=>{ r.classList.remove("pressing"); try{ navigator.vibrate && navigator.vibrate(15); }catch(_){} vanSheet(it); }, 450); });
     ["pointerup","pointerleave","pointercancel"].forEach(t=>r.addEventListener(t, ()=>{ clearTimeout(tmr); r.classList.remove("pressing"); }));
@@ -5386,6 +5678,7 @@ function renderVan(){
     card.appendChild(r);
   });
   wrap.appendChild(card);
+  if (S.ui.vanQ) vq.dispatchEvent(new Event("input"));
   const have = new Set(items.map(i=>String(i.name).toLowerCase()));
   const add = el(`<section class="sec"><div class="sech"><h2 style="font-size:17px">Add supplies</h2></div><div class="card"><div class="taddrow" style="margin-top:0"><input class="in" placeholder="e.g. 3/4&quot; copper elbows" maxlength="80" aria-label="New supply"><button type="button" class="btn primary sm">${icon("plus","sm")} Add</button></div>
     <div class="chips" style="margin-top:12px">${VAN_PRESETS.filter(p=>!have.has(p.toLowerCase())).map(p=>`<button type="button" class="chip" data-p="${esc(p)}">${icon("plus","sm")} ${esc(p)}</button>`).join("")}</div></div></section>`);
@@ -5621,6 +5914,8 @@ async function seedPreview(){
     u_tech2:{name:"Sam Reyes", role:"technician", trade:"electrical", gasLicence:"G3", tssaCertNumber:"TEST-000167", address:"57 Example Ave, London, ON", credentials:[{name:"309A Electrician", number:"", expires:at(500)},{name:"G3 Gas Technician", number:"TEST-000167", expires:at(600)}]},
     u_appr:{name:"Alex Kim", role:"apprentice", trade:"hvac", supervisorId:"u_super", gasLicence:"none", tssaCertNumber:"", address:"63 Sample St, London, ON", credentials:[]},
     u_acct:{name:"Farah Haddad", role:"accountant", trade:"hvac", gasLicence:"none", tssaCertNumber:"", address:"71 Demo Cres, London, ON", credentials:[]},
+    /* Solo example (preview only): G2 with a made-up contractor registration (R27). */
+    u_solo:{name:"Ryan Tate", role:"solo", trade:"hvac", gasLicence:"G2", tssaCertNumber:"TEST-000189", contractorProvince:"Ontario", contractorRegNumber:"TEST-REG-0001", address:"84 Sample St, London, ON", credentials:[{name:"G2 Gas Technician", number:"TEST-000189", expires:at(380)}]},
   };
   for (const [id,u] of Object.entries(users)) await put("users", id, Object.assign({active:true}, u));
   const custs = {
@@ -5679,6 +5974,22 @@ async function seedPreview(){
   await add("notifications", {message:"Accounting has a question about “Condensate pump” on JOB-1002.", toUser:"u_tech1", jobId:"j2", at:at(0,-0.5), readBy:[]});
   await add("notifications", {message:"Alex Kim submitted JOB-1004 for review.", toRole:"managers", jobId:"j4", at:at(0,-1), readBy:[]});
   await add("notifications", {message:"Jordan Cole needs help on JOB-1002.", toRole:"supervisor", jobId:"j2", at:at(0,-0.7), readBy:[]});
+}
+/* "Reset to example data" (owner decision A-2): preview / demo mode ONLY. It replaces the in-memory example data (nothing
+   is stored anywhere in preview). In live mode the button is never drawn and this function refuses. */
+async function resetExampleData(){
+  if (mode!=="preview"){ toast("Reset is only available in preview mode. Real data is never reset here.", "bad"); return false; }
+  if (!(await confirmBox("Reset to example data?", "This replaces everything in this preview (jobs, red tags, notes, photos, team) with the example data. Nothing is stored outside this preview.", "Reset", true))) return false;
+  if (mode!=="preview") return false;
+  const keepUser = S.userId;
+  db = new MemDB();
+  S.config = JSON.parse(JSON.stringify(CONFIG0));
+  Object.assign(S, {users:[], customers:[], equipment:[], jobs:[], feedback:[], notifications:[], consent:[], hazards:[], jobSub:{}, van:{}, loadErrors:[]});
+  await seedPreview(); await loadAll();
+  clearOverlays();
+  if (keepUser && pickableUsers().some(u=>u.id===keepUser)) setUser(keepUser, true); else restoreUser();
+  toast("Example data restored.");
+  return true;
 }
 
 boot();
