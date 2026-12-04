@@ -13,8 +13,9 @@ All rules must come from **Ontario building codes and gas codes**, as adopted an
 | **Ontario Regulation 215/01 (Fuel Industry Certificates)** | Licence classes and scope (G3 / G2 / G1, BTU/hr limits) | |
 | **CSA B149.1** (Natural Gas and Propane Installation Code) | Installation, venting, combustion air, clearances, leak/pressure testing | Use the edition Ontario has adopted |
 | **CSA B149.2** (Propane Storage and Handling Code) | Propane tanks and cylinders | Only if propane jobs are in scope |
-| **TSSA Code Adoption Document (gas)** | Ontario's changes ("amendments") to the CSA codes | Overrides the plain CSA text in Ontario |
-| **Ontario Building Code (O. Reg. 332/12)** | Building rules (e.g. CO alarms, venting through walls, mechanical rooms) | |
+| **TSSA Code Adoption Document (gas)** | Ontario's changes ("amendments") to the CSA codes | Overrides the plain CSA text in Ontario. CODE-RULES-CHECK.md read FS-279-26 (in force 2026-06-01, adopts B149.1-25) — owner to confirm the edition |
+| **Ontario Building Code (O. Reg. 163/24)** | Building rules (e.g. CO alarms, venting through walls, mechanical rooms) | O. Reg. 332/12 was revoked on 2025-01-01; the Building Code is now O. Reg. 163/24. Its CO-alarm clause was not read |
+| **Ontario Fire Code (O. Reg. 213/07), Div. B s. 2.16** | CO alarms in existing homes and buildings (duty on the owner / landlord) | Read in CODE-RULES-CHECK.md |
 
 Claude must check these code names and numbers too. The owner confirms the editions used.
 
@@ -22,6 +23,8 @@ Claude must check these code names and numbers too. The owner confirms the editi
 No book photos, scans or copied book or code text go in this file or in the app.
 
 **Status values:** `Not checked` · `Approved` · `Wrong — fix needed`
+
+The "Code reference (section)" column was filled from `CODE-RULES-CHECK.md` (official text read on 2026-12-04). A reference there is **not** an approval: every rule stays "Not checked" (or "Not decided") until the owner approves it.
 
 Where the rule came from:
 - **Owner** = the owner told Claude (in chat). Still needs a code reference.
@@ -31,60 +34,62 @@ Where the rule came from:
 
 | # | Rule in the app | Came from | Code to check | Code reference (section) | Status | Owner notes |
 |---|---|---|---|---|---|---|
-| R1 | For an immediate hazard: shut off the gas to the appliance | Owner | O.Reg 212/01, B149.1 | | Not checked | |
-| R2 | Inform the customer | Owner | O.Reg 212/01 | | Not checked | |
-| R3 | Tell the gas utility verbally, right away | Owner | O.Reg 212/01 | | Not checked | |
-| R4 | Written notice to the gas utility within 14 days | Owner | O.Reg 212/01 | | Not checked | |
-| R5 | A red tag can be put on by a licensed gas tech, G3 or higher | Owner | O.Reg 215/01 | | Not checked | |
-| R6 | A red tag can only be removed by G2 / G1 or a TSSA inspector, after the defect is corrected | Owner | O.Reg 212/01, 215/01 | | Not checked | |
-| R7 | It does not have to be the same technician/company that put the tag on | Owner | O.Reg 212/01 | | Not checked | |
-| R8 | A G3 cannot remove a red tag; a G2/G1 must verify the repair | Owner | O.Reg 215/01 | | Not checked | |
-| R9 | G2 covers appliances up to 400,000 BTU/hr; above that a G1 is needed | Owner | O.Reg 215/01 | | Not checked | |
-| R10 | On removal: record remover's name, address, TSSA certificate number; send the notice to the gas distributor | Owner | O.Reg 212/01 | | Not checked | |
-| R11 | Homeowners, landlords, general contractors and helpers may not remove a tag or turn the gas back on | Owner | O.Reg 212/01 | | Not checked | |
-| R12 | A job cannot be closed while an immediate-hazard red tag is open, until R1–R3 are recorded | Owner (from answer) | O.Reg 212/01 | | Not checked | |
-| R13 | An immediate-hazard red tag cannot be removed until R1–R3 are recorded | Owner (from answer) | O.Reg 212/01 | | Not checked | **Owner asked: remind before publishing to check the code** |
-| R14 | If the appliance input rating is not recorded, G2 or G1 may remove the tag; G3 cannot | Owner (from answer) | O.Reg 215/01 | | Not checked | |
-| R15 | A red tag that is NOT an immediate hazard needs only: utility told + written notice within 14 days | Owner (from answer) | O.Reg 212/01 | | Not checked | |
-| R16 | "Removed by a TSSA inspector" option — who may record it and what ID is needed | Open | O.Reg 212/01 | | **Not decided** | **Owner asked: re-ask before publishing.** For now: any user except accountant, name only (a known way around R8) |
-| R17 | Who may change an appliance's input rating (BTU/hr) while it has an open red tag | Open | O.Reg 215/01 | | **Not decided** | **Owner asked: ask later.** For now anyone except accountant can change it — a known way around R9 (G1-only) |
-| R18 | Who may remove a red tag when the rating is written but can't be read clearly (e.g. "450.5 MBH") | Open | O.Reg 215/01 | | **Not decided** | **Owner asked: ask later.** For now: treated as unknown → G2 or G1 with a warning |
-| R19 | Red tag can be saved even if the job was reassigned or closed meanwhile (licensed G3+ only) | Owner | O.Reg 212/01 | | Not checked | |
-| R20 | Red tag record: physical tag attached (photos of the tag), OR unsafe but no physical tag (reason required), OR no tag needed | Owner | O.Reg 212/01 | | Not checked | What does the code require when a physical tag can't be attached? |
-| R21 | Gas shut-off recorded (one or more): appliance valve / main gas at the meter by the technician / shut off by the gas distributor (utility); if main is off, the whole address shows MAIN GAS OFF | Owner | O.Reg 212/01, B149.1 | | Not checked | |
-| R22 | Restoring gas is a separate recorded step for each shut-off: at the meter by the technician, or by the distributor (who, when, reference, what was checked) | Owner | O.Reg 212/01, B149.1 | | Not checked | What checks does the code require before restoring gas? |
-| R23 | Homeowner/customer told verbally, and whether a written copy was left | Owner | O.Reg 212/01 | | Not checked | Is a written copy for the customer required? |
-| R24 | An incomplete red tag never blocks saving or closing; it stays flagged + notified until completed | Owner | O.Reg 212/01 | | Not checked | |
-| R25 | Open red tag on a customer/address/appliance: warn only, new jobs still allowed (removing a tag is itself a job) | Owner | O.Reg 212/01 | | Not checked | |
-| R26 | Records are never truly deleted: edits/removals keep a visible history (grey = old, bold = current) | Owner | O.Reg 212/01 | | Not checked | How long must gas work / red tag records be kept? |
-| R27 | Solo (self-employed) role: only G2 or G1 with a contractor registration (province + registration number). A G3 can only work under an employer and cannot be Solo | Owner | O.Reg 215/01, TSSA contractor registration | | Not checked | Exact registration name/number format per province? |
-| R28 | A G3 may work on jobs above G3 scope only under supervision of a G2/G1 — direct (supervisor on site) or indirect (remote: phone call, video, photos). The supervisor is named on the job and the supervision type recorded | Owner | O.Reg 215/01 | | Not checked | Which tasks need supervision, and exact meaning of direct/indirect in the code? |
+| R1 | For an immediate hazard: shut off the gas to the appliance | Owner | O.Reg 212/01, B149.1 | 212/01 s.13(3)(a) | Not checked | |
+| R2 | Inform the customer | Owner | O.Reg 212/01 | 212/01 s.13(3)(c), s.14(3)(b) | Not checked | |
+| R3 | Tell the gas utility verbally, right away | Owner | O.Reg 212/01 | 212/01 s.13(3)(b), s.14(3)(a) | Not checked | |
+| R4 | Written notice to the gas utility within 14 days | Owner | O.Reg 212/01 | 212/01 s.13(3)(d), s.14(3)(c) | Not checked | |
+| R5 | A red tag can be put on by a licensed gas tech, G3 or higher | Owner | O.Reg 215/01 | 212/01 s.13(3), s.14(3); 215/01 s.3(1) | Not checked | |
+| R6 | A red tag can only be removed by G2 / G1 or a TSSA inspector, after the defect is corrected | Owner | O.Reg 212/01, 215/01 | 212/01 s.13(6), s.14(5), s.6(1); 215/01 s.20–22, 31 | Not checked | |
+| R7 | It does not have to be the same technician/company that put the tag on | Owner | O.Reg 212/01 | 212/01 s.13(6), s.14(5) (law is silent) | Not checked | |
+| R8 | A G3 cannot remove a red tag; a G2/G1 must verify the repair | Owner | O.Reg 215/01 | 215/01 s.22(1) para 2, s.22(2), s.22(4) (not in law — company rule, stricter) | Not checked | |
+| R9 | G2 covers appliances up to 400,000 BTU/hr; above that a G1 is needed | Owner | O.Reg 215/01 | 215/01 s.21(1), s.20(1); also s.21(2) para 2 | Not checked | |
+| R10 | On removal: record remover's name, address, TSSA certificate number; send the notice to the gas distributor | Owner | O.Reg 212/01 | 212/01 s.13(6), s.14(5) | Not checked | |
+| R11 | Homeowners, landlords, general contractors and helpers may not remove a tag or turn the gas back on | Owner | O.Reg 212/01 | 212/01 s.6(1), 6(3), 13(4), 13(6), 14(4), 14(5); 215/01 s.55(1) para 3 | Not checked | |
+| R12 | A job cannot be closed while an immediate-hazard red tag is open, until R1–R3 are recorded | Owner (from answer) | O.Reg 212/01 | Not in law (app design) | Not checked | |
+| R13 | An immediate-hazard red tag cannot be removed until R1–R3 are recorded | Owner (from answer) | O.Reg 212/01 | 212/01 s.13(6) — no such rule in the law (app design) | Not checked | **Owner asked: remind before publishing to check the code** |
+| R14 | If the appliance input rating is not recorded, G2 or G1 may remove the tag; G3 cannot | Owner (from answer) | O.Reg 215/01 | 215/01 s.20(1), s.21(1) | Not checked | |
+| R15 | A red tag that is NOT an immediate hazard: utility told orally right away + written notice to the user right away + written notice to the utility within 14 days of finding it + notice affixed to the appliance (missing → INCOMPLETE). The 90-day correction limit is the distributor's — shown as info only | Owner (from answer) | O.Reg 212/01 | 212/01 s.14(1)–(4) | Not checked | |
+| R16 | "Removed by a TSSA inspector" option — who may record it and what ID is needed | Open | O.Reg 212/01 | Not in 212/01; TSSA Act s.18(4), 20(2)–(4), 21(1)–(3), 29 (inspector seals / orders) | **Not decided** | **Owner asked: re-ask before publishing.** For now: any user except accountant, name only (a known way around R8) |
+| R17 | Who may change an appliance's input rating (BTU/hr) while it has an open red tag | Open | O.Reg 215/01 | Not in law (app design) | **Not decided** | **Owner asked: ask later.** For now anyone except accountant can change it — a known way around R9 (G1-only) |
+| R18 | Who may remove a red tag when the rating is written but can't be read clearly (e.g. "450.5 MBH") | Open | O.Reg 215/01 | Not in law (app design; see R14) | **Not decided** | **Owner asked: ask later.** For now: treated as unknown → G2 or G1 with a warning |
+| R19 | Red tag can be saved even if the job was reassigned or closed meanwhile (licensed G3+ only) | Owner | O.Reg 212/01 | Not in law (app design) | Not checked | |
+| R20 | Red tag record: physical tag attached (photos of the tag), OR unsafe but no physical tag (reason required), OR no tag needed | Owner | O.Reg 212/01 | 212/01 s.13(3)(e), s.14(3)(d) | Not checked | What does the code require when a physical tag can't be attached? |
+| R21 | Gas shut-off recorded (one or more): appliance valve / main gas at the meter by the technician / shut off by the gas distributor (utility); if main is off, the whole address shows MAIN GAS OFF | Owner | O.Reg 212/01, B149.1 | 212/01 s.13(3)(a), 13(2)(a), 14(2), 8(b); which valve: needs CSA B149 / G2 book | Not checked | |
+| R22 | Restoring gas is a separate recorded step for each shut-off: at the meter by the technician, or by the distributor (who, when, reference, what was checked) | Owner | O.Reg 212/01, B149.1 | 212/01 s.6(1), s.13(5); checks before restoring: needs CSA B149 / G2 book | Not checked | What checks does the code require before restoring gas? |
+| R23 | Homeowner/customer told verbally, and a written notice given to the user — required (missing → INCOMPLETE; not part of the R12 block) | Owner | O.Reg 212/01 | 212/01 s.13(3)(c), s.14(3)(b) | Not checked | Is a written copy for the customer required? |
+| R24 | An incomplete red tag never blocks saving or closing; it stays flagged + notified until completed | Owner | O.Reg 212/01 | Not in law (app design) | Not checked | |
+| R25 | Open red tag on a customer/address/appliance: warn only, new jobs still allowed (removing a tag is itself a job) | Owner | O.Reg 212/01 | 212/01 s.13(4), s.14(4) (warn-only is app design) | Not checked | |
+| R26 | Records are never truly deleted: edits/removals keep a visible history (grey = old, bold = current) | Owner | O.Reg 212/01 | No retention period found: TSSA Act s.18, 19(3), 20(1.1), 30(1); 212/01 s.18(2) (distributors only) | Not checked | How long must gas work / red tag records be kept? |
+| R27 | Solo (self-employed) role: only G2 or G1 with a contractor registration (province + registration number). A G3 can only work under an employer and cannot be Solo | Owner | O.Reg 215/01, TSSA contractor registration | 212/01 s.1(1) "contractor", s.21(1)–(10), s.22; 215/01 s.22, s.31 | Not checked | Exact registration name/number format per province? |
+| R28 | A G3 may work on jobs above G3 scope only under supervision of a G2/G1 — direct (supervisor on site, close by) or general (readily available; only the listed task types and only with a recorded skills sign-off). A G3 never does the first activation of a new or converted appliance except under direct supervision. The supervisor is named on the job and the supervision type recorded; locked once work starts (owner may correct with a reason) | Owner | O.Reg 215/01 | 215/01 s.1(1), s.22(1), 22(2), 22(4), s.53 | Not checked | Which tasks need supervision, and exact meaning of direct/indirect in the code? |
 | R29 | G3 is the minimum for any field work in the app (technician, Solo, supervisors doing field work). Office roles (owner, dispatcher, accountant) may use the app without a gas licence but can never do field work or safety records. No apprentice role | Owner | O.Reg 215/01 | | Not checked | |
+| R30 | Report gas incidents (CO poisoning, asphyxiation, explosion or fire that seems gas-related) to TSSA right away | Code check (CODE-RULES-CHECK.md) | O.Reg 212/01 | 212/01 s.12 | Not checked | Not built in the app yet (the red tag only has a "TSSA notified" tick) |
+| R31 | Exceptions to R11: a helper working in the presence of a certificate holder; a homeowner relighting their own appliance in their own detached house by the maker's instructions | Code check (CODE-RULES-CHECK.md) | O.Reg 212/01, 215/01 | 212/01 s.6(3); 215/01 s.55(1) para 3 | Not checked | Not built in the app yet |
 
 ## Leak test
 
 | # | Rule in the app | Came from | Code to check | Code reference (section) | Status | Owner notes |
 |---|---|---|---|---|---|---|
-| L1 | Result is one of: Pass / Fail (leak detected) / Inconclusive (re-check needed) | App | B149.1 | | Not checked | |
-| L2 | Fail or Inconclusive needs a passing re-test or a red tag before the job can close | Owner (from answer) | B149.1, O.Reg 212/01 | | Not checked | |
-| L3 | A leak test may be "skipped" with a written reason | App | B149.1 | | Not checked | Should skipping be allowed on gas installation/replacement jobs? |
+| L1 | Result is one of: Pass / Fail (leak detected) / Inconclusive (re-check needed) | App | B149.1 | Needs CSA B149 / G2 book | Not checked | |
+| L2 | Fail or Inconclusive needs a passing re-test or a red tag before the job can close | Owner (from answer) | B149.1, O.Reg 212/01 | Needs CSA B149 / G2 book | Not checked | |
+| L3 | A leak test may be "skipped" with a written reason | App | B149.1 | Needs CSA B149 / G2 book; CAD FS-279-26 item 1.19 (B149.1 cl. 6.22.7, 6.22.8: test tag) | Not checked | Should skipping be allowed on gas installation/replacement jobs? |
 
 ## Approval and licences
 
 | # | Rule in the app | Came from | Code to check | Code reference (section) | Status | Owner notes |
 |---|---|---|---|---|---|---|
-| A1 | A G2 or higher may approve their own job; a G3 may not | Owner | O.Reg 215/01 | | Not checked | |
-| A2 | Licence levels in the app: None / G3 / G2 / G1 | Owner | O.Reg 215/01 | | Not checked | |
+| A1 | A G2 or higher may approve their own job; a G3 may not | Owner | O.Reg 215/01 | Not in law (business rule); 215/01 s.53; TSSA advisories FS-263-23-R1, FS-248-20 item 4 | Not checked | |
+| A2 | Licence levels in the app: None / G3 / G2 / G1 | Owner | O.Reg 215/01 | 215/01 s.3(1) | Not checked | |
 
 ## Readings and checks (HVAC / gas)
 
 | # | Rule in the app | Came from | Code to check | Code reference (section) | Status | Owner notes |
 |---|---|---|---|---|---|---|
-| G1 | Readings recorded: inlet pressure (static + dynamic), manifold pressure, temperature rise, flue CO air-free, CO₂, O₂, flame signal, supply and return air | App | B149.1, manufacturer | | Not checked | Are any missing or wrong? |
-| G2 | Flue CO ≥ 400 ppm air-free shows a warning only (does not block) | App | B149.1, TSSA CAD, manufacturer | | Not checked | Correct limit? Should it block or require a red tag? |
-| G3 | No pressure limits are checked (any positive number is accepted) | App | B149.1, rating plate | | Not checked | Should the app warn outside the rating-plate range? |
-| G4 | Required checks: safety limits tested; venting, combustion air and clearances checked; CO alarm present; appliance left safe | App | B149.1, Ontario Building Code | | Not checked | |
-| G5 | "Left safe" must always be ticked to close a job, every trade, no override | Owner (from answer) | B149.1 | | Not checked | |
+| G1 | Readings recorded: inlet pressure (static + dynamic), manifold pressure, temperature rise, flue CO air-free, CO₂, O₂, flame signal, supply and return air | App | B149.1, manufacturer | Needs CSA B149 / G2 book + manufacturer (CAD cl. 7.1.13(b) for the boiler case) | Not checked | Are any missing or wrong? |
+| G2 | Flue CO ≥ 400 ppm air-free shows a warning only (does not block). Info hint: boiler with flue CO over 100 ppm (CAD cl. 7.1.13 case) | App | B149.1, TSSA CAD, manufacturer | CAD FS-279-26 item 1.20 (B149.1 cl. 7.1.13), Annex Q — boiler case only; other appliances need CSA | Not checked | Correct limit? Should it block or require a red tag? |
+| G3 | No pressure limits are checked (any positive number is accepted) | App | B149.1, rating plate | Needs CSA B149 / G2 book + rating plate | Not checked | Should the app warn outside the rating-plate range? |
+| G4 | Required checks: safety limits tested; venting, combustion air and clearances checked; CO alarm present; appliance left safe | App | B149.1, Ontario Building Code (O. Reg. 163/24), Fire Code (O. Reg. 213/07) | Fire Code O. Reg. 213/07 Div. B s.2.16; CAD cl. 7.1.12, 7.1.13(d), Annex Q; rest needs CSA | Not checked | |
+| G5 | "Left safe" must always be ticked to close a job, every trade, no override | Owner (from answer) | B149.1 | Not in law (app design) | Not checked | |
 
 ## Before publishing — Claude must ask the owner again
 - [ ] Terms of use / policy: every user must read and accept it before using the app. Owner's intent: the app is only a tool (an electronic system); responsibility for practice and code compliance is on the business and its users (owner, dispatcher, supervisor, technician), not the app or its creator. Must be reviewed by an Ontario lawyer before publishing.

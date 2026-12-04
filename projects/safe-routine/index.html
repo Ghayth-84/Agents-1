@@ -894,7 +894,8 @@ const READINGS = {
   handyman:{ fields:[["measure","Key measurement","in"]], checks:[["leftSafe","Work area left clean and safe", true]] },
   gc:{ fields:[["measure","Key measurement","ft"]], checks:[["leftSafe","Site left clean and safe", true]] },
 };
-const ROLE_LABELS = {owner:"Owner / Admin", dispatcher:"Dispatcher", supervisor:"Supervisor", solo:"Self-employed (Solo)", technician:"Technician", apprentice:"Apprentice", accountant:"Accountant"};
+/* R29 (owner decision): no apprentice role. A saved "apprentice" user is read as a technician with no gas licence (normalizeUser). */
+const ROLE_LABELS = {owner:"Owner / Admin", dispatcher:"Dispatcher", supervisor:"Supervisor", solo:"Self-employed (Solo)", technician:"Technician", accountant:"Accountant"};
 /* Contractor registration (Solo role, rule R27): province or territory where the contractor is registered. */
 const PROVINCES = ["Ontario","Alberta","British Columbia","Manitoba","New Brunswick","Newfoundland and Labrador","Nova Scotia","Prince Edward Island","Quebec","Saskatchewan","Northwest Territories","Nunavut","Yukon"];
 const STATUSES = ["assigned","en_route","arrived","working","completion_review","completed"];
@@ -1322,6 +1323,9 @@ function showSetup(){
   }, {noUser:true});
 }
 function normalizeUser(u){
+  /* R29: the apprentice role was removed. An old apprentice record becomes a technician with no gas licence (flagged:
+     not allowed field work until a G3 is recorded). The stored role is rewritten the next time the owner saves this person. */
+  if (u.role==="apprentice"){ u.role = "technician"; u.gasLicence = "none"; u.wasApprentice = true; } else delete u.wasApprentice;
   u.credentials = (u.credentials||[]).map(c=> typeof c==="string" ? {name:c, number:"", expires:""} : c);
   if (u.active===undefined) u.active = true;
   if (!GAS_LICENCES.includes(u.gasLicence)) u.gasLicence = "none";
@@ -1539,9 +1543,18 @@ function roleGate(ok, msg){ if (ok) return true; toast(msg, "bad"); clearOverlay
    reassigned or closed, or the role changed, since the page or form was drawn. pred defaults to can.fieldWork. */
 function jobGate(j, pred){
   const ok = (pred||can.fieldWork)(j);
-  return roleGate(ok, isClosed(j) ? "This job is closed — nothing was saved." : (isField() && j.technicianId!==S.userId) ? "This job is no longer assigned to you." : "Your role can't make this change on this job.");
+  return roleGate(ok, isClosed(j) ? "This job is closed — nothing was saved." : (isField() && j.technicianId!==S.userId) ? "This job is no longer assigned to you."
+    : !jobInScope(j) ? "This job is outside your teams — nothing was saved."
+    : (!fieldLicOk(me()) && (!pred || pred===can.fieldWork || pred===can.advance)) ? FIELD_LIC_MSG : "Your role can't make this change on this job.");
 }
-const fieldRoles = ["technician","apprentice","solo"];
+const fieldRoles = ["technician","solo"];
+/* R29 (owner decision): G3 is the minimum for ANY field work — technician, Solo, or a supervisor / owner doing field work.
+   Without G3+ (licence "none"): no field jobs, field work, readings, notes as work, red tags, safety records or statements.
+   Office roles may use the app without a licence. Not configurable. Checked after requireMe re-reads the person. */
+const FIELD_LIC_MSG = "Not allowed field work until a G3 (or higher) gas licence is recorded (R29) — nothing was saved.";
+const fieldLicOk = u=> !!u && hasLic(u, "G3");
+const noFieldFlag = u=> !!u && (fieldRoles.includes(u.role) || u.role==="supervisor") && !fieldLicOk(u);
+const NO_FIELD_TXT = "Not allowed field work until a G3 is recorded";
 /* R27 (owner decision): Solo (self-employed) = fresh gas licence G2 or G1 AND a contractor registration (province + number).
    A G3 or unlicensed person can never be Solo. Checked in the Team form and on every Solo action except red tags (soloGate, after requireMe re-reads the user). */
 const SOLO_REFUSE = "Solo (self-employed) is only for a G2 or G1 with a contractor registration — nothing was saved.";
@@ -1557,28 +1570,51 @@ const isSolo = ()=> S.role==="solo";
 const isField = ()=> fieldRoles.includes(S.role);
 const activeUsers = ()=> S.users.filter(u=>u.active!==false);
 /* People a job can be assigned to by the office (a Solo user works for themselves, so is not listed). */
-const fieldUsers = ()=> activeUsers().filter(u=>u.role==="technician" || u.role==="apprentice");
+const fieldUsers = ()=> activeUsers().filter(u=>u.role==="technician");
 function sub(jobId){ return S.jobSub[jobId] || emptySub(); }
 function isClosed(j){ return j.status==="completed"; }
+/* Team privacy (owner decision, round 16 A-3). One scope for every list and permission: the owner (and the accountant, for
+   expenses and reports) sees every job; a dispatcher / supervisor only jobs of technicians in the teams they manage, unassigned
+   jobs of those teams (company rule "Who sees unassigned jobs") and jobs they are the named supervisor of (read-only unless
+   in their teams); technicians and Solo only their own. Screen-only until a real login exists (PRIVACY_NOTE). */
+function techInScope(id){
+  if (!id) return false;
+  if (S.role==="owner" || S.role==="accountant") return true;
+  if (isField()) return id===S.userId;
+  if (S.role==="dispatcher" || S.role==="supervisor") return managedTeams(S.userId).some(t=>idList(t.memberIds).includes(id));
+  return false;
+}
+function unassignedInScope(j){
+  if (S.role==="owner" || S.role==="accountant") return true;
+  if (S.role!=="dispatcher" && S.role!=="supervisor") return false;
+  if (companyRules().unassigned==="office") return true;
+  const mine = managedTeams(S.userId); if (!mine.length) return false;
+  return !j.teamId || mine.some(t=>t.id===j.teamId);
+}
+/* In the teams this person manages (may change it when the role allows). */
+const jobInTeamScope = j=> !!j && (j.technicianId ? techInScope(j.technicianId) : unassignedInScope(j));
+/* May see it (team scope, or the named supervisor — read-only). */
+const jobInScope = j=> !!j && (jobInTeamScope(j) || (!!S.userId && j.supervisorId===S.userId));
 function visibleJobs(){
   if (isField()) return S.jobs.filter(j=>j.technicianId===S.userId);
-  if (S.role==="accountant") return S.jobs;
-  return S.jobs;
+  return S.jobs.filter(jobInScope);
 }
 const can = {
-  /* Solo edits only their own jobs (j given), and creates jobs for themselves. */
-  editJob: j=> ["owner","dispatcher","supervisor"].includes(S.role) || (isSolo() && (!j || j.technicianId===S.userId)),
+  /* Solo edits only their own jobs (j given), and creates jobs for themselves. Office: only jobs in their teams (A-3). */
+  editJob: j=> (["owner","dispatcher","supervisor"].includes(S.role) && (!j || jobInTeamScope(j))) || (isSolo() && (!j || j.technicianId===S.userId)),
   createJob: ()=> ["owner","dispatcher","supervisor","solo"].includes(S.role),
-  fieldWork: j=> !isClosed(j) && (["owner","supervisor"].includes(S.role) || (isField() && j.technicianId===S.userId)),
-  note: j=> !isClosed(j) && S.role!=="accountant" && (!isField() || j.technicianId===S.userId),
-  advance: j=> !isClosed(j) && j.status!=="completion_review" && (S.role==="owner" || S.role==="supervisor" || (isField() && j.technicianId===S.userId)),
-  approve: j=> j.status==="completion_review" && ["owner","supervisor"].includes(S.role),
+  /* R29: field work needs G3+ for everyone (also an owner or supervisor doing it). */
+  fieldWork: j=> !isClosed(j) && fieldLicOk(me()) && ((["owner","supervisor"].includes(S.role) && jobInScope(j)) || (isField() && j.technicianId===S.userId)),
+  note: j=> !isClosed(j) && S.role!=="accountant" && (isField() ? j.technicianId===S.userId : jobInScope(j)),
+  advance: j=> !isClosed(j) && j.status!=="completion_review" && fieldLicOk(me()) && (((S.role==="owner" || S.role==="supervisor") && jobInScope(j)) || (isField() && j.technicianId===S.userId)),
+  approve: j=> j.status==="completion_review" && ["owner","supervisor"].includes(S.role) && jobInScope(j),
   qr: ()=> S.role!=="accountant",
   manage: ()=> S.role==="owner",
   /* Same roles the screens already show these to: Customers tab (owner, dispatcher); equipment and red-tag buttons (not accountant). */
   customers: ()=> ["owner","dispatcher","solo"].includes(S.role),
   equipment: ()=> S.role!=="accountant",
-  redTag: ()=> S.role!=="accountant",
+  /* R29: red tags and their steps are safety records — G3+ only (an office person without a licence can't record them). */
+  redTag: ()=> S.role!=="accountant" && fieldLicOk(me()),
   expenses: ()=> ["owner","accountant","solo"].includes(S.role),
 };
 /* Who can open the Customers screen. A supervisor sees it read-only (owner decision round 14: Customers tile); only can.customers() edits. */
@@ -1658,7 +1694,11 @@ function rtMissing(h){
   if (so.utility && !stepOk(so.utilityAt)) add("shutoff", "time the gas utility confirmed the gas is off");
   if (!stepOk(h.distributorNotifiedAt)) add("told", "gas utility told verbally");
   if (!stepOk(h.customerInformedAt)) add("told", "homeowner / customer told verbally");
-  if (typeof h.told?.copyLeft!=="boolean") add("told", "written copy left with the customer (yes / no)");
+  /* Round 16 C-1 (R23): a written notice to the user is required for every unsafe condition (212/01 s.13(3)(c), s.14(3)(b)).
+     Missing = INCOMPLETE. It is NOT part of the R12 hard block (steps 1–3). Stored in told.copyLeft (older records keep it). */
+  if (h.told?.copyLeft!==true) add("told", "written notice given to the user (required — 212/01 s.13(3)(c) / s.14(3)(b))");
+  /* Round 16 C-2 (R15): no immediate hazard — a notice must also be affixed to the appliance (212/01 s.14(3)(d)). */
+  if (!isImmediate(h) && h.tagOutcome==="not_attached") add("outcome", "notice affixed to the appliance (required — 212/01 s.14(3)(d))");
   return m;
 }
 const missingText = h=> rtMissing(h).map(x=>x.t).join(", ");
@@ -1695,7 +1735,7 @@ function mainOffText(h){
 /* Where a red tag record is shown: its job (Safety tab) if this person can open it, else the appliance, else the customer. */
 function openTag(h){
   const j = h.jobId && jobById(h.jobId);
-  if (j && (!isField() || j.technicianId===S.userId)) openJob(j.id, "safety");
+  if (j && (isField() ? j.technicianId===S.userId : jobInScope(j))) openJob(j.id, "safety");
   else if (h.equipmentId && equipmentById(h.equipmentId)) openEquipment(h.equipmentId);
   else if (canSeeCustomers() && tagCustomer(h) && customerById(tagCustomer(h))) openCustomer(tagCustomer(h));
   else toast("This red tag is on a job you can't open. Ask a supervisor.", "bad");
@@ -1744,6 +1784,8 @@ function myNotifs(){
   return S.notifications.filter(n=>{
     if (n.fromId && n.fromId===S.userId) return false;
     if (n.toUser) return n.toUser===S.userId;
+    /* Team privacy (A-3): a role notice about a job outside this person's scope is not listed. */
+    if (n.jobId){ const j = jobById(n.jobId); if (j && !jobInScope(j)) return false; }
     if (n.toRole) return n.toRole===S.role || n.toRole==="all" || (n.toRole==="managers" && ["owner","supervisor"].includes(S.role));
     return false;
   });
@@ -1754,25 +1796,23 @@ const unreadCount = ()=> myNotifs().filter(n=>!isRead(n)).length;
 <script>
 /* ------------------------------ NAVIGATION ------------------------------ */
 function navFor(role){
-  const m = S.config.modules||{};
   const N = {
     owner:[["dashboard","Home","home"],["schedule","Dispatch","board"],["review","Review","checkcircle"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["customers","Customers","contact"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["users","Team","users"],["settings","Settings","settings"],["audit","Audit log","file"],["launch","Launch readiness","flag"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
     dispatcher:[["dashboard","Home","home"],["schedule","Dispatch","board"],["customers","Customers","contact"],["equipment","Equipment","box"],["calendar","Calendar","calendar"],["archive","Archive","archive"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
-    supervisor:[["dashboard","Home","home"],["review","Review","checkcircle"],["help","Help requests","lifebuoy"],["schedule","Dispatch","board"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["customers","Customers","contact"],["apprentices","Apprentices","grad"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    supervisor:[["dashboard","Home","home"],["review","Review","checkcircle"],["help","Help requests","lifebuoy"],["schedule","Dispatch","board"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["customers","Customers","contact"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
     solo:[["dashboard","Home","home"],["jobs","My jobs","list"],["customers","Customers","contact"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["van","Van stock","box"],["equipment","Equipment","box"],["expenses","Expenses","receipt"],["archive","My archive","archive"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
     technician:[["dashboard","Today","home"],["jobs","My jobs","list"],["van","Van stock","box"],["archive","My archive","archive"],["calendar","My calendar","calendar"],["redtags","Red tags","tag"],["equipment","Equipment","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
-    apprentice:[["dashboard","Today","home"],["jobs","My jobs","list"],["van","Van stock","box"],["skills","Skill passport","grad"],["calendar","My calendar","calendar"],["archive","My archive","archive"],["redtags","Red tags","tag"],["equipment","Equipment","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
     accountant:[["dashboard","Home","home"],["expenses","Expenses","receipt"],["archive","Archive","archive"],["reports","Reports","chart"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
   }[role] || [];
-  return N.filter(([k])=> k!=="skills" || m.skillPassport);
+  return N;
 }
 /* A bad record must never break the menu: on any error the count is shown as "!" (needs attention). */
 function navCount(key){ try{ return navCount0(key); }catch(e){ console.error("navCount", key, e); return "!"; } }
 function navCount0(key){
-  if (key==="review") return S.jobs.filter(j=>j.status==="completion_review").length;
-  if (key==="help") return S.jobs.reduce((n,j)=> n+sub(j.id).help.filter(h=>h.status!=="resolved").length, 0);
+  if (key==="review") return visibleJobs().filter(j=>j.status==="completion_review").length;
+  if (key==="help") return visibleJobs().reduce((n,j)=> n+sub(j.id).help.filter(h=>h.status!=="resolved").length, 0);
   if (key==="expenses") return allExpenses().filter(x=>(x.item.status||"pending")==="pending").length;
-  if (key==="schedule") return S.jobs.filter(j=>!isClosed(j) && !j.technicianId).length;
+  if (key==="schedule") return visibleJobs().filter(j=>!isClosed(j) && !j.technicianId).length;
   if (key==="feedback" && S.role==="owner") return S.feedback.filter(f=>(f.status||"New")==="New").length;
   if (key==="dashboard" && isField()) return visibleJobs().filter(j=>!isClosed(j)).reduce((n,j)=>n+jobUnseen(j.id),0);
   if (key==="dashboard" && ["owner","supervisor"].includes(S.role)) return S.hazards.filter(noticeOverdue).length;
@@ -1783,6 +1823,8 @@ function navCount0(key){
 /* "Viewing as" picks a specific person. The role always comes from that person's record. */
 const pickableUsers = ()=> activeUsers().filter(u=>ROLE_LABELS[u.role]).sort((a,b)=>String(a.name||"").localeCompare(String(b.name||"")));
 /* compact: "Name · G2" (the role is the group heading) — fits the narrow side bar. Full: "Name — Role · G2". */
+/* Technician pickers: someone without G3+ is listed but marked (assigning is blocked, R29). */
+const techOptLabel = u=> userLabel(u)+(fieldLicOk(u) ? "" : " — "+NO_FIELD_TXT.toLowerCase());
 function userLabel(u, compact){
   const lic = licOf(u), tail = lic!=="none" ? " · "+lic : "";
   return compact ? (u.name||"(no name)")+tail : `${u.name||"(no name)"} — ${ROLE_LABELS[u.role]||u.role}${tail}`;
@@ -2020,7 +2062,7 @@ function renderMain(){
     else {
       const map = { dashboard:renderDashboard, schedule:renderDispatch, review:renderReview, help:renderHelp, customers:renderCustomers,
         equipment:renderEquipment, archive:renderArchive, reports:renderReports, users:renderTeam, settings:renderSettings,
-        audit:renderAudit, launch:renderLaunch, jobs:renderJobsList, redtags:renderRedTags, knowledge:renderKnowledge, van:renderVan, feedback:renderFeedback, apprentices:renderApprentices, skills:renderSkills, expenses:renderExpenses, calendar:renderCalendar };
+        audit:renderAudit, launch:renderLaunch, jobs:renderJobsList, redtags:renderRedTags, knowledge:renderKnowledge, van:renderVan, feedback:renderFeedback, expenses:renderExpenses, calendar:renderCalendar };
       const allowed = navFor(S.role).some(([k])=>k===S.view.tab);
       node = (allowed && map[S.view.tab] ? map[S.view.tab] : renderDashboard)();
     }
@@ -2245,11 +2287,11 @@ function homeAlerts(){
     myHelp.filter(h=>h.status==="resolved" && Date.now()-ts(h.resolvedAt||h.at)<3*DAY).forEach(h=> out.push({c:"ok", ic:"lifebuoy", t:`Supervisor answered · ${h.job.refNumber}`, s:h.response||"", go:()=>openJob(h.job.id)}));
   } else if (["owner","supervisor"].includes(S.role)){
     out.push(...ownerAlerts().filter(a=>S.role==="owner" || a.ic!=="shield").map(a=>Object.assign(a, {rt:a.ic==="tag"||a.ic==="flame"})));
-    if (S.role==="supervisor") S.jobs.forEach(j=> sub(j.id).help.filter(h=>h.status!=="resolved").forEach(h=> out.push({c:"warn", ic:"lifebuoy", t:`Help request · ${j.refNumber}`, s:h.message||"", go:()=>openJob(j.id)})));
+    if (S.role==="supervisor") visibleJobs().forEach(j=> sub(j.id).help.filter(h=>h.status!=="resolved").forEach(h=> out.push({c:"warn", ic:"lifebuoy", t:`Help request · ${j.refNumber}`, s:h.message||"", go:()=>openJob(j.id)})));
   } else if (S.role==="dispatcher"){
     out.push(...rtDashItems(mainGasOff).map(a=>Object.assign(a, {rt:true})));
-    S.jobs.filter(j=>!isClosed(j) && !j.technicianId).forEach(j=> out.push({c:"warn", ic:"user", t:`${j.refNumber} has no technician`, s:`${customerById(j.customerId)?.name||""} · ${fmtDate(j.scheduledAt)}`, go:()=>openJob(j.id)}));
-    S.jobs.filter(j=>!isClosed(j) && isLate(j)).forEach(j=> out.push({c:"warn", ic:"clock", t:`${j.refNumber} is running late`, s:`${userById(j.technicianId)?.name||"unassigned"} · ${fmtDate(j.scheduledAt)}`, go:()=>openJob(j.id)}));
+    visibleJobs().filter(j=>!isClosed(j) && !j.technicianId).forEach(j=> out.push({c:"warn", ic:"user", t:`${j.refNumber} has no technician`, s:`${customerById(j.customerId)?.name||""} · ${fmtDate(j.scheduledAt)}`, go:()=>openJob(j.id)}));
+    visibleJobs().filter(j=>!isClosed(j) && isLate(j)).forEach(j=> out.push({c:"warn", ic:"clock", t:`${j.refNumber} is running late`, s:`${userById(j.technicianId)?.name||"unassigned"} · ${fmtDate(j.scheduledAt)}`, go:()=>openJob(j.id)}));
   } else if (S.role==="accountant"){
     const q = allExpenses().filter(x=>x.item.status==="clarify").length;
     if (q) out.push({c:"warn", ic:"message", t:`${q} expense question(s) waiting on a technician`, s:"", go:()=>{ S.ui.expenseFilter="clarify"; go("expenses"); }});
@@ -2271,7 +2313,7 @@ function homeTiles(){
   const cal = T("calendar", isField() && r!=="solo" ? "My calendar" : "Calendar", "calendar", "primary");
   if (r==="solo") return [newJob, T("jobs","Today's jobs","list","info",openToday), cal, T("redtags","Red tags","tag","bad",rtN), T("van","Van stock","box","warn",vanNeeds(u.id).length), T("customers","Customers","contact","violet")];
   if (isField()) return [T("jobs","Today's jobs","list","info",openToday), cal, T("redtags","Red tags","tag","bad",rtN), T("van","Van stock","box","warn",vanNeeds(u.id).length), T("knowledge","Knowledge","book","info"), T("equipment","Equipment","box","violet"), T("archive","My archive","archive","ok"), T("notifications","Notifications","bell","slate",unread, openNotifications)];
-  const review = S.jobs.filter(j=>j.status==="completion_review").length, unassigned = S.jobs.filter(j=>!isClosed(j) && !j.technicianId).length;
+  const review = visibleJobs().filter(j=>j.status==="completion_review").length, unassigned = visibleJobs().filter(j=>!isClosed(j) && !j.technicianId).length;
   if (r==="owner") return [T("review","Review queue","checkcircle","info",review), T("redtags","Red tags","tag","bad",rtN), T("schedule","Dispatch","board","primary",unassigned), cal, T("customers","Customers","contact","violet"), T("equipment","Equipment","box","warn",S.equipment.filter(maintDueOrUnreadable).length), T("users","Team","users","ok"), T("reports","Reports","chart","slate")];
   if (r==="supervisor") return [T("review","Review queue","checkcircle","info",review), T("redtags","Red tags","tag","bad",rtN), T("schedule","Dispatch","board","primary",unassigned), cal, T("customers","Customers","contact","violet"), T("equipment","Equipment","box","warn"), T("reports","Reports","chart","slate"), T("help","Help requests","lifebuoy","warn",navCount("help"))];
   if (r==="dispatcher") return [T("schedule","Dispatch","board","primary",unassigned), cal, newJob, T("customers","Customers","contact","violet"), T("equipment","Equipment","box","warn")];
@@ -2304,7 +2346,7 @@ function renderHome(){
       $("#nextJob", hero).appendChild(nj);
     } else $("#nextJob", hero).appendChild(el(`<div class="nxaddr">Nothing assigned right now.</div>`));
   } else {
-    const open = S.jobs.filter(j=>!isClosed(j));
+    const open = visibleJobs().filter(j=>!isClosed(j));
     const line = S.role==="accountant" ? `${navCount("expenses")} expense(s) pending · ${allExpenses().filter(x=>x.item.status==="clarify").length} question(s) open`
       : `${open.length} open job(s) · ${open.filter(todayJob).length} today · ${open.filter(j=>j.status==="completion_review").length} in review · ${openHazards().length} open red tag(s)`;
     $("#nextJob", hero).appendChild(el(`<div class="nxaddr">${esc(line)}</div>`));
@@ -2437,8 +2479,8 @@ function ownerAlerts(){
     if (!c.expires) return; const d = Math.ceil((ts(c.expires)-Date.now())/DAY);
     if (d<=60) out.push({c:d<0?"bad":"warn", ic:"shield", t:`${u.name}: ${c.name} ${d<0?"expired":"expires in "+d+" day(s)"}`, s:"Renew before assigning work that needs this licence.", go:()=>go("users")});
   }));
-  S.jobs.filter(j=>!isClosed(j) && isLate(j)).forEach(j=> out.push({c:"warn", ic:"clock", t:`${j.refNumber} is running late`, s:`Scheduled ${fmtDate(j.scheduledAt)} · ${userById(j.technicianId)?.name||"unassigned"}`, go:()=>openJob(j.id)}));
-  S.jobs.filter(j=>!isClosed(j) && !j.technicianId).forEach(j=> out.push({c:"warn", ic:"user", t:`${j.refNumber} has no technician`, s:`${customerById(j.customerId)?.name||""} · ${fmtDate(j.scheduledAt)}`, go:()=>openJob(j.id)}));
+  visibleJobs().filter(j=>!isClosed(j) && isLate(j)).forEach(j=> out.push({c:"warn", ic:"clock", t:`${j.refNumber} is running late`, s:`Scheduled ${fmtDate(j.scheduledAt)} · ${userById(j.technicianId)?.name||"unassigned"}`, go:()=>openJob(j.id)}));
+  visibleJobs().filter(j=>!isClosed(j) && !j.technicianId).forEach(j=> out.push({c:"warn", ic:"user", t:`${j.refNumber} has no technician`, s:`${customerById(j.customerId)?.name||""} · ${fmtDate(j.scheduledAt)}`, go:()=>openJob(j.id)}));
   const due = S.equipment.filter(maintDueOrUnreadable);
   if (due.length) out.push({c:"info", ic:"box", t:`${due.length} unit(s) are due for yearly maintenance`, s:"Last service was over 12 months ago, or its date can't be read.", go:()=>{ S.ui.eqQ=""; S.ui.eqDue=true; go("equipment"); }});
   return out;
@@ -2464,7 +2506,8 @@ function renderDispatch(){
   $("#toCal", wrap).addEventListener("click", ()=>go("calendar"));
   $$("[data-m]", wrap).forEach(b=>b.addEventListener("click", ()=>{ S.ui.boardMode=b.dataset.m; render(); }));
   $("#nj", wrap)?.addEventListener("click", ()=>openJobForm());
-  const open = S.jobs.filter(j=>!isClosed(j)).sort(byTime);
+  /* Team privacy (A-3): only jobs in this person's scope. */
+  const open = visibleJobs().filter(j=>!isClosed(j)).sort(byTime);
   if (S.ui.boardMode==="board"){
     const board = el(`<div class="board"></div>`);
     STATUSES.slice(0,5).forEach(s=>{
@@ -2487,7 +2530,7 @@ function renderDispatch(){
 /* ------------------------------ REVIEW & HELP ------------------------------ */
 function renderReview(){
   const wrap = el(`<div><div class="pagehead"><div><h1>Review queue</h1><div class="sub">Jobs the crew submitted as finished. Approve to close and archive, or send back with a reason.</div></div></div></div>`);
-  const list = S.jobs.filter(j=>j.status==="completion_review").sort(byTime);
+  const list = visibleJobs().filter(j=>j.status==="completion_review").sort(byTime);
   if (!list.length){ wrap.appendChild(el(`<div class="card">${emptyState("checkcircle","Nothing waiting for review.")}</div>`)); return wrap; }
   const g = el(`<div class="stack"></div>`);
   list.forEach(j=>{
@@ -2517,7 +2560,7 @@ function helpCard(h){
 }
 function renderHelp(){
   const wrap = el(`<div><div class="pagehead"><div><h1>Help requests</h1><div class="sub">Questions from the crew while on a job.</div></div></div></div>`);
-  const all = S.jobs.flatMap(j=>sub(j.id).help.map(h=>Object.assign({job:j},h))).sort((a,b)=>ts(b.at)-ts(a.at));
+  const all = visibleJobs().flatMap(j=>sub(j.id).help.map(h=>Object.assign({job:j},h))).sort((a,b)=>ts(b.at)-ts(a.at));
   const open = all.filter(h=>h.status!=="resolved"), done = all.filter(h=>h.status==="resolved");
   if (!all.length){ wrap.appendChild(el(`<div class="card">${emptyState("lifebuoy","No help requests yet.")}</div>`)); return wrap; }
   wrap.appendChild(el(`<h3 style="margin-bottom:10px">Open (${open.length})</h3>`));
@@ -2551,6 +2594,8 @@ function renderJob(id){
   if (isField() && j.technicianId!==S.userId){
     return el(`<div class="card">${emptyState("lock","This job is assigned to another technician.")}</div>`);
   }
+  /* Team privacy (A-3): a job outside this person's teams is not shown. */
+  if (!jobInScope(j)) return el(`<div class="card">${emptyState("lock","This job is outside your teams.")}</div>`);
   const c = customerById(j.customerId), t = userById(j.technicianId), e = equipmentById(j.equipmentId), s = sub(id);
   const closed = isClosed(j);
   const wrap = el(`<div class="jobwrap"></div>`);
@@ -2570,7 +2615,7 @@ function renderJob(id){
       ${e?`<a class="pillbtn" href="#" id="eqLink">${icon("box","sm")} ${esc(equipmentLabel(e))}</a>`:`<span class="pillbtn static faint">${icon("box","sm")} No equipment linked</span>`}
       ${!isField()?`<span class="pillbtn static">${t?avatar(t,"sm")+" "+esc(t.name):`<span class="pill warn">Unassigned</span>`}</span>`:""}
       <span class="pillbtn static">${esc(THEMES[j.requiredTrade]?.label||j.requiredTrade||"—")}</span>
-      ${isGasJob(j)?`<span class="pillbtn static" data-need>${icon("shield","sm")} Needs ${esc(needOf(j))}${j.supervisorId?` · supervisor ${esc(firstName(userById(j.supervisorId)?.name||"?"))} (${j.supervisionType==="direct"?"direct":j.supervisionType==="indirect"?"indirect":"type not set"})`:""}${supMissing(j)?` · <b style="color:var(--bad)">supervisor needed</b>`:""}</span>`:""}
+      ${isGasJob(j)?`<span class="pillbtn static" data-need>${icon("shield","sm")} Needs ${esc(needOf(j))}${j.supervisorId?` · supervisor ${esc(firstName(userById(j.supervisorId)?.name||"?"))} (${supTypeOk(j.supervisionType)?supNorm(j.supervisionType):"type not set"})`:""}${j.firstActivation?" · first activation":""}${supMissing(j)?` · <b style="color:var(--bad)">supervision issue</b>`:""}</span>`:""}
     </div>
     <div class="steps" aria-label="Progress">${STATUSES.map((st,i)=>`<div class="s ${i<idx||closed?"done":i===idx?"cur":""}"><div class="bar"></div><div class="lb">${esc(STATUS[st].label)}</div></div>`).join("")}</div>
   </div>`);
@@ -2648,7 +2693,7 @@ function jobOverview(j, s){
   F.push({k:"safety", t:"Red tag", v:hz.length?`${hz.length} open`:"None open", c:hz.length?"bad":"ok"});
   if (s.help.length) F.push({k:"help", t:"Help", v:openHelp?`${openHelp} waiting`:"Answered", c:openHelp?"warn":"ok"});
   /* R28: a supervisor is named, or a G3 is assigned above G3 scope. Opens the supervision details and contact log. */
-  if (isGasJob(j) && (j.supervisorId || aboveScope(j))) F.push({k:"supervision", t:"Supervision", v:j.supervisorId?`${firstName(userById(j.supervisorId)?.name||"?")} · ${j.supervisionType==="direct"?"direct":j.supervisionType==="indirect"?"indirect":"type not set"}`:"Supervisor needed", c:supMissing(j)?"bad":"ok"});
+  if (isGasJob(j) && (j.supervisorId || aboveScope(j))) F.push({k:"supervision", t:"Supervision", v:(j.supervisorId?`${firstName(userById(j.supervisorId)?.name||"?")} · ${supTypeOk(j.supervisionType)?supNorm(j.supervisionType):"type not set"}`:"Supervisor needed")+(supMissing(j)?" — "+g3SupIssue(j):""), c:supMissing(j)?"bad":"ok"});
   /* No equipment linked: a tile to link it (the linked unit is the button in the header). */
   if (!e && can.editJob(j) && !isClosed(j)) F.push({k:"equipment", t:"Equipment", v:"Not linked", c:"slate"});
   const g = el(`<div class="ovgrid"></div>`);
@@ -2721,7 +2766,7 @@ async function advanceJob(j){
     if (next==="arrived") patch.arrivedAt = now();
     if (!(await writeDoc("jobs/"+j.id, patch, true))) return;
     Object.assign(j, patch);
-    await logEvent(j.id, "status", {status:next});
+    await logEvent(j.id, "status", {status:next, techId:j.technicianId||null});
     if (next==="completion_review") await notify(`${me()?.name||"Technician"} submitted ${j.refNumber} for review.`, {toRole:"managers", jobId:j.id});
     if (next==="en_route") await notify(`${me()?.name||"Technician"} is on the way to ${j.refNumber}.`, {toRole:"dispatcher", jobId:j.id});
     if (next==="completion_review"){ playChime("success"); celebrate(); toast("Submitted for supervisor review."); }
@@ -2856,9 +2901,7 @@ function techWarnings(techId, whenIso, trade, excludeId, opts){
   const clash = opts?.noClash ? null : S.jobs.find(x=>x.id!==excludeId && x.technicianId===techId && !isClosed(x) && Math.abs(ts(x.scheduledAt)-t) < 90*60000);
   if (clash) out.push(`${u.name} already has ${clash.refNumber} within 90 minutes of this time.`);
   if (trade && u.trade && u.trade!==trade) out.push(`${u.name}'s trade is ${THEMES[u.trade]?.label||u.trade}, not ${THEMES[trade]?.label||trade}. Confirm they hold the right licence.`);
-  if (THEMES[trade]?.gas && licOf(u)==="none" && !(u.credentials||[]).some(c=>/G1|G2|G3|gas/i.test(c.name))) out.push(`${u.name} has no gas licence on file (G3/G2/G1).`);
   (u.credentials||[]).forEach(c=>{ if (c.expires && ts(c.expires) < t) out.push(`${u.name}'s ${c.name} expires before this job (${fmtDateOnly(c.expires)}).`); });
-  if (u.role==="apprentice") out.push(`${u.name} is an apprentice — make sure a supervisor is available.`);
   return out;
 }
 /* pre (new job only, from the calendar): {technicianId, scheduledAt, durationMin} to start with. */
@@ -2882,7 +2925,7 @@ function openJobForm(j, pre){
   const custOpts = (j?.customerId && !customerById(j.customerId) ? unknownOpt(j.customerId) : "")+S.customers.slice().sort((a,b)=>String(a.name).localeCompare(b.name)).map(c=>`<option value="${esc(c.id)}" ${j?.customerId===c.id?"selected":""}>${esc(c.name)}</option>`).join("");
   /* Solo: every job is their own — the technician is always the Solo user (fixed). */
   const soloMe = isSolo() ? me() : null;
-  const techOpts = soloMe ? `<option value="${esc(soloMe.id)}" selected>${esc(userLabel(soloMe))}</option>` : `<option value="">Unassigned</option>`+(curTech?`<option value="${esc(curTech.id)}" selected>${esc(userLabel(curTech))}</option>`:j?.technicianId && !userById(j.technicianId)?unknownOpt(j.technicianId):"")+pickT.map(u=>`<option value="${esc(u.id)}" ${tech0===u.id?"selected":""}>${esc(userLabel(u))}</option>`).join("");
+  const techOpts = soloMe ? `<option value="${esc(soloMe.id)}" selected>${esc(userLabel(soloMe))}</option>` : `<option value="">Unassigned</option>`+(curTech?`<option value="${esc(curTech.id)}" selected>${esc(userLabel(curTech))}</option>`:j?.technicianId && !userById(j.technicianId)?unknownOpt(j.technicianId):"")+pickT.map(u=>`<option value="${esc(u.id)}" ${tech0===u.id?"selected":""}>${esc(techOptLabel(u))}</option>`).join("");
   const b = el(`<form>${modalHead(editing?"Edit "+j.refNumber:"New job", editing?"Changes are recorded in the job timeline.":"Fields marked * are required.")}
     <div class="fstep" data-title="Customer and address"><div class="grid g2">
       <div class="field"><label>Customer *</label><select name="customerId" required ${eqLocked?"disabled":""}><option value="">Choose…</option>${custOpts}<option value="__new">+ New customer</option></select>${eqLocked?`<div class="hint">${esc(lockWhy)}</div>`:""}</div>
@@ -2899,7 +2942,7 @@ function openJobForm(j, pre){
       <div class="field"><label>Priority *</label><select name="priority">${PRIORITIES.map(p=>`<option value="${p}" ${(j?.priority||"normal")===p?"selected":""}>${cap(p)}</option>`).join("")}</select></div>
       <div class="field"><label>Equipment</label><select name="equipmentId" ${eqLocked?"disabled":""}></select>${eqLocked?`<div class="hint">${esc(lockWhy)}</div>`:""}</div>
       <div class="field"><label>Length *</label><select name="durationMin">${durOptions(j ? durOf(j) : durOf(pv))}</select></div>
-      ${supFieldsHtml(j||{}, THEMES[j?.requiredTrade||S.config.activeTheme]?.gas)}
+      ${supFieldsHtml(j||{}, THEMES[j?.requiredTrade||S.config.activeTheme]?.gas, editing && supLocked(j))}
     </div></div>
     ${editing?"":`<div class="fstep" data-title="Notes and to-do"><div class="field"><label>Notes for the technician</label><textarea name="notes" placeholder="Gate code, parking, what the customer reported…"></textarea></div>
     <div class="grid g2 mt" style="align-items:end"><div class="field"><label>To-do template</label><select name="tpl"><option value="">None</option>${Object.keys(TASK_TEMPLATES).map(k=>`<option value="${esc(k)}">${esc(k)}</option>`).join("")}</select></div><div class="hint">Pick one to fill the list, then edit it.</div></div>
@@ -2920,7 +2963,8 @@ function openJobForm(j, pre){
   }
   /* The same scheduling check as the calendar (licence / R28 supervisor, overlap, team, equipment hint). */
   const chkNow = ()=> schedCheck({jobId:j?.id, techId:isSolo() ? S.userId : (f.technicianId.value||null), start:validDate(f.scheduledAt.value) ? new Date(f.scheduledAt.value).toISOString() : null, dur:Number(f.durationMin.value)||60,
-    trade:f.requiredTrade.value, need:f.requiredLicence.value, equipmentId:f.equipmentId.value||null, supervisorId:f.supervisorId.value||null, supervisionType:f.supervisionType.value||null, fromTechId:j ? (j.technicianId||null) : null});
+    trade:f.requiredTrade.value, need:f.requiredLicence.value, equipmentId:f.equipmentId.value||null, supervisorId:f.supervisorId.value||null, supervisionType:f.supervisionType.value||null, fromTechId:j ? (j.technicianId||null) : null,
+    teamId:j ? (j.teamId||null) : null, firstActivation:f.firstActivation.checked});
   function warn(){
     $$("[data-gasonly]", b).forEach(x=>{ x.hidden = !THEMES[f.requiredTrade.value]?.gas; });
     const chk = chkNow();
@@ -2934,15 +2978,15 @@ function openJobForm(j, pre){
     if (c) f.siteAddress.value = c.address||f.siteAddress.value;
     fillEquip(); warn();
   });
-  ["technicianId","scheduledAt","requiredTrade","equipmentId","siteAddress","durationMin","requiredLicence","supervisorId","supervisionType"].forEach(n=> f[n].addEventListener("change", warn));
+  ["technicianId","scheduledAt","requiredTrade","equipmentId","siteAddress","durationMin","requiredLicence","supervisorId","supervisionType","firstActivation"].forEach(n=> f[n].addEventListener("change", warn));
   f.tpl?.addEventListener("change", ()=>{ const k = f.tpl.value; if (k && Object.hasOwn(TASK_TEMPLATES, k)) f.tasks.value = TASK_TEMPLATES[k].join("\n"); });
   fillEquip(); warn();
   /* Values when the form was opened. On save only the fields the user changed are written, so a stale form
      doesn't undo changes made on another device meanwhile. (Time is compared at minute precision, as the form shows it.) */
-  const FIELDS = ["customerId","siteAddress","scheduledAt","technicianId","requiredTrade","jobType","priority","equipmentId","durationMin","requiredLicence","supervisorId","supervisionType"];
+  const FIELDS = ["customerId","siteAddress","scheduledAt","technicianId","requiredTrade","jobType","priority","equipmentId","durationMin","requiredLicence","supervisorId","supervisionType","firstActivation"];
   /* Fields that change who / when / what licence: a change to any of them runs the scheduling check again after fresh reads. */
-  const SCHED_F = ["scheduledAt","technicianId","durationMin","requiredLicence","supervisorId","supervisionType","requiredTrade","equipmentId"];
-  const formVal = k=> k==="siteAddress" ? f.siteAddress.value.trim() : f[k].value;
+  const SCHED_F = ["scheduledAt","technicianId","durationMin","requiredLicence","supervisorId","supervisionType","requiredTrade","equipmentId","firstActivation"];
+  const formVal = k=> k==="siteAddress" ? f.siteAddress.value.trim() : k==="firstActivation" ? f.firstActivation.checked : f[k].value;
   const open0 = {}; FIELDS.forEach(k=> open0[k] = formVal(k));
   onSubmit(b, async ()=>{
     if (!roleGate(editing ? can.editJob(j) : can.createJob(), editing ? "Your role can't change jobs." : "Your role can't create jobs.")) return;
@@ -2962,7 +3006,7 @@ function openJobForm(j, pre){
     }
     const all = {customerId, siteAddress, scheduledAt:when.toISOString(), technicianId:isSolo() ? S.userId : (f.technicianId.value||null),
       requiredTrade:f.requiredTrade.value, jobType:f.jobType.value, priority:f.priority.value, equipmentId:f.equipmentId.value||null,
-      durationMin:Number(f.durationMin.value), requiredLicence:f.requiredLicence.value, supervisorId:f.supervisorId.value||null, supervisionType:f.supervisionType.value||null};
+      durationMin:Number(f.durationMin.value), requiredLicence:f.requiredLicence.value, supervisorId:f.supervisorId.value||null, supervisionType:f.supervisionType.value||null, firstActivation:f.firstActivation.checked};
     if (!Number.isInteger(all.durationMin) || all.durationMin<CAL_SNAP || all.durationMin>1440){ fieldErr(f.durationMin, "Choose the length of the job."); return; }
     if (!LIC_NEED.includes(all.requiredLicence)) all.requiredLicence = "G3";
     /* Scheduling check on fresh data (company rules, teams, people, all jobs). Returns false (with the reason) to stop. */
@@ -2985,12 +3029,20 @@ function openJobForm(j, pre){
       }
       /* Same value as stored (trailing spaces, or the same minute) is not a change. */
       const same = k=> k==="siteAddress" ? dbAddr===siteAddress : k==="scheduledAt" ? !!j.scheduledAt && toLocalInput(j.scheduledAt)===f.scheduledAt.value
-        : k==="durationMin" ? durOf(j)===all.durationMin : k==="requiredLicence" ? needOf(j)===all.requiredLicence : String(j[k]??"")===String(all[k]??"");
+        : k==="durationMin" ? durOf(j)===all.durationMin : k==="requiredLicence" ? needOf(j)===all.requiredLicence
+        : k==="supervisionType" ? String(supNorm(j[k])??"")===String(supNorm(all[k])??"") : k==="firstActivation" ? !!j.firstActivation===!!all.firstActivation : String(j[k]??"")===String(all[k]??"");
       const data = {}; touched.filter(k=>!same(k)).forEach(k=> data[k] = all[k]);
       const changes = Object.keys(data);
       if (!changes.length){ closeOverlay(); render(); return; }
       const changed = k=> changes.includes(k);
       if (j.status==="completion_review" && changed("technicianId")){ toast("The technician can't be changed while the job is waiting for review. Send it back first.","bad"); return; }
+      /* A-5: licence / supervision locked once work started (fresh status) — owner only, with a reason (logged). */
+      const lockHit = SUP_LOCK_KEYS.filter(changed);
+      const lockReason = String(f.lockReason?.value||"").trim();
+      if (lockHit.length && supLocked(j)){
+        if (S.role!=="owner"){ toast(SUP_LOCK_MSG+" Nothing was saved.", "bad"); return; }
+        if (!lockReason){ fieldErr(f.lockReason || f.requiredLicence, "Give a reason for correcting the licence / supervision after work started."); return; }
+      }
       if (changed("equipmentId") || changed("customerId")){
         const what = changed("customerId") ? "customer" : "equipment"; /* a new customer also changes the equipment list */
         if (j.status==="completion_review"){ toast(`The ${what} can't be changed while the job is waiting for review. Send it back first.`,"bad"); return; }
@@ -2999,9 +3051,11 @@ function openJobForm(j, pre){
       }
       if (changes.some(k=>SCHED_F.includes(k))){
         const m = Object.assign({}, j, data);
-        if (!(await schedOk(checkInput(m, {fromTechId:j.technicianId||null})))) return;
+        if (!(await schedOk(checkInput(m, {fromTechId:j.technicianId||null, teamId:j.teamId||null})))) return;
         if (!jobGate(j, can.editJob)) return;
       }
+      /* A-2: the job's team follows the technician (kept when unassigned). Uses the teams just re-read. */
+      if (changed("technicianId")){ const nt = jobTeamFor(j, data.technicianId); if (nt!==(j.teamId||null)) data.teamId = nt; }
       const prevTech = j.technicianId, supBefore = {supervisorId:j.supervisorId||null, supervisionType:j.supervisionType||null};
       const addrChanged = changed("siteAddress"), oldAddr = String(j.siteAddress??"").trim();
       /* Re-read red tags for the manager notice below (a failed read still lets the address be corrected). */
@@ -3014,14 +3068,21 @@ function openJobForm(j, pre){
         if (tagLock(j)) await notify(`Site address of red-tagged job ${j.refNumber} changed: ${oldAddr||"(empty)"} → ${siteAddress} by ${who}.`, {toRole:"managers", jobId:j.id});
       }
       const otherChanges = changes.filter(k=>k!=="siteAddress");
-      if (otherChanges.length) await logEvent(j.id, "edited", {note:"Changed: "+otherChanges.map(k=>({customerId:"customer",siteAddress:"address",scheduledAt:"time",technicianId:"technician",requiredTrade:"trade",jobType:"type",priority:"priority",equipmentId:"equipment",durationMin:"length",requiredLicence:"required licence",supervisorId:"supervisor",supervisionType:"supervision type"}[k])).join(", ")});
+      if (otherChanges.length) await logEvent(j.id, "edited", {note:"Changed: "+otherChanges.map(k=>({customerId:"customer",siteAddress:"address",scheduledAt:"time",technicianId:"technician",requiredTrade:"trade",jobType:"type",priority:"priority",equipmentId:"equipment",durationMin:"length",requiredLicence:"required licence",supervisorId:"supervisor",supervisionType:"supervision type",firstActivation:"first activation flag"}[k])).join(", ")});
       if (changed("supervisorId") || changed("supervisionType")) await logSupervision(j, supBefore);
+      if (lockHit.length && supLocked(j)){
+        await logEvent(j.id, "edited", {note:`Owner correction after work started (${lockHit.join(", ")}) — reason: ${lockReason}`});
+        await auditAdd({type:"job_lock_override", jobId:j.id, what:`${j.refNumber}: licence / supervision corrected after work started (${lockHit.join(", ")}). Reason: ${lockReason}`});
+      }
       if (changed("technicianId") && j.technicianId && j.technicianId!==prevTech) await notify(`You've been assigned ${j.refNumber} (${fmtDate(j.scheduledAt)}).`, {toUser:j.technicianId, jobId:j.id});
       else if (j.technicianId && changed("scheduledAt")) await notify(`${j.refNumber} was moved to ${fmtDate(j.scheduledAt)}.`, {toUser:j.technicianId, jobId:j.id});
       closeOverlay(); toast("Job updated."); render(); return;
     }
-    if (!THEMES[all.requiredTrade]?.gas){ delete all.requiredLicence; delete all.supervisorId; delete all.supervisionType; }
-    if (!(await schedOk(checkInput(all, {jobId:null, fromTechId:null})))) return;
+    if (!THEMES[all.requiredTrade]?.gas){ delete all.requiredLicence; delete all.supervisorId; delete all.supervisionType; delete all.firstActivation; }
+    /* A-2: the job's team = the technician's team (kept later when unassigned). Times are the device's local time in Ontario. */
+    if (!(await schedOk(checkInput(all, {jobId:null, fromTechId:null, teamId:null})))) return;
+    all.teamId = all.technicianId ? jobTeamFor({}, all.technicianId) : null;
+    all.tz = "America/Toronto";
     const id = uid("job");
     const ref = await uniqueRef(f.refNumber.value.trim()); if (!ref) return;
     const job = Object.assign({refNumber:ref, status:"assigned", leakTest:{status:"not_set"}, createdAt:now(), createdBy:me()?.name||ROLE_LABELS[S.role]}, all);
@@ -3077,6 +3138,11 @@ function leftSafeOk(j){
 const READING_META = new Set(["savedBy","savedAt","leftSafeAfterClear","leftSafeRemovedIds","attachments"]);
 /* Readings that can legitimately be below zero (suction can be in vacuum; outdoor air can be below 0 °F). */
 const NEG_OK_READINGS = new Set(["suction","outdoor"]);
+/* Round 16 C-4 (G2, info only): TSSA CAD FS-279-26 cl. 7.1.13 — for a residential natural-draft boiler with a draft control
+   device under 300,000 Btu/h, flue CO above 100 ppm that can't be corrected is an immediate hazard. Shown when the flue CO
+   reading is over 100 and the job's appliance type says "boiler". Other thresholds are unchanged. */
+const BOILER_CO_TXT = "Boiler, flue CO over 100 ppm: for a residential natural-draft boiler with a draft control device under 300,000 Btu/h, CO above 100 ppm that cannot be corrected is treated as an immediate hazard (TSSA CAD FS-279-26 cl. 7.1.13) — shut off the gas and record a red tag. Check that this boiler is that type.";
+function boilerCoHint(j, v){ const n = parseNum(v); return n!==null && n>100 && /boiler/i.test(String(equipmentById(j.equipmentId)?.type||"")); }
 function jobReadings(j, s){
   const wrap = el(`<div class="stack"></div>`);
   const def = readingDef(j); const r = j.readings||{};
@@ -3096,6 +3162,7 @@ function jobReadings(j, s){
   const form = el(`<form class="card"><div class="card-h"><div><h3>${esc(THEMES[j.requiredTrade]?.label||"")} readings</h3><div class="hint">Type what your instruments show. Leave blank what you didn't measure — nothing is filled in for you.</div><div class="kbslot"></div></div></div>
     ${inReview && !isClosed(j)?`<div class="callout mt" style="margin-bottom:12px">${icon("lock","sm")}<div>Readings are locked while the job is in review. A supervisor can send it back if something needs changing.</div></div>`:""}
     <div class="readgrid">${def.fields.map(([k,label,unit])=>`<div class="field"><label>${esc(label)}</label><div class="unitwrap"><input class="mono" name="${k}" inputmode="decimal" value="${esc(r[k]??"")}" ${editable?"":"disabled"}><span>${esc(unit)}</span></div></div>`).join("")}</div>
+    <div class="callout warn mt" data-boilerco hidden>${icon("alert","sm")}<div>${esc(BOILER_CO_TXT)}</div></div>
     ${def.refrigerant?`<div class="field mt"><label>Refrigerant type</label><input name="refrigerant" value="${esc(r.refrigerant||equipmentById(j.equipmentId)?.refrigerant||"")}" placeholder="e.g. R-410A, R-454B" ${editable?"":"disabled"}></div>`:""}
     <h4 class="mt2" style="margin-bottom:8px">Safety checks</h4>
     <div class="stack tight">${def.checks.map(checkRow).join("")}</div>
@@ -3107,6 +3174,8 @@ function jobReadings(j, s){
   { const ids = def.refrigerant ? ["a2l-refrigerants"] : j.requiredTrade==="hvac" ? ["temp-rise","air-free-co","rating-plate"] : [];
     if (ids.length) $(".kbslot", form).appendChild(kbLinks(ids)); }
   const bar = editable ? addBar() : null; if (bar) $("[data-bar]", form).appendChild(bar.node);
+  /* Round 16 C-4: info hint only (no threshold changed). */
+  if (form.coAirFree){ const bh = ()=>{ $("[data-boilerco]", form).hidden = !boilerCoHint(j, form.coAirFree.value); }; form.coAirFree.addEventListener("input", bh); bh(); }
   onSubmit(form, async ()=>{
     const out = {};
     const prev = j.readings||{};
@@ -3860,7 +3929,8 @@ function hazardCard(h, j){
       <div><div class="k">Code reference</div><div class="v">${esc(h.codeRef||"—")}</div></div>
       ${v2?`<div><div class="k">What happened</div><div class="v">${esc(OUTCOMES[h.tagOutcome]||"Not recorded")}${h.tagOutcome==="not_attached"?" — "+esc(NO_TAG_REASONS[h.noTagReason]||"reason not recorded")+(h.noTagNote?": "+esc(h.noTagNote):""):""}</div></div>
       <div><div class="k">Gas shut-off</div><div class="v">${so.none?"NOT shut off — "+esc(so.noneReason||"no reason"):soTxt.length?esc(soTxt.join(", ")):"Not recorded"}</div></div>
-      <div><div class="k">Written copy left</div><div class="v">${h.told?.copyLeft===true?"Yes":h.told?.copyLeft===false?"No":"Not answered"}</div></div>`
+      <div><div class="k">Written notice to the user</div><div class="v">${h.told?.copyLeft===true?"Yes":h.told?.copyLeft===false?"No — required":"Not answered — required"}</div></div>
+      ${isImmediate(h)?"":`<div><div class="k">Notice affixed to the appliance</div><div class="v">${h.tagOutcome==="attached"?"Yes":"No — required (212/01 s.14(3)(d))"}</div></div>`}`
       :`${isImmediate(h)?"":`<div><div class="k">Gas shut off</div><div class="v">${h.gasShutOff?"Yes":"No"}</div></div>`}
       <div><div class="k">Tag attached</div><div class="v">${h.tagAffixed?"Yes":"No"}</div></div>
       <div><div class="k">Occupant notice given</div><div class="v">${h.userNoticeGiven?"Yes":"No"}</div></div>`}
@@ -3919,7 +3989,7 @@ function stepForm(h, st, audit, tagName){
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
   addNowBtns(b); showModal(b);
   onSubmit(b, async ()=>{
-    if (!rtGate(can.redTag(), "Your role can't record red tag steps.")) return;
+    if (!rtGate(can.redTag(), rtRoleMsg("Your role can't record red tag steps."))) return;
     const d = stepTime(b.when, h, st.label); if (!d) return;
     if (!(await freshHazard(h))) return;
     if (stepOk(h[st.k])){ toast("This step was already recorded on another device. Close this form and check the red tag.","bad"); render(); return; }
@@ -4024,7 +4094,7 @@ function clearRule(h){
 }
 const unkHtml = r=> r.known ? "" : `<div class="callout warn mt">${icon("alert","sm")}<div>${esc(r.unknownWhy)} Until then a G2 or G1 is needed; if the appliance is over 400,000 BTU/h, only a G1 may remove this red tag.</div></div>`;
 async function clearForm(h, audit, tagName){
-  if (!roleGate(can.redTag(), "Your role can't remove a red tag.")) return;
+  if (!roleGate(can.redTag(), rtRoleMsg("Your role can't remove a red tag."))) return;
   if (immStepsMissing(h)){ toast(IMM_REMOVE_BLOCKED,"bad"); return; }
   /* Opened after a re-read: if another window opened or the page changed meanwhile, don't open the form on top of it. */
   const viewKey = ()=> [S.view.tab, S.view.jobId, S.view.jobTab, S.view.equipmentId].join("|");
@@ -4097,7 +4167,7 @@ async function clearForm(h, audit, tagName){
     /* Re-read the current user too (already done when Remove was pressed: onSubmit → requireMe): the licence may have
        been lowered, or the account turned off, on another device. */
     if (!(await freshMe(null, {once:true})) || gone()) return;
-    if (!rtGate(can.redTag(), "Your role can't remove a red tag.")) return;
+    if (!rtGate(can.redTag(), rtRoleMsg("Your role can't remove a red tag."))) return;
     const rcNow = ratingChangesSince(h).length, eqNow = !!equipmentById(ruleEquipmentId(h));
     if (eqSeen && !eqNow){ eqSeen = false; rcSeen = rcNow; const off = redraw(); if (off) toast(off,"bad"); toast("The appliance record couldn't be found (it may have been deleted on another device). Check the rating plate, then press Remove again.","bad"); return; }
     if (rcNow!==rcSeen){ rcSeen = rcNow; eqSeen = eqNow; toast(redraw() || "The input rating was just changed on another device. Check it, then press Remove again.","bad"); return; }
@@ -4137,10 +4207,12 @@ const rtCanEdit = h=> can.redTag() && !!me() && (h.byId===S.userId || ["owner","
 const RT_KEEP = " Nothing was saved — your entries are still here.";
 /* Refusal inside the red tag flow: message only, the open form stays open with its data. */
 function rtGate(ok, msg){ if (ok) return true; toast(msg+RT_KEEP, "bad"); return false; }
+/* R29: a person whose role allows red tags but who has no G3+ is told why (not "your role"). */
+const rtRoleMsg = msg=> S.role!=="accountant" && !fieldLicOk(me()) ? "Only a licensed gas technician (G3 or higher) can record red tags or their steps (R29)." : msg;
 const RT_FIELD_NAMES = {rtv:"record format", tagOutcome:"what happened", noTagReason:"reason no tag", noTagNote:"no-tag note", equipmentId:"appliance", hazardLevel:"hazard level",
   description:"description", codeRef:"code clause", tssaNotified:"TSSA notified", shutoff:"gas shut-off", told:"who was told", gasShutOff:"gas shut off (yes/no)",
   gasShutOffAt:"gas shut-off time", customerInformedAt:"customer told", distributorNotifiedAt:"gas utility told verbally", writtenNoticeSentAt:"written notice to the gas utility",
-  tagAffixed:"tag attached", userNoticeGiven:"written copy left"};
+  tagAffixed:"tag attached", userNoticeGiven:"written notice to the user"};
 /* Form values for a record (new record: empty). Older records are read from their 4-step fields. */
 function rtFormState(h){
   if (!h) return {tagOutcome:"", noTagReason:"", noTagNote:"", equipmentId:null, hazardLevel:"immediate", description:"", codeRef:"", tssaNotified:false, shutoff:{}, told:{utilityVerbal:{}, utilityWritten:{}, customerVerbal:{}, copyLeft:null}};
@@ -4226,11 +4298,11 @@ function redTagPage(j, h, draft){
   const lockOf = k=> editing && !!(h.shutoff||{})[k];
   const LOCK_TXT = "Saved — can't be unticked here. Use “Record main gas restored” on the red tag to record turning it back on, or “Correct a wrong shut-off entry” if it was entered by mistake.";
   const yn = (name, v)=> `<div class="yn"><label><input type="radio" name="${name}" value="yes" ${v===true?"checked":""}> Yes</label><label><input type="radio" name="${name}" value="no" ${v===false?"checked":""}> No</label></div>`;
-  const dueHint = editing && noticeDue(h) ? `Due by ${esc(dueText(noticeDue(h)))}.` : "Due within 14 days (of the red tag for an immediate hazard, else of the verbal notice).";
+  const dueHint = editing && noticeDue(h) ? `Due by ${esc(dueText(noticeDue(h)))}.` : "Due within 14 days of finding the condition (212/01 s.13(3)(d), s.14(3)(c)).";
   const toldRow = T=>{ const v = st.told[T.k]||{}; return `<div class="toldrow" data-told="${T.k}"><b>${esc(T.label)}</b>${yn("t_"+T.k, v.done)}
     <div class="grid g2" data-tdet="${T.k}"><div class="field"><label>${esc(T.label)} — time</label><input type="datetime-local" name="t_${T.k}_at" value="${dtv(v.at)}"></div>
     <div class="field"><label>How</label><select name="t_${T.k}_m"><option value="">Choose…</option>${TOLD_METHODS.map(m=>`<option ${v.method===m?"selected":""}>${esc(m)}</option>`).join("")}</select></div></div>
-    ${T.k==="utilityWritten"?`<div class="hint">${dueHint}</div>`:""}</div>`; };
+    ${T.k==="utilityWritten"?`<div class="hint">${dueHint}</div>`:""}${T.k==="utilityVerbal"?`<div class="hint">Immediate hazard: promptly, saying the gas was shut off. No immediate hazard: right away (212/01 s.13(3)(b), s.14(3)(a)).</div>`:""}</div>`; };
   let so = st.shutoff;
   const b = el(`<form class="rtpage">${modalHead(editing?"Red tag — add or change details":"Red tag", [j?.refNumber, cust?.name].filter(Boolean).join(" · "))}
     <div class="callout warn" data-who hidden>${icon("user","sm")}<div style="flex:1"><b>Choose who you are</b> to save this red tag. Nothing you entered is lost.<div class="field mt"><select data-whosel aria-label="Person"></select></div></div></div>
@@ -4276,7 +4348,8 @@ function redTagPage(j, h, draft){
         <div class="mt"><div class="hint" style="margin-bottom:6px">Photo of the closed valve or the meter (optional).</div><div data-bar2></div></div>
       </section>
       <section class="rtsec" data-sec="told"><h4>5. Who was told</h4>${TOLD.map(toldRow).join("")}
-        <div class="toldrow" data-told="copyLeft"><b>Written copy left with the customer</b>${yn("t_copyLeft", st.told.copyLeft)}</div>
+        <div class="toldrow" data-told="copyLeft"><b>Written notice given to the user (customer) *</b>${yn("t_copyLeft", st.told.copyLeft)}<div class="hint">Required for every unsafe condition (212/01 s.13(3)(c), s.14(3)(b)). Immediate hazard: describes the hazard and says not to use the appliance until fixed. No immediate hazard: describes the condition and says the gas distributor was told.</div></div>
+        <div class="hint" data-nonimm>No immediate hazard (212/01 s.14(3)): (a) tell the gas distributor orally right away; (b) written notice to the user right away; (c) written notice to the distributor within 14 days of finding it; (d) a notice affixed to the appliance (section 1: “I attached a physical red tag”). Info only: the distributor's own notice to the user sets a correction deadline of not more than 90 days (s.14(1)) — that limit is the distributor's, not the technician's.</div>
       </section>
     </div>
     <div data-confirm hidden></div>
@@ -4312,6 +4385,7 @@ function redTagPage(j, h, draft){
     $("[data-so-util]", b).hidden = !b.so_utility.checked;
     $("[data-so-none]", b).hidden = !b.so_none.checked;
     TOLD.forEach(T=>{ $(`[data-tdet="${T.k}"]`, b).hidden = b.querySelector(`input[name="t_${T.k}"]:checked`)?.value!=="yes"; });
+    $("[data-nonimm]", b).hidden = b.level.value!=="not_immediate";
   };
   const applyLocks = ()=>{
     ["meter","utility"].forEach(k=>{ const x = b["so_"+k], L = lockOf(k); if (L) x.checked = true; x.disabled = L; $(`[data-lock="${k}"]`, b).hidden = !L; });
@@ -4413,7 +4487,7 @@ function redTagPage(j, h, draft){
       ${row("hazard","2. Hazard", `${c.hazardLevel==="immediate"?"Immediate hazard":"No immediate hazard"} · ${esc(c.equipmentId?equipmentLabel(equipmentById(c.equipmentId)):"no appliance linked")}<br>${esc(c.description||"(no description)")}`)}
       ${row("photos","3. Photos / attachments", `${c.attachments.length} item(s)${c.attachments.length?": "+esc(c.attachments.map(a=>a.label||a.kind).join(", ")):""}`)}
       ${none?"":row("shutoff","4. Gas shut-off", (s2.none ? "NOT shut off — "+esc(s2.noneReason||"reason missing") : soTxt.length ? esc(soTxt.join(", "))+` · ${stepOk(c.gasShutOffAt)?esc(fmtDate(c.gasShutOffAt)):"time missing"}${mainKinds(s2).length?" · <b>MAIN GAS OFF</b>":""}` : "Not recorded")+esc(askTxt))}
-      ${none?"":row("told","5. Who was told", TOLD.map(T=>`${esc(T.label)}: ${tv(t[T.k])}`).join("<br>")+`<br>Written copy left with the customer: ${t.copyLeft===true?"Yes":t.copyLeft===false?"No":"Not answered"}`)}`;
+      ${none?"":row("told","5. Who was told", TOLD.map(T=>`${esc(T.label)}: ${tv(t[T.k])}`).join("<br>")+`<br>Written notice given to the user: ${t.copyLeft===true?"Yes":t.copyLeft===false?"No":"Not answered"}`+(c.hazardLevel==="not_immediate"?`<br>Notice affixed to the appliance: ${c.tagOutcome==="attached"?"Yes":"No"}`:""))}`;
     $("[data-edit]", b).hidden = true; $("[data-confirm]", b).hidden = false; $("[data-mfe]", b).hidden = true; $("[data-mfc]", b).hidden = false;
     $("[data-inc]", b).hidden = !miss.length; $("[data-ok]", b).hidden = !!miss.length;
     const first = $(".sumrow.miss", b) || $("[data-confirm]", b);
@@ -4465,7 +4539,7 @@ function redTagPage(j, h, draft){
       return;
     }
     const u = me(); if (!u){ showWho(); toast("Choose who you are first."+RT_KEEP, "bad"); return; }
-    if (!rtGate(can.redTag(), "Your role can't record red tags.")) return;
+    if (!rtGate(can.redTag(), rtRoleMsg("Your role can't record red tags."))) return;
     if (!editing && !rtGate(hasLic(u, "G3"), "Only a licensed gas technician (G3 or higher) can red-tag.")) return;
     if (editing && !rtGate(rtCanEdit(h), "Only the person who recorded this red tag, a supervisor or an owner can change it.")) return;
     let startedBy = null;
@@ -4490,10 +4564,8 @@ function redTagPage(j, h, draft){
       const markEq = rec.equipmentId || j.equipmentId || null;
       if (markEq){ await freshEquipment(markEq, true); const e0 = equipmentById(markEq); rec.ratingMark = {equipmentId:markEq, n:Array.isArray(e0?.ratingChanges) ? e0.ratingChanges.length : 0}; }
       const imm = rec.hazardLevel==="immediate";
-      if (rec.status!=="no_tag"){
-        if (imm) rec.writtenNoticeDueAt = new Date(ts(at)+14*DAY).toISOString();
-        else rec.writtenNoticeDue = stepOk(rec.distributorNotifiedAt) ? new Date(ts(rec.distributorNotifiedAt)+14*DAY).toISOString() : null;
-      }
+      /* 14 days counted from finding the condition, for both hazard levels (212/01 s.13(3)(d), s.14(3)(c); round 16 C-2). */
+      if (rec.status!=="no_tag") rec.writtenNoticeDueAt = new Date(ts(at)+14*DAY).toISOString();
       if (stepOk(rec.writtenNoticeSentAt)){ const due = noticeDue(rec); if (due && (badDate(due) || ts(rec.writtenNoticeSentAt) > ts(due))) rec.writtenNoticeLate = true; }
       if (leftSite) rec.leftSite = leftSite;
       let keepItems = up.failedItems||[];
@@ -4551,8 +4623,7 @@ function redTagPage(j, h, draft){
     if (reopen){
       if (!rtGate(hasLic(u, "G3"), "Only a licensed gas technician (G3 or higher) can red-tag.")) return;
       patch.status = "open";
-      if (isImmediate(after0)) patch.writtenNoticeDueAt = new Date(ts(at)+14*DAY).toISOString();
-      else if (!h.writtenNoticeDue && stepOk(after0.distributorNotifiedAt)) patch.writtenNoticeDue = new Date(ts(after0.distributorNotifiedAt)+14*DAY).toISOString();
+      patch.writtenNoticeDueAt = new Date(ts(at)+14*DAY).toISOString();
       const markEq = after0.equipmentId || jobById(h.jobId)?.equipmentId || null;
       if (markEq){ await freshEquipment(markEq, true); const e0 = equipmentById(markEq); patch.ratingMark = {equipmentId:markEq, n:Array.isArray(e0?.ratingChanges) ? e0.ratingChanges.length : 0}; }
     }
@@ -4663,7 +4734,7 @@ function restoreForm(h, kind, audit, tagName){
     const who = b.who.value.trim(); if (meter && !who){ fieldErr(b.who, "Enter who restored the gas."); return; }
     const d = stepTime(b.when, h, "Gas restored"); if (!d) return;
     const checked = b.checked.value.trim(); if (meter && !checked){ fieldErr(b.checked, "Write what was checked."); return; }
-    if (!rtGate(can.redTag(), "Your role can't record this.")) return;
+    if (!rtGate(can.redTag(), rtRoleMsg("Your role can't record this."))) return;
     if (!(await freshHazard(h))) return;
     if (!mainOffKinds(h).includes(kind)){ toast("This restore was already recorded on another device. Close this form and check the red tag.", "bad"); render(); return; }
     const up = await saveAttachments(bar.pending());
@@ -4761,6 +4832,9 @@ function completionItems(j){
   if (imm.length) items.push({label:"red tag steps 1–3 recorded (gas shut off, customer informed, gas utility told)", ok:imm.every(h=>!immStepsMissing(h)), bad:true, safety:true, tab:"safety", hint:"Record each step with its time on the red tag."});
   const other = hz.filter(h=>!isImmediate(h));
   if (other.length) items.push({label:"red tag: distributor notice time recorded", ok:other.every(h=>stepOk(h.distributorNotifiedAt)), tab:"safety", hint:"Record when the gas distributor was told."});
+  /* Round 16 A-5 (R28 at work time): a G3 above G3 scope (or on a first activation) without valid supervision.
+     A safety item when the company rule is "require"; otherwise a warning that can be closed with a reason. */
+  if (supMissing(j)){ const req = companyRules().g3Scope==="require"; items.push({label:"G3 supervision valid (R28)", ok:false, bad:true, safety:req, tab:"overview", hint:cap(g3SupIssue(j))+". "+(req?"The owner corrects the supervisor on the job (Edit, with a reason) before it can be closed.":"Company rule: warning only.")}); }
   items.push({label:"help requests answered", ok:s.help.every(h=>h.status==="resolved"), tab:s.help.length?"help":"overview", hint:"Wait for the supervisor's answer."});
   return items;
 }
@@ -5268,6 +5342,8 @@ function renderTeam(){
   S.users.slice().sort((a,b)=>(b.active!==false)-(a.active!==false) || String(a.name).localeCompare(b.name)).forEach(u=>{
     const creds = (u.credentials||[]).map(c=>{ const d = c.expires?Math.ceil((ts(c.expires)-Date.now())/DAY):null; return `<span class="pill ${d===null?"slate":d<0?"bad":d<=60?"warn":"ok"}" title="${esc(c.number||"")}">${esc(c.name)}${d!==null?` · ${d<0?"expired":"exp. "+fmtDateOnly(c.expires)}`:""}</span>`; }).join(" ");
     const c = el(`<div class="card" style="${u.active===false?"opacity:.55":""}"><div class="row">${avatar(u,"lg")}<div style="flex:1;min-width:0"><b>${esc(u.name)}</b><div class="hint">${esc(ROLE_LABELS[u.role]||u.role)} · ${esc(THEMES[u.trade]?.label||"—")}</div></div><span class="pill nodot ${licOf(u)==="none"?"slate":"info"}" title="${esc(u.tssaCertNumber?"TSSA cert "+u.tssaCertNumber:"")}">${licOf(u)==="none"?"No gas licence":esc(licOf(u))}</span><button class="btn ghost sm" aria-label="Edit">${icon("pencil","sm")}</button></div>
+      ${noFieldFlag(u)?`<div class="mt"><span class="pill bad incpill" data-nofieldpill>${esc(NO_FIELD_TXT)}${u.wasApprentice?" (was Apprentice)":""}</span></div>`:""}
+      ${licOf(u)==="G3"?`<div class="hint mt">G3 skills sign-off (general supervision): ${u.skillsSignOff?.at?esc(u.skillsSignOff.at)+" · "+esc(u.skillsSignOff.byName||userById(u.skillsSignOff.byId)?.name||"?"):"not recorded"}</div>`:""}
       ${u.role==="solo"?`<div class="hint mt">Contractor registration: ${esc(u.contractorProvince||"—")} · ${esc(u.contractorRegNumber||"—")}</div>${soloEligible(u)?"":`<div class="mt"><span class="pill bad incpill">Solo not allowed: ${esc(soloWhy(u))}</span></div>`}`:""}
       <div class="row wrap mt">${creds||`<span class="hint">No licences on file.</span>`}</div>${u.active===false?`<div class="mt"><span class="pill slate">Deactivated</span></div>`:""}</div>`);
     $("button", c).addEventListener("click", ()=>userForm(u));
@@ -5291,7 +5367,8 @@ function userForm(u){
     <div class="field"><label>Contractor registration — province / territory <span data-soloreq hidden>*</span></label><select name="contractorProvince"><option value="">—</option>${PROVINCES.map(x=>`<option value="${esc(x)}" ${u?.contractorProvince===x?"selected":""}>${esc(x)}</option>`).join("")}</select></div>
     <div class="field"><label>Contractor registration number <span data-soloreq hidden>*</span></label><input name="contractorRegNumber" maxlength="60" value="${esc(u?.contractorRegNumber||"")}" placeholder="Needed for the Solo role"></div>
     <div class="field" style="grid-column:1/-1"><label>Address</label><input name="address" value="${esc(u?.address||"")}" placeholder="Used on red-tag removal records"></div>
-    <div class="field" style="grid-column:1/-1"><label>Supervisor (for apprentices)</label><select name="supervisorId"><option value="">—</option>${activeUsers().filter(x=>x.role==="supervisor"||x.role==="owner").map(x=>`<option value="${esc(x.id)}" ${u?.supervisorId===x.id?"selected":""}>${esc(x.name)}</option>`).join("")}</select></div></div></div>
+    <div class="callout warn" data-nofield style="grid-column:1/-1" hidden>${icon("alert","sm")}<div><b>${esc(NO_FIELD_TXT)}.</b> G3 is the minimum for any field work (R29). Without a G3 or higher this person can't be assigned field jobs, do field work, readings, red tags or statements.</div></div>
+    <div class="field" style="grid-column:1/-1" data-g3only><label>G3 skills sign-off (for general supervision, 215/01 s.22(1))</label><div class="grid g2"><input type="date" name="skillsSignOffAt" value="${esc(u?.skillsSignOff?.at||"")}" aria-label="Sign-off date"><select name="skillsSignOffBy" aria-label="Signed by (supervising G2 / G1)"><option value="">Signed by…</option>${activeUsers().filter(x=>hasLic(x,"G2") && x.id!==u?.id).map(x=>`<option value="${esc(x.id)}" ${u?.skillsSignOff?.byId===x.id?"selected":""}>${esc(userLabel(x))}</option>`).join("")}</select></div><div class="hint">The signed TSSA practical skills form (kept by the G3 and the supervisor). Needed before this G3 works under <b>general</b> supervision. Record it only from the signed form.</div></div></div></div>
     <div class="fstep" data-title="Licences and certificates">
     <div class="stack tight" id="cl"></div>
     <button type="button" class="btn sm mt" id="ac">${icon("plus","sm")} Add licence</button>
@@ -5303,11 +5380,15 @@ function userForm(u){
       $("button", r).addEventListener("click", ()=>{ creds.splice(i,1); drawC(); }); cl.appendChild(r); }); };
   drawC();
   $("#ac", b).addEventListener("click", ()=>{ creds.push({name:"", number:"", expires:""}); drawC(); });
-  const soloUi = ()=>{ const on = b.role.value==="solo"; $("[data-solohint]", b).hidden = !on; $$("[data-soloreq]", b).forEach(x=>x.hidden = !on); };
-  b.role.addEventListener("change", soloUi); soloUi();
+  const soloUi = ()=>{ const on = b.role.value==="solo"; $("[data-solohint]", b).hidden = !on; $$("[data-soloreq]", b).forEach(x=>x.hidden = !on);
+    $("[data-nofield]", b).hidden = !noFieldFlag({role:b.role.value, gasLicence:b.gasLicence.value}); $("[data-g3only]", b).hidden = b.gasLicence.value!=="G3"; };
+  b.role.addEventListener("change", soloUi); b.gasLicence.addEventListener("change", soloUi); soloUi();
   stepWizard(b, {saveAny:!!u});
   showModal(b, {wide:true});
-  const formData = ()=> ({name:b.name.value.trim(), email:b.email.value.trim(), role:b.role.value, trade:b.trade.value, supervisorId:b.supervisorId.value||null,
+  /* G3 skills sign-off (C-3): date + supervising G2/G1. Both or neither. */
+  const signOff = ()=>{ const at = b.gasLicence.value==="G3" && dFromKey(b.skillsSignOffAt.value) ? b.skillsSignOffAt.value : "", by = b.gasLicence.value==="G3" ? b.skillsSignOffBy.value : "";
+    return at && by ? {at, byId:by, byName:userById(by)?.name||""} : null; };
+  const formData = ()=> ({name:b.name.value.trim(), email:b.email.value.trim(), role:b.role.value, trade:b.trade.value, skillsSignOff:signOff(),
       gasLicence:GAS_LICENCES.includes(b.gasLicence.value)?b.gasLicence.value:"none", tssaCertNumber:b.tssaCertNumber.value.trim(), address:b.address.value.trim(),
       contractorProvince:PROVINCES.includes(b.contractorProvince.value)?b.contractorProvince.value:"", contractorRegNumber:b.contractorRegNumber.value.trim(), credentials:creds.filter(c=>String(c.name||"").trim()).map(c=>Object.assign({}, c, {name:String(c.name).trim()})),
       ...(u?{active:b.active.checked}:{})});
@@ -5317,6 +5398,7 @@ function userForm(u){
     if (!roleGate(can.manage(), "Only an owner can change the team.")) return;
     const d = formData();
     if (!d.name){ fieldErr(b.name, "Enter the person's full name."); return; }
+    if (b.gasLicence.value==="G3" && !d.skillsSignOff && (b.skillsSignOffAt.value || b.skillsSignOffBy.value)){ fieldErr(b.skillsSignOffAt.value ? b.skillsSignOffBy : b.skillsSignOffAt, "Skills sign-off: enter both the date and who signed it, or leave both empty."); return; }
     if (b.email.validity.typeMismatch){ fieldErr(b.email, "Enter a valid email address, or leave it empty."); return; }
     /* R27: Solo only for a G2/G1 with a contractor registration. Checked on the record as it will be saved. */
     const soloCheck = rec=>{
@@ -5337,6 +5419,8 @@ function userForm(u){
       if (!snap || !snap.exists){ toast("This person's record no longer exists.","bad"); return; }
       const fresh = snap.data() || {};
       const patch = {}; touched.forEach(k=> patch[k] = d[k]);
+      /* R29: an old apprentice record is saved with its new role (technician) and licence. */
+      if (u.wasApprentice){ patch.role = d.role; patch.gasLicence = d.gasLicence; }
       /* Turning an account back on also clears the "duplicate setup owner" marker. */
       if (("active" in patch ? patch.active : fresh.active!==false) && fresh.setupDuplicateOf) patch.setupDuplicateOf = null;
       /* Check again on the latest record + these changes (the licence may have been changed on another device). */
@@ -5350,35 +5434,6 @@ function userForm(u){
     else { const id = uid("user"); d.active = true; d.createdAt = now(); if (!(await writeDoc("users/"+id, d))) return; const nu = Object.assign({id}, d); normalizeUser(nu); S.users.push(nu); }
     closeOverlay(); toast("Saved."); render();
   });
-}
-
-/* ------------------------------ APPRENTICES / SKILLS ------------------------------ */
-function skillStats(u){
-  const jobs = S.jobs.filter(j=>j.technicianId===u.id); const closed = jobs.filter(isClosed);
-  const s = jobs.map(j=>sub(j.id));
-  return {closed:closed.length, byType:JOB_TYPES.map(t=>[cap(t), closed.filter(j=>j.jobType===t).length]).filter(r=>r[1]),
-    readings:jobs.filter(j=>j.readings && Object.keys(j.readings).some(k=>!READING_META.has(k))).length,
-    leak:jobs.filter(j=>j.leakTest?.status==="completed").length, help:s.reduce((n,x)=>n+x.help.length,0),
-    sentBack:jobs.reduce((n,j)=>n+(j.sendBacks||0),0), firstPass:closed.filter(j=>!(j.sendBacks>0)).length};
-}
-function skillCard(u){
-  const st = skillStats(u); const m = Math.max(1, ...st.byType.map(r=>r[1]));
-  return el(`<div class="card"><div class="row">${avatar(u,"lg")}<div><b>${esc(u.name)}</b><div class="hint">Supervisor: ${esc(userById(u.supervisorId)?.name||"—")}</div></div></div>
-    <div class="grid g4 mt">${kpi("Jobs closed", st.closed, "checkcircle")}${kpi("Passed first time", st.closed?Math.round(st.firstPass/st.closed*100)+"%":"—", "clipboard")}${kpi("Readings logged", st.readings, "gauge")}${kpi("Leak tests", st.leak, "droplet")}</div>
-    <h4 class="mt2" style="margin-bottom:6px">Closed jobs by type</h4>${st.byType.length?st.byType.map(([l,n])=>`<div class="hbar"><span>${esc(l)}</span><div class="track"><div style="width:${n/m*100}%"></div></div><span class="mono">${n}</span></div>`).join(""):`<div class="hint">No closed jobs yet.</div>`}
-    <div class="hint mt">${st.help} help request(s) · sent back ${st.sentBack} time(s). An internal experience record, not a certification.</div></div>`);
-}
-function renderApprentices(){
-  const wrap = el(`<div><div class="pagehead"><div><h1>Apprentices</h1><div class="sub">Real experience from their job records.</div></div></div><div class="stack" id="l"></div></div>`);
-  const list = activeUsers().filter(u=>u.role==="apprentice");
-  if (!list.length) $("#l", wrap).appendChild(el(`<div class="card">${emptyState("grad","No apprentices on the team.")}</div>`));
-  list.forEach(u=>$("#l", wrap).appendChild(skillCard(u)));
-  return wrap;
-}
-function renderSkills(){
-  const wrap = el(`<div><div class="pagehead"><div><h1>Skill passport</h1><div class="sub">Your experience, built from the jobs you've done.</div></div></div></div>`);
-  wrap.appendChild(me()?skillCard(me()):el(`<div class="card">${emptyState("user","No apprentice on file.")}</div>`));
-  return wrap;
 }
 
 /* ------------------------------ SETTINGS ------------------------------ */
@@ -5416,7 +5471,7 @@ function renderSettings(){
   } else if (t==="rules") renderRulesTab(box);
   else if (t==="teams") renderTeamsTab(box);
   else if (t==="modules"){
-    [["techTasks","Technicians add their own tasks","When on, technicians can add tasks to their to-do list. When off, only the office adds tasks. Technicians can always record work done."],["leakTest","Leak test","Record or skip a leak test on each job. Part of the closing checklist when on."],["skillPassport","Skill passport","Apprentices see their experience record."],["gps","Location","Show technician location only while on an active job. Off by default."]].forEach(([k,l,d])=>{
+    [["techTasks","Technicians add their own tasks","When on, technicians can add tasks to their to-do list. When off, only the office adds tasks. Technicians can always record work done."],["leakTest","Leak test","Record or skip a leak test on each job. Part of the closing checklist when on."],["gps","Location","Show technician location only while on an active job. Off by default."]].forEach(([k,l,d])=>{
       const on = k==="techTasks" ? S.config.modules.techTasks!==false : !!S.config.modules[k];
       const r = el(`<div class="card row between" style="margin-bottom:10px"><div><b>${esc(l)}</b><div class="hint">${esc(d)}</div></div><button class="btn ${on?"go":""} sm">${on?"On":"Off"}</button></div>`);
       const tb = $("button", r);
@@ -5750,7 +5805,7 @@ const can2 = {
   addTask: j=> tasksOpenStatus(j) && (can.editJob(j) || (isMyJob(j) && techCanAddTasks())),
   removeTask: (j, t)=> tasksOpenStatus(j) && !t.done && (can.editJob(j) || (isMyJob(j) && t.source==="tech" && t.addedById===S.userId)),
   log: j=> tasksOpenStatus(j) && can.fieldWork(j),
-  cancel: j=> tasksOpenStatus(j) && isMyJob(j) && !j.canceled,
+  cancel: j=> tasksOpenStatus(j) && isMyJob(j) && !j.canceled && fieldLicOk(me()),
 };
 /* Re-read the job, check permission, change the task list, save it, log it. fn(tasks) changes the copy; false = stop. */
 async function updateTasks(j, pred, fn, note){
@@ -5922,11 +5977,20 @@ function unsafeTagOk(j){
    step, readings, a leak test, a red tag, a note, a photo / file or a "Work done" entry). Being assigned is not enough.
    Uses the loaded job records — call freshWork() first before saving. */
 const ONSITE_STATUSES = new Set(["en_route","arrived","working"]);
+/* Round 16 (A-1, R29): only field evidence by a FIELD person counts — a technician or Solo with G3+, or a supervisor / owner
+   (G3+) only while they are the job's assigned technician. Notes flagged as supervision contacts never count; office people's
+   notes and status steps never count. A status step counts only when it was made by the job's assigned technician at the time
+   (saved with techId from round 16; for a technician or Solo an older step counts, as only the assigned one could make it). */
 function onSiteOnJob(j, userId){
   if (!userId) return false;
+  const u = userById(userId);
+  if (!u || u.active===false || !fieldLicOk(u)) return false;
+  const fieldRole = fieldRoles.includes(u.role);
+  if (!fieldRole && j.technicianId!==userId) return false;
   const s = sub(j.id), mine = x=> !!x && x.byId===userId;
-  if ((s.events||[]).some(e=> mine(e) && (FIELD_EVENTS.has(e.type) || (e.type==="status" && ONSITE_STATUSES.has(e.status) && !/^Undone/.test(String(e.note||"")))))) return true;
-  if (["notes","media"].some(k=>objList(s[k]).some(mine))) return true;
+  const statusOk = e=> e.type==="status" && ONSITE_STATUSES.has(e.status) && !/^Undone/.test(String(e.note||"")) && (e.techId ? e.techId===userId : fieldRole);
+  if ((s.events||[]).some(e=> mine(e) && (FIELD_EVENTS.has(e.type) || statusOk(e)))) return true;
+  if (fieldRole && ["notes","media"].some(k=>objList(s[k]).some(x=> mine(x) && !x.supervision))) return true;
   return workLog(j).some(t=> t.addedById===userId || t.doneById===userId);
 }
 const canStateCancel = (j, c)=> !!S.userId && ((!!c && S.userId===c.byId) || onSiteOnJob(j, S.userId));
@@ -5962,7 +6026,8 @@ function cancelInfoEl(j){
     nb.addEventListener("click", withBusy(nb, ()=> once("status:"+j.id, async ()=>{
       if (!(await confirmBox("Confirm", label+" on this job. This is saved with your name and the time.", "Confirm"))) return;
       if (!(await freshJob(j, STMT_STATUSES))) return;
-      if (!jobGate(j, x=> !!x.canceled && !x.canceled[key])) return;
+      /* A-1: an explicit field check too — the assigned technician (G3+) or the person who recorded the cancel. */
+      if (!jobGate(j, x=> !!x.canceled && !x.canceled[key] && fieldLicOk(me()) && (x.technicianId===S.userId || x.canceled.byId===S.userId))) return;
       if (!(await freshWork(j))) return;
       /* Re-checked on the fresh job and fresh job records (round 14d). */
       if (!canStateCancel(j, j.canceled)){ toast(STMT_WHO+" Nothing was saved.", "bad"); renderMain(); return; }
@@ -6406,7 +6471,8 @@ function syncReadsBusy(){
 const SYNC_STALE_MS = 180000, SYNC_LOADED = Date.now();
 function syncStaleCheck(){
   let b = $("#syncStale");
-  const stale = mode==="live" && !document.hidden && !!me() && Date.now()-Math.max(LAST_SYNC, SYNC_LOADED) > SYNC_STALE_MS;
+  /* Not while a save is running (a long save pauses syncing on purpose). */
+  const stale = mode==="live" && !document.hidden && !!me() && !BUSY_N && Date.now()-Math.max(LAST_SYNC, SYNC_LOADED) > SYNC_STALE_MS;
   if (!stale){ if (b) b.remove(); return; }
   if (!b){ b = el(`<div id="syncStale" class="net stale" role="status">${icon("alert","sm")} Live updates paused — <button type="button" class="btn sm">Reload</button></div>`); $("button", b).addEventListener("click", ()=>location.reload()); document.body.appendChild(b); }
 }
@@ -6446,11 +6512,21 @@ document.addEventListener("visibilitychange", ()=>{ if (!document.hidden && Date
    Every way of scheduling a job (drag, Move / Reassign, job form, Undo) runs ONE check, schedCheck(): on screen while
    dragging, and again on save after fresh reads (job, teams, company rules, the people involved, all jobs).
    Privacy (owner decision): the owner sees every technician; dispatchers / supervisors only technicians in the teams they
-   manage; technicians, apprentices and Solo only their own calendar. Screen-only until a real login exists.
+   manage; technicians and Solo only their own calendar. Screen-only until a real login exists.
    Times are the device's local wall-clock time (boxes are placed by hour and minute, never by milliseconds since midnight). */
 const CAL_SNAP = 15, CAL_LONG = 420;
 const LIC_NEED = ["G3","G2","G1"];
-const SUP_TYPES = {direct:"Direct (supervisor on site)", indirect:"Indirect (remote: phone, video, photos)"};
+/* R28 / 215/01 s.1(1), s.22 (round 16 C-3): the law's words are "direct" (supervisor on site, close by) and "general"
+   (supervisor may be off site but readily available). Old saved "indirect" values are read as "general". */
+const SUP_TYPES = {direct:"Direct (supervisor on site, close by)", general:"General (supervisor readily available, may be off site)"};
+const supNorm = t=> t==="indirect" ? "general" : t;
+/* General supervision: only these G3 task types (215/01 s.22(1), our own short words), and only after the G3's skills are
+   signed off by the supervising certificate holder on the TSSA form. Never the first activation of a new or newly converted
+   appliance (s.22(2)). */
+const GENERAL_TASKS = ["Gas piping / tubing under 2½ in., from the meter or propane service valve to the appliance control valve (install, test, activate, purge; fill in the test tag)",
+  "Reactivate a previously installed or converted appliance", "Clean and lubricate an appliance", "Clean, remove or replace a vent connector, venting or draft control device"];
+const GENERAL_NOTE = "General supervision (215/01 s.22(1)): the G3 may only do these task types, and only with a signed skills sign-off: "+GENERAL_TASKS.map((x,i)=>`(${i+1}) ${x}`).join("; ")+". Anything else needs direct supervision. Never the first activation of a new or converted appliance (s.22(2)).";
+const FIRST_ACT_TXT = "Includes first activation of a new or converted appliance";
 const SUP_CONTACTS = ["Phone call","Video call","Photos sent","Audio message","On site","Other"];
 /* Company rules (owner only, Settings → Company rules). def = the default the owner chose. */
 const COMPANY_RULES = {
@@ -6484,14 +6560,46 @@ const isGasJob = j=> !!THEMES[j?.requiredTrade]?.gas;
 /* Required licence on a gas job: set by the dispatcher (the app has no job-type → licence list), default G3. */
 const needOf = j=> LIC_NEED.includes(j?.requiredLicence) ? j.requiredLicence : "G3";
 const endIso = (iso, dur)=>{ const t = ts(iso); return iso && Number.isFinite(t) ? new Date(t+dur*60000).toISOString() : null; };
-const supTypeOk = t=> typeof t==="string" && Object.hasOwn(SUP_TYPES, t);
+const supTypeOk = t=> typeof t==="string" && Object.hasOwn(SUP_TYPES, supNorm(t));
+const supTypeLabel = t=> supTypeOk(t) ? SUP_TYPES[supNorm(t)] : "type not set";
 /* People who may be named as supervisor: active, G2 or G1, not Solo (works for themselves) or accountant. */
 const supCandidates = ()=> activeUsers().filter(u=>hasLic(u,"G2") && !["solo","accountant"].includes(u.role)).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
 /* R28: a G3 assigned to a gas job set to need G2 or G1. */
 const aboveScope = j=> isGasJob(j) && !!j.technicianId && licOf(userById(j.technicianId))==="G3" && LIC_RANK[needOf(j)] > LIC_RANK.G3;
 const supValid = j=>{ const s = j.supervisorId ? userById(j.supervisorId) : null; return !!s && s.active!==false && hasLic(s,"G2") && s.id!==j.technicianId && supTypeOk(j.supervisionType); };
-const supMissing = j=> aboveScope(j) && !supValid(j);
-function supText(j){ const s = j.supervisorId ? userById(j.supervisorId) : null; return s ? `${s.name} (${licOf(s)}) · ${supTypeOk(j.supervisionType) ? SUP_TYPES[j.supervisionType] : "type not set"}` : ""; }
+/* What is wrong with a G3's supervision on this job ("" = nothing): above scope without a valid named supervisor (R28),
+   first activation not under direct supervision (s.22(2)), or general supervision without the G3's skills sign-off (s.22(1)). */
+function g3SupIssue(j){
+  if (!isGasJob(j) || !j.technicianId) return "";
+  const tech = userById(j.technicianId); if (!tech || licOf(tech)!=="G3") return "";
+  const above = LIC_RANK[needOf(j)] > LIC_RANK.G3, first = !!j.firstActivation;
+  if (!above && !first) return "";
+  if (!supValid(j)) return above ? "G3 above G3 scope without a valid named G2/G1 supervisor (R28)" : "G3 on a first activation without a named G2/G1 direct supervisor (215/01 s.22(2))";
+  if (first && supNorm(j.supervisionType)!=="direct") return "first activation of a new or converted appliance: a G3 needs DIRECT supervision, never general (215/01 s.22(2))";
+  if (supNorm(j.supervisionType)==="general" && !tech.skillsSignOff?.at) return "general supervision without the G3's signed skills sign-off (215/01 s.22(1))";
+  return "";
+}
+const supMissing = j=> !!g3SupIssue(j);
+function supText(j){ const s = j.supervisorId ? userById(j.supervisorId) : null; return s ? `${s.name} (${licOf(s)}) · ${supTypeLabel(j.supervisionType)}` : ""; }
+/* A-2: the job's team (team of the technician when assigned; kept when the job is unassigned). */
+function jobTeamFor(j, techId){
+  const cur = j.teamId || null;
+  if (!techId){
+    if (cur) return cur;
+    const t0 = teamsOfTech(j.technicianId); const mine = t0.find(t=>idList(t.managerIds).includes(S.userId));
+    return (mine||t0[0])?.id || null;
+  }
+  const tt = teamsOfTech(techId); if (!tt.length) return null;
+  if (cur && tt.some(t=>t.id===cur)) return cur;
+  const from = j.technicianId ? teamsOfTech(j.technicianId) : [];
+  return (tt.find(t=>from.some(f=>f.id===t.id)) || tt.find(t=>idList(t.managerIds).includes(S.userId)) || tt[0]).id;
+}
+/* A-5: licence / supervision fields are locked once work started (En route onward) and while in review.
+   Only the owner may correct them then, with a reason (logged). */
+const WORK_LOCK_STATUSES = ["en_route","arrived","working","completion_review"];
+const SUP_LOCK_KEYS = ["requiredLicence","supervisorId","supervisionType","firstActivation"];
+const supLocked = j=> !!j && WORK_LOCK_STATUSES.includes(j.status);
+const SUP_LOCK_MSG = "Required licence and supervision are locked once work has started (and in review). Only the owner can correct them, with a reason.";
 
 /* ---- teams (owner: Settings → Teams) ---- */
 const idList = a=> (Array.isArray(a) ? a : []).filter(x=>typeof x==="string");
@@ -6515,7 +6623,7 @@ function seesUnassigned(){
 }
 
 /* ---- the one scheduling check ----
-   t = {jobId, techId, start (ISO), dur (min), trade, need, equipmentId, supervisorId, supervisionType, fromTechId}
+   t = {jobId, techId, start (ISO), dur (min), trade, need, equipmentId, supervisorId, supervisionType, fromTechId, teamId, firstActivation}
    ctx = {jobs, rules}: fresh copies on save (default: what is loaded). Returns {blocks:[], warns:[], needSup}. */
 function schedCheck(t, ctx){
   ctx = ctx||{};
@@ -6530,28 +6638,50 @@ function schedCheck(t, ctx){
   if (t.techId){
     if (!tech || tech.active===false) blocks.push("This technician is not on the active team.");
     else {
+      /* R29 (owner decision, not configurable): no field job for anyone without G3 or higher. */
+      if (!fieldLicOk(tech)) blocks.push(`No licence: ${tech.name} has no G3 or higher recorded — not allowed field work (R29).`);
       /* Assigning to someone this person can't see on the calendar (not in a team they manage). */
       if (t.techId!==t.fromTechId && !canSeeTech(t.techId)) blocks.push(`Off-team: ${tech.name} is not in a team you manage.`);
-      if (t.fromTechId && t.fromTechId!==t.techId && !shareTeam(t.fromTechId, t.techId) && rules.crossTeam==="owner" && S.role!=="owner")
-        blocks.push(`Moving between teams: ${userById(t.fromTechId)?.name||"the technician"} and ${tech.name} are not in the same team. Company rule: owner only.`);
-      if (Number.isFinite(s)) jobs.filter(x=>x.id!==t.jobId && x.technicianId===t.techId && !isClosed(x) && Number.isFinite(ts(x.scheduledAt)) && ts(x.scheduledAt) < e && ts(x.scheduledAt)+durOf(x)*60000 > s)
+      /* A-2: owner-only rule — the job's own team (kept while unassigned) is checked too, so a job can't leave its team
+         through the Unassigned tray. */
+      if (t.techId!==t.fromTechId && rules.crossTeam==="owner" && S.role!=="owner"){
+        const inJobTeam = !!t.teamId && teamsOfTech(t.techId).some(x=>x.id===t.teamId);
+        if (t.fromTechId ? !(shareTeam(t.fromTechId, t.techId) || inJobTeam) : (!!t.teamId && !inJobTeam))
+          blocks.push(t.fromTechId ? `Moving between teams: ${userById(t.fromTechId)?.name||"the technician"} and ${tech.name} are not in the same team. Company rule: owner only.`
+            : `Moving between teams: ${tech.name} is not in this job's team (${teamList().find(x=>x.id===t.teamId)?.name||"another team"}). Company rule: owner only.`);
+      }
+      /* Overlaps: open jobs only (closed and canceled jobs don't count). */
+      if (Number.isFinite(s)) jobs.filter(x=>x.id!==t.jobId && x.technicianId===t.techId && !isClosed(x) && !x.canceled && Number.isFinite(ts(x.scheduledAt)) && ts(x.scheduledAt) < e && ts(x.scheduledAt)+durOf(x)*60000 > s)
         .forEach(x=> (rules.overlap==="block" ? blocks : warns).push(`Overlap: ${tech.name} already has ${x.refNumber} ${fmtTime(x.scheduledAt)}–${fmtTime(endIso(x.scheduledAt, durOf(x)))}${rules.overlap==="block"?" (company rule: block)":""}.`));
       if (gas){
         const lic = licOf(tech);
-        if (lic==="G3" && LIC_RANK[need] > LIC_RANK.G3){
+        const above = lic==="G3" && LIC_RANK[need] > LIC_RANK.G3, first = lic==="G3" && !!t.firstActivation;
+        if (above || first){
           const ok = !!sup && sup.active!==false && hasLic(sup,"G2") && sup.id!==tech.id && supTypeOk(t.supervisionType);
-          if (rules.g3Scope==="require"){ needSup = true; if (!t.supervisorId) blocks.push(`Licence: ${tech.name} is G3 and this job needs ${need}. Supervisor needed — name a G2/G1 supervisor and the type (R28, company rule).`); }
-          else if (rules.g3Scope==="warn" && !ok) warns.push(`Licence: ${tech.name} is G3 and this job needs ${need}. No G2/G1 supervisor named (company rule: warning only, R28).`);
+          const st = supNorm(t.supervisionType);
+          /* The law's limits once a supervisor is named (C-3): first activation only under direct; general needs the sign-off. */
+          const more = [];
+          if (ok && first && st!=="direct") more.push(`First activation: a G3 may do the first activation of a new or converted appliance only under DIRECT supervision, never general (215/01 s.22(2)).`);
+          if (ok && st==="general" && !tech.skillsSignOff?.at) more.push(`General supervision: ${tech.name}'s signed G3 skills sign-off is not recorded (215/01 s.22(1)). Record it under Team, or use direct supervision.`);
+          const noSup = above ? `Licence: ${tech.name} is G3 and this job needs ${need}. Supervisor needed — name a G2/G1 supervisor and the type (R28, company rule).`
+            : `First activation: ${tech.name} is G3 — Supervisor needed: a G2/G1 giving direct supervision (215/01 s.22(2)).`;
+          if (rules.g3Scope==="require"){ needSup = true; if (!t.supervisorId) blocks.push(noSup); more.forEach(x=>blocks.push(x)); }
+          else {
+            if (!ok && above && rules.g3Scope==="warn") warns.push(`Licence: ${tech.name} is G3 and this job needs ${need}. No G2/G1 supervisor named (company rule: warning only, R28).`);
+            else if (!ok && first) warns.push(`First activation: ${tech.name} is G3 — a G2/G1 giving direct supervision is needed (215/01 s.22(2)).`);
+            more.forEach(x=>warns.push(x));
+          }
         } else if (lic!=="none" && LIC_RANK[lic] < LIC_RANK[need]) warns.push(`Licence: ${tech.name} is ${lic}; this job is set to need ${need}.`);
       }
       techWarnings(t.techId, t.start, t.trade, t.jobId, {noClash:true}).forEach(w=>warns.push(w));
     }
-  }
+  } else if (t.fromTechId && rules.crossTeam==="owner" && S.role!=="owner" && !t.teamId && !teamsOfTech(t.fromTechId).length)
+    blocks.push("Unassigning: this job's team is unknown (its technician is in no team). Company rule for moving jobs between teams: owner only — ask the owner.");
   if (t.supervisorId){
     if (!sup || sup.active===false || !hasLic(sup,"G2") || ["solo","accountant"].includes(sup.role)) blocks.push("Supervisor needed: the supervisor must be an active G2 or G1 on the team.");
     else {
       if (t.techId && sup.id===t.techId) blocks.push("The technician can't be their own supervisor.");
-      if (!supTypeOk(t.supervisionType)) blocks.push("Choose the supervision type: direct (on site) or indirect (remote).");
+      if (!supTypeOk(t.supervisionType)) blocks.push("Choose the supervision type: direct (on site) or general (readily available).");
       if (gas && LIC_RANK[licOf(sup)] < LIC_RANK[need]) warns.push(`Supervisor ${sup.name} is ${licOf(sup)}; this job is set to need ${need}. Check they may supervise it.`);
     }
   } else if (t.supervisionType && supTypeOk(t.supervisionType) && !needSup) warns.push("A supervision type is set but no supervisor is named.");
@@ -6565,7 +6695,10 @@ function schedCheck(t, ctx){
   }
   return {blocks, warns, needSup};
 }
-const checkInput = (j, p)=> Object.assign({jobId:j.id, techId:j.technicianId||null, start:j.scheduledAt, dur:durOf(j), trade:j.requiredTrade, need:needOf(j), equipmentId:j.equipmentId||null, supervisorId:j.supervisorId||null, supervisionType:j.supervisionType||null, fromTechId:j.technicianId||null}, p||{});
+const checkInput = (j, p)=> Object.assign({jobId:j.id, techId:j.technicianId||null, start:j.scheduledAt, dur:durOf(j), trade:j.requiredTrade, need:needOf(j), equipmentId:j.equipmentId||null, supervisorId:j.supervisorId||null, supervisionType:j.supervisionType||null, fromTechId:j.technicianId||null, teamId:j.teamId||null, firstActivation:!!j.firstActivation}, p||{});
+/* Only the supervisor part is missing or wrong: the Move / Reassign form opens so it can be fixed there. */
+const SUP_BLOCK = /^(Licence: .* Supervisor needed|First activation|General supervision|Supervisor needed|Choose the supervision type|The technician can't be their own supervisor)/;
+const supOnlyBlocks = chk=> chk.blocks.length>0 && chk.blocks.every(b=>SUP_BLOCK.test(b));
 
 /* Fresh reads before a scheduling save: company rules, teams, the people involved and every job (for overlaps).
    null (with a toast) if something can't be read — then nothing is saved. */
@@ -6592,9 +6725,9 @@ async function auditAdd(rec){
 /* Timeline + notice when the named supervisor changes (calendar and job form). */
 async function logSupervision(j, before){
   const who = me()?.name||ROLE_LABELS[S.role], s = j.supervisorId ? userById(j.supervisorId) : null;
-  await logEvent(j.id, "supervision", {note: s ? `Supervisor named: ${s.name} (${licOf(s)}) — ${supTypeOk(j.supervisionType)?SUP_TYPES[j.supervisionType]:"type not set"}. Set by ${who}.` : `Supervisor removed (was ${userById(before.supervisorId)?.name||"—"}). By ${who}.`, supervisorId:j.supervisorId||null, supervisionType:j.supervisionType||null});
+  await logEvent(j.id, "supervision", {note: s ? `Supervisor named: ${s.name} (${licOf(s)}) — ${supTypeLabel(j.supervisionType)}. Set by ${who}.` : `Supervisor removed (was ${userById(before.supervisorId)?.name||"—"}). By ${who}.`, supervisorId:j.supervisorId||null, supervisionType:j.supervisionType||null});
   if (s && s.id!==S.userId && (before.supervisorId!==s.id || before.supervisionType!==j.supervisionType))
-    await notify(`You are the named ${j.supervisionType==="direct"?"direct (on site)":"indirect (remote)"} supervisor for ${j.refNumber} — ${userById(j.technicianId)?.name||"unassigned"}, ${fmtDate(j.scheduledAt)}. It is on your calendar.`, {toUser:s.id, jobId:j.id});
+    await notify(`You are the named ${supNorm(j.supervisionType)==="direct"?"direct (on site)":"general"} supervisor for ${j.refNumber} — ${userById(j.technicianId)?.name||"unassigned"}, ${fmtDate(j.scheduledAt)}. It is on your calendar.`, {toUser:s.id, jobId:j.id});
   if (before.supervisorId && before.supervisorId!==j.supervisorId && before.supervisorId!==S.userId) await notify(`You are no longer the supervisor for ${j.refNumber}.`, {toUser:before.supervisorId, jobId:j.id});
 }
 
@@ -6604,7 +6737,7 @@ let CAL_DRAG = null, CAL_PTR = null, CAL_SUPPRESS = 0;
 const CAL_PENDING = new Map();
 const calView = j=> CAL_PENDING.has(j.id) ? Object.assign({}, j, CAL_PENDING.get(j.id)) : j;
 function calRedraw(){ if (S.view.tab==="calendar" && !S.view.jobId && me()) renderMain(); }
-const SCHED_KEYS = ["technicianId","scheduledAt","durationMin","requiredLicence","supervisorId","supervisionType"];
+const SCHED_KEYS = ["technicianId","scheduledAt","durationMin","requiredLicence","supervisorId","supervisionType","firstActivation"];
 function calMove(j, target, opts){
   CAL_PENDING.set(j.id, target); calRedraw();
   const run = withBusy(document.createElement("button"), ()=>calMoveSave(j, target, opts||{}));
@@ -6619,25 +6752,34 @@ function calMoveSave(j, target, opts){
   return once("move:"+j.id, async ()=>{
     if (!(await freshJob(j, OPEN_STATUSES))) return false;
     if (!jobGate(j, can.editJob)) return false;
-    const before = {}; SCHED_KEYS.forEach(k=> before[k] = k==="durationMin" ? durOf(j) : (j[k]??null));
+    const before = {}; SCHED_KEYS.forEach(k=> before[k] = k==="durationMin" ? durOf(j) : k==="firstActivation" ? !!j.firstActivation : (j[k]??null));
     const tgt = Object.assign({}, before, target);
     if (isSolo() && tgt.technicianId!==S.userId){ toast("Solo: your jobs are always yours — nothing was changed.", "bad"); return false; }
     if (j.status==="completion_review" && tgt.technicianId!==before.technicianId){ toast("The technician can't be changed while the job is waiting for review. Send it back first.", "bad"); return false; }
     const d0 = validDate(tgt.scheduledAt); if (!d0){ toast("Pick a valid date and time — nothing was changed.", "bad"); return false; }
     const fr = await calFresh([tgt.technicianId, tgt.supervisorId, before.supervisorId]); if (!fr) return false;
     if (!jobGate(j, can.editJob)) return false;
-    const chk = schedCheck(checkInput(j, {techId:tgt.technicianId||null, start:tgt.scheduledAt, dur:tgt.durationMin, need:tgt.requiredLicence, supervisorId:tgt.supervisorId||null, supervisionType:tgt.supervisionType||null}), fr);
-    if (chk.blocks.length){
-      toast("Not saved — "+chk.blocks[0]+(chk.needSup && !opts.form ? " Use Move / Reassign to name the supervisor." : ""), "bad");
-      return false;
-    }
     const data = {};
     SCHED_KEYS.forEach(k=>{
       const a = before[k], b = tgt[k]??null;
-      const same = k==="scheduledAt" ? ts(a)===ts(b) : k==="requiredLicence" ? (isGasJob(j) ? needOf({requiredLicence:a})===needOf({requiredLicence:b}) : true) : String(a??"")===String(b??"");
-      if (!same) data[k] = k==="durationMin" ? Number(b) : b;
+      const same = k==="scheduledAt" ? ts(a)===ts(b) : k==="requiredLicence" ? (isGasJob(j) ? needOf({requiredLicence:a})===needOf({requiredLicence:b}) : true)
+        : k==="supervisionType" ? String(supNorm(a)??"")===String(supNorm(b)??"") : k==="firstActivation" ? !!a===!!b : String(a??"")===String(b??"");
+      if (!same) data[k] = k==="durationMin" ? Number(b) : k==="firstActivation" ? !!b : b;
     });
+    /* A-5: licence / supervision locked once work started (fresh status) — owner only, with a reason. */
+    const lockHit = SUP_LOCK_KEYS.filter(k=>k in data);
+    if (lockHit.length && supLocked(j)){
+      if (S.role!=="owner"){ toast(SUP_LOCK_MSG+" Nothing was saved.", "bad"); return false; }
+      if (!String(opts.reason||"").trim()){ toast("Give a reason for correcting the licence / supervision after work started. Nothing was saved.", "bad"); return false; }
+    }
+    const chk = schedCheck(checkInput(j, {techId:tgt.technicianId||null, start:tgt.scheduledAt, dur:tgt.durationMin, need:tgt.requiredLicence, supervisorId:tgt.supervisorId||null, supervisionType:tgt.supervisionType||null, firstActivation:!!tgt.firstActivation}), fr);
+    if (chk.blocks.length){
+      toast("Not saved — "+chk.blocks[0]+(supOnlyBlocks(chk) && !opts.form ? " Use Move / Reassign to fix the supervision." : ""), "bad");
+      return false;
+    }
     if (!Object.keys(data).length) return true;
+    /* A-2: the job's team follows the technician (kept when unassigned). */
+    if ("technicianId" in data){ const nt = jobTeamFor(j, data.technicianId); if (nt!==(j.teamId||null)) data.teamId = nt; }
     if (!(await writeDoc("jobs/"+j.id, data, true))){ toast(`${j.refNumber} was put back where it was.`, "bad"); return false; }
     Object.assign(j, data);
     const who = me()?.name||ROLE_LABELS[S.role], parts = [];
@@ -6645,8 +6787,11 @@ function calMoveSave(j, target, opts){
     if ("durationMin" in data) parts.push(`length ${before.durationMin} → ${j.durationMin} min`);
     if ("technicianId" in data) parts.push(`technician ${userById(before.technicianId)?.name||"Unassigned"} → ${userById(j.technicianId)?.name||"Unassigned"}`);
     if ("requiredLicence" in data) parts.push(`requires licence ${needOf({requiredLicence:before.requiredLicence})} → ${needOf(j)}`);
+    if ("firstActivation" in data) parts.push(`first activation ${j.firstActivation?"ticked":"unticked"}`);
+    if (lockHit.length && supLocked(j)) parts.push(`owner correction after work started — reason: ${String(opts.reason).trim()}`);
     if (parts.length) await logEvent(j.id, "moved", {note:`${opts.undo?"Undo":opts.form?"Move / Reassign":"Calendar"}: ${parts.join("; ")} (by ${who})`});
     if ("supervisorId" in data || "supervisionType" in data) await logSupervision(j, before);
+    if (lockHit.length && supLocked(j)) await auditAdd({type:"job_lock_override", jobId:j.id, what:`${j.refNumber}: licence / supervision corrected after work started (${lockHit.join(", ")}). Reason: ${String(opts.reason).trim()}`});
     if ("technicianId" in data){
       if (j.technicianId) await notify(`You've been assigned ${j.refNumber} (${fmtDate(j.scheduledAt)}).`, {toUser:j.technicianId, jobId:j.id});
       if (before.technicianId) await notify(`${j.refNumber} was moved off your schedule.`, {toUser:before.technicianId, jobId:j.id});
@@ -6656,8 +6801,8 @@ function calMoveSave(j, target, opts){
     const warn = chk.warns.length ? ` Warning: ${chk.warns[0]}` : "";
     if (opts.undo) toast(`Undone — ${j.refNumber} is back: ${where}.${warn}`);
     else {
-      const back = {}; Object.keys(data).forEach(k=> back[k] = before[k]);
-      toastAction(`${"technicianId" in data ? "Reassigned" : "Moved"} ${j.refNumber} → ${where}.${warn}`, "Undo", ()=>calMove(j, back, {undo:true}));
+      const back = {}; Object.keys(data).forEach(k=>{ if (SCHED_KEYS.includes(k)) back[k] = before[k]; });
+      toastAction(`${"technicianId" in data ? "Reassigned" : "Moved"} ${j.refNumber} → ${where}.${warn}`, "Undo", ()=>calMove(j, back, {undo:true, reason:opts.reason ? "Undo of: "+opts.reason : ""}));
     }
     return true;
   });
@@ -6682,9 +6827,37 @@ function calLanes(){
   return lanes;
 }
 function calCurLane(c, lanes){ return lanes.find(l=>l.u.id===c.tech) || lanes[0] || null; }
+/* A-7: one index per calendar render — jobs in the visible date range only (others, open or closed, are skipped),
+   by technician and by named supervisor; the Unassigned list is computed once. Outside a render it is built on demand. */
+let CAL_IDX = null;
+function calRange(c){
+  const d = dFromKey(c.date);
+  if (c.view==="day") return [d, addDays(d, 1)];
+  if (c.view==="week"){ const a = weekStart(d); return [a, addDays(a, 7)]; }
+  if (c.view==="month"){ const a = weekStart(new Date(d.getFullYear(), d.getMonth(), 1)); return [a, addDays(a, 42)]; }
+  return [d, addDays(d, 14)];
+}
+function calIndex(c){
+  const [a, b] = calRange(c), lo = a.getTime(), hi = b.getTime();
+  const byTech = new Map(), bySup = new Map();
+  const push = (m, k, it)=>{ let x = m.get(k); if (!x) m.set(k, x = []); x.push(it); };
+  S.jobs.forEach(j0=>{
+    const v = calView(j0), d = validDate(v.scheduledAt); if (!d) return;
+    const t = d.getTime(); if (t<lo || t>=hi) return;
+    const it = {j:j0, v, key:dKey(d)};
+    if (v.technicianId) push(byTech, v.technicianId, it);
+    if (v.supervisorId) push(bySup, v.supervisorId, it);
+  });
+  return {byTech, bySup, un:calUnassigned0()};
+}
 /* Jobs in a lane for one day: assigned to that person, or (shown dashed, not movable) jobs they supervise. */
 function laneJobs(lane, key){
   const out = [];
+  if (CAL_IDX){
+    if (!lane.sup) (CAL_IDX.byTech.get(lane.u.id)||[]).forEach(it=>{ if (!key || it.key===key) out.push({j:it.j, v:it.v, sup:false}); });
+    (CAL_IDX.bySup.get(lane.u.id)||[]).forEach(it=>{ if ((!key || it.key===key) && it.v.technicianId!==lane.u.id) out.push({j:it.j, v:it.v, sup:true}); });
+    return out.sort((a,b)=>ts(a.v.scheduledAt)-ts(b.v.scheduledAt));
+  }
   S.jobs.forEach(j0=>{
     const j = calView(j0), d = validDate(j.scheduledAt); if (!d || (key && dKey(d)!==key)) return;
     if (!lane.sup && j.technicianId===lane.u.id) out.push({j:j0, v:j, sup:false});
@@ -6692,7 +6865,9 @@ function laneJobs(lane, key){
   });
   return out.sort((a,b)=>ts(a.v.scheduledAt)-ts(b.v.scheduledAt));
 }
-const calUnassigned = ()=> seesUnassigned() ? S.jobs.filter(j=>!isClosed(j) && !calView(j).technicianId).sort((a,b)=>ts(calView(a).scheduledAt)-ts(calView(b).scheduledAt)) : [];
+/* Unassigned jobs this person may see (A-3: by the job's team and the company rule). */
+const calUnassigned0 = ()=> seesUnassigned() ? S.jobs.filter(j=>!isClosed(j) && !calView(j).technicianId && unassignedInScope(j)).sort((a,b)=>ts(calView(a).scheduledAt)-ts(calView(b).scheduledAt)) : [];
+const calUnassigned = ()=> CAL_IDX ? CAL_IDX.un : calUnassigned0();
 const calCanDrag = j=> !isClosed(j) && can.editJob(j) && !CAL_PENDING.has(j.id) && (!isSolo() || j.technicianId===S.userId);
 function calScopeText(){
   if (S.role==="owner") return "You see every technician.";
@@ -6717,6 +6892,10 @@ function calStepTech(n){
   c.tech = lanes[(i+n+lanes.length)%lanes.length].u.id; renderMain();
 }
 function renderCalendar(){
+  CAL_IDX = calIndex(calState());
+  try{ return renderCalendar0(); } finally{ CAL_IDX = null; }
+}
+function renderCalendar0(){
   const c = calState(), phone = calIsPhone(), u = me();
   const lanes = calLanes();
   const wrap = el(`<div class="calpage" data-view="${esc(c.view)}"></div>`);
@@ -6789,7 +6968,7 @@ function calEvEl(it, place){
   const j = it.j, v = it.v, t = userById(v.technicianId), c = customerById(j.customerId);
   const drag = !it.sup && calCanDrag(j);
   const hz = jobHazards(j).length, miss = supMissing(v);
-  const flagWhy = [miss?"G3 above scope without a named supervisor":"", hz?"open red tag":""].filter(Boolean).join(", ");
+  const flagWhy = [miss?g3SupIssue(v):"", hz?"open red tag":""].filter(Boolean).join(", ");
   const st = isClosed(j) ? "slate" : (STATUS[j.status]?.c || "info");
   const end = endIso(v.scheduledAt, durOf(v));
   const label = `${j.refNumber}, ${fmtTime(v.scheduledAt)} to ${fmtTime(end)}, ${c?.name||"no customer"}, ${it.sup ? "you supervise "+(t?.name||"") : (t?.name||"unassigned")}${flagWhy?", "+flagWhy:""}`;
@@ -7058,7 +7237,7 @@ function calDrop(st){
   const target = {technicianId:tgt.techId||null, scheduledAt:tgt.start, durationMin:tgt.dur};
   if (chk && chk.blocks.length){
     /* Only the supervisor is missing (R28): open the Move / Reassign form at the new place, so it can be named there. */
-    if (chk.needSup && chk.blocks.every(b=>/^Licence: .* Supervisor needed/.test(b))){ toast("Supervisor needed — name a G2/G1 supervisor and the type to finish this move.", "bad"); calMoveForm(j, target); return; }
+    if (supOnlyBlocks(chk)){ toast(chk.blocks[0]+" Fix the supervision in the Move / Reassign form to finish this move.", "bad"); calMoveForm(j, target); return; }
     toast("Not moved — "+chk.blocks[0], "bad"); return;
   }
   calMove(j, target);
@@ -7079,7 +7258,7 @@ function calClick(e){
 /* ---- sheets and the Move / Reassign form (the non-drag way) ---- */
 function calJobSheet(j){
   const v = calView(j), t = userById(v.technicianId), c = customerById(j.customerId);
-  const canOpen = !isField() || j.technicianId===S.userId;
+  const canOpen = isField() ? j.technicianId===S.userId : jobInScope(j);
   const chk = v.technicianId ? schedCheck(checkInput(v, {fromTechId:v.technicianId})) : {blocks:[], warns:[]};
   const issues = chk.blocks.concat(chk.warns).filter(x=>!/^Off-team/.test(x));
   const body = el(`<div>${modalHead(j.refNumber, c?.name||"")}
@@ -7089,7 +7268,9 @@ function calJobSheet(j){
       <div class="row">${icon("pin","sm")}<span>${esc(j.siteAddress||"")}</span></div>
       <div class="row">${statusPill(j.status)} <span class="hint">${esc(THEMES[j.requiredTrade]?.label||"")} · ${esc(cap(j.jobType))}</span></div>
       ${isGasJob(j)?`<div class="row">${icon("shield","sm")}<span>Requires licence: <b>${esc(needOf(v))}</b>${v.supervisorId?" · Supervisor: "+esc(supText(v)):""}</span></div>`:""}
-      ${supMissing(v)?`<div class="callout bad">${icon("alert","sm")}<div>Supervisor needed: a G3 is assigned to a job above G3 scope without a named G2/G1 supervisor (R28).</div></div>`:""}
+      ${isGasJob(j) && v.firstActivation?`<div class="row">${icon("flame","sm")}<span>${esc(FIRST_ACT_TXT)}</span></div>`:""}
+      ${supMissing(v)?`<div class="callout bad">${icon("alert","sm")}<div>Supervision: ${esc(g3SupIssue(v))}.</div></div>`:""}
+      ${!calCanDrag(j) && !isField() && !jobInTeamScope(j) && j.supervisorId===S.userId?`<div class="hint">You supervise this job; it is outside your teams, so you can't move or reassign it.</div>`:""}
       ${issues.map(x=>`<div class="callout warn calwarn">${icon("alert","sm")}<div>${esc(x)}</div></div>`).join("")}
     </div>
     <div class="mf"><button type="button" class="btn" data-close>Close</button>${canOpen?`<button type="button" class="btn" data-open>${icon("eye","sm")} Open job</button>`:""}${calCanDrag(j)?`<button type="button" class="btn primary" data-move>Move / Reassign</button>`:""}</div></div>`);
@@ -7112,7 +7293,7 @@ function calSlotSheet(techId, key, min){
     const j = jobById(b.dataset.place); if (!j) return;
     const target = {technicianId:techId, scheduledAt:when.toISOString(), durationMin:durOf(j)};
     const chk = schedCheck(checkInput(j, {techId, start:target.scheduledAt, dur:target.durationMin, fromTechId:null}));
-    if (chk.blocks.length && chk.needSup && chk.blocks.every(x=>/^Licence: .* Supervisor needed/.test(x))){ toast("Supervisor needed — name a G2/G1 supervisor and the type.", "bad"); calMoveForm(j, target); return; }
+    if (supOnlyBlocks(chk)){ toast(chk.blocks[0]+" Fix the supervision in the Move / Reassign form.", "bad"); calMoveForm(j, target); return; }
     closeOverlay(); calMove(j, target);
   }));
   showModal(body, {sheet:true, noFocus:true});
@@ -7122,13 +7303,19 @@ function durOptions(cur){
   if (!list.includes(cur)) list.push(cur);
   return list.sort((a,b)=>a-b).map(m=>`<option value="${m}" ${m===cur?"selected":""}>${m<60?m+" min":Math.floor(m/60)+" h"+(m%60?" "+(m%60)+" min":"")}</option>`).join("");
 }
-/* Required licence + supervisor fields (gas jobs only). Shared by the job form and Move / Reassign. */
-function supFieldsHtml(v, gas){
+/* Required licence + supervisor fields (gas jobs only). Shared by the job form and Move / Reassign.
+   lock (A-5): work has started / in review — the fields are locked; the owner may correct them with a reason. */
+function supFieldsHtml(v, gas, lock){
   const sups = supCandidates();
   const cur = v?.supervisorId && !sups.some(u=>u.id===v.supervisorId) ? `<option value="${esc(v.supervisorId)}" selected>${esc(userById(v.supervisorId)?.name||"(unknown — "+v.supervisorId+")")} — not an active G2/G1</option>` : "";
-  return `<div class="field" data-gasonly ${gas?"":"hidden"}><label>Requires licence</label><select name="requiredLicence">${LIC_NEED.map(l=>`<option value="${l}" ${needOf(v)===l?"selected":""}>${l}</option>`).join("")}</select><div class="hint">Set by the dispatcher (default G3). The app has no list of which job needs which licence.</div></div>
-    <div class="field" data-gasonly ${gas?"":"hidden"}><label>Supervisor (G2 / G1)</label><select name="supervisorId"><option value="">None</option>${cur}${sups.map(u=>`<option value="${esc(u.id)}" ${v?.supervisorId===u.id?"selected":""}>${esc(userLabel(u))}</option>`).join("")}</select><div class="hint">Needed when a G3 is assigned to a job above G3 scope (R28, not yet checked).</div></div>
-    <div class="field" data-gasonly ${gas?"":"hidden"}><label>Supervision type</label><select name="supervisionType"><option value="">—</option>${Object.entries(SUP_TYPES).map(([k,l])=>`<option value="${k}" ${v?.supervisionType===k?"selected":""}>${esc(l)}</option>`).join("")}</select></div>`;
+  const dis = lock && S.role!=="owner" ? "disabled" : "";
+  return `<div class="field" data-gasonly ${gas?"":"hidden"}><label>Requires licence</label><select name="requiredLicence" ${dis}>${LIC_NEED.map(l=>`<option value="${l}" ${needOf(v)===l?"selected":""}>${l}</option>`).join("")}</select><div class="hint">Set by the dispatcher (default G3). The app has no list of which job needs which licence.</div></div>
+    <div class="field" data-gasonly ${gas?"":"hidden"}><label>Supervisor (G2 / G1)</label><select name="supervisorId" ${dis}><option value="">None</option>${cur}${sups.map(u=>`<option value="${esc(u.id)}" ${v?.supervisorId===u.id?"selected":""}>${esc(userLabel(u))}</option>`).join("")}</select><div class="hint">Needed when a G3 is assigned to a job above G3 scope (R28, not yet checked).</div></div>
+    <div class="field" data-gasonly ${gas?"":"hidden"}><label>Supervision type</label><select name="supervisionType" ${dis}><option value="">—</option>${Object.entries(SUP_TYPES).map(([k,l])=>`<option value="${k}" ${supNorm(v?.supervisionType)===k?"selected":""}>${esc(l)}</option>`).join("")}</select></div>
+    <label class="check" data-gasonly ${gas?"":"hidden"} style="align-self:end"><input type="checkbox" name="firstActivation" ${v?.firstActivation?"checked":""} ${dis}><span>${esc(FIRST_ACT_TXT)}<div class="hint">A G3 may do this only under direct supervision (215/01 s.22(2)).</div></span></label>
+    <div class="hint" data-gasonly data-gennote ${gas?"":"hidden"} style="grid-column:1/-1">${esc(GENERAL_NOTE)} (R28, not yet checked.)</div>
+    ${lock?`<div class="callout warn" data-gasonly ${gas?"":"hidden"} style="grid-column:1/-1">${icon("lock","sm")}<div>${esc(SUP_LOCK_MSG)}</div></div>
+    ${S.role==="owner"?`<div class="field" data-gasonly data-lockreason ${gas?"":"hidden"} style="grid-column:1/-1"><label>Reason for the correction (needed if you change licence or supervision)</label><input name="lockReason" maxlength="200"></div>`:""}`:""}`;
 }
 const checkHtml = chk=> chk.blocks.map(x=>`<div class="callout bad" data-block>${icon("alert","sm")}<div><b>${esc(x)}</b></div></div>`).join("") + chk.warns.map(x=>`<div class="callout warn">${icon("alert","sm")}<div>${esc(x)}</div></div>`).join("");
 function calMoveForm(j, pre){
@@ -7138,7 +7325,7 @@ function calMoveForm(j, pre){
   const lanes = calTechs();
   const curT = v.technicianId && !lanes.some(u=>u.id===v.technicianId) ? userById(v.technicianId) : null;
   const techOpts = isSolo() ? `<option value="${esc(S.userId)}" selected>${esc(userLabel(me()))}</option>`
-    : `<option value="">Unassigned</option>${curT?`<option value="${esc(curT.id)}" selected>${esc(userLabel(curT))}</option>`:""}${lanes.map(u=>`<option value="${esc(u.id)}" ${v.technicianId===u.id?"selected":""}>${esc(userLabel(u))}</option>`).join("")}`;
+    : `<option value="">Unassigned</option>${curT?`<option value="${esc(curT.id)}" selected>${esc(userLabel(curT))}</option>`:""}${lanes.map(u=>`<option value="${esc(u.id)}" ${v.technicianId===u.id?"selected":""}>${esc(techOptLabel(u))}</option>`).join("")}`;
   const d = validDate(v.scheduledAt) || new Date();
   const b = el(`<form>${modalHead("Move / Reassign "+j.refNumber, customerById(j.customerId)?.name||"")}
     <div class="grid g2">
@@ -7146,24 +7333,28 @@ function calMoveForm(j, pre){
       <div class="field"><label>Date *</label><input type="date" name="date" value="${esc(dKey(d))}"></div>
       <div class="field"><label>Start time *</label><input type="time" name="time" step="900" value="${pad2(d.getHours())}:${pad2(d.getMinutes())}"></div>
       <div class="field"><label>Length *</label><select name="dur">${durOptions(durOf(v))}</select></div>
-      ${supFieldsHtml(v, gas)}
+      ${supFieldsHtml(v, gas, supLocked(j))}
     </div>
     <div id="cmw" class="stack tight mt" aria-live="polite"></div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
   const whenOf = ()=>{ const dd = dFromKey(b.date.value), m = /^(\d{1,2}):(\d{2})/.exec(b.time.value||""); return dd && m ? new Date(dd.getFullYear(), dd.getMonth(), dd.getDate(), +m[1], +m[2]) : null; };
   const target = ()=>{ const w = whenOf(); const t = {technicianId:isSolo() ? S.userId : (b.tech.value||null), scheduledAt:w ? w.toISOString() : null, durationMin:Number(b.dur.value)};
-    if (gas){ t.requiredLicence = b.requiredLicence.value; t.supervisorId = b.supervisorId.value||null; t.supervisionType = b.supervisionType.value||null; } return t; };
-  const draw = ()=>{ const t = target(); $("#cmw", b).innerHTML = checkHtml(schedCheck(checkInput(j, {techId:t.technicianId, start:t.scheduledAt, dur:t.durationMin, need:gas?t.requiredLicence:needOf(j), supervisorId:gas?t.supervisorId:j.supervisorId||null, supervisionType:gas?t.supervisionType:j.supervisionType||null}))); };
-  ["tech","date","time","dur","requiredLicence","supervisorId","supervisionType"].forEach(n=> b[n]?.addEventListener("change", draw));
+    if (gas){ t.requiredLicence = b.requiredLicence.value; t.supervisorId = b.supervisorId.value||null; t.supervisionType = b.supervisionType.value||null; t.firstActivation = b.firstActivation.checked; } return t; };
+  const ci = t=> checkInput(j, {techId:t.technicianId, start:t.scheduledAt, dur:t.durationMin, need:gas?t.requiredLicence:needOf(j), supervisorId:gas?t.supervisorId:j.supervisorId||null, supervisionType:gas?t.supervisionType:j.supervisionType||null, firstActivation:gas?t.firstActivation:!!j.firstActivation});
+  const draw = ()=>{ const t = target(); $("#cmw", b).innerHTML = checkHtml(schedCheck(ci(t))); };
+  ["tech","date","time","dur","requiredLicence","supervisorId","supervisionType","firstActivation"].forEach(n=> b[n]?.addEventListener("change", draw));
   draw();
   showModal(b);
   onSubmit(b, async ()=>{
     if (!dFromKey(b.date.value)){ fieldErr(b.date, "Pick a date."); return; }
     if (!whenOf()){ fieldErr(b.time, "Pick a start time."); return; }
     const t = target();
-    const chk = schedCheck(checkInput(j, {techId:t.technicianId, start:t.scheduledAt, dur:t.durationMin, need:gas?t.requiredLicence:needOf(j), supervisorId:gas?t.supervisorId:j.supervisorId||null, supervisionType:gas?t.supervisionType:j.supervisionType||null}));
-    if (chk.blocks.length){ draw(); fieldErr(/[Ss]upervis/.test(chk.blocks[0]) && gas ? b.supervisorId : b.tech, chk.blocks[0]); return; }
-    const ok = await calMove(j, t, {form:true});
+    const chk = schedCheck(ci(t));
+    if (chk.blocks.length){ draw(); fieldErr(/[Ss]upervis|First activation/.test(chk.blocks[0]) && gas ? b.supervisorId : b.tech, chk.blocks[0]); return; }
+    /* A-5: the owner's correction after work started needs a reason (re-checked on the fresh job when saving). */
+    const supChanged = gas && (needOf({requiredLicence:t.requiredLicence})!==needOf(j) || (t.supervisorId||null)!==(j.supervisorId||null) || String(supNorm(t.supervisionType)??"")!==String(supNorm(j.supervisionType||null)??"") || !!t.firstActivation!==!!j.firstActivation);
+    if (supChanged && supLocked(j) && S.role==="owner" && !String(b.lockReason?.value||"").trim()){ fieldErr(b.lockReason, "Give a reason for correcting the licence / supervision after work started."); return; }
+    const ok = await calMove(j, t, {form:true, reason:b.lockReason?.value||""});
     if (ok) closeOverlay(); else draw();
   });
 }
@@ -7176,8 +7367,11 @@ function supervisionSheet(j){
   const b = el(`<form>${modalHead("Supervision · "+j.refNumber, "Rule R28 — not yet checked against the code")}
     <div class="stack tight">
       <div>Requires licence: <b>${esc(needOf(j))}</b> · Technician: ${t?esc(t.name)+" ("+esc(licOf(t))+")":"Unassigned"}</div>
-      <div>Supervisor: ${sup?`<b>${esc(sup.name)}</b> (${esc(licOf(sup))}) · ${esc(supTypeOk(j.supervisionType)?SUP_TYPES[j.supervisionType]:"type not set")}`:`<span class="pill bad">No supervisor named</span>`}</div>
-      ${supMissing(j)?`<div class="callout bad">${icon("alert","sm")}<div>A G3 is assigned to a job above G3 scope without a named G2/G1 supervisor.</div></div>`:""}
+      <div>Supervisor: ${sup?`<b>${esc(sup.name)}</b> (${esc(licOf(sup))}) · ${esc(supTypeLabel(j.supervisionType))}`:`<span class="pill bad">No supervisor named</span>`}</div>
+      ${j.firstActivation?`<div>${esc(FIRST_ACT_TXT)} — direct supervision only for a G3 (215/01 s.22(2)).</div>`:""}
+      ${t && licOf(t)==="G3"?`<div class="hint">G3 skills sign-off: ${t.skillsSignOff?.at?esc(t.skillsSignOff.at)+" · "+esc(t.skillsSignOff.byName||"?"):"not recorded"}</div>`:""}
+      ${supMissing(j)?`<div class="callout bad">${icon("alert","sm")}<div>Supervision: ${esc(g3SupIssue(j))}.</div></div>`:""}
+      ${supNorm(j.supervisionType)==="general"?`<div class="hint">${esc(GENERAL_NOTE)}</div>`:""}
     </div>
     <h4 class="mt" style="margin-bottom:6px">Supervision contact log</h4><div class="stack tight" data-list></div>
     ${may?`<div class="field mt"><label>Contact type *</label><select name="ctype">${SUP_CONTACTS.map(x=>`<option>${esc(x)}</option>`).join("")}</select></div>
@@ -7213,7 +7407,7 @@ function supervisionSheet(j){
 function renderTeamsTab(box){
   const list = objList(S.teams).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
   const head = el(`<div class="stack" style="max-width:860px">
-    <div class="callout">${icon("lock","sm")}<div><b>Who sees which calendar.</b> The owner sees every technician. Dispatchers and supervisors see only the technicians in the teams they manage. Technicians, apprentices and Solo see only their own calendar (not configurable). ${esc(PRIVACY_NOTE)}</div></div>
+    <div class="callout">${icon("lock","sm")}<div><b>Who sees which calendar.</b> The owner sees every technician. Dispatchers and supervisors see only the technicians in the teams they manage. Technicians and Solo see only their own calendar (not configurable). ${esc(PRIVACY_NOTE)}</div></div>
     <div><button type="button" class="btn primary" id="newTeam">${icon("plus","sm")} New team</button></div><div class="grid g2" id="tl"></div></div>`);
   $("#newTeam", head).addEventListener("click", ()=>teamForm());
   const tl = $("#tl", head);
@@ -7230,7 +7424,7 @@ function renderTeamsTab(box){
   box.appendChild(head);
 }
 function teamForm(t){
-  const techs = activeUsers().filter(u=>u.role==="technician" || u.role==="apprentice").sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  const techs = activeUsers().filter(u=>u.role==="technician").sort((a,b)=>String(a.name).localeCompare(String(b.name)));
   const mgrs = activeUsers().filter(u=>u.role==="dispatcher" || u.role==="supervisor").sort((a,b)=>String(a.name).localeCompare(String(b.name)));
   const mem0 = idList(t?.memberIds), man0 = idList(t?.managerIds);
   const box = (name, list, sel)=> list.map(u=>`<label class="check"><input type="checkbox" name="${name}" value="${esc(u.id)}" ${sel.includes(u.id)?"checked":""}><span>${esc(userLabel(u))}</span></label>`).join("") || `<div class="hint">Nobody with this role yet.</div>`;
@@ -7329,7 +7523,8 @@ async function seedPreview(){
     u_super:{name:"Priya Nandan", role:"supervisor", trade:"hvac", gasLicence:"G2", tssaCertNumber:"TEST-000123", address:"35 Demo Cres, London, ON", credentials:[{name:"G2 Gas Technician", number:"TEST-000123", expires:at(300)},{name:"ODP", number:"", expires:""}]},
     u_tech1:{name:"Jordan Cole", role:"technician", trade:"hvac", gasLicence:"G2", tssaCertNumber:"TEST-000145", address:"48 Placeholder Rd, London, ON", credentials:[{name:"G2 Gas Technician", number:"TEST-000145", expires:at(41)},{name:"ODP", number:"", expires:""}]},
     u_tech2:{name:"Sam Reyes", role:"technician", trade:"electrical", gasLicence:"G3", tssaCertNumber:"TEST-000167", address:"57 Example Ave, London, ON", credentials:[{name:"309A Electrician", number:"", expires:at(500)},{name:"G3 Gas Technician", number:"TEST-000167", expires:at(600)}]},
-    u_appr:{name:"Alex Kim", role:"apprentice", trade:"hvac", supervisorId:"u_super", gasLicence:"none", tssaCertNumber:"", address:"63 Sample St, London, ON", credentials:[]},
+    /* R29: no apprentice role. Alex Kim is a G3 technician (example data). */
+    u_appr:{name:"Alex Kim", role:"technician", trade:"hvac", gasLicence:"G3", tssaCertNumber:"TEST-000178", address:"63 Sample St, London, ON", credentials:[{name:"G3 Gas Technician", number:"TEST-000178", expires:at(700)}]},
     u_acct:{name:"Farah Haddad", role:"accountant", trade:"hvac", gasLicence:"none", tssaCertNumber:"", address:"71 Demo Cres, London, ON", credentials:[]},
     /* Solo example (preview only): G2 with a made-up contractor registration (R27). */
     u_solo:{name:"Ryan Tate", role:"solo", trade:"hvac", gasLicence:"G2", tssaCertNumber:"TEST-000189", contractorProvince:"Ontario", contractorRegNumber:"TEST-REG-0001", address:"84 Sample St, London, ON", credentials:[{name:"G2 Gas Technician", number:"TEST-000189", expires:at(380)}]},
