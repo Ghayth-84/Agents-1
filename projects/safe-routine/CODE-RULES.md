@@ -59,6 +59,7 @@ Where the rule came from:
 | R26 | Records are never truly deleted: edits/removals keep a visible history (grey = old, bold = current) | Owner | O.Reg 212/01 | | Not checked | How long must gas work / red tag records be kept? |
 | R27 | Solo (self-employed) role: only G2 or G1 with a contractor registration (province + registration number). A G3 can only work under an employer and cannot be Solo | Owner | O.Reg 215/01, TSSA contractor registration | | Not checked | Exact registration name/number format per province? |
 | R28 | A G3 may work on jobs above G3 scope only under supervision of a G2/G1 — direct (supervisor on site) or indirect (remote: phone call, video, photos). The supervisor is named on the job and the supervision type recorded | Owner | O.Reg 215/01 | | Not checked | Which tasks need supervision, and exact meaning of direct/indirect in the code? |
+| R29 | G3 is the minimum for any field work in the app (technician, Solo, supervisors doing field work). Office roles (owner, dispatcher, accountant) may use the app without a gas licence but can never do field work or safety records. No apprentice role | Owner | O.Reg 215/01 | | Not checked | |
 
 ## Leak test
 
