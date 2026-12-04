@@ -86,7 +86,7 @@ Where the rule came from:
 | G5 | "Left safe" must always be ticked to close a job, every trade, no override | Owner (from answer) | B149.1 | | Not checked | |
 
 ## Before publishing — Claude must ask the owner again
-- [ ] Terms of use / policy: every user must read and accept it before using the app. Owner's intent: the app is only a tool (an electronic copybook); responsibility for practice and code compliance is on the business and its users (owner, dispatcher, supervisor, technician), not the app or its creator. Must be reviewed by an Ontario lawyer before publishing.
+- [ ] Terms of use / policy: every user must read and accept it before using the app. Owner's intent: the app is only a tool (an electronic system); responsibility for practice and code compliance is on the business and its users (owner, dispatcher, supervisor, technician), not the app or its creator. Must be reviewed by an Ontario lawyer before publishing.
 - [ ] R13: check the code requirement for removing a red tag only after steps R1–R3.
 - [ ] R16: decide the "TSSA inspector" removal option.
 - [ ] R17: decide who may change the BTU rating while a red tag is open.
