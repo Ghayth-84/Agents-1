@@ -284,6 +284,10 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 .rtban b.big{display:block; color:var(--bad); font-size:16px; font-weight:850; letter-spacing:.03em}
 .rtban.gasoff{border-color:#b45309; background:color-mix(in srgb, #f59e0b 22%, var(--surface)); cursor:default}
 .rtban.gasoff > svg, .rtban.gasoff b.big{color:#b45309}
+/* One-line job-page banner (phone, live bar shown): only shown by the phone rules below. */
+.rtban.mini{display:none; align-items:center; width:100%; font:inherit; color:inherit; text-align:left}
+.rtban.mini b.big{flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.rtban.mini .rtmore{display:inline-flex; align-items:center; gap:2px; font-size:12.5px; font-weight:700; color:var(--bad); white-space:nowrap}
 .incpill{white-space:normal; text-align:left}
 /* Add bar (photo / video / audio / file / text / speak-to-write) and attachments. */
 .addbar{display:flex; flex-direction:column; gap:8px}
@@ -318,7 +322,9 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 
 /* ---------- merged from the Dec 4 UX update (calm home, to-do, van stock, knowledge, modern layer) ---------- */
 .kb h3{margin:18px 0 6px} .kb p{margin:8px 0} .kb ul{margin:6px 0 6px 18px; padding:0} .kb li{margin:5px 0}
-.upnext{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:14px;animation:upnext 1.8s ease-in-out infinite;transform-origin:center}
+.upnext{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:14px;animation:upnext 1.8s ease-in-out 3;transform-origin:center}
+/* Pulses 3 times when the job first shows as Up next; not again on later redraws (none at all with reduced motion). */
+.upnext.nopulse{animation:none}
 @keyframes upnext{0%,100%{transform:scale(1);border-color:rgba(255,255,255,.14);box-shadow:0 0 0 0 rgba(47,155,255,0)}50%{transform:scale(1.025);border-color:rgba(47,155,255,.85);box-shadow:0 0 0 4px rgba(47,155,255,.25),0 0 22px rgba(47,155,255,.35)}}
 .upnext:hover,.upnext:focus-within{animation-play-state:paused}
 .upnext-tag{display:inline-flex;align-items:center;gap:5px;background:var(--brand-orange);color:#1a0d00;font-weight:800;font-size:12px;letter-spacing:.1em;text-transform:uppercase;padding:4px 10px;border-radius:30px;box-shadow:0 0 12px rgba(255,138,31,.45)}
@@ -525,8 +531,8 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
   .jhrow .pillbtn{padding:6px 10px}
   .jobhead .steps{margin-top:8px}
   .jobtabs{margin:8px 0 8px}
-  .jobwrap .rtban:not(.gasoff) > div > div{-webkit-line-clamp:1}
-  .fact .fk{white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%}
+  /* Tile labels are never cut: smaller, and a two-word label may use two lines. */
+  .fact .fk{white-space:normal; max-width:100%; line-height:1.15; align-items:flex-start}
   #main:has(> .jobwrap){padding-top:10px}
   .jobwrap .jobtabs{top:-10px}
   .ovgrid .fact{padding:6px 8px; gap:1px}
@@ -537,10 +543,16 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
   .jobwrap .rtban > svg{width:20px; height:20px}
   .jobwrap .rtban b.big{font-size:14.5px}
   .jobwrap .rtban .hint{display:none}
-  .jobwrap .rtban > div > div{display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:13px; line-height:1.3}
+  /* Red tag lines: one line each. MAIN GAS OFF lines are never cut (they say where the gas is off). */
+  .jobwrap .rtban:not(.gasoff) > div > div{display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden; font-size:13px; line-height:1.3}
+  .jobwrap .rtban.gasoff > div > div{font-size:13px; line-height:1.3}
+  .jobwrap .rtbanners.hasmini > .rtban:not(.mini){display:none}
+  .jobwrap .rtbanners.hasmini > .rtban.mini{display:flex; padding:7px 12px}
   .fact{padding:7px 9px; gap:2px}
   .fact .fv{font-size:13px}
-  .fact .fk{font-size:10.5px; letter-spacing:.03em}
+  .fact .fk{font-size:10px; letter-spacing:0; gap:4px}
+  .fact .fk .vdot{width:6px; height:6px; margin-top:3px}
+  .jhsub.row{flex-wrap:nowrap}
   .jhname{font-size:19px}
   .kbrow .pill{max-width:110px; font-size:11px}
 }
@@ -923,14 +935,15 @@ function safeUrl(u, kind){
 }
 /* Busy guards: ignore repeat clicks/submits while an async save is running. */
 /* Every action first checks the current person (requireMe: one read of their record), unless opts.noUser
-   (first-start setup and the "setup not finished" screen, where no one is chosen yet). */
+   (first-start setup and the "setup not finished" screen, where no one is chosen yet). Then the Solo check (soloGate),
+   unless opts.redTag: a red tag write is never blocked by Solo eligibility (owner rule). */
 function withBusy(btns, fn, opts){
   const list = (Array.isArray(btns) ? btns : [btns]).filter(Boolean);
   return async (...a)=>{
     if (!list.length || list[0].dataset.busy) return;
     markActionStart(); BUSY_N++; ACTION_N++;
     list.forEach(b=>{ b.dataset.busy = "1"; b.disabled = true; });
-    try{ if (!opts?.noUser && !(await requireMe())) return; return await fn(...a); }
+    try{ if (!opts?.noUser && (!(await requireMe()) || (!opts?.redTag && !soloGate()))) return; return await fn(...a); }
     catch(e){ console.error(e); toast("Something went wrong. Check the result before trying again.", "bad"); }
     finally{ BUSY_N--; list.forEach(b=>{ delete b.dataset.busy; b.disabled = false; }); }
   };
@@ -986,7 +999,7 @@ function onSubmit(form, fn, opts){
     const bad = $$("input:not([type=number])", form).find(x=>!x.disabled && !hiddenOff(x) && x.validity && x.validity.badInput);
     if (bad){ const l = bad.closest(".field")?.querySelector("label")?.textContent.replace(/\s*\*\s*$/,"") || "A date"; fieldErr(bad, `${l}: this entry is not complete. Finish it or clear it.`); return; }
     form.dataset.busy = "1"; btns.forEach(b=>b.disabled = true); BUSY_N++; ACTION_N++;
-    try{ if (!opts?.noUser && !(await requireMe())) return; await fn(e); }
+    try{ if (!opts?.noUser && (!(await requireMe()) || (!opts?.redTag && !soloGate()))) return; await fn(e); }
     catch(err){ console.error(err); toast("Something went wrong. Check the result before trying again.", "bad"); }
     finally{ BUSY_N--; delete form.dataset.busy; btns.forEach(b=>b.disabled = false); }
   });
@@ -1205,15 +1218,23 @@ function normalizeUser(u){
   if (typeof u.contractorProvince!=="string" || !PROVINCES.includes(u.contractorProvince)) u.contractorProvince = "";
   if (typeof u.contractorRegNumber!=="string") u.contractorRegNumber = "";
 }
+/* Reads a job's sub-collections without storing them: {snaps, failed}. applyJobSub stores the result. */
+async function readJobSub(jobId){
+  const jd = db.doc("jobs/"+jobId);
+  let failed = false;
+  const snaps = await Promise.all(SUB.map(n=> jd.collection(n).orderBy("at", n==="events"?"asc":"desc").get().catch(e=>{ console.error("read failed", jobId, n, e); failed = true; return null; })));
+  return {snaps, failed};
+}
+function applyJobSub(jobId, snaps){
+  const prev = S.jobSub[jobId] || emptySub(); const sub = emptySub();
+  SUB.forEach((n,i)=> sub[n] = snaps[i] ? snaps[i].docs.filter(d=>SAFE_ID.test(String(d.id))).map(d=>Object.assign({id:d.id}, d.data())) : prev[n]);
+  S.jobSub[jobId] = sub;
+}
 async function loadJobSub(jobId){
   if (!S.jobSub[jobId]) S.jobSub[jobId] = emptySub();
   try{
-    const jd = db.doc("jobs/"+jobId);
-    let failed = false;
-    const snaps = await Promise.all(SUB.map(n=> jd.collection(n).orderBy("at", n==="events"?"asc":"desc").get().catch(e=>{ console.error("read failed", jobId, n, e); failed = true; return null; })));
-    const prev = S.jobSub[jobId]; const sub = emptySub();
-    SUB.forEach((n,i)=> sub[n] = snaps[i] ? snaps[i].docs.filter(d=>SAFE_ID.test(String(d.id))).map(d=>Object.assign({id:d.id}, d.data())) : prev[n]);
-    S.jobSub[jobId] = sub;
+    const {snaps, failed} = await readJobSub(jobId);
+    applyJobSub(jobId, snaps);
     return !failed;
   }catch(e){ console.error("loadJobSub", e); return false; }
 }
@@ -1325,13 +1346,16 @@ function me(){ const u = userById(S.userId); return u && u.active!==false && ROL
    licence changed → the page is redrawn. opts.quiet: no toasts (also no refusal for a role change); opts.noRender: caller redraws.
    opts.once: skip the read if this action already re-read the current user (requireMe at the button press / submit). */
 let ME_READ_N = -1;
+/* true when the last requireMe failed only because the server couldn't be reached (not a refusal). */
+let ME_NET_FAIL = false;
 async function freshMe(u, opts){
   opts = opts||{};
   u = u || userById(S.userId); if (!u) return true;
   if (opts.once && BUSY_N && ME_READ_N===ACTION_N && u.id===S.userId) return true;
+  const self0 = u.id===S.userId;
   let snap;
   try{ snap = await db.doc("users/"+u.id).get(); }
-  catch(e){ console.error(e); if (!opts.quiet) toast("Couldn't reach the server to check your account (licence and role). Check your connection and try again.","bad"); return false; }
+  catch(e){ console.error(e); if (self0) ME_NET_FAIL = true; if (!opts.quiet) toast("Couldn't reach the server to check your account (licence and role). Check your connection and try again.","bad"); return false; }
   const self = u.id===S.userId;
   if (!snap || !snap.exists){
     S.users = S.users.filter(x=>x.id!==u.id);
@@ -1365,11 +1389,10 @@ const GONE_MSG = "Your user record no longer exists. Pick who is using this devi
 function dropMe(msg, pickMsg){ toast(msg, "bad"); clearOverlays(true); restoreUser(pickMsg); }
 /* Start of every write action: a person must be chosen, and their record is re-read once (freshMe acts on changes). */
 async function requireMe(){
+  ME_NET_FAIL = false;
   if (!userById(S.userId)){ toast("Choose who you are first.","bad"); return false; }
   if (!(await freshMe())) return false;
   if (!me()){ toast("Choose who you are first.","bad"); return false; }
-  /* R27: a Solo user may act only with a fresh G2/G1 licence and a contractor registration (read just above). */
-  if (me().role==="solo" && !soloEligible(me())){ toast(SOLO_REFUSE+" "+soloWhy(me()),"bad"); renderSide(); renderMain(); return false; }
   if (S.roleChangedPending){
     const r = S.roleChangedPending; S.roleChangedPending = null;
     toast(roleChangedMsg(r, closeFormsForRole()),"bad");
@@ -1377,6 +1400,14 @@ async function requireMe(){
     return false;
   }
   ME_READ_N = ACTION_N;
+  return true;
+}
+/* R27: a Solo user may do ordinary work (jobs, status, closing, tasks, notes, materials, van, readings…) only with a fresh
+   G2/G1 licence and a contractor registration. Call right after requireMe (which re-reads the user).
+   Owner rule: red tag writes are NEVER blocked by this — they have their own licence/role checks (G3+ to report, etc.). */
+function soloGate(){
+  const u = me();
+  if (u && u.role==="solo" && !soloEligible(u)){ toast(SOLO_REFUSE+" "+soloWhy(u),"bad"); renderSide(); renderMain(); return false; }
   return true;
 }
 /* Closes any open form or box. Returns true only if a real form was closed — not the More sheet, a photo view or the
@@ -1397,7 +1428,7 @@ function jobGate(j, pred){
 }
 const fieldRoles = ["technician","apprentice","solo"];
 /* R27 (owner decision): Solo (self-employed) = fresh gas licence G2 or G1 AND a contractor registration (province + number).
-   A G3 or unlicensed person can never be Solo. Checked in the Team form and on every Solo action (requireMe re-reads the user). */
+   A G3 or unlicensed person can never be Solo. Checked in the Team form and on every Solo action except red tags (soloGate, after requireMe re-reads the user). */
 const SOLO_REFUSE = "Solo (self-employed) is only for a G2 or G1 with a contractor registration — nothing was saved.";
 function soloWhy(u){
   if (!u) return "Choose who you are first.";
@@ -1555,10 +1586,18 @@ function openTag(h){
   else toast("This red tag is on a job you can't open. Ask a supervisor.", "bad");
 }
 /* Big banners: MAIN GAS OFF and each open red tag (label + INCOMPLETE pill). null if nothing to show. */
-function siteBanners(list){
+/* mini (job page, when the live bar is shown): also adds a one-line banner that a phone shows instead of the full ones
+   (CSS); tapping it opens the job's Safety tab. The full banners stay on wider screens. */
+function siteBanners(list, mini){
   const open = list.filter(tagOpen), off = list.filter(mainGasOff);
   if (!open.length && !off.length) return null;
-  const w = el(`<div class="stack tight mt rtbanners"></div>`);
+  const w = el(`<div class="stack tight mt rtbanners${mini?" hasmini":""}"></div>`);
+  if (mini){
+    const txt = [open.length ? (open.length>1 ? `${open.length} RED TAGS` : "RED-TAGGED") : "", off.length ? "MAIN GAS OFF" : ""].filter(Boolean).join(" · ");
+    const m = el(`<button type="button" class="rtban mini" role="alert" aria-label="${esc(txt)} — open the Safety tab">${icon(off.length?"flame":"tag")}<b class="big">${esc(txt)}</b><span class="rtmore">Safety ${icon("chev","sm")}</span></button>`);
+    m.addEventListener("click", mini);
+    w.appendChild(m);
+  }
   if (off.length) w.appendChild(el(`<div class="rtban gasoff" role="alert">${icon("flame")}<div><b class="big">MAIN GAS OFF</b>${off.map(h=>`<div>${esc(mainOffText(h))}</div>`).join("")}</div></div>`));
   open.forEach(h=>{
     const b = el(`<div class="rtban" role="alert" tabindex="0">${icon("tag")}<div style="min-width:0"><b class="big">${esc(rtLabel(h))}</b><div>${esc(h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"No appliance linked")} · ${esc(tagAddress(h))}</div><div class="hint">${esc(h.description||"(no description yet)")}</div>${incPill(h)?`<div style="margin-top:4px">${incPill(h)}</div>`:""}</div></div>`);
@@ -1670,7 +1709,7 @@ function pickPersonCard(){
   return c;
 }
 /* The document never scrolls (full-screen frame); a new screen starts at the top of the #main scroller. */
-function scrollMainTop(){ const m = $("#main"); if (m) m.scrollTop = 0; }
+function scrollMainTop(){ if (RENDER_HELD){ SCROLL_WANTED = true; return; } const m = $("#main"); if (m) m.scrollTop = 0; }
 function go(tab){ S.view = {tab, jobId:null, jobTab:"overview", equipmentId:null, customerId:null}; closeOverlay(); render(); scrollMainTop(); }
 function openJob(id, tab){
   const j = jobById(id); if (!j) return;
@@ -1694,6 +1733,8 @@ function showRefreshHint(){
   m.prepend(h);
 }
 function hasDraft(root){
+  /* Items waiting in an Add bar, or a recording / Speak-to-write running, count as unsaved work too. */
+  if (root && $$(".addbar[data-pending],.addbar[data-rec]", root).length) return true;
   return !!root && $$("input,textarea", root).some(f=>{
     if (f.disabled || f.type==="file" || f.type==="hidden" || f.dataset.nodraft) return false;
     if (f.type==="checkbox" || f.type==="radio") return f.checked!==f.defaultChecked;
@@ -1711,7 +1752,11 @@ function applyTheme(){
   const pref = lsGet("sr_display") || S.config.theme || "system";
   document.documentElement.setAttribute("data-theme", pref==="dark"?"dark":pref==="light"?"light":"");
 }
+/* withTransition holds drawing while a navigation function runs (S.view and closing forms happen at once); the
+   drawing itself is done inside the screen animation. */
+let RENDER_HELD = 0, RENDER_WANTED = false, SCROLL_WANTED = false;
 function render(){
+  if (RENDER_HELD){ RENDER_WANTED = true; return; }
   applyTheme(); renderSide(); renderTop(); renderBanner(); renderTabbar(); renderMain();
 }
 /* Same protection as renderMain: an error in one record shows a short message instead of stopping the app. */
@@ -1848,6 +1893,8 @@ function openMoreSheet(rest){
 }
 function renderMain(){
   const main = $("#main"); main.innerHTML = "";
+  /* Safety net: a recording in the page just removed must not keep the microphone on. */
+  sweepRecorders(false);
   let node;
   try{
     if (!me() && pickableUsers().length) node = pickPersonCard();
@@ -2113,19 +2160,21 @@ function homeTiles(){
   if (r==="accountant") return [T("expenses","Expenses","receipt","warn",navCount("expenses")), T("archive","Archive","archive","ok"), T("reports","Reports","chart","slate")];
   return [];
 }
+let UPNEXT_PULSED = null;
 function renderHome(){
   const u = me(); const wrap = el(`<div class="home"></div>`);
   if (!u){ wrap.appendChild(el(`<div class="card">${emptyState("user","No team member has this role yet. Add one under Team.")}</div>`)); return wrap; }
   const day = new Date().toLocaleDateString(undefined,{weekday:"long", month:"long", day:"numeric"});
   const hero = el(`<section class="hero homehero"><div class="eyebrow">${esc(day)}${!isField()?" · "+esc(S.config.companyName||""):""}</div><h1>${greeting()}, ${esc(firstName(u.name))}</h1><div id="nextJob"></div></section>`);
-  if (isSolo() && !soloEligible(u)) hero.appendChild(el(`<div class="callout bad" style="margin-top:8px">${icon("lock","sm")}<div><b>Solo is not allowed for this account.</b> ${esc(soloWhy(u))} Ask the owner to fix it under Team. Nothing can be saved until then.</div></div>`));
+  if (isSolo() && !soloEligible(u)) hero.appendChild(el(`<div class="callout bad" style="margin-top:8px">${icon("lock","sm")}<div><b>Solo is not allowed for this account.</b> ${esc(soloWhy(u))} Ask the owner to fix it under Team. Until then only red tags can be saved.</div></div>`));
   if (isField()){
     const mine = visibleJobs().filter(j=>!isClosed(j)).sort(byTime);
     const next = mine.find(j=>j.status!=="completion_review");
     if (next){
       const c = customerById(next.customerId);
-      const adv = can.advance(next) ? (isSolo() && next.status==="working" ? "Finish & close" : STATUS[next.status].next) : "";
-      const nj = el(`<div class="upnext compact">
+      const adv = soloCanFinish(next) ? "Finish & close" : can.advance(next) ? STATUS[next.status].next : "";
+      const pulseKey = next.id+"|"+next.status, calm = UPNEXT_PULSED===pulseKey; UPNEXT_PULSED = pulseKey;
+      const nj = el(`<div class="upnext compact${calm?" nopulse":""}">
         <div class="row" style="gap:8px;min-width:0"><span class="upnext-tag">${icon("nav","sm")} Up next</span><span class="nxmeta">${esc(fmtDate(next.scheduledAt))} · ${esc(STATUS[next.status]?.label||next.status)}</span>${next.canceled?`<span class="pill bad">Canceled</span>`:""}</div>
         <div class="nxname">${esc(c?.name||next.refNumber||"")}</div>
         <div class="nxaddr">${esc(next.siteAddress)}${next.jobType?" · "+esc(cap(next.jobType)):""}</div>
@@ -2412,14 +2461,16 @@ function renderJob(id){
   if (closed) wrap.appendChild(el(`<div class="lock">${icon("lock")}<span><b>Closed and read-only.</b> Approved by ${esc(j.review?.by||"supervisor")}${j.closedAt?" on "+esc(fmtDateOnly(j.closedAt)):""}. Nothing can be added or changed. Everything in this job stays private to the trade team.</span></div>`));
   if (!closed && j.review?.decision==="sent_back" && j.status==="working") wrap.appendChild(el(`<div class="callout bad mt">${icon("undo")}<div><b>Sent back by ${esc(j.review.by)} · ${esc(ago(j.review.at))}</b><div>${esc(j.review.reason||"")}</div></div></div>`));
   const hz = openHazards(h=>h.jobId===j.id || (j.equipmentId && h.equipmentId===j.equipmentId));
-  { const bn = siteBanners(tagsAt({jobId:j.id, equipmentId:j.equipmentId, customerId:j.customerId, address:j.siteAddress})); if (bn) wrap.appendChild(bn); }
+  /* The live bar (another job is active) is shown above this page: on a phone the banners shrink to one line. */
+  const liveShown = (()=>{ const a = activeJob(); return !!a && a.id!==j.id; })();
+  { const bn = siteBanners(tagsAt({jobId:j.id, equipmentId:j.equipmentId, customerId:j.customerId, address:j.siteAddress}), liveShown ? ()=>{ S.view.jobTab = "safety"; renderMain(); scrollMainTop(); } : null); if (bn) wrap.appendChild(bn); }
 
   // primary action bar
   const bar = el(`<div class="actionbar mt mobile-sticky jobbar"></div>`);
-  if (can.advance(j)){
+  if (soloCanFinish(j) || can.advance(j)){
     /* Solo: "Finish & close" is the self-approval (approveJob with all safety hard blocks). */
-    const label = isSolo() && j.status==="working" ? "Finish & close" : STATUS[j.status].next;
-    const b = el(`<button class="btn ${j.status==="working"?"primary":"go"} lg">${icon(j.status==="working"?"send":"chev")} ${esc(label)}</button>`);
+    const fin = soloCanFinish(j), label = fin ? "Finish & close" : STATUS[j.status].next;
+    const b = el(`<button class="btn ${fin||j.status==="working"?"primary":"go"} lg">${icon(fin||j.status==="working"?"send":"chev")} ${esc(label)}</button>`);
     b.addEventListener("click", withBusy(b, ()=>advanceJob(j))); bar.appendChild(b);
   }
   if (can.approve(j)){
@@ -2520,9 +2571,14 @@ async function freshJob(j, allowed){
 }
 const OPEN_STATUSES = STATUSES.filter(s=>s!=="completed");
 const EDITABLE_READING_STATUSES = STATUSES.filter(s=>s!=="completed" && s!=="completion_review");
+/* Solo "Finish & close" is offered on the Solo user's own open job when it is Working, when it was canceled on site (from
+   any open status — no fake status steps), or when it is waiting for review (it was submitted before the person became
+   Solo, so there is no supervisor to approve it). */
+const soloFinishOk = j=> j.status==="working" || j.status==="completion_review" || (!!j.canceled && OPEN_STATUSES.includes(j.status));
+const soloCanFinish = j=> isSolo() && !!j && !isClosed(j) && j.technicianId===S.userId && soloFinishOk(j);
 async function advanceJob(j){
   /* Solo "Finish & close" = self-approval: the same checks as approving (fresh job, fresh user, every safety item). */
-  if (isSolo() && j.status==="working") return approveJob(j, true);
+  if (soloCanFinish(j)) return approveJob(j, true);
   return once("status:"+j.id, async ()=>{
     const shown = j.status;
     if (!(await freshJob(j, [shown]))) return;
@@ -2555,7 +2611,8 @@ const UNDO_STEPS = new Set(["en_route","arrived","working"]);
 async function undoStatus(j, from, to){
   return once("status:"+j.id, async ()=>{
     if (!UNDO_STEPS.has(from)) return;
-    if (!(await freshJob(j, [from]))) return;
+    if (!(await freshJob(j))) return;
+    if (j.status!==from){ toast("This job has moved on since — undo isn't possible now.", "bad"); render(); return; }
     if (!roleGate(can.advance(j), isClosed(j) ? "This job is closed — nothing was changed." : (isField() && j.technicianId!==S.userId) ? "This job was reassigned to another technician — nothing was changed." : "Your role can't move this job — nothing was changed.")) return;
     const patch = {status:to};
     if (!(await writeDoc("jobs/"+j.id, patch, true))) return;
@@ -2589,7 +2646,8 @@ async function approveJob(j, solo){
     /* Re-read the job, its details and the red tags, then check who may approve and what is missing. null = stop. */
     /* reread: always read again (second check). The first check skips the read if the button press already did it (requireMe). */
     const check = async (reread)=>{
-      if (!(await freshJob(j, solo ? ["working"] : ["completion_review"]))) return null;
+      if (!(await freshJob(j, solo ? OPEN_STATUSES : ["completion_review"]))) return null;
+      if (solo && !soloFinishOk(j)){ toast(`${j.refNumber} was changed on another device (now ${STATUS[j.status]?.label||j.status}). The screen has been refreshed — nothing was saved.`, "bad"); render(); return null; }
       if (!(await loadJobSub(j.id))){ toast("Couldn't check the latest job details. Try again.", "bad"); return null; }
       if (!(await freshHazards({noRender:true}))) return null;
       /* Re-read the approver: the licence may have been lowered (or the account turned off) on another device. */
@@ -2940,6 +2998,12 @@ function jobReadings(j, s){
 const attKind = t=> /^image\//i.test(t||"") ? "photo" : /^video\//i.test(t||"") ? "video" : /^audio\//i.test(t||"") ? "audio" : "file";
 const KIND_ICON = {photo:"camera", video:"image", audio:"mic", file:"file", text:"pencil"};
 const SPEAK_NA = "Speak-to-write isn't available here — use your keyboard's microphone button.";
+/* Add bars that are recording or listening right now. sweepRecorders stops any that are no longer on screen (all=true:
+   every one, e.g. when the page is left), so the microphone is never left running without its Stop button. */
+const LIVE_BARS = new Set();
+function sweepRecorders(all){ LIVE_BARS.forEach(b=>{ if (all || !b.node.isConnected){ LIVE_BARS.delete(b); b.hardStop(); } }); }
+setInterval(()=>sweepRecorders(false), 2000);
+window.addEventListener("pagehide", ()=>sweepRecorders(true));
 function addBar(opts){
   opts = opts||{};
   const items = [];
@@ -2972,8 +3036,16 @@ function addBar(opts){
       $("[data-rm]", r).addEventListener("click", ()=>{ const i = items.indexOf(it); if (i>=0) items.splice(i,1); revokeLocalBlob(it.preview); draw(); });
       it.row = r; list.appendChild(r);
     });
+    /* Live sync must not redraw the page while items wait here (hasDraft reads this mark). */
+    if (items.length) node.dataset.pending = "1"; else delete node.dataset.pending;
     opts.onChange?.();
   };
+  /* Recording / listening marks (hasDraft reads them) and the safety net: the bar is registered while the microphone is
+     in use, so a redraw that removed it (or leaving the page) stops the microphone too (sweepRecorders). */
+  let micStream = null;
+  const markRec = ()=>{ if (recState || dict){ node.dataset.rec = "1"; LIVE_BARS.add(bar); } else { delete node.dataset.rec; LIVE_BARS.delete(bar); } };
+  const hardStop = ()=>{ try{ recState?.stop(); }catch(e){} try{ micStream?.getTracks().forEach(t=>t.stop()); }catch(e){} try{ dict?.stop(); }catch(e){} };
+  const bar = {node, hardStop};
   const addFiles = files=>{
     files.forEach(f=>{
       const bad = fileProblem(f); if (bad){ toast(bad, "bad"); return; }
@@ -2990,11 +3062,13 @@ function addBar(opts){
     let stream;
     try{ stream = await navigator.mediaDevices.getUserMedia({audio:true}); }
     catch(e){ toast("The microphone is blocked or not available. Allow it, or add an audio file with File.", "bad"); return; }
+    /* The bar was removed while the microphone permission was asked: don't start a recording with no controls. */
+    if (!node.isConnected){ stream.getTracks().forEach(t=>t.stop()); return; }
     let rec; const chunks = [];
     try{ rec = new MediaRecorder(stream); }catch(e){ stream.getTracks().forEach(t=>t.stop()); toast("Recording couldn't start here.", "bad"); return; }
     rec.ondataavailable = e=>{ if (e.data && e.data.size) chunks.push(e.data); };
     rec.onstop = ()=>{
-      stream.getTracks().forEach(t=>t.stop()); recState = null;
+      stream.getTracks().forEach(t=>t.stop()); recState = null; micStream = null; markRec();
       aBtn.innerHTML = icon("mic","sm")+" Audio"; aBtn.classList.remove("rec");
       const type = String(rec.mimeType||"audio/webm").split(";")[0] || "audio/webm";
       const ext = /mp4|m4a|aac/.test(type) ? "m4a" : /ogg/.test(type) ? "ogg" : "webm";
@@ -3003,7 +3077,7 @@ function addBar(opts){
       if (blob.size) addFiles([f]); else toast("Nothing was recorded.", "bad");
     };
     try{ rec.start(); }catch(e){ stream.getTracks().forEach(t=>t.stop()); toast("Recording couldn't start here.", "bad"); return; }
-    recState = rec; aBtn.innerHTML = icon("mic","sm")+" Stop recording"; aBtn.classList.add("rec");
+    recState = rec; micStream = stream; markRec(); aBtn.innerHTML = icon("mic","sm")+" Stop recording"; aBtn.classList.add("rec");
   });
   const addText = ()=>{ const it = {kind:"text", text:"", label:opts.labels?"Other":"", note:""}; items.push(it); draw(); return it; };
   $("[data-k=text]", node).addEventListener("click", ()=>{ const it = addText(); setTimeout(()=>$("[data-text]", it.row)?.focus(), 0); });
@@ -3018,8 +3092,8 @@ function addBar(opts){
       const base = ta.value ? ta.value.trim()+" " : "";
       rec.onresult = ev=>{ let t = ""; for (const r of ev.results) t += r[0].transcript; ta.value = base + t; ta.dispatchEvent(new Event("input", {bubbles:true})); };
       rec.onerror = ev=>{ toast(ev.error==="not-allowed" ? "Microphone access was blocked." : "Speak-to-write stopped.", "bad"); };
-      rec.onend = ()=>{ dict = null; sBtn.innerHTML = icon("mic","sm")+" Speak-to-write"; sBtn.classList.remove("rec"); };
-      rec.start(); dict = rec; sBtn.innerHTML = icon("mic","sm")+" Listening… tap to stop"; sBtn.classList.add("rec");
+      rec.onend = ()=>{ dict = null; markRec(); sBtn.innerHTML = icon("mic","sm")+" Speak-to-write"; sBtn.classList.remove("rec"); };
+      rec.start(); dict = rec; markRec(); sBtn.innerHTML = icon("mic","sm")+" Listening… tap to stop"; sBtn.classList.add("rec");
     }catch(e){ toast("Speak-to-write couldn't start.", "bad"); }
   });
   return {
@@ -3239,7 +3313,7 @@ function jobMedia(j, s){
     markActionStart(); BUSY_N++; ACTION_N++;
     try{
       /* Same account check as every other action: a turned-off or deleted account must not add files. */
-      if (!(await requireMe())) return;
+      if (!(await requireMe()) || !soloGate()) return;
       if (!can.fieldWork(j)){ toast("You can't add photos to this job.","bad"); render(); return; }
       if (!(await freshJob(j, OPEN_STATUSES))) return;
       if (!jobGate(j)) return;
@@ -3664,7 +3738,7 @@ function hazardCard(h, j){
   if (!resolved && !noTag && S.role!=="accountant" && jobOpen){
     const blocked = immStepsMissing(h);
     const r = el(`<button type="button" class="btn sm go" ${blocked?"disabled":""}>${icon("check","sm")} Remove red tag</button>`);
-    r.addEventListener("click", withBusy(r, ()=>once("clear:"+h.id, ()=>clearForm(h, audit, tagName))));
+    r.addEventListener("click", withBusy(r, ()=>once("clear:"+h.id, ()=>clearForm(h, audit, tagName)), {redTag:true}));
     ab.appendChild(r);
     if (blocked) ab.appendChild(el(`<span class="hint">${esc(IMM_REMOVE_BLOCKED)}</span>`));
   }
@@ -3696,7 +3770,7 @@ function stepForm(h, st, audit, tagName){
     const rtxt = replaced ? ` · replaced an unreadable value (“${p[st.k+"Replaced"].slice(0,60)}”)` : "";
     await audit(`Red tag step: ${st.label} — ${fmtDate(p[st.k])}${p.writtenNoticeLate?` · sent late (was due ${dueText(due)})`:""}${rtxt}`, `Red tag on ${tagName}: ${st.label.toLowerCase()} (recorded by ${p[st.by]||"unknown"})${replaced?" — replaced an unreadable value":""}.`);
     closeOverlay(); toast("Recorded."); render();
-  });
+  }, {redTag:true});
 }
 /* Immediate hazard: the tag can't be removed until steps 1–3 are recorded. */
 const immStepsMissing = h=> isImmediate(h) && !HZ_STEPS.slice(0,3).every(st=>stepOk(h[st.k]));
@@ -3884,7 +3958,7 @@ async function clearForm(h, audit, tagName){
     Object.assign(h, p); ov._keep = false;
     await audit(`Red tag removed by ${p.resolvedBy}. Corrective action: ${action}. Why it is safe: ${safeReason}${up.saved.length?` · ${up.saved.length} photo(s)/attachment(s)`:""}${mainGasOff(h)?" · MAIN GAS OFF stays until the restore is recorded":""}`, `Red tag on ${tagName} was removed by ${p.resolvedBy}: ${action}`);
     closeOverlay(); toast("Red tag removed."); render();
-  });
+  }, {redTag:true});
 }
 /* ---- red tag page (step-by-step; full screen on a phone) ----
    Nothing is written until the person confirms at the end (or presses "I had to leave the site").
@@ -4211,8 +4285,14 @@ function redTagPage(j, h, draft){
   const save = async (mode, leave)=>{
     const {r, err} = collect(mode==="leave");
     if (err){ showEdit(); fieldErr(err.input, err.msg); return; }
-    /* Fresh licence and role. A refusal keeps the page open; "had to leave" keeps it on this phone instead. */
-    if (!(await requireMe())){ if (mode==="leave" && await keepDraft(r, leave)) return; if (!me()) showWho(); return; }
+    /* Fresh licence and role. A refusal (account off, role changed, no person chosen) keeps the page open with the reason
+       shown. Only when the server can't be reached does "had to leave" keep everything on this phone. */
+    if (!(await requireMe())){
+      if (mode==="leave" && ME_NET_FAIL && await keepDraft(r, leave)) return;
+      if (!me()) showWho();
+      if (mode==="leave" && !ME_NET_FAIL) toast("Nothing was saved (not on this phone either) — your entries are still here. Fix the problem shown, then press “I had to leave” again.", "bad");
+      return;
+    }
     const u = me(); if (!u){ showWho(); toast("Choose who you are first."+RT_KEEP, "bad"); return; }
     if (!rtGate(can.redTag(), "Your role can't record red tags.")) return;
     if (!editing && !rtGate(hasLic(u, "G3"), "Only a licensed gas technician (G3 or higher) can red-tag.")) return;
@@ -4389,7 +4469,7 @@ function shutoffFixForm(h, audit, tagName){
     Object.assign(h, patch);
     await audit(`${lbl(kind)} marked as entered in error by ${who}. Reason: ${reason}`, `Red tag on ${tagName}: “${lbl(kind)}” was marked as entered in error by ${who} (${reason}).${mainGasOff(h)?"":" MAIN GAS OFF cleared."}`);
     closeOverlay(); toast("Corrected. The wrong entry is kept in the history."); render();
-  });
+  }, {redTag:true});
 }
 /* Restoring the main gas is its own recorded step (who, when, what was checked, optional photo), per shut-off:
    at the meter by the technician, or by the gas utility. Until recorded, MAIN GAS OFF stays on. No code rule is checked here. */
@@ -4426,7 +4506,7 @@ function restoreForm(h, kind, audit, tagName){
     Object.assign(h, patch); ov._keep = false;
     await audit(`${what} — ${fmtDate(rec.at)}${checked?" · checked: "+checked:""}`, `${tagName}: ${what.toLowerCase()} (${fmtDate(rec.at)}).${mainGasOff(h)?"":" MAIN GAS OFF cleared."}`);
     closeOverlay(); toast(mainGasOff(h) ? "Recorded. Another shut-off still needs its restore recorded." : "Recorded. MAIN GAS OFF is cleared."); render();
-  });
+  }, {redTag:true});
 }
 /* History of a red tag record: earlier values (grey) with who/when, plus removed / earlier attachments. */
 function rtHistoryCount(h){ return objList(h.history).length + objList(h.attachments).filter(a=>a.removed || objList(a.history).length).length; }
@@ -4440,6 +4520,25 @@ function rtHistoryEl(h){
   return w;
 }
 /* ---- completion checklist ---- */
+/* Canceled / left job: the item that replaces "left in safe operating condition", or null when that item applies as normal
+   (worked on it and left safe; or work recorded with "Other" / "Did not touch"). Owner decision round 14b. */
+function cancelLeftSafeItem(j){
+  const c = j.canceled, lv = c.leave||{};
+  if (lv.kind==="partial" && lv.state==="off") return {label:"appliance left OFF (not operating) — recorded", ok:true, tab:"tasks", hint:""};
+  if (lv.kind==="partial" && lv.state==="unsafe") return {label:"appliance left unsafe — red tag recorded", ok:jobHasRedTag(j), bad:true, safety:true, tab:"safety", hint:"Record the red tag on the Safety tab."};
+  if (lv.kind==="partial") return null;
+  if (!noWorkRecorded(j)) return null;
+  if (lv.kind==="other") return {label:"other situation — reason recorded", ok:!!String(lv.other||"").trim(), tab:"tasks", hint:"Write the reason in the cancel details."};
+  return {label:"confirmed: did not work on or change the appliance", ok:!!c.noWork, safety:true, tab:"tasks", hint:"The technician who canceled the job confirms it on the To-do tab."};
+}
+/* No work recorded on the appliance: no readings saved, no leak test result, no red tag record on this job. */
+function noWorkRecorded(j){
+  const r = j.readings||{};
+  const readings = !!r.savedAt || objList(r.attachments).length>0 || Object.keys(r).some(k=>!READING_META.has(k) && r[k]!==undefined && r[k]!==null && r[k]!=="" && r[k]!==false);
+  const leak = !!effectiveLeak(j) || j.leakTest?.status==="completed";
+  const tag = S.hazards.some(h=>h.jobId===j.id);
+  return !readings && !leak && !tag;
+}
 /* safety:true items can never be skipped (no "Close anyway"). Other missing items can be closed anyway with a reason. */
 function completionItems(j){
   const s = sub(j.id), items = [];
@@ -4458,6 +4557,9 @@ function completionItems(j){
   const def = readingDef(j); const req = def.checks.filter(c=>c[2]);
   req.forEach(([k,label])=>{
     if (k==="leftSafe" && imm.length) items.push({label:"appliance is red-tagged — gas shut off", ok:imm.every(h=>stepOk(h.gasShutOffAt)), bad:true, safety:true, tab:"safety", hint:"Record the time the gas was shut off on the red tag."});
+    /* Owner decision (round 14b): canceled on site with no work recorded on the appliance — "left in safe operating
+       condition" is replaced by the person's own confirmation that they did not work on or change it. Not skippable. */
+    else if (k==="leftSafe" && j.canceled && cancelLeftSafeItem(j)) items.push(cancelLeftSafeItem(j));
     else items.push({label:label.charAt(0).toLowerCase()+label.slice(1), ok:k==="leftSafe" ? leftSafeOk(j) : !!(j.readings||{})[k], safety:k==="leftSafe", tab:"readings", hint:k==="leftSafe" && (j.readings||{}).leftSafe ? "A red tag was removed after this was saved. Confirm it again in Readings." : "Confirm it in Readings."});
   });
   if (imm.length) items.push({label:"red tag steps 1–3 recorded (gas shut off, customer informed, gas utility told)", ok:imm.every(h=>!immStepsMissing(h)), bad:true, safety:true, tab:"safety", hint:"Record each step with its time on the red tag."});
@@ -4469,8 +4571,9 @@ function completionItems(j){
 function jobChecklist(j){
   const items = completionItems(j); const done = items.filter(i=>i.ok).length;
   const wrap = el(`<div class="card"><div class="row" style="gap:14px"><div class="ring" style="--p:${Math.round(done/items.length*100)}"><span>${done}/${items.length}</span></div><div><h3>Closing checklist</h3><div class="hint">Trade team only. The technician submits when everything is in; a supervisor approves and the job is closed and archived. Safety items can't be skipped. The customer is not involved.</div></div></div>
-    ${j.canceled?`<div class="callout bad mt">${icon("x","sm")}<div><b>Marked as canceled on site</b> — ${esc(j.canceled.reason||"")}${j.canceled.details?`. ${esc(j.canceled.details)}`:""}<div class="hint">The supervisor decides: items still missing can be closed with a reason; safety items can't be skipped.</div></div></div>`:""}
+    ${j.canceled?`<div class="mt" data-cinfo></div><div class="hint">${isSolo()?"You close it with “Finish & close” (self-approved)":"The supervisor or owner decides"}: items still missing can be closed with a reason; safety items can't be skipped.</div>`:""}
     <div class="stack tight mt" id="l"></div></div>`);
+  if (j.canceled) $("[data-cinfo]", wrap).appendChild(cancelInfoEl(j));
   items.forEach(i=>{
     const r = el(`<div class="check" style="cursor:pointer;align-items:center"><span class="pill ${i.ok?"ok":i.bad?"bad":"warn"}">${i.ok?"Done":i.bad?"Not OK":"Needed"}</span><div style="flex:1"><b>${esc(cap(i.label))}</b>${i.ok?"":`<div class="hint">${esc(i.hint)}${i.safety?" Safety item — can't be skipped.":""}</div>`}</div>${i.ok?"":icon("chev","sm")}</div>`);
     if (!i.ok) r.addEventListener("click", ()=>{ S.view.jobTab = i.tab; renderMain(); });
@@ -5023,6 +5126,8 @@ function userForm(u){
     const soloCheck = rec=>{
       if (rec.role!=="solo") return true;
       const why = soloWhy(rec); if (!why) return true;
+      /* A Solo person whose licence is being lowered below G2: say the order that works. */
+      if (u && u.role==="solo" && !hasLic(rec, "G2")){ fieldErr(b.gasLicence, "This person is Solo. Change the role from Solo first, then the licence."); return false; }
       fieldErr(!hasLic(rec, "G2") ? b.gasLicence : !PROVINCES.includes(rec.contractorProvince) ? b.contractorProvince : b.contractorRegNumber, "Can't make this person Solo: "+why+" Solo needs a G2 or G1 licence and a contractor registration (province and number).");
       return false;
     };
@@ -5393,8 +5498,13 @@ function renderArticle(id){
     const rb = $("#rvb", own);
     rb.addEventListener("click", withBusy(rb, async ()=>{
       if (!roleGate(can.manage(), "Only an owner can mark articles reviewed.")) return;
-      const m = Object.assign({}, (S.config.kbReviewed && typeof S.config.kbReviewed==="object") ? S.config.kbReviewed : {});
-      const was = kbReviewed(id);
+      /* Re-read the settings first: marks made on another device since this page was drawn are kept (merged). The button
+         does what it said when pressed (rv: it showed "Mark as draft again"). */
+      let cur;
+      try{ const snap = await db.doc("app/config").get(); cur = snap && snap.exists ? (snap.data()||{}).kbReviewed : S.config.kbReviewed; }
+      catch(e){ console.error(e); toast("Couldn't check the latest settings. Check your connection and try again.", "bad"); return; }
+      const m = Object.assign({}, (cur && typeof cur==="object") ? cur : {});
+      const was = !!rv;
       if (was) delete m[id]; else m[id] = {by:me()?.name||"Owner", at:now()};
       if (!(await writeConfig({kbReviewed:m}))) return;
       S.config.kbReviewed = m; toast(was?"Marked as draft.":"Marked reviewed."); render();
@@ -5514,13 +5624,18 @@ function tasksCard(j, compact){
       ${todo.length?`<div class="ring" style="--p:${Math.round(done/todo.length*100)};width:46px;height:46px"><span style="width:34px;height:34px;font-size:11px">${done}/${todo.length}</span></div>`:""}</div>
     <div class="tlist"></div><div class="tadd"></div><div class="tlog"></div><div class="thist"></div></div>`);
   const list = $(".tlist", card);
-  if (j.canceled) list.appendChild(el(`<div class="callout bad" style="margin-bottom:6px">${icon("x","sm")}<div><b>Job canceled</b> — ${esc(j.canceled.reason||"")}${j.canceled.details?`. ${esc(j.canceled.details)}`:""}<div class="tiny faint">${esc(j.canceled.by||"")} · ${esc(fmtDate(j.canceled.at))}</div></div></div>`));
+  if (j.canceled) list.appendChild(cancelInfoEl(j));
   if (!todo.length) list.appendChild(el(`<div class="tempty">${can.editJob(j)?"Add tasks below or pick a template.":isTech&&techCanAddTasks()?"Nothing from the office. Add your own tasks below, or record what you did under “Work done”.":"Nothing from the office. Record what you did under “Work done”."}</div>`));
   if (!todo.length && can2.cancel(j)){
     const two = el(`<div class="twobtn"><button type="button" class="btn primary" id="adw">${icon("pencil","sm")} Add work details</button><button type="button" class="btn danger" id="jcx">${icon("x","sm")} Job canceled</button></div>`);
     $("#adw", two).addEventListener("click", ()=>{ const i = $(".worklog input", card); if (i){ i.scrollIntoView({block:"center"}); i.focus({preventScroll:true}); } });
     $("#jcx", two).addEventListener("click", ()=>cancelJobForm(j));
     list.appendChild(two);
+  } else if (can2.cancel(j)){
+    /* With a to-do list too: canceling / leaving the job is always possible (owner decision round 14b). */
+    const one = el(`<div class="row" style="justify-content:flex-end;margin-bottom:6px"><button type="button" class="btn danger sm" id="jcx">${icon("x","sm")} Job canceled / leave the job</button></div>`);
+    $("#jcx", one).addEventListener("click", ()=>cancelJobForm(j));
+    list.appendChild(one);
   }
   todo.forEach(t=> list.appendChild(taskRow(j, t, editable)));
   if (canAdd){
@@ -5576,37 +5691,150 @@ function tasksCard(j, compact){
   return card;
 }
 function jobTasks(j){ return tasksCard(j, false); }
-/* Job canceled on site: the assigned technician records why; the job goes to review. The supervisor still decides:
-   missing items can be closed with a reason, safety items can never be skipped (OURS' closing rules stay the same). */
-const CANCEL_REASONS = ["Customer not home","Customer canceled on site","No access to the equipment","Wrong address or job details","Unsafe to work","Other"];
-function cancelJobForm(j){
-  const b = el(`<form>${modalHead("Job canceled", j.refNumber)}
-    <div class="field"><label>Reason *</label><select name="r"><option value="">Choose…</option>${CANCEL_REASONS.map(r=>`<option>${esc(r)}</option>`).join("")}</select></div>
+/* Job canceled on site / leaving the job: the assigned technician records why and what state the appliance was left in.
+   Company job → goes to review (supervisor or owner approves). Solo → "Finish & close" (self-approved). The closing
+   checklist's safety blocks still apply. Owner decisions (round 14b):
+   - "Did not touch the appliance": the technician confirms "I did not work on or change the appliance" (only possible when
+     no readings, leak test or red tag are recorded on this job). It replaces "left in safe operating condition".
+   - "Worked on it partly": what was done + the state it was left in: left safe and working (the normal "left safe" item
+     applies) / left OFF (not operating) / left unsafe (a red tag must be recorded — the red tag page opens; red tag rules apply).
+   - "Other": a written reason.
+   Details are required in every case. Everything is saved with who/when; a later change keeps the earlier version (history). */
+const CANCEL_REASONS = ["Customer not home","Customer canceled on site","No access to the equipment","Wrong address or job details","Unsafe to work","Leave the job / other situation","Other"];
+const LEAVE_KINDS = {none:"Did not touch the appliance", partial:"Worked on it partly", other:"Other"};
+const LEAVE_STATES = {safe:"Left safe and working", off:"Left OFF (not operating)", unsafe:"Left unsafe"};
+/* A red tag record (not "no red tag needed") raised on this job. */
+const jobHasRedTag = j=> S.hazards.some(h=>h.jobId===j.id && h.status!=="no_tag");
+/* Who may change the cancel record later (like correcting paper): the person who recorded it, a supervisor or an owner. */
+const canEditCancel = j=> !!j.canceled && !isClosed(j) && (j.canceled.byId===S.userId || ["owner","supervisor"].includes(S.role));
+function cancelSummary(c){
+  const lv = c.leave||{};
+  return [c.reason, lv.kind ? LEAVE_KINDS[lv.kind]||lv.kind : "", lv.kind==="partial" && lv.state ? LEAVE_STATES[lv.state]||lv.state : ""].filter(Boolean).join(" · ");
+}
+/* The cancel record as shown on the To-do tab and the closing checklist (so the supervisor sees it clearly). */
+function cancelInfoEl(j){
+  const c = j.canceled, lv = c.leave||{}, nw = c.noWork;
+  const hist = objList(c.history);
+  const x = el(`<div class="callout bad" style="margin-bottom:6px">${icon("x","sm")}<div style="min-width:0;flex:1"><b>Job canceled / left</b> — ${esc(cancelSummary(c))}
+    ${c.details?`<div style="white-space:pre-wrap">${esc(c.details)}</div>`:""}
+    ${lv.kind==="partial"?`<div><b>What was done:</b> ${esc(lv.did||"")}</div><div><b>Appliance:</b> ${esc(LEAVE_STATES[lv.state]||"not recorded")}${lv.state==="unsafe"?(jobHasRedTag(j)?" — red tag recorded":" — <b>red tag not recorded yet</b>"):""}</div>`:""}
+    ${lv.kind==="other"?`<div><b>Reason:</b> ${esc(lv.other||"")}</div>`:""}
+    <div data-catt></div>
+    <div class="tiny faint">${esc(c.by||"")} · ${esc(fmtDate(c.at))}${c.status?` · was ${esc(STATUS[c.status]?.label||c.status)}`:""}${c.editedAt?` · changed by ${esc(c.editedBy||"")} ${esc(fmtDate(c.editedAt))}`:""}</div>
+    ${nw?`<div class="tiny">Confirmed: did not work on or change the appliance — ${esc(nw.by||"")} · ${esc(fmtDate(nw.at))}${noWorkRecorded(j)?"":" (work was recorded later, so “left in safe operating condition” applies)"}</div>`:""}
+    ${hist.length?`<details class="tiny mt"><summary>Earlier versions (${hist.length})</summary>${hist.slice().reverse().map(h=>`<div class="note old"><div class="meta">${esc(h.by||"")} · ${esc(fmtDate(h.at))} · replaced by ${esc(h.replacedBy||"")} ${esc(fmtDate(h.replacedAt))}</div>${esc(cancelSummary(h))}${h.details?` — ${esc(h.details)}`:""}${h.leave?.did?` · done: ${esc(h.leave.did)}`:""}${h.leave?.other?` · ${esc(h.leave.other)}`:""}</div>`).join("")}</details>`:""}
+    <div class="actionbar" data-cact style="margin-top:6px"></div></div></div>`);
+  { const al = attListEl(lv.attachments); if (al) $("[data-catt]", x).appendChild(al); }
+  const act = $("[data-cact]", x);
+  if (canEditCancel(j)){ const e = el(`<button type="button" class="btn sm">${icon("pencil","sm")} Change details</button>`); e.addEventListener("click", ()=>cancelJobForm(j, true)); act.appendChild(e); }
+  if (lv.state==="unsafe" && !jobHasRedTag(j) && can.redTag()){ const r = el(`<button type="button" class="btn sm danger solid">${icon("tag","sm")} Record the red tag</button>`); r.addEventListener("click", ()=>hazardForm(j)); act.appendChild(r); }
+  /* Older cancel records (before the confirmation existed): the technician can still confirm while the job is open to them. */
+  if (!nw && !lv.kind && noWorkRecorded(j) && isMyJob(j) && tasksOpenStatus(j)){
+    const nb = el(`<button type="button" class="btn sm">${icon("check","sm")} I did not work on or change the appliance</button>`);
+    nb.addEventListener("click", withBusy(nb, ()=> once("status:"+j.id, async ()=>{
+      if (!(await freshJob(j, EDITABLE_READING_STATUSES))) return;
+      if (!jobGate(j, x=> isMyJob(x) && tasksOpenStatus(x) && !!x.canceled)) return;
+      if (!(await freshHazards({noRender:true}))) return;
+      if (!noWorkRecorded(j)){ toast("Work on the appliance is recorded for this job — confirm “left in safe operating condition” in Readings instead.", "bad"); renderMain(); return; }
+      if (!(await confirmBox("Confirm", "I did not work on or change the appliance on this job. This is saved with your name and the time.", "Confirm"))) return;
+      const c2 = Object.assign({}, j.canceled, {noWork:{by:me()?.name||"", byId:S.userId, at:now()}});
+      if (!(await writeDoc("jobs/"+j.id, {canceled:c2}, true))) return;
+      j.canceled = c2;
+      await logEvent(j.id, "edited", {note:"Confirmed: did not work on or change the appliance (job canceled)"});
+      toast("Confirmed."); renderMain();
+    })));
+    act.appendChild(nb);
+  }
+  if (!act.children.length) act.remove();
+  return x;
+}
+/* edit=true: change the saved cancel record (status is not changed; the earlier version goes to history). */
+function cancelJobForm(j, edit){
+  const c0 = edit ? (j.canceled||{}) : {}, lv0 = c0.leave||{};
+  const opt = (name, v, label, on)=> `<label class="check"><input type="radio" name="${name}" value="${v}" ${on?"checked":""}><span>${esc(label)}</span></label>`;
+  const b = el(`<form>${modalHead(edit?"Change cancel details":"Job canceled / leaving the job", j.refNumber)}
+    <div class="field"><label>Reason *</label><select name="r"><option value="">Choose…</option>${CANCEL_REASONS.map(r=>`<option ${c0.reason===r?"selected":""}>${esc(r)}</option>`).join("")}</select></div>
     <div class="callout bad mt" data-unsafe hidden>${icon("tag","sm")}<div>If you found an unsafe condition, record it on the <b>Safety</b> tab (red tag) as well. Canceling the job does not record a red tag.</div></div>
-    <div class="field mt"><label>Cancellation details (optional)</label><textarea name="d" maxlength="600" placeholder="What happened? Who did you speak to? e.g. Called customer twice, no answer, left a card."></textarea></div>
-    <div class="hint mt">${isSolo()?"You close it yourself with “Finish & close” — the closing checklist still applies and safety items can't be skipped.":"The job goes to your supervisor to confirm."}</div>
-    <div class="mf"><button type="button" class="btn" data-close>Back</button><button class="btn danger solid">Cancel job</button></div></form>`);
+    <div class="field mt"><label>The appliance *</label>
+      ${Object.entries(LEAVE_KINDS).map(([k,l])=>opt("ap", k, l, lv0.kind===k)).join("")}</div>
+    <div class="field mt" data-k="none" hidden><label class="check"><input type="checkbox" name="nw" ${c0.noWork?"checked":""}><span><b>I did not work on or change the appliance *</b><div class="hint">Saved with your name and the time. It replaces “left in safe operating condition” on the closing checklist.</div></span></label><div class="hint" data-nwno hidden>Readings, a leak test or a red tag are already recorded on this job — choose “Worked on it partly”.</div></div>
+    <div data-k="partial" hidden>
+      <div class="field mt"><label>What was done *</label><textarea name="did" maxlength="600">${esc(lv0.did||"")}</textarea></div>
+      <div class="field mt"><label>State the appliance was left in *</label>${Object.entries(LEAVE_STATES).map(([k,l])=>opt("st", k, l, lv0.state===k)).join("")}</div>
+      <div class="callout bad mt" data-stun hidden>${icon("tag","sm")}<div>Left unsafe: a red tag must be recorded. The red tag page opens after saving (the usual red tag rules apply). The job can't be closed until it is recorded.</div></div>
+      <div class="hint mt" data-stsafe hidden>“Left in safe operating condition” must then be confirmed in Readings before the job can be closed.</div></div>
+    <div class="field mt" data-k="other" hidden><label>Reason *</label><textarea name="oth" maxlength="600">${esc(lv0.other||"")}</textarea></div>
+    <div class="field mt"><label>Details — what happened *</label><textarea name="d" maxlength="600" placeholder="What happened? Who did you speak to? e.g. Called customer twice, no answer, left a card.">${esc(c0.details||"")}</textarea></div>
+    <div class="field mt" data-bar><label>Photos, audio or files (optional)</label></div>
+    <div class="hint mt">${edit?"The earlier version is kept in the history.":isSolo()?"You close it yourself with “Finish & close” — the closing checklist still applies and safety items can't be skipped.":"The job goes to your supervisor to confirm."}</div>
+    <div class="mf"><button type="button" class="btn" data-close>Back</button><button class="btn danger solid">${edit?"Save changes":"Cancel job"}</button></div></form>`);
+  const bar = addBar({textarea:b.d}); $("[data-bar]", b).appendChild(bar.node);
   showModal(b);
-  b.r.addEventListener("change", ()=>{ $("[data-unsafe]", b).hidden = b.r.value!=="Unsafe to work"; });
+  const sync = ()=>{
+    const k = b.ap.value, st = b.st.value, nwOk = noWorkRecorded(j);
+    $$("[data-k]", b).forEach(x=>{ x.hidden = x.dataset.k!==k; });
+    b.nw.disabled = !nwOk; $("[data-nwno]", b).hidden = nwOk;
+    $("[data-stun]", b).hidden = st!=="unsafe"; $("[data-stsafe]", b).hidden = st!=="safe";
+    $("[data-unsafe]", b).hidden = b.r.value!=="Unsafe to work";
+  };
+  b.addEventListener("change", sync); sync();
   onSubmit(b, ()=> once("status:"+j.id, async ()=>{
     const reason = b.r.value; if (!CANCEL_REASONS.includes(reason)){ fieldErr(b.r, "Choose a reason."); return; }
-    if (!(await freshJob(j, EDITABLE_READING_STATUSES))){ closeOverlay(); return; }
-    if (!jobGate(j, can2.cancel)) return;
-    const who = me();
-    const c = {reason, details:b.d.value.trim(), by:who?.name||"", byId:who?.id||null, at:now()};
+    const kind = b.ap.value; if (!Object.hasOwn(LEAVE_KINDS, kind)){ fieldErr($("input[name=ap]", b), "Choose what happened with the appliance."); return; }
+    const leave = {kind};
+    if (kind==="partial"){
+      leave.did = b.did.value.trim(); if (!leave.did){ fieldErr(b.did, "Write what was done."); return; }
+      leave.state = b.st.value; if (!Object.hasOwn(LEAVE_STATES, leave.state)){ fieldErr($("input[name=st]", b), "Choose the state the appliance was left in."); return; }
+    }
+    if (kind==="other"){ leave.other = b.oth.value.trim(); if (!leave.other){ fieldErr(b.oth, "Write the reason."); return; } }
+    const details = b.d.value.trim(); if (!details){ fieldErr(b.d, "Write what happened."); return; }
+    if (edit){
+      if (!(await freshJob(j, OPEN_STATUSES))){ closeOverlay(); return; }
+      if (!roleGate(canEditCancel(j), "You can't change this cancel record — nothing was saved.")) return;
+    } else {
+      if (!(await freshJob(j, EDITABLE_READING_STATUSES))){ closeOverlay(); return; }
+      if (!jobGate(j, can2.cancel)) return;
+    }
+    /* Fresh red tags too: "no work recorded" must be true now, not when the form was opened. */
+    if (!(await freshHazards({noRender:true}))) return;
+    if (kind==="none"){
+      if (!noWorkRecorded(j)){ sync(); fieldErr($("input[name=ap]", b), "Readings, a leak test or a red tag are recorded on this job — choose “Worked on it partly” and say what state it was left in."); return; }
+      if (!b.nw.checked){ fieldErr(b.nw, "Tick “I did not work on or change the appliance”, or choose another option."); return; }
+    }
+    const up = await saveAttachments(bar.pending());
+    if (up.failed){ toast(`${up.failed} file(s) couldn't be uploaded. Nothing was saved — your entries are still here.`, "bad"); return; }
+    const who = me(), at = now();
+    leave.attachments = objList(lv0.attachments).concat(up.saved);
+    /* status: the real status when it was canceled (no fake status steps are recorded). */
+    const c = edit
+      ? Object.assign({}, c0, {reason, details, leave, editedBy:who?.name||"", editedById:who?.id||null, editedAt:at})
+      : {reason, details, by:who?.name||"", byId:who?.id||null, at, status:j.status, leave};
+    delete c.noWork;
+    if (kind==="none") c.noWork = (edit && c0.noWork) ? c0.noWork : {by:who?.name||"", byId:who?.id||null, at};
+    const sumNote = cancelSummary(c)+(kind==="partial"?" — done: "+leave.did:"")+(kind==="other"?" — "+leave.other:"")+" — "+details+(up.saved.length?` · ${up.saved.length} attachment(s)`:"");
+    const afterSave = ()=>{ if (kind==="partial" && leave.state==="unsafe" && !jobHasRedTag(j)){ toast("Left unsafe: record the red tag now.", "bad"); if (can.redTag()) hazardForm(j); } };
+    if (edit){
+      const old = Object.assign({}, c0); delete old.history;
+      c.history = objList(c0.history).concat([Object.assign(old, {replacedBy:who?.name||"", replacedById:who?.id||null, replacedAt:at})]);
+      if (!(await writeDoc("jobs/"+j.id, {canceled:c}, true))) return;
+      j.canceled = c;
+      await logEvent(j.id, "edited", {note:"Cancel details changed: "+sumNote});
+      if (j.status==="completion_review") await notify(`${who?.name||"Someone"} changed the cancel details on ${j.refNumber}: ${cancelSummary(c)}.`, {toRole:"managers", jobId:j.id});
+      closeOverlay(); toast("Saved. The earlier version is kept in the history."); render(); afterSave(); return;
+    }
     /* Solo: no supervisor — the job stays open and is closed with "Finish & close" (self-approval, same checklist). */
     if (who?.role==="solo"){
       if (!(await writeDoc("jobs/"+j.id, {canceled:c}, true))) return;
       j.canceled = c;
-      await logEvent(j.id, "edited", {note:"Job canceled on site (Solo): "+c.reason+(c.details?" — "+c.details:"")});
-      closeOverlay(); playChime("alert"); toast("Recorded as canceled. Close it with “Finish & close” when the checklist allows."); render(); return;
+      await logEvent(j.id, "edited", {note:"Job canceled on site (Solo, status "+(STATUS[c.status]?.label||c.status)+"): "+sumNote});
+      closeOverlay(); playChime("alert"); toast("Recorded as canceled. Close it with “Finish & close” when the checklist allows."); render(); afterSave(); return;
     }
-    const patch = {canceled:c, status:"completion_review", submittedAt:now(), submittedById:who?.id||null, submittedBy:who?.name||""};
+    const patch = {canceled:c, status:"completion_review", submittedAt:at, submittedById:who?.id||null, submittedBy:who?.name||""};
     if (!(await writeDoc("jobs/"+j.id, patch, true))) return;
     Object.assign(j, patch);
-    await logEvent(j.id, "status", {status:"completion_review", note:"Job canceled: "+c.reason+(c.details?" — "+c.details:"")});
-    await notify(`${c.by} marked ${j.refNumber} as canceled: ${c.reason}.`, {toRole:"managers", jobId:j.id});
-    closeOverlay(); playChime("alert"); toast("Sent to your supervisor as canceled."); render();
+    await logEvent(j.id, "status", {status:"completion_review", note:"Job canceled (was "+(STATUS[c.status]?.label||c.status)+"): "+sumNote});
+    await notify(`${c.by} marked ${j.refNumber} as canceled: ${cancelSummary(c)}.`, {toRole:"managers", jobId:j.id});
+    closeOverlay(); playChime("alert"); toast("Sent to your supervisor as canceled."); render(); afterSave();
   }));
 }
 </script>
@@ -5670,7 +5898,7 @@ function renderVan(){
   list.forEach(it=>{ const st = vst(it.status);
     const r = el(`<div class="jrow vanrow" tabindex="0" data-name="${esc(String(it.name||"").toLowerCase()+" "+String(it.note||"").toLowerCase())}"><span class="vdot ${esc(st.c)}"></span><span class="ltx"><b>${esc(it.name)}</b>${it.note?`<span>${esc(it.note)}</span>`:""}</span>${it.status!=="ok"?`<span class="pill ${esc(st.c)}">${esc(st.label)}</span>`:""}<button type="button" class="btn ghost sm" aria-label="Options for ${esc(it.name)}">${icon("more","sm")}</button></div>`);
     let tmr = null;
-    r.addEventListener("pointerdown", e=>{ if (e.target.closest("button")) return; r.classList.add("pressing"); tmr = setTimeout(()=>{ r.classList.remove("pressing"); try{ navigator.vibrate && navigator.vibrate(15); }catch(_){} vanSheet(it); }, 450); });
+    r.addEventListener("pointerdown", e=>{ if (e.target.closest("button")) return; r.classList.add("pressing"); tmr = setTimeout(()=>{ r.classList.remove("pressing"); try{ navigator.vibrate && navigator.vibrate(15); }catch(_){} vanSheet(it, true); }, 450); });
     ["pointerup","pointerleave","pointercancel"].forEach(t=>r.addEventListener(t, ()=>{ clearTimeout(tmr); r.classList.remove("pressing"); }));
     r.addEventListener("contextmenu", e=>e.preventDefault());
     $("button", r).addEventListener("click", ()=>vanSheet(it));
@@ -5697,8 +5925,17 @@ function renderVan(){
   wrap.appendChild(add);
   return wrap;
 }
-function vanSheet(it){
+/* fromPress: opened by a long press. For 500 ms the finger lift (touchend / click) is ignored, so it can't press a
+   button in the sheet that just opened under the finger. */
+function vanSheet(it, fromPress){
   const mine = S.userId;
+  if (fromPress){
+    const until = Date.now()+500;
+    const eat = e=>{ if (Date.now()>until) return off(); e.preventDefault(); e.stopPropagation(); if (e.type==="click") off(); };
+    const off = ()=>{ ["click","touchend","pointerup","mouseup"].forEach(t=>document.removeEventListener(t, eat, true)); };
+    ["click","touchend","pointerup","mouseup"].forEach(t=>document.addEventListener(t, eat, {capture:true, passive:false}));
+    setTimeout(off, 520);
+  }
   const b = el(`<div>${modalHead(it.name, "Currently: "+vst(it.status).label)}
     <div class="stack tight">
       <button type="button" class="btn block vanopt" data-s="ok"><span class="vdot ok"></span> In stock</button>
@@ -5728,6 +5965,7 @@ function vanSheet(it){
   $("#vsv", b).addEventListener("click", withBusy(btns, ()=>upd({note:$("#vn", b).value.trim()}, "Note saved.")));
   $("#vrm", b).addEventListener("click", withBusy(btns, async ()=>{
     if (!roleGate(isField() && S.userId===mine, "Only the technician can change their own van stock.")) return;
+    if (!(await confirmBox(`Remove ${it.name}?`, "It comes off your van stock list. The record keeps it, with your name and the time.", "Remove", true))) return;
     const ok = await saveVan(mine, items=>{ const x = items.find(y=>y.id===it.id && !y.removed); if (!x){ toast("This item was changed on another device.", "bad"); return false; }
       Object.assign(x, {removed:true, removedAt:now(), removedBy:me()?.name||""}); });
     closeOverlay(); if (ok) toast("Removed (kept in the record)."); render();
@@ -5740,10 +5978,17 @@ function vanSheet(it){
    new-message chime and live sync between phones. Motion is off when the device asks for reduced motion. */
 const REDUCED = !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
 /* ---------- screen transitions (cross-fade) ---------- */
+/* The navigation itself (S.view, closing forms) runs right away, so a box opened just after it is not closed by it later.
+   Only the drawing (render / scroll to top) waits for the screen animation. */
 function withTransition(fn){
   return function(...a){
     if (REDUCED || !document.startViewTransition) return fn.apply(this, a);
-    let r; try{ const vt = document.startViewTransition(()=>{ r = fn.apply(this, a); }); [vt.ready, vt.finished, vt.updateCallbackDone].forEach(pr=>pr && pr.catch(()=>{})); }catch(e){ return fn.apply(this, a); } return r;
+    let r; RENDER_HELD++;
+    try{ r = fn.apply(this, a); } finally{ RENDER_HELD--; }
+    const paint = ()=>{ if (RENDER_WANTED){ RENDER_WANTED = false; render(); } if (SCROLL_WANTED){ SCROLL_WANTED = false; scrollMainTop(); } };
+    if (!RENDER_WANTED && !SCROLL_WANTED) return r;
+    try{ const vt = document.startViewTransition(paint); [vt.ready, vt.finished, vt.updateCallbackDone].forEach(pr=>pr && pr.catch(()=>{})); }catch(e){ paint(); }
+    return r;
   };
 }
 ["go","openJob","openEquipment","openCustomer","goBack"].forEach(n=>{ if (typeof window[n]==="function") window[n] = withTransition(window[n]); });
@@ -5853,10 +6098,14 @@ async function pollNotifications(){
 }
 setInterval(pollNotifications, 15000);
 /* ---------- live sync between phones (shared storage only) ----------
-   Every 15 s: jobs, red tags, equipment, customers, feedback, van stock, settings + the open job's details.
-   Every 60 s: everything (all job details and the team). Records are updated in place (open forms keep pointing at the
-   same job), the current user is re-checked with freshMe, and the page is only redrawn when nothing is being typed,
-   no form or box is open and no save is running. A failed read keeps what was loaded. */
+   Every 30 s: jobs, red tags, equipment, customers, feedback, van stock, settings + the details (notes, photos, events…)
+   of the job on screen and the active job. Every 60 s (and when the app comes back to the front): also the team, and
+   the details of every OPEN job (closed jobs are not re-read). Everything is read first; nothing is stored if a save or
+   action started meanwhile (ACTION_N changed or one is running) — the next sync reads again. A sync that takes more than
+   20 s is given up (its late results are thrown away), so SYNCING can't stay on. Records are updated in place (open forms
+   keep pointing at the same job), the current user is re-checked with freshMe, and the page is only redrawn when nothing
+   is being typed or added, no form or box is open and no save is running. A failed read keeps what was loaded. */
+const SYNC_EVERY = 30000, SYNC_TIMEOUT = 20000;
 let SYNC_N = 0, LAST_SYNC = 0, SYNCING = false;
 function mergeList(name, docs, skipId){
   const old = new Map((S[name]||[]).map(x=>[x.id, x]));
@@ -5868,29 +6117,45 @@ function mergeList(name, docs, skipId){
   });
 }
 const quietPage = ()=> !BUSY_N && !$("#overlays").children.length && !hasDraft($("#main")) && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+const withTimeout = (p, ms)=> new Promise((res, rej)=>{ const t = setTimeout(()=>rej(new Error("timed out")), ms); p.then(v=>{ clearTimeout(t); res(v); }, e=>{ clearTimeout(t); rej(e); }); });
+/* All reads of one sync. Nothing is stored here. */
+async function syncRead(full){
+  const names = ["jobs","hazards","equipment","customers","feedback"].concat(full?["users","consent"]:[]);
+  const snaps = await Promise.all(names.map(n=>db.collection(n).get().catch(e=>{ console.error("sync read", n, e); return null; })));
+  const vs = await db.collection("vanstock").get().catch(()=>null);
+  const cfg = await db.doc("app/config").get().catch(()=>null);
+  /* Sub-collections: the job on screen and the active job; on a full sync also every job that is not closed
+     (by the freshly read status when the jobs list was read). */
+  const jobsSnap = snaps[0];
+  const openIds = !full ? [] : jobsSnap ? jobsSnap.docs.filter(d=>SAFE_ID.test(String(d.id)) && (d.data()||{}).status!=="completed").map(d=>d.id) : S.jobs.filter(j=>!isClosed(j)).map(j=>j.id);
+  const ids = [...new Set([S.view.jobId, activeJob()?.id].concat(openIds).filter(Boolean))];
+  const subs = await Promise.all(ids.map(id=>readJobSub(id).catch(e=>{ console.error("sync sub", id, e); return null; })));
+  return {names, snaps, vs, cfg, ids, subs};
+}
 async function syncLive(force){
   if (mode!=="live" || SYNCING || (document.hidden && !force) || !me() || BUSY_N) return;
   SYNCING = true; SYNC_N++;
+  const a0 = ACTION_N;
   try{
-    const full = force || SYNC_N % 4 === 0;
-    const names = ["jobs","hazards","equipment","customers","feedback"].concat(full?["users","consent"]:[]);
-    const snaps = await Promise.all(names.map(n=>db.collection(n).get().catch(e=>{ console.error("sync read", n, e); return null; })));
+    const full = force || SYNC_N % 2 === 0;
+    const got = await withTimeout(syncRead(full), SYNC_TIMEOUT);
+    /* A save or other action started while reading: these results may be older than what it wrote. Drop them. */
+    if (ACTION_N!==a0 || BUSY_N) return;
+    const {names, snaps, vs, cfg, ids, subs} = got;
     names.forEach((n,i)=>{ if (snaps[i]) mergeList(n, snaps[i].docs, n==="users" ? S.userId : null); });
     if (full) S.users.forEach(normalizeUser);
-    const vs = await db.collection("vanstock").get().catch(()=>null);
     if (vs){ const v = {}; vs.docs.filter(d=>SAFE_ID.test(String(d.id))).forEach(d=>{ v[d.id] = objList((d.data()||{}).items); }); S.van = v; }
-    const cfg = await db.doc("app/config").get().catch(()=>null);
     if (cfg && cfg.exists){ const c = cfg.data()||{}; S.config = Object.assign({}, S.config, c, {modules:Object.assign({}, S.config.modules, c.modules||{}), gpsPolicy:Object.assign({}, S.config.gpsPolicy, c.gpsPolicy||{})}); }
-    const ids = full ? S.jobs.map(j=>j.id) : [S.view.jobId, activeJob()?.id].filter(Boolean);
-    await Promise.all([...new Set(ids)].map(id=>loadJobSub(id)));
-    await freshMe(null, {quiet:true, noRender:true});
+    ids.forEach((id,i)=>{ if (subs[i]) applyJobSub(id, subs[i].snaps); });
+    await withTimeout(freshMe(null, {quiet:true, noRender:true}), SYNC_TIMEOUT).catch(e=>console.error("sync me", e));
     LAST_SYNC = Date.now();
+    if (ACTION_N!==a0 || BUSY_N) return;
     if (quietPage()){ const m = $("#main"), y = m ? m.scrollTop : 0; render(); if (m) m.scrollTop = y; }
     else { renderTop(); renderSide(); renderTabbar(); }
   }catch(e){ console.error("sync", e); }
   finally{ SYNCING = false; }
 }
-setInterval(syncLive, 15000);
+setInterval(syncLive, SYNC_EVERY);
 document.addEventListener("visibilitychange", ()=>{ if (!document.hidden && Date.now()-LAST_SYNC > 10000) syncLive(true); });
 </script>
 <script>
@@ -5987,7 +6252,11 @@ async function resetExampleData(){
   Object.assign(S, {users:[], customers:[], equipment:[], jobs:[], feedback:[], notifications:[], consent:[], hazards:[], jobSub:{}, van:{}, loadErrors:[]});
   await seedPreview(); await loadAll();
   clearOverlays();
+  /* Red tags kept on this phone belonged to the old example data: remove them too. Start again on the home screen. */
+  rtDrafts(()=>true).forEach(d=>lsRemove(d.key));
+  S.view = {tab:"dashboard", jobId:null, jobTab:"overview", equipmentId:null, customerId:null};
   if (keepUser && pickableUsers().some(u=>u.id===keepUser)) setUser(keepUser, true); else restoreUser();
+  render(); scrollMainTop();
   toast("Example data restored.");
   return true;
 }
