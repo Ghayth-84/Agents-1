@@ -558,6 +558,115 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
   .kbrow .pill{max-width:110px; font-size:11px}
 }
 
+/* ---------- round 15: dispatcher calendar ---------- */
+/* The calendar fills #main; #main itself does not scroll here — the time grid is the one scrolling panel inside it. */
+#main:has(> .calpage){overflow:hidden; padding-bottom:12px}
+.calpage{display:flex; flex-direction:column; gap:8px; height:100%; min-height:0}
+.calbar{flex:none; display:flex; flex-wrap:wrap; gap:6px; align-items:center}
+.calbar h1{font-size:20px; margin-right:6px}
+.calbar .caltitle{font-weight:750; font-size:15px; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.calbar .in{width:auto; padding:6px 8px}
+.calbar .grow{flex:1}
+.calnote{flex:none; font-size:12px; color:var(--text-dim); display:flex; gap:6px; align-items:center; min-width:0}
+.calnote span{white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0}
+.calmain{flex:1 1 auto; min-height:0; display:flex; gap:10px; user-select:none; -webkit-user-select:none}
+.calmain .cl{user-select:text; -webkit-user-select:text}
+.caltray{flex:none; width:210px; display:flex; flex-direction:column; min-height:0; background:var(--surface2); border:1px solid var(--border); border-radius:12px; padding:8px}
+.caltray h4{margin:2px 4px 6px}
+.caltray .trl{flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:6px}
+.caltray.drop{outline:2px dashed var(--warn); outline-offset:-2px}
+.ctray{border:1px solid var(--border); border-left:4px solid var(--warn); background:var(--surface); border-radius:9px; padding:6px 8px; font-size:12.5px; cursor:grab; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; text-align:left; color:var(--text); font-family:inherit}
+.ctray b{font-family:"JetBrains Mono",monospace; font-size:12px}
+.ctray span{display:block; color:var(--text-dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.calscroll{flex:1 1 auto; min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; position:relative; background:var(--surface); border:1px solid var(--border); border-radius:12px}
+.calpage.dragging .calscroll,.calpage.dragging .caltray .trl{touch-action:none}
+.calpage.dragging, .calpage.dragging *{cursor:grabbing!important; user-select:none; -webkit-user-select:none}
+.cg{display:grid; grid-template-columns:52px repeat(var(--cols),minmax(var(--colw,140px),1fr)); min-width:min-content}
+.cgh{position:sticky; top:0; z-index:4; background:var(--surface); border-bottom:1px solid var(--border); padding:6px 8px; font-weight:700; font-size:12.5px; display:flex; gap:6px; align-items:center; min-width:0; white-space:nowrap; overflow:hidden}
+.cgh.corner{left:0; z-index:5}
+.cgh .avatar{flex:none}
+.cgh small{font-weight:600; color:var(--text-faint)}
+.cgh.today{color:var(--primary)}
+.cggut{position:sticky; left:0; z-index:3; background:var(--surface); border-right:1px solid var(--border)}
+.cggut div{height:var(--pph); font-size:10.5px; color:var(--text-faint); text-align:right; padding-right:6px; transform:translateY(-6px); font-family:"JetBrains Mono",monospace}
+.cgcol{position:relative; border-right:1px solid var(--border); height:calc(var(--pph)*24); background-image:repeating-linear-gradient(to bottom, var(--border) 0 1px, transparent 1px var(--pph)); background-color:var(--surface)}
+.cgcol.ro{background-color:var(--surface2)}
+.cgcol.today{background-color:color-mix(in srgb, var(--primary) 4%, var(--surface))}
+.cgnow{position:absolute; left:0; right:0; height:2px; background:var(--bad); z-index:2; pointer-events:none}
+.cgnow::before{content:""; position:absolute; left:-5px; top:-4px; width:10px; height:10px; border-radius:50%; background:var(--bad)}
+.cev{position:absolute; z-index:1; border-radius:8px; padding:3px 6px; font-size:11.5px; line-height:1.25; overflow:hidden; background:color-mix(in srgb, var(--c,var(--info)) 16%, var(--surface)); border:1px solid color-mix(in srgb, var(--c,var(--info)) 45%, transparent); border-left:4px solid var(--c,var(--info)); color:var(--text); cursor:pointer; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; box-sizing:border-box}
+.cev b{font-family:"JetBrains Mono",monospace; font-size:11px}
+.cev span{display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.cev.closed{opacity:.55}
+.cev.sup{border-style:dashed; background:repeating-linear-gradient(135deg, color-mix(in srgb, var(--violet) 10%, var(--surface)) 0 6px, var(--surface) 6px 12px); --c:var(--violet)}
+.cev.flag::after{content:"!"; position:absolute; top:2px; right:4px; width:15px; height:15px; border-radius:50%; background:var(--bad); color:#fff; font-size:10.5px; font-weight:800; display:flex; align-items:center; justify-content:center}
+.cev.pending{opacity:.7; outline:2px dashed var(--primary)}
+.cev.lifted{opacity:.35}
+.cev .crs{position:absolute; left:0; right:0; bottom:0; height:9px; cursor:ns-resize; touch-action:none}
+.cev .crs::after{content:""; position:absolute; left:calc(50% - 10px); bottom:3px; width:20px; height:3px; border-radius:2px; background:color-mix(in srgb, var(--c,var(--info)) 60%, transparent)}
+.cghost{position:absolute; left:2px; right:2px; z-index:6; border-radius:8px; border:2px solid var(--ok); background:color-mix(in srgb, var(--ok) 18%, transparent); font-size:11.5px; font-weight:700; padding:3px 6px; pointer-events:none; overflow:hidden; color:var(--text)}
+.cghost.warn{border-color:var(--warn); background:color-mix(in srgb, var(--warn) 20%, transparent)}
+.cghost.bad{border-color:var(--bad); background:color-mix(in srgb, var(--bad) 22%, transparent)}
+.cghost small{display:block; font-weight:650}
+.cfloat{position:fixed; z-index:120; pointer-events:none; max-width:240px; padding:6px 9px; border-radius:9px; background:var(--navy); color:#fff; font-size:12px; box-shadow:var(--shadow-lg)}
+.cfloat.bad{background:#7a1d12} .cfloat.warn{background:#6b4300}
+/* Week: timeline, one row per technician, days across */
+.cw{display:grid; grid-template-columns:150px repeat(7,minmax(118px,1fr)); min-width:min-content}
+.cw .cgh{border-right:1px solid var(--border)}
+.cwname{position:sticky; left:0; z-index:3; background:var(--surface); border-right:1px solid var(--border); border-bottom:1px solid var(--border); padding:8px; font-weight:700; font-size:12.5px; display:flex; gap:6px; align-items:center; min-width:0}
+.cwname span{white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.cwcell{min-height:84px; border-right:1px solid var(--border); border-bottom:1px solid var(--border); padding:4px; display:flex; flex-direction:column; gap:4px; min-width:0}
+.cwcell.today{background:color-mix(in srgb, var(--primary) 4%, var(--surface))}
+.cwcell.ro{background:var(--surface2)}
+.cwcell.ok{outline:2px solid var(--ok); outline-offset:-2px} .cwcell.warn{outline:2px solid var(--warn); outline-offset:-2px} .cwcell.bad{outline:2px solid var(--bad); outline-offset:-2px}
+.cwcell .cev{position:relative; flex:none}
+/* Month */
+.cm{display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); grid-template-rows:auto; grid-auto-rows:minmax(92px,1fr); min-height:100%}
+.cm .cmh{position:sticky; top:0; z-index:2; background:var(--surface); padding:6px; font-size:11.5px; font-weight:700; color:var(--text-dim); border-bottom:1px solid var(--border); text-align:center}
+.cmd{border:0; border-radius:0; border-right:1px solid var(--border); border-bottom:1px solid var(--border); padding:4px; min-width:0; display:flex; flex-direction:column; gap:2px; cursor:pointer; background:var(--surface); text-align:left; font:inherit; color:var(--text)}
+.cmd.out{background:var(--surface2); color:var(--text-faint)}
+.cmd.today .dn{background:var(--primary); color:#fff}
+.cmd .dn{font-weight:750; font-size:12px; width:22px; height:22px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center}
+.cmd .mch{font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-left:3px solid var(--c,var(--info)); padding-left:4px}
+.cmd .more{font-size:11px; color:var(--text-dim); font-weight:650}
+/* List */
+.cl{padding:6px 10px}
+.cl h3{font-size:13.5px; margin:12px 0 6px; color:var(--text-dim)}
+.clrow{display:flex; gap:10px; align-items:center; padding:8px 6px; border-bottom:1px solid var(--border); flex-wrap:wrap}
+.clrow .t{font-family:"JetBrains Mono",monospace; font-size:12.5px; min-width:150px}
+.clrow .x{flex:1; min-width:160px}
+.clrow .x > span{display:block; font-size:12.5px; color:var(--text-dim)}
+.calwarn{margin:0}
+.flip svg{transform:scaleX(-1)}
+.supline{font-size:12.5px}
+@media (max-width:860px){
+  #main:has(> .calpage){padding-top:10px; padding-bottom:8px}
+  .calbar h1,.calbar .caltitle,.calbar .grow,.calbar .nl{display:none}
+  .calbar{gap:5px}
+  .calbar .in[data-date]{flex:1; min-width:0}
+  .calbar .seg{order:5; flex:1 1 auto}
+  .calbar .seg button{padding:5px 8px; flex:1}
+  .caltech{order:6; display:flex; gap:4px; flex:1 1 100%; min-width:0}
+  .caltech select{flex:1; min-width:0}
+  .ctray{width:auto; max-width:190px; padding:3px 7px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .ctray span{display:inline; margin-left:5px}
+  .ctray span + span{display:none}
+  .caltray{padding:3px 5px}
+  .calpage[data-view=day] .cgh{display:none}
+  .calmain{flex-direction:column; gap:6px}
+  .caltray{width:auto; flex-direction:row; align-items:center; padding:5px; gap:6px}
+  .caltray h4{margin:0 2px; white-space:nowrap; font-size:11px}
+  .caltray .trl{flex-direction:row; overflow-x:auto; overflow-y:hidden}
+  .ctray{flex:none; width:150px}
+  .calscroll{touch-action:pan-y}
+  .calscroll.wide{touch-action:auto}
+  .cg{--colw:0px; min-width:0}
+  .cw{grid-template-columns:96px repeat(7,minmax(96px,1fr))}
+  .cm{grid-auto-rows:minmax(64px,1fr)}
+  .cmd .mch{font-size:10px}
+  .calnote{font-size:11px}
+}
+
 /* ---------- overlays ---------- */
 .overlay{position:fixed; inset:0; background:rgba(6,12,26,.55); backdrop-filter:blur(3px); z-index:100; display:flex; align-items:center; justify-content:center; padding:16px; animation:fade .15s ease}
 /* Every modal has one child (the form / body). That child is the scroller; its header (.mh) and footer (.mf) stay pinned. */
@@ -1064,7 +1173,7 @@ let S = {
   config:{ companyName:"Your Company", activeTheme:"hvac", trades:["hvac"], theme:"system",
     modules:{leakTest:true, gps:false, skillPassport:true, techTasks:true},
     gpsPolicy:{enabled:false, scope:"Company service area only", activeJobOnly:true, notes:"Location is off. When turned on, it is only visible while a technician is actively on a scheduled job — never outside job hours, never as background tracking."} },
-  users:[], customers:[], equipment:[], jobs:[], feedback:[], notifications:[], consent:[], hazards:[],
+  users:[], customers:[], equipment:[], jobs:[], feedback:[], notifications:[], consent:[], hazards:[], teams:[], auditlog:[],
   jobSub:{}, van:{},
   role:"technician", userId:null, loadErrors:[], configExists:false,
   view:{tab:"dashboard", jobId:null, jobTab:"overview", equipmentId:null, customerId:null},
@@ -1132,7 +1241,7 @@ async function loadAll(){
     const cfg = await db.doc("app/config").get();
     S.configExists = !!cfg.exists;
     if (cfg.exists){ const c = cfg.data(); S.config = Object.assign({}, S.config, c, {modules:Object.assign({}, S.config.modules, c.modules||{}), gpsPolicy:Object.assign({}, S.config.gpsPolicy, c.gpsPolicy||{})}); }
-    const names = ["users","customers","equipment","jobs","feedback","consent","hazards"];
+    const names = ["users","customers","equipment","jobs","feedback","consent","hazards","teams","auditlog"];
     const snaps = await Promise.all(names.map(n=>tryGet(n, db.collection(n).get())));
     /* A failed read keeps what was already loaded instead of replacing it with an empty list. */
     names.forEach((n,i)=>{ if (snaps[i]) S[n] = keepSafe(snaps[i].docs).map(d=>Object.assign({id:d.id}, d.data())); });
@@ -1647,12 +1756,12 @@ const unreadCount = ()=> myNotifs().filter(n=>!isRead(n)).length;
 function navFor(role){
   const m = S.config.modules||{};
   const N = {
-    owner:[["dashboard","Home","home"],["schedule","Dispatch","board"],["review","Review","checkcircle"],["redtags","Red tags","tag"],["customers","Customers","contact"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["users","Team","users"],["settings","Settings","settings"],["audit","Audit log","file"],["launch","Launch readiness","flag"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
-    dispatcher:[["dashboard","Home","home"],["schedule","Dispatch","board"],["customers","Customers","contact"],["equipment","Equipment","box"],["archive","Archive","archive"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
-    supervisor:[["dashboard","Home","home"],["review","Review","checkcircle"],["help","Help requests","lifebuoy"],["schedule","Dispatch","board"],["redtags","Red tags","tag"],["customers","Customers","contact"],["apprentices","Apprentices","grad"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
-    solo:[["dashboard","Home","home"],["jobs","My jobs","list"],["customers","Customers","contact"],["redtags","Red tags","tag"],["van","Van stock","box"],["equipment","Equipment","box"],["expenses","Expenses","receipt"],["archive","My archive","archive"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
-    technician:[["dashboard","Today","home"],["jobs","My jobs","list"],["van","Van stock","box"],["archive","My archive","archive"],["redtags","Red tags","tag"],["equipment","Equipment","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
-    apprentice:[["dashboard","Today","home"],["jobs","My jobs","list"],["van","Van stock","box"],["skills","Skill passport","grad"],["archive","My archive","archive"],["redtags","Red tags","tag"],["equipment","Equipment","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    owner:[["dashboard","Home","home"],["schedule","Dispatch","board"],["review","Review","checkcircle"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["customers","Customers","contact"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["users","Team","users"],["settings","Settings","settings"],["audit","Audit log","file"],["launch","Launch readiness","flag"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    dispatcher:[["dashboard","Home","home"],["schedule","Dispatch","board"],["customers","Customers","contact"],["equipment","Equipment","box"],["calendar","Calendar","calendar"],["archive","Archive","archive"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    supervisor:[["dashboard","Home","home"],["review","Review","checkcircle"],["help","Help requests","lifebuoy"],["schedule","Dispatch","board"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["customers","Customers","contact"],["apprentices","Apprentices","grad"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    solo:[["dashboard","Home","home"],["jobs","My jobs","list"],["customers","Customers","contact"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["van","Van stock","box"],["equipment","Equipment","box"],["expenses","Expenses","receipt"],["archive","My archive","archive"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    technician:[["dashboard","Today","home"],["jobs","My jobs","list"],["van","Van stock","box"],["archive","My archive","archive"],["calendar","My calendar","calendar"],["redtags","Red tags","tag"],["equipment","Equipment","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    apprentice:[["dashboard","Today","home"],["jobs","My jobs","list"],["van","Van stock","box"],["skills","Skill passport","grad"],["calendar","My calendar","calendar"],["archive","My archive","archive"],["redtags","Red tags","tag"],["equipment","Equipment","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
     accountant:[["dashboard","Home","home"],["expenses","Expenses","receipt"],["archive","Archive","archive"],["reports","Reports","chart"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
   }[role] || [];
   return N.filter(([k])=> k!=="skills" || m.skillPassport);
@@ -1911,7 +2020,7 @@ function renderMain(){
     else {
       const map = { dashboard:renderDashboard, schedule:renderDispatch, review:renderReview, help:renderHelp, customers:renderCustomers,
         equipment:renderEquipment, archive:renderArchive, reports:renderReports, users:renderTeam, settings:renderSettings,
-        audit:renderAudit, launch:renderLaunch, jobs:renderJobsList, redtags:renderRedTags, knowledge:renderKnowledge, van:renderVan, feedback:renderFeedback, apprentices:renderApprentices, skills:renderSkills, expenses:renderExpenses };
+        audit:renderAudit, launch:renderLaunch, jobs:renderJobsList, redtags:renderRedTags, knowledge:renderKnowledge, van:renderVan, feedback:renderFeedback, apprentices:renderApprentices, skills:renderSkills, expenses:renderExpenses, calendar:renderCalendar };
       const allowed = navFor(S.role).some(([k])=>k===S.view.tab);
       node = (allowed && map[S.view.tab] ? map[S.view.tab] : renderDashboard)();
     }
@@ -2159,12 +2268,13 @@ function homeTiles(){
   const rtN = rtList("attention").length, unread = unreadCount();
   const openToday = visibleJobs().filter(j=>!isClosed(j) && (todayJob(j) || isLate(j))).length;
   const newJob = T("newjob","New job","plus","primary",0, ()=>openJobForm());
-  if (r==="solo") return [newJob, T("jobs","Today's jobs","calendar","info",openToday), T("redtags","Red tags","tag","bad",rtN), T("van","Van stock","box","warn",vanNeeds(u.id).length), T("customers","Customers","contact","violet")];
-  if (isField()) return [T("jobs","Today's jobs","calendar","info",openToday), T("redtags","Red tags","tag","bad",rtN), T("van","Van stock","box","warn",vanNeeds(u.id).length), T("knowledge","Knowledge","book","info"), T("equipment","Equipment","box","violet"), T("archive","My archive","archive","ok"), T("notifications","Notifications","bell","slate",unread, openNotifications)];
+  const cal = T("calendar", isField() && r!=="solo" ? "My calendar" : "Calendar", "calendar", "primary");
+  if (r==="solo") return [newJob, T("jobs","Today's jobs","list","info",openToday), cal, T("redtags","Red tags","tag","bad",rtN), T("van","Van stock","box","warn",vanNeeds(u.id).length), T("customers","Customers","contact","violet")];
+  if (isField()) return [T("jobs","Today's jobs","list","info",openToday), cal, T("redtags","Red tags","tag","bad",rtN), T("van","Van stock","box","warn",vanNeeds(u.id).length), T("knowledge","Knowledge","book","info"), T("equipment","Equipment","box","violet"), T("archive","My archive","archive","ok"), T("notifications","Notifications","bell","slate",unread, openNotifications)];
   const review = S.jobs.filter(j=>j.status==="completion_review").length, unassigned = S.jobs.filter(j=>!isClosed(j) && !j.technicianId).length;
-  if (r==="owner") return [T("review","Review queue","checkcircle","info",review), T("redtags","Red tags","tag","bad",rtN), T("schedule","Dispatch","board","primary",unassigned), T("customers","Customers","contact","violet"), T("equipment","Equipment","box","warn",S.equipment.filter(maintDueOrUnreadable).length), T("users","Team","users","ok"), T("reports","Reports","chart","slate")];
-  if (r==="supervisor") return [T("review","Review queue","checkcircle","info",review), T("redtags","Red tags","tag","bad",rtN), T("schedule","Dispatch","board","primary",unassigned), T("customers","Customers","contact","violet"), T("equipment","Equipment","box","warn"), T("reports","Reports","chart","slate"), T("help","Help requests","lifebuoy","warn",navCount("help"))];
-  if (r==="dispatcher") return [T("schedule","Dispatch","board","primary",unassigned), newJob, T("customers","Customers","contact","violet"), T("equipment","Equipment","box","warn")];
+  if (r==="owner") return [T("review","Review queue","checkcircle","info",review), T("redtags","Red tags","tag","bad",rtN), T("schedule","Dispatch","board","primary",unassigned), cal, T("customers","Customers","contact","violet"), T("equipment","Equipment","box","warn",S.equipment.filter(maintDueOrUnreadable).length), T("users","Team","users","ok"), T("reports","Reports","chart","slate")];
+  if (r==="supervisor") return [T("review","Review queue","checkcircle","info",review), T("redtags","Red tags","tag","bad",rtN), T("schedule","Dispatch","board","primary",unassigned), cal, T("customers","Customers","contact","violet"), T("equipment","Equipment","box","warn"), T("reports","Reports","chart","slate"), T("help","Help requests","lifebuoy","warn",navCount("help"))];
+  if (r==="dispatcher") return [T("schedule","Dispatch","board","primary",unassigned), cal, newJob, T("customers","Customers","contact","violet"), T("equipment","Equipment","box","warn")];
   if (r==="accountant") return [T("expenses","Expenses","receipt","warn",navCount("expenses")), T("archive","Archive","archive","ok"), T("reports","Reports","chart","slate")];
   return [];
 }
@@ -2349,7 +2459,9 @@ function renderDispatch(){
   const wrap = el(`<div></div>`);
   wrap.appendChild(el(`<div class="pagehead"><div><h1>Dispatch</h1><div class="sub">Every open job, by stage. Closed jobs move to the Archive.</div></div>
     <div class="row wrap"><div class="seg"><button data-m="board" class="${S.ui.boardMode==="board"?"active":""}">${icon("board","sm")} Board</button><button data-m="days" class="${S.ui.boardMode==="days"?"active":""}">${icon("calendar","sm")} By day</button><button data-m="list" class="${S.ui.boardMode==="list"?"active":""}">${icon("list","sm")} List</button></div>
+    <button class="btn" id="toCal">${icon("calendar","sm")} Calendar</button>
     ${can.createJob()?`<button class="btn primary" id="nj">${icon("plus","sm")} New job</button>`:""}</div></div>`));
+  $("#toCal", wrap).addEventListener("click", ()=>go("calendar"));
   $$("[data-m]", wrap).forEach(b=>b.addEventListener("click", ()=>{ S.ui.boardMode=b.dataset.m; render(); }));
   $("#nj", wrap)?.addEventListener("click", ()=>openJobForm());
   const open = S.jobs.filter(j=>!isClosed(j)).sort(byTime);
@@ -2458,6 +2570,7 @@ function renderJob(id){
       ${e?`<a class="pillbtn" href="#" id="eqLink">${icon("box","sm")} ${esc(equipmentLabel(e))}</a>`:`<span class="pillbtn static faint">${icon("box","sm")} No equipment linked</span>`}
       ${!isField()?`<span class="pillbtn static">${t?avatar(t,"sm")+" "+esc(t.name):`<span class="pill warn">Unassigned</span>`}</span>`:""}
       <span class="pillbtn static">${esc(THEMES[j.requiredTrade]?.label||j.requiredTrade||"—")}</span>
+      ${isGasJob(j)?`<span class="pillbtn static" data-need>${icon("shield","sm")} Needs ${esc(needOf(j))}${j.supervisorId?` · supervisor ${esc(firstName(userById(j.supervisorId)?.name||"?"))} (${j.supervisionType==="direct"?"direct":j.supervisionType==="indirect"?"indirect":"type not set"})`:""}${supMissing(j)?` · <b style="color:var(--bad)">supervisor needed</b>`:""}</span>`:""}
     </div>
     <div class="steps" aria-label="Progress">${STATUSES.map((st,i)=>`<div class="s ${i<idx||closed?"done":i===idx?"cur":""}"><div class="bar"></div><div class="lb">${esc(STATUS[st].label)}</div></div>`).join("")}</div>
   </div>`);
@@ -2534,12 +2647,15 @@ function jobOverview(j, s){
   if (leakOn) F.push({k:"leak", t:"Leak test", v:lk ? cap(lk==="pass"?"pass":lk==="fail"?"FAIL":lk) : j.leakTest?.status==="skipped" ? "Skipped" : "Not recorded", c:lk==="pass"||j.leakTest?.status==="skipped"?"ok":lk?"bad":"warn"});
   F.push({k:"safety", t:"Red tag", v:hz.length?`${hz.length} open`:"None open", c:hz.length?"bad":"ok"});
   if (s.help.length) F.push({k:"help", t:"Help", v:openHelp?`${openHelp} waiting`:"Answered", c:openHelp?"warn":"ok"});
+  /* R28: a supervisor is named, or a G3 is assigned above G3 scope. Opens the supervision details and contact log. */
+  if (isGasJob(j) && (j.supervisorId || aboveScope(j))) F.push({k:"supervision", t:"Supervision", v:j.supervisorId?`${firstName(userById(j.supervisorId)?.name||"?")} · ${j.supervisionType==="direct"?"direct":j.supervisionType==="indirect"?"indirect":"type not set"}`:"Supervisor needed", c:supMissing(j)?"bad":"ok"});
   /* No equipment linked: a tile to link it (the linked unit is the button in the header). */
   if (!e && can.editJob(j) && !isClosed(j)) F.push({k:"equipment", t:"Equipment", v:"Not linked", c:"slate"});
   const g = el(`<div class="ovgrid"></div>`);
   F.forEach(f=>{
     const b = el(`<button type="button" class="fact" data-tab="${esc(f.k)}" style="--c:var(--${f.c})"><span class="fk"><i class="vdot"></i>${esc(f.t)}</span><span class="fv">${esc(f.v)}</span></button>`);
     b.addEventListener("click", ()=>{
+      if (f.k==="supervision"){ supervisionSheet(j); return; }
       if (f.k==="equipment"){ if (e) openEquipment(e.id); else if (can.editJob(j) && !isClosed(j)) openJobForm(j); else toast("No equipment linked to this job."); return; }
       S.view.jobTab = f.k; renderMain(); scrollMainTop();
     });
@@ -2733,10 +2849,11 @@ async function uniqueRef(wanted){
   while (refs.has("JOB-"+n)) n++;
   return "JOB-"+n;
 }
-function techWarnings(techId, whenIso, trade, excludeId){
+function techWarnings(techId, whenIso, trade, excludeId, opts){
   const out = []; const u = userById(techId); if (!u) return out;
   const t = ts(whenIso);
-  const clash = S.jobs.find(x=>x.id!==excludeId && x.technicianId===techId && !isClosed(x) && Math.abs(ts(x.scheduledAt)-t) < 90*60000);
+  /* opts.noClash: the calendar check (schedCheck) uses each job's length for overlaps instead of this 90-minute window. */
+  const clash = opts?.noClash ? null : S.jobs.find(x=>x.id!==excludeId && x.technicianId===techId && !isClosed(x) && Math.abs(ts(x.scheduledAt)-t) < 90*60000);
   if (clash) out.push(`${u.name} already has ${clash.refNumber} within 90 minutes of this time.`);
   if (trade && u.trade && u.trade!==trade) out.push(`${u.name}'s trade is ${THEMES[u.trade]?.label||u.trade}, not ${THEMES[trade]?.label||trade}. Confirm they hold the right licence.`);
   if (THEMES[trade]?.gas && licOf(u)==="none" && !(u.credentials||[]).some(c=>/G1|G2|G3|gas/i.test(c.name))) out.push(`${u.name} has no gas licence on file (G3/G2/G1).`);
@@ -2744,22 +2861,28 @@ function techWarnings(techId, whenIso, trade, excludeId){
   if (u.role==="apprentice") out.push(`${u.name} is an apprentice — make sure a supervisor is available.`);
   return out;
 }
-function openJobForm(j){
+/* pre (new job only, from the calendar): {technicianId, scheduledAt, durationMin} to start with. */
+function openJobForm(j, pre){
   const editing = !!j;
+  const pv = !j && pre && typeof pre==="object" ? pre : {};
   /* While in review the technician and equipment are fixed. While the job (or its equipment) has an open red tag,
      the customer and equipment stay as they are. The site address can always be corrected (each change is logged). */
   const inReview = editing && j.status==="completion_review";
   const tagLock = j=> openHazards(h=>h.jobId===j.id || (!!j.equipmentId && h.equipmentId===j.equipmentId)).length>0;
   const eqLocked = inReview || (editing && tagLock(j));
   const lockWhy = inReview ? "Locked while waiting for review." : "Locked: this job or its equipment has an open red tag.";
-  const curTech = j?.technicianId && !fieldUsers().some(u=>u.id===j.technicianId) ? userById(j.technicianId) : null;
+  /* Office: only the technicians this person may assign (owner: all; dispatcher / supervisor: their teams). A current
+     technician outside that list stays listed, so an unrelated edit doesn't unassign them. */
+  const pickT = calTechs();
+  const tech0 = j ? j.technicianId : pv.technicianId;
+  const curTech = tech0 && !pickT.some(u=>u.id===tech0) ? userById(tech0) : null;
   /* A technician or equipment id that isn't loaded keeps a placeholder, so an unrelated edit doesn't unassign / unlink it. */
   const unknownOpt = id=> `<option value="${esc(id)}" selected>(unknown — ${esc(id)})</option>`;
   /* A customer that isn't loaded keeps a placeholder too, so the address can still be corrected (even while the customer is locked). */
   const custOpts = (j?.customerId && !customerById(j.customerId) ? unknownOpt(j.customerId) : "")+S.customers.slice().sort((a,b)=>String(a.name).localeCompare(b.name)).map(c=>`<option value="${esc(c.id)}" ${j?.customerId===c.id?"selected":""}>${esc(c.name)}</option>`).join("");
   /* Solo: every job is their own — the technician is always the Solo user (fixed). */
   const soloMe = isSolo() ? me() : null;
-  const techOpts = soloMe ? `<option value="${esc(soloMe.id)}" selected>${esc(userLabel(soloMe))}</option>` : `<option value="">Unassigned</option>`+(curTech?`<option value="${esc(curTech.id)}" selected>${esc(userLabel(curTech))}</option>`:j?.technicianId && !userById(j.technicianId)?unknownOpt(j.technicianId):"")+fieldUsers().map(u=>`<option value="${esc(u.id)}" ${j?.technicianId===u.id?"selected":""}>${esc(userLabel(u))}</option>`).join("");
+  const techOpts = soloMe ? `<option value="${esc(soloMe.id)}" selected>${esc(userLabel(soloMe))}</option>` : `<option value="">Unassigned</option>`+(curTech?`<option value="${esc(curTech.id)}" selected>${esc(userLabel(curTech))}</option>`:j?.technicianId && !userById(j.technicianId)?unknownOpt(j.technicianId):"")+pickT.map(u=>`<option value="${esc(u.id)}" ${tech0===u.id?"selected":""}>${esc(userLabel(u))}</option>`).join("");
   const b = el(`<form>${modalHead(editing?"Edit "+j.refNumber:"New job", editing?"Changes are recorded in the job timeline.":"Fields marked * are required.")}
     <div class="fstep" data-title="Customer and address"><div class="grid g2">
       <div class="field"><label>Customer *</label><select name="customerId" required ${eqLocked?"disabled":""}><option value="">Choose…</option>${custOpts}<option value="__new">+ New customer</option></select>${eqLocked?`<div class="hint">${esc(lockWhy)}</div>`:""}</div>
@@ -2769,12 +2892,14 @@ function openJobForm(j){
       <div class="field" style="grid-column:1/-1"><label>Service address *</label><input name="siteAddress" required value="${esc(j?.siteAddress||"")}" placeholder="Street, city, province">${editing?`<div class="hint">Can always be corrected. Each change is recorded in the job timeline.</div>`:""}</div>
     </div></div>
     <div class="fstep" data-title="When, who and what"><div class="grid g2">
-      <div class="field"><label>Date &amp; time *</label><input type="datetime-local" name="scheduledAt" required value="${esc(toLocalInput(j?.scheduledAt))}"></div>
+      <div class="field"><label>Date &amp; time *</label><input type="datetime-local" name="scheduledAt" required value="${esc(toLocalInput(j ? j.scheduledAt : validDate(pv.scheduledAt) ? pv.scheduledAt : null))}"></div>
       <div class="field"><label>Technician</label><select name="technicianId" ${inReview||soloMe?"disabled":""}>${techOpts}</select>${soloMe?`<div class="hint">Solo: your jobs are always yours.</div>`:inReview?`<div class="hint">Locked while waiting for review.</div>`:""}</div>
       <div class="field"><label>Trade *</label><select name="requiredTrade">${Object.entries(THEMES).map(([k,v])=>`<option value="${k}" ${(j?.requiredTrade||S.config.activeTheme)===k?"selected":""}>${esc(v.label)}</option>`).join("")}</select></div>
       <div class="field"><label>Job type *</label><select name="jobType">${JOB_TYPES.map(t=>`<option value="${t}" ${j?.jobType===t?"selected":""}>${cap(t)}</option>`).join("")}</select></div>
       <div class="field"><label>Priority *</label><select name="priority">${PRIORITIES.map(p=>`<option value="${p}" ${(j?.priority||"normal")===p?"selected":""}>${cap(p)}</option>`).join("")}</select></div>
       <div class="field"><label>Equipment</label><select name="equipmentId" ${eqLocked?"disabled":""}></select>${eqLocked?`<div class="hint">${esc(lockWhy)}</div>`:""}</div>
+      <div class="field"><label>Length *</label><select name="durationMin">${durOptions(j ? durOf(j) : durOf(pv))}</select></div>
+      ${supFieldsHtml(j||{}, THEMES[j?.requiredTrade||S.config.activeTheme]?.gas)}
     </div></div>
     ${editing?"":`<div class="fstep" data-title="Notes and to-do"><div class="field"><label>Notes for the technician</label><textarea name="notes" placeholder="Gate code, parking, what the customer reported…"></textarea></div>
     <div class="grid g2 mt" style="align-items:end"><div class="field"><label>To-do template</label><select name="tpl"><option value="">None</option>${Object.keys(TASK_TEMPLATES).map(k=>`<option value="${esc(k)}">${esc(k)}</option>`).join("")}</select></div><div class="hint">Pick one to fill the list, then edit it.</div></div>
@@ -2793,11 +2918,15 @@ function openJobForm(j){
     /* The placeholder for an equipment id that isn't loaded only belongs to the job's own customer. */
     f.equipmentId.innerHTML = `<option value="">None</option>`+(j?.equipmentId && !equipmentById(j.equipmentId) && cid===j.customerId?unknownOpt(j.equipmentId):"")+list.map(e=>`<option value="${esc(e.id)}" ${keepCur(e)?"selected":""}>${esc(equipmentLabel(e))} · ${esc(e.serial||"")}</option>`).join("");
   }
+  /* The same scheduling check as the calendar (licence / R28 supervisor, overlap, team, equipment hint). */
+  const chkNow = ()=> schedCheck({jobId:j?.id, techId:isSolo() ? S.userId : (f.technicianId.value||null), start:validDate(f.scheduledAt.value) ? new Date(f.scheduledAt.value).toISOString() : null, dur:Number(f.durationMin.value)||60,
+    trade:f.requiredTrade.value, need:f.requiredLicence.value, equipmentId:f.equipmentId.value||null, supervisorId:f.supervisorId.value||null, supervisionType:f.supervisionType.value||null, fromTechId:j ? (j.technicianId||null) : null});
   function warn(){
-    const w = techWarnings(f.technicianId.value, f.scheduledAt.value?new Date(f.scheduledAt.value).toISOString():now(), f.requiredTrade.value, j?.id);
+    $$("[data-gasonly]", b).forEach(x=>{ x.hidden = !THEMES[f.requiredTrade.value]?.gas; });
+    const chk = chkNow();
     const cid = f.customerId.value && f.customerId.value!=="__new" ? f.customerId.value : null;
     const sw = (cid || f.siteAddress.value.trim() || f.equipmentId.value) ? siteWarnings({customerId:cid, address:f.siteAddress.value, equipmentId:f.equipmentId.value||null}) : [];
-    $("#warn", b).innerHTML = sw.map(x=>`<div class="callout bad" data-sitewarn>${icon("tag","sm")}<div><b>${esc(x)}</b></div></div>`).join("") + w.map(x=>`<div class="callout warn">${icon("alert","sm")}<div>${esc(x)}</div></div>`).join("");
+    $("#warn", b).innerHTML = sw.map(x=>`<div class="callout bad" data-sitewarn>${icon("tag","sm")}<div><b>${esc(x)}</b></div></div>`).join("") + checkHtml(chk);
   }
   f.customerId.addEventListener("change", ()=>{
     const isNew = f.customerId.value==="__new"; $$(".newc", b).forEach(n=>n.hidden=!isNew);
@@ -2805,12 +2934,14 @@ function openJobForm(j){
     if (c) f.siteAddress.value = c.address||f.siteAddress.value;
     fillEquip(); warn();
   });
-  ["technicianId","scheduledAt","requiredTrade","equipmentId","siteAddress"].forEach(n=> f[n].addEventListener("change", warn));
+  ["technicianId","scheduledAt","requiredTrade","equipmentId","siteAddress","durationMin","requiredLicence","supervisorId","supervisionType"].forEach(n=> f[n].addEventListener("change", warn));
   f.tpl?.addEventListener("change", ()=>{ const k = f.tpl.value; if (k && Object.hasOwn(TASK_TEMPLATES, k)) f.tasks.value = TASK_TEMPLATES[k].join("\n"); });
   fillEquip(); warn();
   /* Values when the form was opened. On save only the fields the user changed are written, so a stale form
      doesn't undo changes made on another device meanwhile. (Time is compared at minute precision, as the form shows it.) */
-  const FIELDS = ["customerId","siteAddress","scheduledAt","technicianId","requiredTrade","jobType","priority","equipmentId"];
+  const FIELDS = ["customerId","siteAddress","scheduledAt","technicianId","requiredTrade","jobType","priority","equipmentId","durationMin","requiredLicence","supervisorId","supervisionType"];
+  /* Fields that change who / when / what licence: a change to any of them runs the scheduling check again after fresh reads. */
+  const SCHED_F = ["scheduledAt","technicianId","durationMin","requiredLicence","supervisorId","supervisionType","requiredTrade","equipmentId"];
   const formVal = k=> k==="siteAddress" ? f.siteAddress.value.trim() : f[k].value;
   const open0 = {}; FIELDS.forEach(k=> open0[k] = formVal(k));
   onSubmit(b, async ()=>{
@@ -2830,7 +2961,17 @@ function openJobForm(j){
       f.customerId.value = customerId; $$(".newc", b).forEach(n=>n.hidden=true);
     }
     const all = {customerId, siteAddress, scheduledAt:when.toISOString(), technicianId:isSolo() ? S.userId : (f.technicianId.value||null),
-      requiredTrade:f.requiredTrade.value, jobType:f.jobType.value, priority:f.priority.value, equipmentId:f.equipmentId.value||null};
+      requiredTrade:f.requiredTrade.value, jobType:f.jobType.value, priority:f.priority.value, equipmentId:f.equipmentId.value||null,
+      durationMin:Number(f.durationMin.value), requiredLicence:f.requiredLicence.value, supervisorId:f.supervisorId.value||null, supervisionType:f.supervisionType.value||null};
+    if (!Number.isInteger(all.durationMin) || all.durationMin<CAL_SNAP || all.durationMin>1440){ fieldErr(f.durationMin, "Choose the length of the job."); return; }
+    if (!LIC_NEED.includes(all.requiredLicence)) all.requiredLicence = "G3";
+    /* Scheduling check on fresh data (company rules, teams, people, all jobs). Returns false (with the reason) to stop. */
+    const schedOk = async (ci)=>{
+      const fr = await calFresh([ci.techId, ci.supervisorId]); if (!fr) return false;
+      const chk = schedCheck(ci, fr);
+      if (chk.blocks.length){ warn(); fieldErr(/[Ss]upervis/.test(chk.blocks[0]) && !f.supervisorId.closest("[hidden]") ? f.supervisorId : f.technicianId.disabled ? f.scheduledAt : f.technicianId, chk.blocks[0]); return false; }
+      return true;
+    };
     if (editing){
       const touched = FIELDS.filter(k=> formVal(k)!==open0[k]);
       if (!touched.length){ closeOverlay(); return; }
@@ -2843,7 +2984,8 @@ function openJobForm(j){
         fieldErr(f.siteAddress, `The address was changed on another device to ${dbAddr||"(empty)"}. Save again to replace it.`); return;
       }
       /* Same value as stored (trailing spaces, or the same minute) is not a change. */
-      const same = k=> k==="siteAddress" ? dbAddr===siteAddress : k==="scheduledAt" ? !!j.scheduledAt && toLocalInput(j.scheduledAt)===f.scheduledAt.value : String(j[k]??"")===String(all[k]??"");
+      const same = k=> k==="siteAddress" ? dbAddr===siteAddress : k==="scheduledAt" ? !!j.scheduledAt && toLocalInput(j.scheduledAt)===f.scheduledAt.value
+        : k==="durationMin" ? durOf(j)===all.durationMin : k==="requiredLicence" ? needOf(j)===all.requiredLicence : String(j[k]??"")===String(all[k]??"");
       const data = {}; touched.filter(k=>!same(k)).forEach(k=> data[k] = all[k]);
       const changes = Object.keys(data);
       if (!changes.length){ closeOverlay(); render(); return; }
@@ -2855,7 +2997,12 @@ function openJobForm(j){
         if (!(await freshHazards({noRender:true}))) return;
         if (tagLock(j)){ toast(`This job or its equipment has an open red tag. The ${what} can't be changed until the red tag is removed.`,"bad"); return; }
       }
-      const prevTech = j.technicianId;
+      if (changes.some(k=>SCHED_F.includes(k))){
+        const m = Object.assign({}, j, data);
+        if (!(await schedOk(checkInput(m, {fromTechId:j.technicianId||null})))) return;
+        if (!jobGate(j, can.editJob)) return;
+      }
+      const prevTech = j.technicianId, supBefore = {supervisorId:j.supervisorId||null, supervisionType:j.supervisionType||null};
       const addrChanged = changed("siteAddress"), oldAddr = String(j.siteAddress??"").trim();
       /* Re-read red tags for the manager notice below (a failed read still lets the address be corrected). */
       if (addrChanged) await freshHazards({quiet:true, noRender:true});
@@ -2867,11 +3014,14 @@ function openJobForm(j){
         if (tagLock(j)) await notify(`Site address of red-tagged job ${j.refNumber} changed: ${oldAddr||"(empty)"} → ${siteAddress} by ${who}.`, {toRole:"managers", jobId:j.id});
       }
       const otherChanges = changes.filter(k=>k!=="siteAddress");
-      if (otherChanges.length) await logEvent(j.id, "edited", {note:"Changed: "+otherChanges.map(k=>({customerId:"customer",siteAddress:"address",scheduledAt:"time",technicianId:"technician",requiredTrade:"trade",jobType:"type",priority:"priority",equipmentId:"equipment"}[k])).join(", ")});
+      if (otherChanges.length) await logEvent(j.id, "edited", {note:"Changed: "+otherChanges.map(k=>({customerId:"customer",siteAddress:"address",scheduledAt:"time",technicianId:"technician",requiredTrade:"trade",jobType:"type",priority:"priority",equipmentId:"equipment",durationMin:"length",requiredLicence:"required licence",supervisorId:"supervisor",supervisionType:"supervision type"}[k])).join(", ")});
+      if (changed("supervisorId") || changed("supervisionType")) await logSupervision(j, supBefore);
       if (changed("technicianId") && j.technicianId && j.technicianId!==prevTech) await notify(`You've been assigned ${j.refNumber} (${fmtDate(j.scheduledAt)}).`, {toUser:j.technicianId, jobId:j.id});
       else if (j.technicianId && changed("scheduledAt")) await notify(`${j.refNumber} was moved to ${fmtDate(j.scheduledAt)}.`, {toUser:j.technicianId, jobId:j.id});
       closeOverlay(); toast("Job updated."); render(); return;
     }
+    if (!THEMES[all.requiredTrade]?.gas){ delete all.requiredLicence; delete all.supervisorId; delete all.supervisionType; }
+    if (!(await schedOk(checkInput(all, {jobId:null, fromTechId:null})))) return;
     const id = uid("job");
     const ref = await uniqueRef(f.refNumber.value.trim()); if (!ref) return;
     const job = Object.assign({refNumber:ref, status:"assigned", leakTest:{status:"not_set"}, createdAt:now(), createdBy:me()?.name||ROLE_LABELS[S.role]}, all);
@@ -2881,6 +3031,7 @@ function openJobForm(j){
     await logEvent(id, "created", {note:job.technicianId?`Assigned to ${userById(job.technicianId)?.name}`:"Waiting for a technician"});
     if (f.notes.value.trim()){ const n = {text:f.notes.value.trim(), by:me()?.name||"Dispatcher", byId:S.userId, at:now()}; const nid = await addDoc("jobs/"+id+"/notes", n, `${job.refNumber} was created, but the note couldn't be saved. Add it again on the job.`); if (nid) sub(id).notes.unshift(Object.assign({id:nid}, n)); }
     if (job.technicianId) await notify(`New job ${job.refNumber} for you · ${fmtDate(job.scheduledAt)}.`, {toUser:job.technicianId, jobId:id});
+    if (job.supervisorId) await logSupervision(jobById(id), {});
     closeOverlay(); toast(`${job.refNumber} created.`); openJob(id);
   });
 }
@@ -4629,7 +4780,7 @@ function jobChecklist(j){
 
 /* ---- timeline ---- */
 function timelineItem(f){
-  const map = {status:["chev","info"], created:["plus","info"], edited:["pencil","slate"], sent_back:["undo","bad"], readings:["gauge","violet"], leak:["droplet","info"], hazard:["tag","bad"], note:["pencil","slate"], media:["image","violet"], material:["receipt","warn"], help:["lifebuoy","warn"], answer:["lifebuoy","ok"], reading:["gauge","violet"], equipment:["box","warn"], task:["list","slate"]};
+  const map = {status:["chev","info"], created:["plus","info"], edited:["pencil","slate"], sent_back:["undo","bad"], readings:["gauge","violet"], leak:["droplet","info"], hazard:["tag","bad"], note:["pencil","slate"], media:["image","violet"], material:["receipt","warn"], help:["lifebuoy","warn"], answer:["lifebuoy","ok"], reading:["gauge","violet"], equipment:["box","warn"], task:["list","slate"], moved:["calendar","info"], supervision:["shield","violet"]};
   let kind = f.kind==="event" ? (f.type || (f.status?"status":"edited")) : f.kind;
   let text = f.text || "";
   if (f.kind==="event"){
@@ -5234,8 +5385,8 @@ function renderSkills(){
 const SETTINGS_ROLE_MSG = "Only an owner can change settings.";
 function renderSettings(){
   const t = S.ui.settingsTab;
-  const wrap = el(`<div><div class="pagehead"><div><h1>Settings</h1><div class="sub">Company, modules and location policy.</div></div></div>
-    <div class="seg" style="margin-bottom:14px"><button data-t="company" class="${t==="company"?"active":""}">Company</button><button data-t="modules" class="${t==="modules"?"active":""}">Modules</button><button data-t="gps" class="${t==="gps"?"active":""}">Location policy</button></div><div id="b"></div></div>`);
+  const wrap = el(`<div><div class="pagehead"><div><h1>Settings</h1><div class="sub">Company, modules, location policy, company rules and teams.</div></div></div>
+    <div class="seg" style="margin-bottom:14px"><button data-t="company" class="${t==="company"?"active":""}">Company</button><button data-t="modules" class="${t==="modules"?"active":""}">Modules</button><button data-t="gps" class="${t==="gps"?"active":""}">Location policy</button><button data-t="rules" class="${t==="rules"?"active":""}">Company rules</button><button data-t="teams" class="${t==="teams"?"active":""}">Teams</button></div><div id="b"></div></div>`);
   $$("[data-t]", wrap).forEach(b=>b.addEventListener("click", ()=>{ S.ui.settingsTab = b.dataset.t; render(); }));
   const box = $("#b", wrap);
   if (t==="company"){
@@ -5262,7 +5413,9 @@ function renderSettings(){
       const rb = $("#rsb", rs); rb.addEventListener("click", withBusy(rb, ()=>resetExampleData(), {noUser:true}));
       box.appendChild(rs);
     }
-  } else if (t==="modules"){
+  } else if (t==="rules") renderRulesTab(box);
+  else if (t==="teams") renderTeamsTab(box);
+  else if (t==="modules"){
     [["techTasks","Technicians add their own tasks","When on, technicians can add tasks to their to-do list. When off, only the office adds tasks. Technicians can always record work done."],["leakTest","Leak test","Record or skip a leak test on each job. Part of the closing checklist when on."],["skillPassport","Skill passport","Apprentices see their experience record."],["gps","Location","Show technician location only while on an active job. Off by default."]].forEach(([k,l,d])=>{
       const on = k==="techTasks" ? S.config.modules.techTasks!==false : !!S.config.modules[k];
       const r = el(`<div class="card row between" style="margin-bottom:10px"><div><b>${esc(l)}</b><div class="hint">${esc(d)}</div></div><button class="btn ${on?"go":""} sm">${on?"On":"Off"}</button></div>`);
@@ -5296,6 +5449,7 @@ function auditRows(){
   });
   S.consent.filter(c=>c.type==="qr_activation").forEach(c=>rows.push({at:c.at, by:c.by||"—", what:`QR ${c.result} · ${equipmentLabel(equipmentById(c.equipmentId))}${c.signedName?" · signed by "+c.signedName:""}`}));
   S.equipment.forEach(e=>{ if (Array.isArray(e.ratingChanges)) e.ratingChanges.filter(c=>c && typeof c==="object").forEach(c=>rows.push({at:c.at, by:c.by, what:`Input rating changed · ${equipmentLabel(e)}: ${c.from||"?"} → ${c.to||"?"}`})); });
+  objList(S.auditlog).forEach(a=>rows.push({at:a.at, by:a.by, what:String(a.what||"")}));
   S.hazards.forEach(h=>{ rows.push({at:h.at, by:h.by, what:`Red tag opened · ${equipmentLabel(equipmentById(h.equipmentId))}: ${h.description}`}); if (h.resolvedAt) rows.push({at:h.resolvedAt, by:h.clearRecordedBy||h.resolvedBy, what:`Red tag removed by ${h.resolvedBy||"—"} · ${h.correctiveAction||h.resolution||""}`}); });
   return rows.sort((a,b)=>ts(b.at)-ts(a.at));
 }
@@ -5325,6 +5479,7 @@ function renderLaunch(){
     ["Photo and video retention", "Decide how long job photos are kept and who can delete them."],
     ["Real sign-in, role permissions and company data separation", "Not built in this prototype. Today anyone with the link can switch roles. “Viewing as” can pick any user, so the licence rules (G3/G2/G1) are not real security until a real login is added."],
     ["Server-side audit log", "The audit log must be written on the server so it can't be altered."],
+    ["Calendar and team privacy", "Owner sees every technician; dispatchers / supervisors only their teams; technicians only themselves. Today this is a screen filter only — anyone with the data can still read other calendars. Needs real login and server-side rules."],
   ];
   const wrap = el(`<div><div class="pagehead"><div><h1>Launch readiness</h1><div class="sub">This screen has no launch button on purpose.</div></div></div>
     <div class="callout bad" style="margin-bottom:14px">${icon("lock")}<div><b>Launch is blocked.</b> SafeRoutine is not released to real customers until every item below is confirmed by a qualified reviewer and the security work is done.</div></div><div class="stack" id="l"></div></div>`);
@@ -6221,11 +6376,11 @@ function mergeList(name, docs, skipId){
     return Object.assign({id:d.id}, data);
   });
 }
-const quietPage = ()=> !BUSY_N && !$("#overlays").children.length && !hasDraft($("#main")) && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+const quietPage = ()=> !BUSY_N && !CAL_DRAG && !CAL_PTR && !$("#overlays").children.length && !hasDraft($("#main")) && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
 const withTimeout = (p, ms)=> new Promise((res, rej)=>{ const t = setTimeout(()=>rej(new Error("timed out")), ms); p.then(v=>{ clearTimeout(t); res(v); }, e=>{ clearTimeout(t); rej(e); }); });
 /* All reads of one sync. Nothing is stored here. */
 async function syncRead(full){
-  const names = ["jobs","hazards","equipment","customers","feedback"].concat(full?["users","consent"]:[]);
+  const names = ["jobs","hazards","equipment","customers","feedback","teams"].concat(full?["users","consent","auditlog"]:[]);
   const snaps = await Promise.all(names.map(n=>db.collection(n).get().catch(e=>{ console.error("sync read", n, e); return null; })));
   const vs = await db.collection("vanstock").get().catch(()=>null);
   const cfg = await db.doc("app/config").get().catch(()=>null);
@@ -6281,6 +6436,877 @@ async function syncLive(force){
 }
 setInterval(syncLive, SYNC_EVERY);
 document.addEventListener("visibilitychange", ()=>{ if (!document.hidden && Date.now()-LAST_SYNC > 10000) syncLive(true); });
+</script>
+<script>
+/* ===================== CALENDAR, TEAMS, COMPANY RULES, SUPERVISION (round 15) =====================
+   Calendar: Day (one column per technician), Week (one row per technician, days across), Month (one technician or all)
+   and List. Phone: one technician at a time (picker, arrows or swipe). Drag to create / move / resize / reassign with
+   Pointer Events (long-press on touch, 15-minute snap, auto-scroll near the edges). The non-drag way (WCAG 2.2 SC 2.5.7):
+   tap a job → "Move / Reassign" form; tap an empty slot → "New job here" (or place an unassigned job there).
+   Every way of scheduling a job (drag, Move / Reassign, job form, Undo) runs ONE check, schedCheck(): on screen while
+   dragging, and again on save after fresh reads (job, teams, company rules, the people involved, all jobs).
+   Privacy (owner decision): the owner sees every technician; dispatchers / supervisors only technicians in the teams they
+   manage; technicians, apprentices and Solo only their own calendar. Screen-only until a real login exists.
+   Times are the device's local wall-clock time (boxes are placed by hour and minute, never by milliseconds since midnight). */
+const CAL_SNAP = 15, CAL_LONG = 420;
+const LIC_NEED = ["G3","G2","G1"];
+const SUP_TYPES = {direct:"Direct (supervisor on site)", indirect:"Indirect (remote: phone, video, photos)"};
+const SUP_CONTACTS = ["Phone call","Video call","Photos sent","Audio message","On site","Other"];
+/* Company rules (owner only, Settings → Company rules). def = the default the owner chose. */
+const COMPANY_RULES = {
+  g3Scope:{label:"G3 assigned to a job above G3 scope (R28)", def:"require", opts:{require:"Require a named G2/G1 supervisor", warn:"Warning only", allow:"Allow"}},
+  overlap:{label:"Time overlaps for one technician", def:"warn", opts:{warn:"Warning", block:"Block"}},
+  crossTeam:{label:"Moving jobs between teams", def:"owner", opts:{owner:"Owner only", dispatchers:"Dispatchers too"}},
+  unassigned:{label:"Who sees unassigned jobs", def:"team", opts:{team:"Owner + team dispatchers", office:"Everyone in the office"}},
+};
+const RULES_NOTE = "These are company decisions. The company is responsible for its own practice and for following the TSSA / Ontario codes.";
+const PRIVACY_NOTE = "Screen-only until real login: this filter hides other calendars on screen but does not protect the data.";
+function rulesOf(c){
+  const out = {};
+  Object.keys(COMPANY_RULES).forEach(k=>{ const v = c && typeof c==="object" ? c[k] : undefined; out[k] = typeof v==="string" && Object.hasOwn(COMPANY_RULES[k].opts, v) ? v : COMPANY_RULES[k].def; });
+  return out;
+}
+const companyRules = ()=> rulesOf(S.config.companyRules);
+
+/* ---- dates (local wall-clock time) ---- */
+const pad2 = n=> String(n).padStart(2,"0");
+const dKey = d=> `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`;
+function dFromKey(k){ const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(k||"")); if (!m) return null; const d = new Date(+m[1], +m[2]-1, +m[3]); return isNaN(d.getTime()) || d.getDate()!==+m[3] ? null : d; }
+const addDays = (d, n)=> new Date(d.getFullYear(), d.getMonth(), d.getDate()+n);
+const atMin = (d, min)=> new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(min/60), min%60);
+const minOfDay = d=> d.getHours()*60 + d.getMinutes();
+const weekStart = d=> addDays(d, -((d.getDay()+6)%7)); /* weeks start on Monday */
+const hourLabel = h=> new Date(2000,0,1,h).toLocaleTimeString(undefined,{hour:"numeric"});
+
+/* ---- jobs ---- */
+const durOf = j=>{ const n = Number(j?.durationMin); return Number.isInteger(n) && n>=CAL_SNAP && n<=1440 ? n : 60; };
+const isGasJob = j=> !!THEMES[j?.requiredTrade]?.gas;
+/* Required licence on a gas job: set by the dispatcher (the app has no job-type → licence list), default G3. */
+const needOf = j=> LIC_NEED.includes(j?.requiredLicence) ? j.requiredLicence : "G3";
+const endIso = (iso, dur)=>{ const t = ts(iso); return iso && Number.isFinite(t) ? new Date(t+dur*60000).toISOString() : null; };
+const supTypeOk = t=> typeof t==="string" && Object.hasOwn(SUP_TYPES, t);
+/* People who may be named as supervisor: active, G2 or G1, not Solo (works for themselves) or accountant. */
+const supCandidates = ()=> activeUsers().filter(u=>hasLic(u,"G2") && !["solo","accountant"].includes(u.role)).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+/* R28: a G3 assigned to a gas job set to need G2 or G1. */
+const aboveScope = j=> isGasJob(j) && !!j.technicianId && licOf(userById(j.technicianId))==="G3" && LIC_RANK[needOf(j)] > LIC_RANK.G3;
+const supValid = j=>{ const s = j.supervisorId ? userById(j.supervisorId) : null; return !!s && s.active!==false && hasLic(s,"G2") && s.id!==j.technicianId && supTypeOk(j.supervisionType); };
+const supMissing = j=> aboveScope(j) && !supValid(j);
+function supText(j){ const s = j.supervisorId ? userById(j.supervisorId) : null; return s ? `${s.name} (${licOf(s)}) · ${supTypeOk(j.supervisionType) ? SUP_TYPES[j.supervisionType] : "type not set"}` : ""; }
+
+/* ---- teams (owner: Settings → Teams) ---- */
+const idList = a=> (Array.isArray(a) ? a : []).filter(x=>typeof x==="string");
+const teamList = ()=> objList(S.teams).filter(t=>t.active!==false);
+const managedTeams = uid=> teamList().filter(t=>idList(t.managerIds).includes(uid));
+const teamsOfTech = uid=> teamList().filter(t=>idList(t.memberIds).includes(uid));
+const shareTeam = (a, b)=> teamsOfTech(a).some(t=>idList(t.memberIds).includes(b));
+/* Technicians this person may see on the calendar (and assign work to). */
+function calTechs(){
+  const u = me(); if (!u) return [];
+  if (isField()) return [u];
+  if (S.role==="owner") return fieldUsers();
+  if (S.role==="dispatcher" || S.role==="supervisor"){ const ids = new Set(managedTeams(u.id).flatMap(t=>idList(t.memberIds))); return fieldUsers().filter(x=>ids.has(x.id)); }
+  return [];
+}
+const canSeeTech = id=> calTechs().some(u=>u.id===id);
+function seesUnassigned(){
+  if (S.role==="owner") return true;
+  if (S.role==="dispatcher" || S.role==="supervisor") return companyRules().unassigned==="office" || managedTeams(S.userId).length>0;
+  return false;
+}
+
+/* ---- the one scheduling check ----
+   t = {jobId, techId, start (ISO), dur (min), trade, need, equipmentId, supervisorId, supervisionType, fromTechId}
+   ctx = {jobs, rules}: fresh copies on save (default: what is loaded). Returns {blocks:[], warns:[], needSup}. */
+function schedCheck(t, ctx){
+  ctx = ctx||{};
+  const jobs = ctx.jobs || S.jobs, rules = ctx.rules || companyRules();
+  const blocks = [], warns = [];
+  const s = ts(t.start), dur = Number(t.dur)||60, e = s + dur*60000;
+  if (!t.start || !Number.isFinite(s)) blocks.push("Pick a valid date and time.");
+  const gas = !!THEMES[t.trade]?.gas, need = LIC_NEED.includes(t.need) ? t.need : "G3";
+  const tech = t.techId ? userById(t.techId) : null;
+  const sup = t.supervisorId ? userById(t.supervisorId) : null;
+  let needSup = false;
+  if (t.techId){
+    if (!tech || tech.active===false) blocks.push("This technician is not on the active team.");
+    else {
+      /* Assigning to someone this person can't see on the calendar (not in a team they manage). */
+      if (t.techId!==t.fromTechId && !canSeeTech(t.techId)) blocks.push(`Off-team: ${tech.name} is not in a team you manage.`);
+      if (t.fromTechId && t.fromTechId!==t.techId && !shareTeam(t.fromTechId, t.techId) && rules.crossTeam==="owner" && S.role!=="owner")
+        blocks.push(`Moving between teams: ${userById(t.fromTechId)?.name||"the technician"} and ${tech.name} are not in the same team. Company rule: owner only.`);
+      if (Number.isFinite(s)) jobs.filter(x=>x.id!==t.jobId && x.technicianId===t.techId && !isClosed(x) && Number.isFinite(ts(x.scheduledAt)) && ts(x.scheduledAt) < e && ts(x.scheduledAt)+durOf(x)*60000 > s)
+        .forEach(x=> (rules.overlap==="block" ? blocks : warns).push(`Overlap: ${tech.name} already has ${x.refNumber} ${fmtTime(x.scheduledAt)}–${fmtTime(endIso(x.scheduledAt, durOf(x)))}${rules.overlap==="block"?" (company rule: block)":""}.`));
+      if (gas){
+        const lic = licOf(tech);
+        if (lic==="G3" && LIC_RANK[need] > LIC_RANK.G3){
+          const ok = !!sup && sup.active!==false && hasLic(sup,"G2") && sup.id!==tech.id && supTypeOk(t.supervisionType);
+          if (rules.g3Scope==="require"){ needSup = true; if (!t.supervisorId) blocks.push(`Licence: ${tech.name} is G3 and this job needs ${need}. Supervisor needed — name a G2/G1 supervisor and the type (R28, company rule).`); }
+          else if (rules.g3Scope==="warn" && !ok) warns.push(`Licence: ${tech.name} is G3 and this job needs ${need}. No G2/G1 supervisor named (company rule: warning only, R28).`);
+        } else if (lic!=="none" && LIC_RANK[lic] < LIC_RANK[need]) warns.push(`Licence: ${tech.name} is ${lic}; this job is set to need ${need}.`);
+      }
+      techWarnings(t.techId, t.start, t.trade, t.jobId, {noClash:true}).forEach(w=>warns.push(w));
+    }
+  }
+  if (t.supervisorId){
+    if (!sup || sup.active===false || !hasLic(sup,"G2") || ["solo","accountant"].includes(sup.role)) blocks.push("Supervisor needed: the supervisor must be an active G2 or G1 on the team.");
+    else {
+      if (t.techId && sup.id===t.techId) blocks.push("The technician can't be their own supervisor.");
+      if (!supTypeOk(t.supervisionType)) blocks.push("Choose the supervision type: direct (on site) or indirect (remote).");
+      if (gas && LIC_RANK[licOf(sup)] < LIC_RANK[need]) warns.push(`Supervisor ${sup.name} is ${licOf(sup)}; this job is set to need ${need}. Check they may supervise it.`);
+    }
+  } else if (t.supervisionType && supTypeOk(t.supervisionType) && !needSup) warns.push("A supervision type is set but no supervisor is named.");
+  /* Equipment hint (rule R9, not yet checked): over 400,000 BTU/h needs a G1. A hint only — the dispatcher decides. */
+  if (gas && t.equipmentId){
+    const b = equipmentBtuh(equipmentById(t.equipmentId));
+    if (b!==null && b>400000){
+      if (need!=="G1") warns.push("This appliance is rated over 400,000 BTU/h. Rule R9 (not yet checked): above that a G1 is needed — consider “Requires licence: G1”.");
+      if (tech && !hasLic(tech,"G1")) warns.push(`${tech.name} is not a G1 and the appliance is over 400,000 BTU/h (R9, not yet checked).`);
+    }
+  }
+  return {blocks, warns, needSup};
+}
+const checkInput = (j, p)=> Object.assign({jobId:j.id, techId:j.technicianId||null, start:j.scheduledAt, dur:durOf(j), trade:j.requiredTrade, need:needOf(j), equipmentId:j.equipmentId||null, supervisorId:j.supervisorId||null, supervisionType:j.supervisionType||null, fromTechId:j.technicianId||null}, p||{});
+
+/* Fresh reads before a scheduling save: company rules, teams, the people involved and every job (for overlaps).
+   null (with a toast) if something can't be read — then nothing is saved. */
+async function calFresh(userIds){
+  try{
+    const [cfg, tms, js] = await Promise.all([db.doc("app/config").get(), db.collection("teams").get(), db.collection("jobs").get()]);
+    if (cfg && cfg.exists) S.config.companyRules = (cfg.data()||{}).companyRules;
+    mergeList("teams", tms.docs);
+    for (const id of [...new Set((userIds||[]).filter(Boolean))]){
+      const u = userById(id);
+      if (u && !(await freshMe(u, {quiet:true, noRender:true}))){ toast(`Couldn't check the latest record of ${u.name||"a person on this job"}. Nothing was saved.`, "bad"); return null; }
+    }
+    if (!me()){ toast("Choose who you are first.", "bad"); return null; }
+    const jobs = js.docs.filter(d=>SAFE_ID.test(String(d.id))).map(d=>Object.assign({id:d.id}, d.data()));
+    return {rules:companyRules(), jobs};
+  }catch(e){ console.error(e); toast("Couldn't check the latest schedule, teams and company rules. Nothing was saved.", "bad"); return null; }
+}
+async function auditAdd(rec){
+  const r = Object.assign({at:now(), by:me()?.name||ROLE_LABELS[S.role], byId:S.userId||null}, rec);
+  const id = await addDoc("auditlog", r, "Saved, but the audit log entry couldn't be recorded.");
+  if (id) S.auditlog.push(Object.assign({id}, r));
+  return !!id;
+}
+/* Timeline + notice when the named supervisor changes (calendar and job form). */
+async function logSupervision(j, before){
+  const who = me()?.name||ROLE_LABELS[S.role], s = j.supervisorId ? userById(j.supervisorId) : null;
+  await logEvent(j.id, "supervision", {note: s ? `Supervisor named: ${s.name} (${licOf(s)}) — ${supTypeOk(j.supervisionType)?SUP_TYPES[j.supervisionType]:"type not set"}. Set by ${who}.` : `Supervisor removed (was ${userById(before.supervisorId)?.name||"—"}). By ${who}.`, supervisorId:j.supervisorId||null, supervisionType:j.supervisionType||null});
+  if (s && s.id!==S.userId && (before.supervisorId!==s.id || before.supervisionType!==j.supervisionType))
+    await notify(`You are the named ${j.supervisionType==="direct"?"direct (on site)":"indirect (remote)"} supervisor for ${j.refNumber} — ${userById(j.technicianId)?.name||"unassigned"}, ${fmtDate(j.scheduledAt)}. It is on your calendar.`, {toUser:s.id, jobId:j.id});
+  if (before.supervisorId && before.supervisorId!==j.supervisorId && before.supervisorId!==S.userId) await notify(`You are no longer the supervisor for ${j.refNumber}.`, {toUser:before.supervisorId, jobId:j.id});
+}
+
+/* ---- saving a move (drag, Move / Reassign form, Undo) ----
+   Optimistic: the calendar shows the new place at once (CAL_PENDING); if a check or the save fails it goes back. */
+let CAL_DRAG = null, CAL_PTR = null, CAL_SUPPRESS = 0;
+const CAL_PENDING = new Map();
+const calView = j=> CAL_PENDING.has(j.id) ? Object.assign({}, j, CAL_PENDING.get(j.id)) : j;
+function calRedraw(){ if (S.view.tab==="calendar" && !S.view.jobId && me()) renderMain(); }
+const SCHED_KEYS = ["technicianId","scheduledAt","durationMin","requiredLicence","supervisorId","supervisionType"];
+function calMove(j, target, opts){
+  CAL_PENDING.set(j.id, target); calRedraw();
+  const run = withBusy(document.createElement("button"), ()=>calMoveSave(j, target, opts||{}));
+  return run().finally(()=>{
+    CAL_PENDING.delete(j.id);
+    if (S.view.tab==="calendar" && !S.view.jobId) calRedraw();
+    else if (!hasDraft($("#main")) && !$("#overlays").children.length) render();
+    renderSide(); renderTabbar();
+  });
+}
+function calMoveSave(j, target, opts){
+  return once("move:"+j.id, async ()=>{
+    if (!(await freshJob(j, OPEN_STATUSES))) return false;
+    if (!jobGate(j, can.editJob)) return false;
+    const before = {}; SCHED_KEYS.forEach(k=> before[k] = k==="durationMin" ? durOf(j) : (j[k]??null));
+    const tgt = Object.assign({}, before, target);
+    if (isSolo() && tgt.technicianId!==S.userId){ toast("Solo: your jobs are always yours — nothing was changed.", "bad"); return false; }
+    if (j.status==="completion_review" && tgt.technicianId!==before.technicianId){ toast("The technician can't be changed while the job is waiting for review. Send it back first.", "bad"); return false; }
+    const d0 = validDate(tgt.scheduledAt); if (!d0){ toast("Pick a valid date and time — nothing was changed.", "bad"); return false; }
+    const fr = await calFresh([tgt.technicianId, tgt.supervisorId, before.supervisorId]); if (!fr) return false;
+    if (!jobGate(j, can.editJob)) return false;
+    const chk = schedCheck(checkInput(j, {techId:tgt.technicianId||null, start:tgt.scheduledAt, dur:tgt.durationMin, need:tgt.requiredLicence, supervisorId:tgt.supervisorId||null, supervisionType:tgt.supervisionType||null}), fr);
+    if (chk.blocks.length){
+      toast("Not saved — "+chk.blocks[0]+(chk.needSup && !opts.form ? " Use Move / Reassign to name the supervisor." : ""), "bad");
+      return false;
+    }
+    const data = {};
+    SCHED_KEYS.forEach(k=>{
+      const a = before[k], b = tgt[k]??null;
+      const same = k==="scheduledAt" ? ts(a)===ts(b) : k==="requiredLicence" ? (isGasJob(j) ? needOf({requiredLicence:a})===needOf({requiredLicence:b}) : true) : String(a??"")===String(b??"");
+      if (!same) data[k] = k==="durationMin" ? Number(b) : b;
+    });
+    if (!Object.keys(data).length) return true;
+    if (!(await writeDoc("jobs/"+j.id, data, true))){ toast(`${j.refNumber} was put back where it was.`, "bad"); return false; }
+    Object.assign(j, data);
+    const who = me()?.name||ROLE_LABELS[S.role], parts = [];
+    if ("scheduledAt" in data) parts.push(`time ${fmtDate(before.scheduledAt)} → ${fmtDate(j.scheduledAt)}`);
+    if ("durationMin" in data) parts.push(`length ${before.durationMin} → ${j.durationMin} min`);
+    if ("technicianId" in data) parts.push(`technician ${userById(before.technicianId)?.name||"Unassigned"} → ${userById(j.technicianId)?.name||"Unassigned"}`);
+    if ("requiredLicence" in data) parts.push(`requires licence ${needOf({requiredLicence:before.requiredLicence})} → ${needOf(j)}`);
+    if (parts.length) await logEvent(j.id, "moved", {note:`${opts.undo?"Undo":opts.form?"Move / Reassign":"Calendar"}: ${parts.join("; ")} (by ${who})`});
+    if ("supervisorId" in data || "supervisionType" in data) await logSupervision(j, before);
+    if ("technicianId" in data){
+      if (j.technicianId) await notify(`You've been assigned ${j.refNumber} (${fmtDate(j.scheduledAt)}).`, {toUser:j.technicianId, jobId:j.id});
+      if (before.technicianId) await notify(`${j.refNumber} was moved off your schedule.`, {toUser:before.technicianId, jobId:j.id});
+    } else if (j.technicianId && ("scheduledAt" in data || "durationMin" in data)) await notify(`${j.refNumber} was moved to ${fmtDate(j.scheduledAt)} (${durOf(j)} min).`, {toUser:j.technicianId, jobId:j.id});
+    if (j.supervisorId && j.supervisorId===before.supervisorId && j.supervisorId!==S.userId && ("scheduledAt" in data || "technicianId" in data)) await notify(`${j.refNumber}, which you supervise, was moved: ${fmtDate(j.scheduledAt)}, ${userById(j.technicianId)?.name||"unassigned"}.`, {toUser:j.supervisorId, jobId:j.id});
+    const where = `${userById(j.technicianId)?.name||"Unassigned"}, ${fmtDate(j.scheduledAt)}`;
+    const warn = chk.warns.length ? ` Warning: ${chk.warns[0]}` : "";
+    if (opts.undo) toast(`Undone — ${j.refNumber} is back: ${where}.${warn}`);
+    else {
+      const back = {}; Object.keys(data).forEach(k=> back[k] = before[k]);
+      toastAction(`${"technicianId" in data ? "Reassigned" : "Moved"} ${j.refNumber} → ${where}.${warn}`, "Undo", ()=>calMove(j, back, {undo:true}));
+    }
+    return true;
+  });
+}
+
+/* ---- calendar screen ---- */
+const calIsPhone = ()=> !!window.matchMedia && matchMedia("(max-width:860px)").matches;
+const calPph = ()=> calIsPhone() ? 44 : 48;
+function calState(){
+  const c = S.ui.cal = (S.ui.cal && typeof S.ui.cal==="object") ? S.ui.cal : {};
+  if (!["day","week","month","list"].includes(c.view)) c.view = "day";
+  if (!dFromKey(c.date)) c.date = dKey(new Date());
+  if (typeof c.tech!=="string") c.tech = "";
+  if (!c.scroll || typeof c.scroll!=="object") c.scroll = {};
+  return c;
+}
+/* Lanes: the technicians this person sees, plus "You — supervising" when they are a named supervisor but not a lane. */
+function calLanes(){
+  const u = me();
+  const lanes = calTechs().slice().sort((a,b)=>String(a.name).localeCompare(String(b.name))).map(x=>({u:x, sup:false}));
+  if (u && !lanes.some(l=>l.u.id===u.id) && S.jobs.some(j=>j.supervisorId===u.id)) lanes.push({u, sup:true});
+  return lanes;
+}
+function calCurLane(c, lanes){ return lanes.find(l=>l.u.id===c.tech) || lanes[0] || null; }
+/* Jobs in a lane for one day: assigned to that person, or (shown dashed, not movable) jobs they supervise. */
+function laneJobs(lane, key){
+  const out = [];
+  S.jobs.forEach(j0=>{
+    const j = calView(j0), d = validDate(j.scheduledAt); if (!d || (key && dKey(d)!==key)) return;
+    if (!lane.sup && j.technicianId===lane.u.id) out.push({j:j0, v:j, sup:false});
+    else if (j.supervisorId===lane.u.id && j.technicianId!==lane.u.id) out.push({j:j0, v:j, sup:true});
+  });
+  return out.sort((a,b)=>ts(a.v.scheduledAt)-ts(b.v.scheduledAt));
+}
+const calUnassigned = ()=> seesUnassigned() ? S.jobs.filter(j=>!isClosed(j) && !calView(j).technicianId).sort((a,b)=>ts(calView(a).scheduledAt)-ts(calView(b).scheduledAt)) : [];
+const calCanDrag = j=> !isClosed(j) && can.editJob(j) && !CAL_PENDING.has(j.id) && (!isSolo() || j.technicianId===S.userId);
+function calScopeText(){
+  if (S.role==="owner") return "You see every technician.";
+  if (S.role==="dispatcher" || S.role==="supervisor"){ const t = managedTeams(S.userId); return t.length ? "Your teams: "+t.map(x=>x.name).join(", ")+"." : "You manage no team yet — the owner adds you to a team (Settings → Teams)."; }
+  return "Only your own calendar.";
+}
+function calTitle(c){
+  const d = dFromKey(c.date);
+  if (c.view==="day") return d.toLocaleDateString(undefined,{weekday:"short", month:"short", day:"numeric", year:"numeric"});
+  if (c.view==="month") return d.toLocaleDateString(undefined,{month:"long", year:"numeric"});
+  const a = c.view==="week" ? weekStart(d) : d, b = addDays(a, c.view==="week"?6:13);
+  return `${a.toLocaleDateString(undefined,{month:"short", day:"numeric"})} – ${b.toLocaleDateString(undefined,{month:"short", day:"numeric", year:"numeric"})}`;
+}
+function calStep(n){
+  const c = calState(), d = dFromKey(c.date);
+  const nd = c.view==="day" ? addDays(d, n) : c.view==="week" ? addDays(d, 7*n) : c.view==="list" ? addDays(d, 14*n) : new Date(d.getFullYear(), d.getMonth()+n, 1);
+  c.date = dKey(nd); renderMain();
+}
+function calStepTech(n){
+  const c = calState(), lanes = calLanes(); if (lanes.length<2) return;
+  const cur = calCurLane(c, lanes), i = lanes.indexOf(cur);
+  c.tech = lanes[(i+n+lanes.length)%lanes.length].u.id; renderMain();
+}
+function renderCalendar(){
+  const c = calState(), phone = calIsPhone(), u = me();
+  const lanes = calLanes();
+  const wrap = el(`<div class="calpage" data-view="${esc(c.view)}"></div>`);
+  wrap.appendChild(calToolbar(c, lanes, phone));
+  wrap.appendChild(el(`<div class="calnote" title="${esc(calScopeText()+" "+PRIVACY_NOTE)}">${icon("lock","sm")}<span>${esc(calScopeText())} ${esc(PRIVACY_NOTE)}</span></div>`));
+  const main = el(`<div class="calmain"></div>`);
+  const tray = (c.view==="day" || c.view==="week") ? calTrayEl() : null;
+  if (tray) main.appendChild(tray);
+  const sc = el(`<div class="calscroll" id="calScroll" tabindex="-1"></div>`);
+  const cur = calCurLane(c, lanes);
+  if (!u || !lanes.length && !tray) sc.appendChild(el(`<div>${emptyState("calendar", S.role==="dispatcher"||S.role==="supervisor" ? "No technicians to show. The owner adds you as a manager of a team under Settings → Teams." : "No technicians to show.")}</div>`));
+  else if (c.view==="day"){
+    const key = c.date;
+    const cols = (phone ? (cur?[cur]:[]) : lanes).map(l=>({lane:l, key, head:`${avatar(l.u,"sm")}<span>${esc(l.sup ? "You — supervising" : l.u.name)}</span>${!l.sup&&licOf(l.u)!=="none"?`<small>${esc(licOf(l.u))}</small>`:""}`}));
+    if (cols.length) sc.appendChild(calGridEl(cols)); else sc.appendChild(el(`<div>${emptyState("calendar","No technicians to show.")}</div>`));
+  } else if (c.view==="week"){
+    if (phone){
+      const ws = weekStart(dFromKey(c.date));
+      const cols = cur ? [0,1,2,3,4,5,6].map(i=>{ const d = addDays(ws, i); return {lane:cur, key:dKey(d), head:`<span>${esc(d.toLocaleDateString(undefined,{weekday:"narrow"}))} ${d.getDate()}</span>`}; }) : [];
+      if (cols.length) sc.appendChild(calGridEl(cols)); else sc.appendChild(el(`<div>${emptyState("calendar","No technicians to show.")}</div>`));
+    } else { sc.classList.add("wide"); sc.appendChild(calWeekEl(lanes, c)); }
+  } else if (c.view==="month") sc.appendChild(calMonthEl(c, lanes, phone));
+  else sc.appendChild(calListEl(c, lanes, phone));
+  main.appendChild(sc); wrap.appendChild(main);
+  calWire(wrap, sc);
+  /* Keep the scroll position per view (the first time: from 7 AM). */
+  requestAnimationFrame(()=>{ if (!sc.isConnected) return; const p = c.scroll[c.view]; if (p){ sc.scrollTop = p.y; sc.scrollLeft = p.x; } else if (c.view==="day" || (c.view==="week" && phone)) sc.scrollTop = 7*calPph(); });
+  return wrap;
+}
+function calToolbar(c, lanes, phone){
+  const views = [["day","Day"],["week","Week"],["month","Month"],["list","List"]];
+  const cur = calCurLane(c, lanes);
+  /* Phone: one technician at a time (all views). Desktop: a technician filter for Month and List. */
+  const techSel = phone ? (lanes.length ? `<span class="caltech"><button type="button" class="btn sm flip" data-tprev aria-label="Previous technician">${icon("chev","sm")}</button><select class="in" data-tech aria-label="Technician">${lanes.map(l=>`<option value="${esc(l.u.id)}" ${cur&&cur.u.id===l.u.id?"selected":""}>${esc(l.sup?"You — supervising":l.u.name)}</option>`).join("")}</select><button type="button" class="btn sm" data-tnext aria-label="Next technician">${icon("chev","sm")}</button></span>` : "")
+    : (c.view==="month" || c.view==="list") ? `<select class="in" data-tech aria-label="Technician filter"><option value="">All my technicians</option>${lanes.map(l=>`<option value="${esc(l.u.id)}" ${c.tech===l.u.id?"selected":""}>${esc(l.sup?"You — supervising":l.u.name)}</option>`).join("")}</select>` : "";
+  const bar = el(`<div class="calbar">
+    <h1>${isField() && !isSolo() ? "My calendar" : "Calendar"}</h1>
+    <button type="button" class="btn sm" data-today>Today</button>
+    <button type="button" class="btn sm flip" data-prev aria-label="Previous">${icon("chev","sm")}</button>
+    <button type="button" class="btn sm" data-next aria-label="Next">${icon("chev","sm")}</button>
+    <input type="date" class="in" data-date data-nodraft="1" aria-label="Go to date" value="${esc(c.date)}" min="1900-01-01" max="2199-12-31">
+    <span class="caltitle" aria-live="polite">${esc(calTitle(c))}</span>
+    <span class="grow"></span>
+    <div class="seg" role="group" aria-label="Calendar view">${views.map(([k,l])=>`<button type="button" data-v="${k}" class="${c.view===k?"active":""}" aria-pressed="${c.view===k}">${l}</button>`).join("")}</div>
+    ${techSel}
+    ${can.createJob()?`<button type="button" class="btn primary sm" data-new aria-label="New job">${icon("plus","sm")}<span class="nl"> New job</span></button>`:""}
+  </div>`);
+  $("[data-today]", bar).addEventListener("click", ()=>{ c.date = dKey(new Date()); delete c.scroll[c.view]; renderMain(); });
+  $("[data-prev]", bar).addEventListener("click", ()=>calStep(-1));
+  $("[data-next]", bar).addEventListener("click", ()=>calStep(1));
+  $("[data-date]", bar).addEventListener("change", e=>{ if (dFromKey(e.target.value)){ c.date = e.target.value; renderMain(); } });
+  $$("[data-v]", bar).forEach(b=>b.addEventListener("click", ()=>{ c.view = b.dataset.v; renderMain(); }));
+  $("[data-tech]", bar)?.addEventListener("change", e=>{ c.tech = e.target.value; renderMain(); });
+  $("[data-tprev]", bar)?.addEventListener("click", ()=>calStepTech(-1));
+  $("[data-tnext]", bar)?.addEventListener("click", ()=>calStepTech(1));
+  $("[data-new]", bar)?.addEventListener("click", ()=>{ const d = dFromKey(c.date), t = phone ? cur?.u : null; openJobForm(null, {technicianId:isSolo()?S.userId:(t && !cur.sup ? t.id : null), scheduledAt:atMin(d, 9*60).toISOString(), durationMin:60}); });
+  return bar;
+}
+function calTrayEl(){
+  if (!seesUnassigned()) return null;
+  const list = calUnassigned();
+  const t = el(`<div class="caltray" data-tray aria-label="Unassigned jobs"><h4>Unassigned (${list.length})</h4><div class="trl"></div></div>`);
+  const trl = $(".trl", t);
+  if (!list.length) trl.appendChild(el(`<div class="hint" style="padding:4px">None.</div>`));
+  list.forEach(j=>{ const v = calView(j);
+    trl.appendChild(el(`<div class="ctray${CAL_PENDING.has(j.id)?" pending":""}" tabindex="0" role="button" data-id="${esc(j.id)}" ${calCanDrag(j)?"data-drag":""} aria-label="${esc(`${j.refNumber}, unassigned, ${fmtDate(v.scheduledAt)}. Open to assign.`)}"><b>${esc(j.refNumber)}</b><span>${esc(fmtDate(v.scheduledAt))} · ${durOf(v)} min</span><span>${esc(customerById(j.customerId)?.name||"")}${isGasJob(j)?" · needs "+esc(needOf(j)):""}</span></div>`)); });
+  return t;
+}
+function calEvEl(it, place){
+  const j = it.j, v = it.v, t = userById(v.technicianId), c = customerById(j.customerId);
+  const drag = !it.sup && calCanDrag(j);
+  const hz = jobHazards(j).length, miss = supMissing(v);
+  const flagWhy = [miss?"G3 above scope without a named supervisor":"", hz?"open red tag":""].filter(Boolean).join(", ");
+  const st = isClosed(j) ? "slate" : (STATUS[j.status]?.c || "info");
+  const end = endIso(v.scheduledAt, durOf(v));
+  const label = `${j.refNumber}, ${fmtTime(v.scheduledAt)} to ${fmtTime(end)}, ${c?.name||"no customer"}, ${it.sup ? "you supervise "+(t?.name||"") : (t?.name||"unassigned")}${flagWhy?", "+flagWhy:""}`;
+  const style = place ? `top:${place.top}px;height:${place.h}px;left:calc(${place.left}% + 2px);width:calc(${place.w}% - 4px);` : "";
+  return el(`<div class="cev${it.sup?" sup":""}${isClosed(j)?" closed":""}${flagWhy?" flag":""}${CAL_PENDING.has(j.id)?" pending":""}" data-id="${esc(j.id)}" ${drag?"data-drag":""} ${it.sup?"data-sup":""} tabindex="0" role="button" aria-label="${esc(label)}" title="${esc(label)}" style="--c:var(--${st});${style}">
+    <b>${esc(j.refNumber)}</b><span>${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(end))}</span><span>${esc(c?.name||"")}</span>${it.sup?`<span>Supervising ${esc(t?.name||"")}</span>`:isGasJob(j)&&v.supervisorId?`<span>Sup.: ${esc(firstName(userById(v.supervisorId)?.name))}</span>`:""}
+    ${drag && place ? `<span class="crs" data-rs aria-hidden="true"></span>` : ""}</div>`);
+}
+/* Side-by-side layout for overlapping jobs in one column. */
+function calLayout(items){
+  const out = []; let group = [], gEnd = -1;
+  const flush = ()=>{ const ends = []; group.forEach(it=>{ let k = ends.findIndex(e=>e<=it.s); if (k<0){ k = ends.length; ends.push(0); } ends[k] = it.e; it.k = k; }); group.forEach(it=>{ it.n = ends.length; out.push(it); }); group = []; gEnd = -1; };
+  items.forEach(it=>{ if (group.length && it.s >= gEnd) flush(); group.push(it); gEnd = Math.max(gEnd, it.e); });
+  if (group.length) flush();
+  return out;
+}
+function calGridEl(cols){
+  const pph = calPph(), today = dKey(new Date());
+  const g = el(`<div class="cg" style="--cols:${cols.length};--pph:${pph}px"></div>`);
+  g.appendChild(el(`<div class="cgh corner"></div>`));
+  cols.forEach(col=> g.appendChild(el(`<div class="cgh${col.key===today?" today":""}">${col.head}</div>`)));
+  g.appendChild(el(`<div class="cggut" aria-hidden="true">${Array.from({length:24}, (_,h)=>`<div>${h?esc(hourLabel(h)):""}</div>`).join("")}</div>`));
+  cols.forEach(col=>{
+    const ro = col.lane.sup;
+    const cc = el(`<div class="cgcol${ro?" ro":""}${col.key===today?" today":""}" data-col data-tech="${esc(col.lane.u.id)}" data-date="${esc(col.key)}" ${ro?"":"data-drop"} aria-label="${esc((ro?"You — supervising":col.lane.u.name)+", "+dFromKey(col.key).toDateString())}"></div>`);
+    const items = laneJobs(col.lane, col.key).map(it=>{ const s = minOfDay(validDate(it.v.scheduledAt)); return Object.assign(it, {s, e:Math.min(1440, s+Math.max(durOf(it.v), CAL_SNAP))}); });
+    calLayout(items).forEach(it=> cc.appendChild(calEvEl(it, {top:it.s*pph/60, h:Math.max(14, (it.e-it.s)*pph/60-2), left:it.k*100/it.n, w:100/it.n})));
+    if (col.key===today) cc.appendChild(el(`<div class="cgnow" style="top:${minOfDay(new Date())*pph/60}px" aria-hidden="true"></div>`));
+    g.appendChild(cc);
+  });
+  return g;
+}
+function calWeekEl(lanes, c){
+  const ws = weekStart(dFromKey(c.date)), today = dKey(new Date());
+  const days = [0,1,2,3,4,5,6].map(i=>addDays(ws, i));
+  const g = el(`<div class="cw"></div>`);
+  g.appendChild(el(`<div class="cgh corner" style="left:0;z-index:5">Technician</div>`));
+  days.forEach(d=> g.appendChild(el(`<div class="cgh${dKey(d)===today?" today":""}">${esc(d.toLocaleDateString(undefined,{weekday:"short", month:"short", day:"numeric"}))}</div>`)));
+  lanes.forEach(l=>{
+    g.appendChild(el(`<div class="cwname">${avatar(l.u,"sm")}<span>${esc(l.sup?"You — supervising":l.u.name)}</span>${!l.sup&&licOf(l.u)!=="none"?`<small class="faint">${esc(licOf(l.u))}</small>`:""}</div>`));
+    days.forEach(d=>{
+      const key = dKey(d);
+      const cell = el(`<div class="cwcell${key===today?" today":""}${l.sup?" ro":""}" data-wcell data-tech="${esc(l.u.id)}" data-date="${key}" ${l.sup?"":"data-drop"}></div>`);
+      laneJobs(l, key).forEach(it=> cell.appendChild(calEvEl(it, null)));
+      g.appendChild(cell);
+    });
+  });
+  return g;
+}
+function calFilterIds(c, lanes, phone){
+  if (phone){ const cur = calCurLane(c, lanes); return cur ? [cur] : []; }
+  const one = lanes.find(l=>l.u.id===c.tech); return one ? [one] : lanes;
+}
+function calMonthEl(c, lanes, phone){
+  const d = dFromKey(c.date), first = new Date(d.getFullYear(), d.getMonth(), 1), start = weekStart(first), today = dKey(new Date());
+  const ls = calFilterIds(c, lanes, phone), all = !phone && !lanes.some(l=>l.u.id===c.tech);
+  const byDay = new Map();
+  ls.forEach(l=> laneJobs(l, null).forEach(it=>{ const k = dKey(validDate(it.v.scheduledAt)); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(it); }));
+  if (all) calUnassigned().forEach(j=>{ const v = calView(j), dd = validDate(v.scheduledAt); if (!dd) return; const k = dKey(dd); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push({j, v, un:true}); });
+  const g = el(`<div class="cm"></div>`);
+  ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].forEach(n=> g.appendChild(el(`<div class="cmh">${n}</div>`)));
+  for (let i=0; i<42; i++){
+    const dd = addDays(start, i), k = dKey(dd), list = (byDay.get(k)||[]).sort((a,b)=>ts(a.v.scheduledAt)-ts(b.v.scheduledAt));
+    const max = phone ? 2 : 3;
+    const cell = el(`<button type="button" class="cmd${dd.getMonth()!==d.getMonth()?" out":""}${k===today?" today":""}" data-day="${k}" aria-label="${esc(dd.toDateString()+", "+list.length+" job(s). Open the day.")}"><span class="dn">${dd.getDate()}</span>${list.slice(0,max).map(it=>`<span class="mch" style="--c:var(--${it.un?"warn":it.sup?"violet":STATUS[it.j.status]?.c||"info"})">${esc(fmtTime(it.v.scheduledAt))} ${esc(it.j.refNumber)}</span>`).join("")}${list.length>max?`<span class="more">+${list.length-max} more</span>`:""}</button>`);
+    g.appendChild(cell);
+  }
+  return g;
+}
+function calListEl(c, lanes, phone){
+  const d0 = dFromKey(c.date), ls = calFilterIds(c, lanes, phone), all = !phone && !lanes.some(l=>l.u.id===c.tech);
+  const w = el(`<div class="cl"></div>`);
+  let n = 0;
+  for (let i=0; i<14; i++){
+    const key = dKey(addDays(d0, i));
+    const items = []; ls.forEach(l=> laneJobs(l, key).forEach(it=>items.push(it)));
+    if (all) calUnassigned().forEach(j=>{ const v = calView(j), dd = validDate(v.scheduledAt); if (dd && dKey(dd)===key) items.push({j, v, un:true}); });
+    if (!items.length) continue;
+    n += items.length;
+    w.appendChild(el(`<h3>${esc(dFromKey(key).toLocaleDateString(undefined,{weekday:"long", month:"long", day:"numeric", year:"numeric"}))}</h3>`));
+    items.sort((a,b)=>ts(a.v.scheduledAt)-ts(b.v.scheduledAt)).forEach(it=>{
+      const j = it.j, v = it.v, t = userById(v.technicianId);
+      const r = el(`<div class="clrow"><span class="t">${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(endIso(v.scheduledAt, durOf(v))))}</span>
+        <span class="x"><b>${esc(j.refNumber)}</b> · ${esc(customerById(j.customerId)?.name||"")}${isClosed(j)?` <span class="pill slate">Closed</span>`:""}${supMissing(v)?` <span class="pill bad">Supervisor needed</span>`:""}<span>${it.un?`<span class="pill warn">Unassigned</span>`:esc(t?.name||"")}${it.sup?" · you supervise":""}${isGasJob(j)?" · needs "+esc(needOf(v)):""}${v.supervisorId?" · supervisor "+esc(supText(v)):""}</span><span>${esc(j.siteAddress||"")}</span></span>
+        <button type="button" class="btn sm" data-open>Details</button>${!it.sup && calCanDrag(j)?`<button type="button" class="btn sm" data-move>Move / Reassign</button>`:""}</div>`);
+      $("[data-open]", r).addEventListener("click", ()=>calJobSheet(j));
+      $("[data-move]", r)?.addEventListener("click", ()=>calMoveForm(j));
+      w.appendChild(r);
+    });
+  }
+  if (!n) w.appendChild(el(`<div>${emptyState("calendar","Nothing scheduled in these 14 days.")}</div>`));
+  return w;
+}
+
+/* ---- pointer drag (mouse: drag at once; touch / pen: long-press first) ---- */
+function calWire(wrap, sc){
+  sc.addEventListener("scroll", ()=>{ calState().scroll[calState().view] = {x:sc.scrollLeft, y:sc.scrollTop}; }, {passive:true});
+  wrap.addEventListener("pointerdown", calDown);
+  /* A native drag (selected text, images) would cancel the pointer drag. */
+  wrap.addEventListener("dragstart", e=>{ if (e.target.closest?.(".calmain")) e.preventDefault(); });
+  wrap.addEventListener("click", calClick);
+  wrap.addEventListener("keydown", e=>{ if ((e.key==="Enter" || e.key===" ") && e.target.matches?.(".cev,.ctray")){ e.preventDefault(); calOpenItem(e.target); } });
+  wrap.addEventListener("contextmenu", e=>{ if (e.target.closest?.(".cev,.ctray") || CAL_DRAG) e.preventDefault(); });
+}
+/* While a drag runs, the page must not scroll under the finger (touch-action is only switched off during the drag / on the handle). */
+document.addEventListener("touchmove", e=>{ if (CAL_DRAG && e.cancelable) e.preventDefault(); }, {passive:false});
+/* Esc cancels a drag in progress (nothing is changed). */
+document.addEventListener("keydown", e=>{
+  if (e.key!=="Escape" || !CAL_PTR) return;
+  const st = CAL_PTR; calListenOff(); clearTimeout(st.timer); CAL_PTR = null;
+  if (st.started){ CAL_SUPPRESS = Date.now(); calCleanup(st); toast("Drag cancelled — nothing was changed."); }
+}, true);
+function calMinAt(col, y){ const r = col.getBoundingClientRect(); return (y - r.top) / r.height * 1440; }
+const calSnap = m=> Math.round(m/CAL_SNAP)*CAL_SNAP;
+function calDown(e){
+  if (CAL_PTR || CAL_DRAG || (e.pointerType==="mouse" && e.button!==0)) return;
+  const t = e.target;
+  const ev = t.closest(".cev"), rs = t.closest("[data-rs]"), tr = t.closest(".ctray"), col = t.closest("[data-col],[data-wcell]");
+  let mode = null;
+  if (ev && ev.hasAttribute("data-drag")) mode = rs ? "resize" : "move";
+  else if (tr && tr.hasAttribute("data-drag")) mode = "tray";
+  else if (col && !ev && col.hasAttribute("data-col") && col.hasAttribute("data-drop") && can.createJob()) mode = "create";
+  else if (col || ev) mode = "none"; /* only a tap or (phone) a swipe to the next technician */
+  else return;
+  const src = ev || tr || null;
+  const st = {mode, src, job:src ? jobById(src.dataset.id) : null, pid:e.pointerId, type:e.pointerType, x0:e.clientX, y0:e.clientY, x:e.clientX, y:e.clientY, started:false, moved:false, col0:col, wrap:e.currentTarget};
+  if ((mode==="move" || mode==="resize" || mode==="tray") && !st.job) return;
+  if (mode==="move" && col && col.hasAttribute("data-col")){ const r = ev.getBoundingClientRect(); st.grab = (e.clientY - r.top) / col.getBoundingClientRect().height * 1440; }
+  if (mode==="create") st.m0 = Math.max(0, Math.min(1440-CAL_SNAP, Math.floor(calMinAt(col, e.clientY)/CAL_SNAP)*CAL_SNAP));
+  CAL_PTR = st;
+  document.addEventListener("pointermove", calPtrMove, {passive:false});
+  document.addEventListener("pointerup", calPtrUp);
+  document.addEventListener("pointercancel", calPtrCancel);
+  if (mode==="resize"){ e.preventDefault(); calBegin(st); }
+  else if (mode!=="none" && e.pointerType!=="mouse") st.timer = setTimeout(()=>calBegin(st), CAL_LONG);
+}
+function calListenOff(){
+  document.removeEventListener("pointermove", calPtrMove, {passive:false});
+  document.removeEventListener("pointerup", calPtrUp);
+  document.removeEventListener("pointercancel", calPtrCancel);
+}
+function calPtrMove(e){
+  const st = CAL_PTR; if (!st || e.pointerId!==st.pid) return;
+  st.x = e.clientX; st.y = e.clientY;
+  if (!st.started){
+    const dist = Math.hypot(st.x-st.x0, st.y-st.y0);
+    if (st.type==="mouse"){ if (dist>4 && st.mode!=="none") calBegin(st); }
+    else if (dist>10){ clearTimeout(st.timer); st.timer = null; st.moved = true; }
+    if (!st.started) return;
+  }
+  if (e.cancelable) e.preventDefault();
+  calTrack(st);
+}
+function calPtrUp(e){
+  const st = CAL_PTR; if (!st || e.pointerId!==st.pid) return;
+  calListenOff(); clearTimeout(st.timer); CAL_PTR = null;
+  if (st.started){ st.x = e.clientX; st.y = e.clientY; CAL_SUPPRESS = Date.now(); calDrop(st); return; }
+  /* Phone: a sideways swipe on the calendar shows the next / previous technician. */
+  if (st.type!=="mouse" && st.moved && calIsPhone() && !(st.src && st.src.closest(".caltray"))){
+    const dx = e.clientX-st.x0, dy = e.clientY-st.y0;
+    if (Math.abs(dx)>60 && Math.abs(dx)>2*Math.abs(dy)){ CAL_SUPPRESS = Date.now(); calStepTech(dx<0 ? 1 : -1); }
+  }
+}
+function calPtrCancel(e){
+  const st = CAL_PTR; if (!st || e.pointerId!==st.pid) return;
+  calListenOff(); clearTimeout(st.timer); CAL_PTR = null;
+  if (st.started){ calCleanup(st); toast("Drag cancelled — nothing was changed."); }
+}
+function calBegin(st){
+  if (st.started || CAL_PTR!==st || st.mode==="none") return;
+  clearTimeout(st.timer); st.timer = null;
+  st.started = true; CAL_DRAG = st;
+  st.wrap.classList.add("dragging");
+  if (st.src) st.src.classList.add("lifted");
+  if (st.type!=="mouse") try{ navigator.vibrate && navigator.vibrate(12); }catch(e){}
+  st.float = el(`<div class="cfloat" role="status" aria-live="polite"></div>`); document.body.appendChild(st.float);
+  calTrack(st); calAutoScroll(st);
+}
+function calCleanup(st){
+  if (st.raf) cancelAnimationFrame(st.raf);
+  st.ghost?.remove(); st.float?.remove();
+  $$(".cwcell.ok,.cwcell.warn,.cwcell.bad,.caltray.drop").forEach(x=>x.classList.remove("ok","warn","bad","drop"));
+  st.wrap.classList.remove("dragging"); st.src?.classList.remove("lifted");
+  if (CAL_DRAG===st) CAL_DRAG = null;
+}
+/* Where the job would go, and the same check as on save (with what is loaded). */
+function calTrack(st){
+  const j = st.job, hit = document.elementFromPoint(st.x, st.y);
+  $$(".cwcell.ok,.cwcell.warn,.cwcell.bad,.caltray.drop").forEach(x=>x.classList.remove("ok","warn","bad","drop"));
+  let tgt = null;
+  if (st.mode==="resize"){
+    /* The bottom edge follows the pointer from where it was grabbed (not the pointer's absolute place). */
+    const col = st.col0, v = calView(j), s = minOfDay(validDate(v.scheduledAt));
+    const end = Math.max(s+CAL_SNAP, Math.min(1440, calSnap(s + durOf(v) + (st.y - st.y0) / col.getBoundingClientRect().height * 1440)));
+    tgt = {col, techId:v.technicianId||null, start:v.scheduledAt, dur:end-s, s};
+  } else if (st.mode==="create"){
+    const col = st.col0, m = calSnap(calMinAt(col, st.y));
+    const a = Math.min(st.m0, m), b = Math.max(st.m0+CAL_SNAP, m);
+    const s = Math.max(0, a), e2 = Math.min(1440, Math.max(s+CAL_SNAP, b));
+    tgt = {col, techId:col.dataset.tech||null, start:atMin(dFromKey(col.dataset.date), s).toISOString(), dur:e2-s, s};
+  } else {
+    const tray = hit && hit.closest("[data-tray]");
+    const col = hit && hit.closest("[data-col][data-drop]"), cell = hit && hit.closest("[data-wcell][data-drop]");
+    const v = calView(j), dur = durOf(v);
+    if (tray && st.mode==="move"){ tray.classList.add("drop"); tgt = {tray:true}; }
+    else if (col){
+      const s = Math.max(0, Math.min(1440-CAL_SNAP, calSnap(calMinAt(col, st.y) - (st.mode==="move" ? (st.grab||0) : 0))));
+      tgt = {col, techId:col.dataset.tech, start:atMin(dFromKey(col.dataset.date), s).toISOString(), dur, s};
+    } else if (cell){
+      const d0 = validDate(v.scheduledAt), m = d0 ? minOfDay(d0) : 9*60;
+      tgt = {cell, techId:cell.dataset.tech, start:atMin(dFromKey(cell.dataset.date), m).toISOString(), dur};
+    }
+  }
+  st.tgt = tgt;
+  if (!tgt){ st.ghost?.remove(); st.check = null; calFloat(st, "", "Drop on a technician's time."); return; }
+  if (tgt.tray){ st.ghost?.remove(); st.check = {blocks:[], warns:[]}; calFloat(st, "ok", "Drop here to make it unassigned."); return; }
+  const chk = st.mode==="create"
+    ? schedCheck({techId:tgt.techId, start:tgt.start, dur:tgt.dur, trade:S.config.activeTheme, need:"G3", fromTechId:null})
+    : schedCheck(checkInput(calView(j), {techId:tgt.techId||null, start:tgt.start, dur:tgt.dur, fromTechId:j.technicianId||null}));
+  st.check = chk;
+  const kind = chk.blocks.length ? "bad" : chk.warns.length ? "warn" : "ok";
+  const reason = chk.blocks[0] || chk.warns[0] || "";
+  const who = tgt.techId ? userById(tgt.techId)?.name||"" : "Unassigned";
+  const txt = `${fmtTime(tgt.start)}–${fmtTime(endIso(tgt.start, tgt.dur))} · ${who}`;
+  if (tgt.col){
+    const pph = calPph();
+    if (!st.ghost) st.ghost = el(`<div class="cghost" aria-hidden="true"></div>`);
+    st.ghost.className = "cghost "+kind;
+    st.ghost.style.top = (tgt.s*pph/60)+"px"; st.ghost.style.height = Math.max(14, tgt.dur*pph/60-2)+"px";
+    st.ghost.innerHTML = `${esc(txt)}${reason?`<small>${esc(reason)}</small>`:""}`;
+    if (st.ghost.parentNode!==tgt.col) tgt.col.appendChild(st.ghost);
+  } else { st.ghost?.remove(); tgt.cell.classList.add(kind); }
+  calFloat(st, kind, txt+(reason?" — "+reason:""));
+}
+function calFloat(st, kind, text){
+  const f = st.float; if (!f) return;
+  f.className = "cfloat "+(kind||""); f.textContent = text;
+  const x = Math.min(window.innerWidth - 250, st.x + 14), y = Math.min(window.innerHeight - 60, st.y + 16);
+  f.style.left = Math.max(4, x)+"px"; f.style.top = Math.max(4, y)+"px";
+}
+function calAutoScroll(st){
+  const step = ()=>{
+    if (CAL_DRAG!==st) return;
+    const sc = $("#calScroll");
+    if (sc){
+      const r = sc.getBoundingClientRect(), E = 40; let dy = 0, dx = 0;
+      /* Only after the pointer has been well inside the calendar once — so passing the edge on the way in (e.g. from
+         the Unassigned tray above it on a phone) doesn't scroll. */
+      if (st.y > r.top+E && st.y < r.bottom-E && st.x > r.left && st.x < r.right) st.inside = true;
+      if (!st.inside){ st.raf = requestAnimationFrame(step); return; }
+      if (st.y < r.top+E && st.y > r.top-60) dy = -Math.min(18, Math.ceil((r.top+E-st.y)/3)); else if (st.y > r.bottom-E) dy = Math.min(18, Math.ceil((st.y-(r.bottom-E))/3));
+      if (st.x > r.left && st.x < r.left+E) dx = -Math.min(18, Math.ceil((r.left+E-st.x)/3)); else if (st.x > r.right-E && st.x < r.right+60) dx = Math.min(18, Math.ceil((st.x-(r.right-E))/3));
+      if (dx || dy){ const t0 = sc.scrollTop, l0 = sc.scrollLeft; sc.scrollTop += dy; sc.scrollLeft += dx; if (sc.scrollTop!==t0 || sc.scrollLeft!==l0) calTrack(st); }
+    }
+    st.raf = requestAnimationFrame(step);
+  };
+  st.raf = requestAnimationFrame(step);
+}
+function calDrop(st){
+  calTrack(st);
+  const tgt = st.tgt, chk = st.check, j = st.job;
+  calCleanup(st);
+  if (!tgt){ toast("Not moved — drop the job on a technician's time.", "bad"); return; }
+  if (st.mode==="create"){ openJobForm(null, {technicianId:tgt.techId, scheduledAt:tgt.start, durationMin:tgt.dur}); return; }
+  if (tgt.tray){ calMove(j, {technicianId:null}); return; }
+  const target = {technicianId:tgt.techId||null, scheduledAt:tgt.start, durationMin:tgt.dur};
+  if (chk && chk.blocks.length){
+    /* Only the supervisor is missing (R28): open the Move / Reassign form at the new place, so it can be named there. */
+    if (chk.needSup && chk.blocks.every(b=>/^Licence: .* Supervisor needed/.test(b))){ toast("Supervisor needed — name a G2/G1 supervisor and the type to finish this move.", "bad"); calMoveForm(j, target); return; }
+    toast("Not moved — "+chk.blocks[0], "bad"); return;
+  }
+  calMove(j, target);
+}
+function calOpenItem(n){
+  const j = jobById(n.dataset.id); if (j) calJobSheet(j);
+}
+function calClick(e){
+  if (Date.now()-CAL_SUPPRESS < 450){ e.preventDefault(); e.stopPropagation(); return; }
+  const t = e.target;
+  const item = t.closest(".cev,.ctray"); if (item){ calOpenItem(item); return; }
+  const day = t.closest("[data-day]"); if (day){ const c = calState(); c.date = day.dataset.day; c.view = "day"; renderMain(); return; }
+  const col = t.closest("[data-col][data-drop]"), cell = t.closest("[data-wcell][data-drop]");
+  if (col) calSlotSheet(col.dataset.tech, col.dataset.date, Math.max(0, Math.min(1440-CAL_SNAP, Math.floor(calMinAt(col, e.clientY)/CAL_SNAP)*CAL_SNAP)));
+  else if (cell) calSlotSheet(cell.dataset.tech, cell.dataset.date, 9*60);
+}
+
+/* ---- sheets and the Move / Reassign form (the non-drag way) ---- */
+function calJobSheet(j){
+  const v = calView(j), t = userById(v.technicianId), c = customerById(j.customerId);
+  const canOpen = !isField() || j.technicianId===S.userId;
+  const chk = v.technicianId ? schedCheck(checkInput(v, {fromTechId:v.technicianId})) : {blocks:[], warns:[]};
+  const issues = chk.blocks.concat(chk.warns).filter(x=>!/^Off-team/.test(x));
+  const body = el(`<div>${modalHead(j.refNumber, c?.name||"")}
+    <div class="stack tight">
+      <div class="row">${icon("clock","sm")}<span>${esc(fmtDate(v.scheduledAt))} – ${esc(fmtTime(endIso(v.scheduledAt, durOf(v))))} (${durOf(v)} min)</span></div>
+      <div class="row">${icon("user","sm")}<span>${t?esc(t.name)+(licOf(t)!=="none"?" · "+esc(licOf(t)):""):`<span class="pill warn">Unassigned</span>`}</span></div>
+      <div class="row">${icon("pin","sm")}<span>${esc(j.siteAddress||"")}</span></div>
+      <div class="row">${statusPill(j.status)} <span class="hint">${esc(THEMES[j.requiredTrade]?.label||"")} · ${esc(cap(j.jobType))}</span></div>
+      ${isGasJob(j)?`<div class="row">${icon("shield","sm")}<span>Requires licence: <b>${esc(needOf(v))}</b>${v.supervisorId?" · Supervisor: "+esc(supText(v)):""}</span></div>`:""}
+      ${supMissing(v)?`<div class="callout bad">${icon("alert","sm")}<div>Supervisor needed: a G3 is assigned to a job above G3 scope without a named G2/G1 supervisor (R28).</div></div>`:""}
+      ${issues.map(x=>`<div class="callout warn calwarn">${icon("alert","sm")}<div>${esc(x)}</div></div>`).join("")}
+    </div>
+    <div class="mf"><button type="button" class="btn" data-close>Close</button>${canOpen?`<button type="button" class="btn" data-open>${icon("eye","sm")} Open job</button>`:""}${calCanDrag(j)?`<button type="button" class="btn primary" data-move>Move / Reassign</button>`:""}</div></div>`);
+  $("[data-open]", body)?.addEventListener("click", ()=>openJob(j.id));
+  $("[data-move]", body)?.addEventListener("click", ()=>calMoveForm(j));
+  showModal(body, {sheet:true, noFocus:true});
+}
+function calSlotSheet(techId, key, min){
+  const tech = userById(techId), d = dFromKey(key); if (!d) return;
+  const when = atMin(d, min);
+  const mayNew = can.createJob() && (isSolo() ? techId===S.userId : canSeeTech(techId));
+  const un = can.editJob() ? calUnassigned().filter(calCanDrag) : [];
+  if (!mayNew && !un.length) return;
+  const body = el(`<div>${modalHead("New job here", `${tech?.name||""} · ${fmtDate(when.toISOString())}`)}
+    <div class="stack tight">${mayNew?`<button type="button" class="btn primary block" data-new>${icon("plus","sm")} New job here</button>`:""}
+    ${un.length?`<h4 class="mt">Or place an unassigned job here</h4>${un.map(j=>`<button type="button" class="btn block" style="justify-content:flex-start" data-place="${esc(j.id)}"><b class="mono">${esc(j.refNumber)}</b> · ${esc(customerById(j.customerId)?.name||"")} · ${durOf(j)} min</button>`).join("")}`:""}</div>
+    <div class="mf"><button type="button" class="btn" data-close>Cancel</button></div></div>`);
+  $("[data-new]", body)?.addEventListener("click", ()=>openJobForm(null, {technicianId:techId, scheduledAt:when.toISOString(), durationMin:60}));
+  $$("[data-place]", body).forEach(b=>b.addEventListener("click", ()=>{
+    const j = jobById(b.dataset.place); if (!j) return;
+    const target = {technicianId:techId, scheduledAt:when.toISOString(), durationMin:durOf(j)};
+    const chk = schedCheck(checkInput(j, {techId, start:target.scheduledAt, dur:target.durationMin, fromTechId:null}));
+    if (chk.blocks.length && chk.needSup && chk.blocks.every(x=>/^Licence: .* Supervisor needed/.test(x))){ toast("Supervisor needed — name a G2/G1 supervisor and the type.", "bad"); calMoveForm(j, target); return; }
+    closeOverlay(); calMove(j, target);
+  }));
+  showModal(body, {sheet:true, noFocus:true});
+}
+function durOptions(cur){
+  const list = []; for (let m=15; m<=480; m+=15) list.push(m); [540,600,720,960,1440].forEach(m=>list.push(m));
+  if (!list.includes(cur)) list.push(cur);
+  return list.sort((a,b)=>a-b).map(m=>`<option value="${m}" ${m===cur?"selected":""}>${m<60?m+" min":Math.floor(m/60)+" h"+(m%60?" "+(m%60)+" min":"")}</option>`).join("");
+}
+/* Required licence + supervisor fields (gas jobs only). Shared by the job form and Move / Reassign. */
+function supFieldsHtml(v, gas){
+  const sups = supCandidates();
+  const cur = v?.supervisorId && !sups.some(u=>u.id===v.supervisorId) ? `<option value="${esc(v.supervisorId)}" selected>${esc(userById(v.supervisorId)?.name||"(unknown — "+v.supervisorId+")")} — not an active G2/G1</option>` : "";
+  return `<div class="field" data-gasonly ${gas?"":"hidden"}><label>Requires licence</label><select name="requiredLicence">${LIC_NEED.map(l=>`<option value="${l}" ${needOf(v)===l?"selected":""}>${l}</option>`).join("")}</select><div class="hint">Set by the dispatcher (default G3). The app has no list of which job needs which licence.</div></div>
+    <div class="field" data-gasonly ${gas?"":"hidden"}><label>Supervisor (G2 / G1)</label><select name="supervisorId"><option value="">None</option>${cur}${sups.map(u=>`<option value="${esc(u.id)}" ${v?.supervisorId===u.id?"selected":""}>${esc(userLabel(u))}</option>`).join("")}</select><div class="hint">Needed when a G3 is assigned to a job above G3 scope (R28, not yet checked).</div></div>
+    <div class="field" data-gasonly ${gas?"":"hidden"}><label>Supervision type</label><select name="supervisionType"><option value="">—</option>${Object.entries(SUP_TYPES).map(([k,l])=>`<option value="${k}" ${v?.supervisionType===k?"selected":""}>${esc(l)}</option>`).join("")}</select></div>`;
+}
+const checkHtml = chk=> chk.blocks.map(x=>`<div class="callout bad" data-block>${icon("alert","sm")}<div><b>${esc(x)}</b></div></div>`).join("") + chk.warns.map(x=>`<div class="callout warn">${icon("alert","sm")}<div>${esc(x)}</div></div>`).join("");
+function calMoveForm(j, pre){
+  if (!calCanDrag(j)){ toast(isClosed(j) ? "This job is closed — it can't be moved." : "Your role can't move this job.", "bad"); return; }
+  const v = Object.assign({}, calView(j), pre||{});
+  const gas = isGasJob(j), inReview = j.status==="completion_review";
+  const lanes = calTechs();
+  const curT = v.technicianId && !lanes.some(u=>u.id===v.technicianId) ? userById(v.technicianId) : null;
+  const techOpts = isSolo() ? `<option value="${esc(S.userId)}" selected>${esc(userLabel(me()))}</option>`
+    : `<option value="">Unassigned</option>${curT?`<option value="${esc(curT.id)}" selected>${esc(userLabel(curT))}</option>`:""}${lanes.map(u=>`<option value="${esc(u.id)}" ${v.technicianId===u.id?"selected":""}>${esc(userLabel(u))}</option>`).join("")}`;
+  const d = validDate(v.scheduledAt) || new Date();
+  const b = el(`<form>${modalHead("Move / Reassign "+j.refNumber, customerById(j.customerId)?.name||"")}
+    <div class="grid g2">
+      <div class="field"><label>Technician</label><select name="tech" ${isSolo()||inReview?"disabled":""}>${techOpts}</select>${inReview?`<div class="hint">Locked while waiting for review.</div>`:""}</div>
+      <div class="field"><label>Date *</label><input type="date" name="date" value="${esc(dKey(d))}"></div>
+      <div class="field"><label>Start time *</label><input type="time" name="time" step="900" value="${pad2(d.getHours())}:${pad2(d.getMinutes())}"></div>
+      <div class="field"><label>Length *</label><select name="dur">${durOptions(durOf(v))}</select></div>
+      ${supFieldsHtml(v, gas)}
+    </div>
+    <div id="cmw" class="stack tight mt" aria-live="polite"></div>
+    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
+  const whenOf = ()=>{ const dd = dFromKey(b.date.value), m = /^(\d{1,2}):(\d{2})/.exec(b.time.value||""); return dd && m ? new Date(dd.getFullYear(), dd.getMonth(), dd.getDate(), +m[1], +m[2]) : null; };
+  const target = ()=>{ const w = whenOf(); const t = {technicianId:isSolo() ? S.userId : (b.tech.value||null), scheduledAt:w ? w.toISOString() : null, durationMin:Number(b.dur.value)};
+    if (gas){ t.requiredLicence = b.requiredLicence.value; t.supervisorId = b.supervisorId.value||null; t.supervisionType = b.supervisionType.value||null; } return t; };
+  const draw = ()=>{ const t = target(); $("#cmw", b).innerHTML = checkHtml(schedCheck(checkInput(j, {techId:t.technicianId, start:t.scheduledAt, dur:t.durationMin, need:gas?t.requiredLicence:needOf(j), supervisorId:gas?t.supervisorId:j.supervisorId||null, supervisionType:gas?t.supervisionType:j.supervisionType||null}))); };
+  ["tech","date","time","dur","requiredLicence","supervisorId","supervisionType"].forEach(n=> b[n]?.addEventListener("change", draw));
+  draw();
+  showModal(b);
+  onSubmit(b, async ()=>{
+    if (!dFromKey(b.date.value)){ fieldErr(b.date, "Pick a date."); return; }
+    if (!whenOf()){ fieldErr(b.time, "Pick a start time."); return; }
+    const t = target();
+    const chk = schedCheck(checkInput(j, {techId:t.technicianId, start:t.scheduledAt, dur:t.durationMin, need:gas?t.requiredLicence:needOf(j), supervisorId:gas?t.supervisorId:j.supervisorId||null, supervisionType:gas?t.supervisionType:j.supervisionType||null}));
+    if (chk.blocks.length){ draw(); fieldErr(/[Ss]upervis/.test(chk.blocks[0]) && gas ? b.supervisorId : b.tech, chk.blocks[0]); return; }
+    const ok = await calMove(j, t, {form:true});
+    if (ok) closeOverlay(); else draw();
+  });
+}
+
+/* ---- supervision on the job (R28): details and the contact log (into the job history) ---- */
+function supervisionSheet(j){
+  const s = sub(j.id), sup = userById(j.supervisorId), t = userById(j.technicianId);
+  const contacts = liveNotes(s).filter(n=>n.supervision);
+  const may = can.note(j) && !!sup;
+  const b = el(`<form>${modalHead("Supervision · "+j.refNumber, "Rule R28 — not yet checked against the code")}
+    <div class="stack tight">
+      <div>Requires licence: <b>${esc(needOf(j))}</b> · Technician: ${t?esc(t.name)+" ("+esc(licOf(t))+")":"Unassigned"}</div>
+      <div>Supervisor: ${sup?`<b>${esc(sup.name)}</b> (${esc(licOf(sup))}) · ${esc(supTypeOk(j.supervisionType)?SUP_TYPES[j.supervisionType]:"type not set")}`:`<span class="pill bad">No supervisor named</span>`}</div>
+      ${supMissing(j)?`<div class="callout bad">${icon("alert","sm")}<div>A G3 is assigned to a job above G3 scope without a named G2/G1 supervisor.</div></div>`:""}
+    </div>
+    <h4 class="mt" style="margin-bottom:6px">Supervision contact log</h4><div class="stack tight" data-list></div>
+    ${may?`<div class="field mt"><label>Contact type *</label><select name="ctype">${SUP_CONTACTS.map(x=>`<option>${esc(x)}</option>`).join("")}</select></div>
+    <div class="field mt"><label>What was discussed or checked</label><textarea name="ctext" placeholder="e.g. Called Priya, sent photos of the venting; she confirmed the clearances."></textarea></div><div data-bar class="mt"></div>`:sup?"":`<div class="hint mt">Name a supervisor on the job (Edit or Move / Reassign) to log contact.</div>`}
+    <div class="mf"><button type="button" class="btn" data-close>Close</button>${may?`<button class="btn primary">Save to job history</button>`:""}</div></form>`);
+  const list = $("[data-list]", b);
+  if (!contacts.length) list.appendChild(el(`<div class="hint">No supervision contact logged yet.</div>`));
+  contacts.forEach(n=> list.appendChild(noteEl(j, n, false)));
+  showModal(b, {noFocus:true});
+  if (!may) return;
+  const bar = addBar({textarea:b.ctext}); $("[data-bar]", b).appendChild(bar.node);
+  onSubmit(b, async ()=>{
+    const text = b.ctext.value.trim(), pend = bar.pending();
+    if (!text && !pend.length){ fieldErr(b.ctext, "Write what was discussed, or add a photo, video or recording."); return; }
+    if (!(await freshJob(j, OPEN_STATUSES))) return;
+    if (!jobGate(j, can.note)) return;
+    const supNow = userById(j.supervisorId);
+    if (!supNow){ toast("No supervisor is named on this job any more — nothing was saved.", "bad"); return; }
+    const up = await saveAttachments(pend);
+    if (up.failed){ toast(`${up.failed} file(s) couldn't be uploaded. Nothing was saved — your entry is still here.`, "bad"); return; }
+    const type = SUP_CONTACTS.includes(b.ctype.value) ? b.ctype.value : "Other";
+    const rec = {text:`Supervision contact (${type}) with ${supNow.name}${text?": "+text:""}`, supervision:{type, supervisorId:supNow.id, supervisionType:j.supervisionType||null}, by:me()?.name||ROLE_LABELS[S.role], byId:S.userId, at:now()};
+    if (up.saved.length) rec.attachments = up.saved;
+    const id = await addDoc("jobs/"+j.id+"/notes", rec); if (!id) return;
+    sub(j.id).notes.unshift(Object.assign({id}, rec)); bar.clear();
+    await logEvent(j.id, "supervision", {note:`Supervision contact logged (${type}) with ${supNow.name}${up.saved.length?` · ${up.saved.length} attachment(s)`:""}`});
+    if (supNow.id!==S.userId) await notify(`${rec.by} logged a supervision contact on ${j.refNumber}.`, {toUser:supNow.id, jobId:j.id});
+    closeOverlay(); toast("Supervision contact saved to the job history."); render();
+  });
+}
+
+/* ---- Settings → Teams and Company rules (owner only) ---- */
+function renderTeamsTab(box){
+  const list = objList(S.teams).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  const head = el(`<div class="stack" style="max-width:860px">
+    <div class="callout">${icon("lock","sm")}<div><b>Who sees which calendar.</b> The owner sees every technician. Dispatchers and supervisors see only the technicians in the teams they manage. Technicians, apprentices and Solo see only their own calendar (not configurable). ${esc(PRIVACY_NOTE)}</div></div>
+    <div><button type="button" class="btn primary" id="newTeam">${icon("plus","sm")} New team</button></div><div class="grid g2" id="tl"></div></div>`);
+  $("#newTeam", head).addEventListener("click", ()=>teamForm());
+  const tl = $("#tl", head);
+  if (!list.length) tl.appendChild(el(`<div class="card">${emptyState("users","No teams yet. Dispatchers and supervisors see no technicians until they manage a team.")}</div>`));
+  list.forEach(t=>{
+    const names = ids=> idList(ids).map(id=>userById(id)).filter(Boolean);
+    const c = el(`<div class="card" style="${t.active===false?"opacity:.55":""}"><div class="row between"><b>${esc(t.name||"(no name)")}</b><button type="button" class="btn ghost sm" aria-label="Edit team">${icon("pencil","sm")}</button></div>
+      <div class="hint mt">Technicians</div><div class="row wrap" style="margin-top:4px">${names(t.memberIds).map(u=>`<span class="pill nodot info">${esc(u.name)}</span>`).join("")||`<span class="hint">None</span>`}</div>
+      <div class="hint mt">Managers (dispatchers / supervisors)</div><div class="row wrap" style="margin-top:4px">${names(t.managerIds).map(u=>`<span class="pill nodot violet">${esc(u.name)}</span>`).join("")||`<span class="hint">None</span>`}</div>
+      ${t.active===false?`<div class="mt"><span class="pill slate">Not in use</span></div>`:""}</div>`);
+    $("button", c).addEventListener("click", ()=>teamForm(t));
+    tl.appendChild(c);
+  });
+  box.appendChild(head);
+}
+function teamForm(t){
+  const techs = activeUsers().filter(u=>u.role==="technician" || u.role==="apprentice").sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  const mgrs = activeUsers().filter(u=>u.role==="dispatcher" || u.role==="supervisor").sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  const mem0 = idList(t?.memberIds), man0 = idList(t?.managerIds);
+  const box = (name, list, sel)=> list.map(u=>`<label class="check"><input type="checkbox" name="${name}" value="${esc(u.id)}" ${sel.includes(u.id)?"checked":""}><span>${esc(userLabel(u))}</span></label>`).join("") || `<div class="hint">Nobody with this role yet.</div>`;
+  const b = el(`<form>${modalHead(t?"Edit team":"New team", "Every change is saved to the Audit log.")}
+    <div class="field"><label>Team name *</label><input name="name" maxlength="60" value="${esc(t?.name||"")}"></div>
+    <h4 class="mt" style="margin-bottom:6px">Technicians in this team</h4><div class="stack tight">${box("mem", techs, mem0)}</div>
+    <h4 class="mt" style="margin-bottom:6px">Managers (see and dispatch this team)</h4><div class="stack tight">${box("man", mgrs, man0)}</div>
+    ${t?`<label class="check mt"><input type="checkbox" name="active" ${t.active!==false?"checked":""}><span>In use (unticking hides the team but keeps its history)</span></label>`:""}
+    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
+  showModal(b);
+  const vals = name=> $$(`input[name=${name}]:checked`, b).map(x=>x.value);
+  const name0 = String(t?.name||"").trim(), act0 = t ? t.active!==false : true;
+  const nm = ids=> ids.map(id=>userById(id)?.name||id).join(", ");
+  onSubmit(b, async ()=>{
+    if (!roleGate(can.manage(), "Only an owner can change teams.")) return;
+    const name = b.name.value.trim(); if (!name){ fieldErr(b.name, "Give the team a name."); return; }
+    const mem = vals("mem"), man = vals("man");
+    if (!t){
+      const id = uid("team"), rec = {name, memberIds:mem, managerIds:man, active:true, createdAt:now(), createdBy:me()?.name||""};
+      if (!(await writeDoc("teams/"+id, rec))) return;
+      S.teams.push(Object.assign({id}, rec));
+      await auditAdd({type:"team", teamId:id, what:`Team created — ${name}. Technicians: ${nm(mem)||"none"}. Managers: ${nm(man)||"none"}.`});
+      closeOverlay(); toast("Team saved."); render(); return;
+    }
+    /* Only what was changed here is written; added / removed people are applied to the latest lists. */
+    const addM = mem.filter(x=>!mem0.includes(x)), remM = mem0.filter(x=>!mem.includes(x));
+    const addG = man.filter(x=>!man0.includes(x)), remG = man0.filter(x=>!man.includes(x));
+    const act = b.active.checked;
+    if (name===name0 && !addM.length && !remM.length && !addG.length && !remG.length && act===act0){ closeOverlay(); return; }
+    let fresh; try{ const snap = await db.doc("teams/"+t.id).get(); if (!snap.exists){ toast("This team no longer exists.", "bad"); return; } fresh = snap.data()||{}; }
+    catch(e){ console.error(e); toast("Couldn't check the latest version of this team. Try again.", "bad"); return; }
+    const patch = {};
+    if (name!==name0) patch.name = name;
+    if (addM.length || remM.length) patch.memberIds = idList(fresh.memberIds).filter(x=>!remM.includes(x)).concat(addM.filter(x=>!idList(fresh.memberIds).includes(x)));
+    if (addG.length || remG.length) patch.managerIds = idList(fresh.managerIds).filter(x=>!remG.includes(x)).concat(addG.filter(x=>!idList(fresh.managerIds).includes(x)));
+    if (act!==act0) patch.active = act;
+    if (!(await writeDoc("teams/"+t.id, patch, true))) return;
+    Object.keys(t).forEach(k=>{ if (k!=="id") delete t[k]; }); Object.assign(t, fresh, patch);
+    const parts = [];
+    if ("name" in patch) parts.push(`name ${fresh.name||name0} → ${name}`);
+    if (addM.length) parts.push("technicians added: "+nm(addM)); if (remM.length) parts.push("technicians removed: "+nm(remM));
+    if (addG.length) parts.push("managers added: "+nm(addG)); if (remG.length) parts.push("managers removed: "+nm(remG));
+    if ("active" in patch) parts.push(act ? "back in use" : "not in use");
+    await auditAdd({type:"team", teamId:t.id, what:`Team changed — ${t.name}: ${parts.join("; ")}.`});
+    closeOverlay(); toast("Team saved."); render();
+  });
+}
+function renderRulesTab(box){
+  const cur = companyRules();
+  const f = el(`<form class="card" style="max-width:760px"><div class="stack">
+    <div class="callout warn">${icon("alert","sm")}<div><b>${esc(RULES_NOTE)}</b></div></div>
+    ${Object.entries(COMPANY_RULES).map(([k,r])=>`<fieldset class="check" style="flex-direction:column;gap:6px;margin:0"><legend style="font-weight:700;padding:0 4px">${esc(r.label)}</legend>${Object.entries(r.opts).map(([v,l])=>`<label class="row" style="gap:8px"><input type="radio" name="${k}" value="${esc(v)}" ${cur[k]===v?"checked":""}><span>${esc(l)}${v===r.def?" <span class=\"faint\">(default)</span>":""}</span></label>`).join("")}</fieldset>`).join("")}
+    <div class="hint">Every change is saved to the Audit log: who, when, and from → to. The rules apply on the calendar while dragging and again when a job is saved.</div>
+    <div class="mf" style="margin-top:4px"><button class="btn primary">Save company rules</button></div></div></form>`);
+  const open0 = cur;
+  onSubmit(f, async ()=>{
+    if (!roleGate(can.manage(), SETTINGS_ROLE_MSG)) return;
+    const mine = {};
+    Object.keys(COMPANY_RULES).forEach(k=>{ const v = $(`input[name=${k}]:checked`, f)?.value; if (v && Object.hasOwn(COMPANY_RULES[k].opts, v) && v!==open0[k]) mine[k] = v; });
+    if (!Object.keys(mine).length){ toast("Nothing changed."); return; }
+    let raw; try{ const snap = await db.doc("app/config").get(); raw = snap.exists ? (snap.data()||{}).companyRules : undefined; }
+    catch(e){ console.error(e); toast("Couldn't check the latest settings. Try again.", "bad"); return; }
+    const before = rulesOf(raw), next = Object.assign({}, before, mine);
+    const changed = Object.keys(mine).filter(k=>before[k]!==mine[k]);
+    if (!changed.length){ S.config.companyRules = before; toast("Nothing changed — these rules were already set on another device."); render(); return; }
+    if (!(await writeConfig({companyRules:next}))) return;
+    S.config.companyRules = next;
+    let logged = true;
+    for (const k of changed) logged = (await auditAdd({type:"company_rule", key:k, from:before[k], to:next[k], what:`Company rule changed — ${COMPANY_RULES[k].label}: ${COMPANY_RULES[k].opts[before[k]]} → ${COMPANY_RULES[k].opts[next[k]]}`})) && logged;
+    if (logged) toast("Company rules saved and logged.");
+    render();
+  });
+  box.appendChild(f);
+}
+/* The red "now" line follows the clock. */
+setInterval(()=>{ const pph = calPph(), m = minOfDay(new Date()); $$(".cgnow").forEach(n=>{ n.style.top = (m*pph/60)+"px"; }); }, 60000);
 </script>
 <script>
 /* ------------------------------ PREVIEW SEED (only when shared storage is unreachable) ------------------------------ */
@@ -6341,6 +7367,9 @@ async function seedPreview(){
   await ev("j1", [{type:"created", at:at(-16), by:"Marcus Ibe"},{type:"status", status:"en_route", at:at(-14,-3.5), by:"Jordan Cole"},{type:"status", status:"working", at:at(-14,-2.8), by:"Jordan Cole"},{type:"status", status:"completion_review", at:at(-14,-1), by:"Jordan Cole"},{type:"status", status:"completed", note:"Approved and closed", at:at(-14,2), by:"Priya Nandan"}]);
   await ev("j2", [{type:"created", note:"Assigned to Jordan Cole", at:at(-2), by:"Marcus Ibe"},{type:"status", status:"en_route", at:at(0,-3), by:"Jordan Cole"},{type:"status", status:"arrived", at:at(0,-2.6), by:"Jordan Cole"},{type:"status", status:"working", at:at(0,-2.5), by:"Jordan Cole"}]);
   await ev("j4", [{type:"created", at:at(-1), by:"Marcus Ibe"},{type:"status", status:"working", at:at(0,-3), by:"Alex Kim"},{type:"status", status:"completion_review", at:at(0,-1), by:"Alex Kim"}]);
+  /* Example teams (round 15): who each dispatcher / supervisor sees on the calendar. */
+  await put("teams", "t_north", {name:"North crew (example)", memberIds:["u_tech1","u_appr"], managerIds:["u_super","u_dispatch"], active:true, createdAt:at(-30), createdBy:"Dana Whitfield"});
+  await put("teams", "t_elec", {name:"Electrical crew (example)", memberIds:["u_tech2"], managerIds:["u_dispatch"], active:true, createdAt:at(-30), createdBy:"Dana Whitfield"});
   for (const id of ["j3","j5","j6","j7","j8"]) await ev(id, [{type:"created", at:jobs[id].createdAt, by:"Marcus Ibe"}]);
   await add("jobs/j1/notes", {text:"Annual maintenance. Cleaned flame sensor, replaced filter, combustion within spec.", by:"Jordan Cole", byId:"u_tech1", at:at(-14,-1.5)});
   await add("jobs/j1/media", {url:fakePhoto("Furnace — after", 210), category:"After", by:"Jordan Cole", byId:"u_tech1", at:at(-14,-1.4)});
@@ -6377,7 +7406,7 @@ async function resetExampleData(){
   const pvJobs = new Set(S.jobs.map(x=>x.id)), pvHz = new Set(S.hazards.map(x=>x.id));
   db = new MemDB();
   S.config = JSON.parse(JSON.stringify(CONFIG0));
-  Object.assign(S, {users:[], customers:[], equipment:[], jobs:[], feedback:[], notifications:[], consent:[], hazards:[], jobSub:{}, van:{}, loadErrors:[]});
+  Object.assign(S, {users:[], customers:[], equipment:[], jobs:[], feedback:[], notifications:[], consent:[], hazards:[], teams:[], auditlog:[], jobSub:{}, van:{}, loadErrors:[]});
   await seedPreview(); await loadAll();
   clearOverlays();
   /* Red tags kept on this phone for the old example data (preview drafts only): remove them too. Start again on the home screen. */
