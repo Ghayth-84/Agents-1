@@ -466,15 +466,17 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 @media (min-width:861px){
   .hometiles{grid-template-columns:repeat(auto-fill,var(--ts,144px)); justify-content:start}
   .hometiles.sm{gap:8px}
-  .hometiles.sm .tile{align-items:center; text-align:center; padding:6px; gap:5px; border-radius:14px}
-  .hometiles.sm .tile b{font-size:12.5px; line-height:1.2}
+  .hometiles.sm .tile{align-items:center; text-align:center; padding:6px 2px; gap:5px; border-radius:14px}
+  .hometiles.sm .tile b{font-size:12px; line-height:1.2}
   .hometiles.sm .tile .lic{width:34px; height:34px; border-radius:10px}
   .hometiles.sm .tile .count{top:5px; right:5px}
-  .hometiles.xs .tile{padding:4px 2px; gap:3px}
+  .hometiles.xs .tile{padding:4px 1px; gap:3px}
   .hometiles.xs .tile b{font-size:11px}
   .hometiles.xs .tile .lic{width:26px; height:26px; border-radius:8px}
 }
 .hometiles .tile{min-height:0; overflow:hidden; justify-content:center; padding:12px 14px; gap:8px}
+/* A long one-word label (e.g. "Notifications" on a small phone tile) breaks with a hyphen instead of running sideways. */
+.hometiles .tile b{max-width:100%; overflow-wrap:anywhere; hyphens:auto}
 /* Lists: search + chips on top, compact rows, "Show all" for the rest. */
 .lpage .pagehead{margin-bottom:10px}
 .lsearch{display:block; width:100%; max-width:480px; margin-bottom:8px}
@@ -529,8 +531,8 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
   .upnext.compact .nxact .btn.lg{font-size:13px; padding:9px 9px}
   .upnext.compact .roundbtn{width:40px; height:40px}
   .jhsub .pill{font-size:11px; padding:2px 8px}
-  .hometiles .tile{align-items:center; text-align:center; padding:6px; gap:5px; border-radius:14px}
-  .hometiles .tile b{font-size:12.5px; line-height:1.2}
+  .hometiles .tile{align-items:center; text-align:center; padding:6px 2px; gap:5px; border-radius:14px}
+  .hometiles .tile b{font-size:12px; line-height:1.2}
   .hometiles .tile .lic{width:34px; height:34px; border-radius:10px}
   .hometiles .tile .count{top:5px; right:5px}
   .homehero{padding:12px 14px}
@@ -912,7 +914,9 @@ const pathGasRules = j=>{ const p = jobPath(j); return p==="gas" || p===null; };
 /* C1 (round 18c): the job's OWN gas records keep the gas rules on, whatever the trade — any red tag (any status) or hazard
    report with this job's id, or the stored flag j.gasRecords (set when the first red tag / hazard report / gas cancel
    statement is written for the job). So a red tag on a job never disappears from it. */
-const jobGasOwn = j=> !!j && (j.gasRecords===true || (!!j.id && (S.hazards.some(h=>!!h && h.jobId===j.id) || objList(S.hzreports).some(r=>!!r && r.jobId===j.id))));
+/* Lead decision (R37): a "no red tag needed" record (status "no_tag") alone does not turn the gas rules on. The trade-change
+   refusal (toNonGas) still counts it, so a gas job with any safety record can't be switched away. */
+const jobGasOwn = j=> !!j && (j.gasRecords===true || (!!j.id && (S.hazards.some(h=>!!h && h.jobId===j.id && h.status!=="no_tag") || objList(S.hzreports).some(r=>!!r && r.jobId===j.id))));
 const gasRules = j=> pathGasRules(j) || jobGasOwn(j);
 const tradeLicPath = p=> p==="electrical" || p==="plumbing";
 const NOLIC_NOTE = "This path is for trades that don't need a licence. Licensed work (gas, electrical, plumbing) must not be done under this path.";
@@ -1738,8 +1742,9 @@ const supOnJob = j=>{ const u = me(); return !!u && !!j && j.supervisorId===S.us
 /* A G3 who may send a hazard report on this job (never blocked by job status: it is a safety alert). */
 /* Owner decision D2: a G2/G1 (red tag role, field work on the job) may start a red tag from ANY job, also a job without gas
    rules. The saved red tag gives the job gas records (markGasRecords), so from then on the gas rules apply (jobGasOwn).
-   A G3 keeps the hazard report path (g3Reporter) on gas-rule jobs only. */
-const rtStartAny = j=> !!j && can.redTag() && can.fieldWorkAny(j);
+   A G3 keeps the hazard report path (g3Reporter) on gas-rule jobs only. R37: the job scope only — no trade-licence check
+   (company rule tradeLicence "block" never stops a red tag; the save checks only the G2+ gas licence, safetyLicOk). */
+const rtStartAny = j=> !!j && can.redTag() && !isClosed(j) && ((["owner","supervisor"].includes(S.role) && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j));
 const g3Reporter = j=>{ const u = me(); return !!u && !!j && gasRules(j) && licOf(u)==="G3" && S.role!=="accountant" && (isField() ? j.technicianId===S.userId : jobInScope(j)); };
 /* Round 18b (owner decision 3): on a job without gas rules (no-licence, electrical, plumbing) the job's named supervisor may
    approve without a gas licence (normal approval rules: not an accountant). Gas-rule jobs: G2/G1 named supervisor (R33). */
@@ -2272,6 +2277,8 @@ function openMoreSheet(rest){
 }
 function renderMain(){
   const main = $("#main"); main.innerHTML = "";
+  /* The home tiles' size watcher stops when the main view is replaced (renderHome starts it again for a new home view). */
+  if (HOME_RO) HOME_RO.disconnect();
   /* Safety net: a recording in the page just removed must not keep the microphone on. */
   sweepRecorders(false);
   let node;
@@ -2568,7 +2575,7 @@ function fitHomeTiles(home){
 const HOME_RO = window.ResizeObserver ? new ResizeObserver(es=> [...new Set(es.map(e=> e.target.closest(".home")))].forEach(fitHomeTiles)) : null;
 function renderHome(){
   const u = me(); const wrap = el(`<div class="home"></div>`);
-  if (!u){ wrap.appendChild(el(`<div class="card">${emptyState("user","No team member has this role yet. Add one under Team.")}</div>`)); return wrap; }
+  if (!u){ if (HOME_RO) HOME_RO.disconnect(); wrap.appendChild(el(`<div class="card">${emptyState("user","No team member has this role yet. Add one under Team.")}</div>`)); return wrap; }
   const day = new Date().toLocaleDateString(undefined,{weekday:"long", month:"long", day:"numeric"});
   const hero = el(`<section class="hero homehero"><div class="eyebrow">${esc(day)}${!isField()?" · "+esc(S.config.companyName||""):""}</div><h1>${greeting()}, ${esc(firstName(u.name))}</h1><div id="nextJob"></div></section>`);
   if (isSolo() && !soloEligible(u)) hero.appendChild(el(`<div class="callout bad" style="margin-top:8px">${icon("lock","sm")}<div><b>Solo gas work is not allowed for this account (R27).</b> ${esc(soloWhy(u))} Ask the owner to fix it under Team. Until then gas jobs are read-only (red tags can still be saved); no-licence, electrical and plumbing jobs are allowed.</div></div>`));
@@ -4911,6 +4918,7 @@ function redTagPage(j, h, draft, rep){
     <div class="callout warn" data-who hidden>${icon("user","sm")}<div style="flex:1"><b>Choose who you are</b> to save this red tag. Nothing you entered is lost.<div class="field mt"><select data-whosel aria-label="Person"></select></div></div></div>
     ${draft?`<div class="callout warn">${icon("alert","sm")}<div><b>Saved on this phone</b> by ${esc(draft.by||"?")} · ${esc(fmtDate(draft.at))}. Check it, then save to send it.</div></div>`:""}
     ${fromRep?`<div class="callout warn" data-fromrep>${icon("alert","sm")}<div><b>From the hazard report</b> by ${esc(fromRep.by||"?")} (G3)${fromRep.at?" · "+esc(fmtDate(fromRep.at)):""}. Check everything on site — the report's text and level are filled in; its ${objList(fromRep.attachments).length} attachment(s) are added to the red tag when it is saved.</div></div>`:""}
+    ${j && !gasRules(j)?`<div class="callout" data-nogasinfo>${icon("flame","sm")}<div>This is a${/^[aeiou]/i.test(String(THEMES[j.requiredTrade]?.label||j.requiredTrade||""))?"n":""} <b>${esc(THEMES[j.requiredTrade]?.label||j.requiredTrade||"non-gas")}</b> job. Saving a red tag makes this job follow the gas rules (gas licence needed for field work, G2+ for “left safe” and statements). A “no red tag needed” check does not change the job.</div></div>`:""}
     <div class="callout bad" style="align-items:center"><div style="flex:1"><b>Had to leave?</b> One tap saves everything entered so far, marked INCOMPLETE.</div><button type="button" class="btn danger solid sm" data-leave>${icon("alert","sm")} I had to leave the site</button></div>
     <div data-edit>
       <section class="rtsec" data-sec="outcome"><h4>1. What happened *</h4>
@@ -5184,7 +5192,8 @@ function redTagPage(j, h, draft, rep){
       if (!(await writeDoc("hazards/"+id, rec, false, mode==="leave"))){ if (mode==="leave") await keepDraft(r, leave); return; }
       const hz = Object.assign({id}, rec); S.hazards.push(hz);
       finishOk();
-      await markGasRecords(j);
+      /* A "no red tag needed" check on a job without gas rules does not mark it (lead decision, R37). */
+      if (rec.status!=="no_tag" || gasRules(j)) await markGasRecords(j);
       if (fromRep) await hzReportLink(fromRep.id, hz, j.id);
       const kept = await keepFiles(keepItems, id, j.id, at, who);
       await logEvent(j.id, "hazard", {note:(rec.status==="no_tag"?"Checked — no red tag needed: ":imm?"Immediate hazard: ":"Unsafe condition: ")+(rec.description||"(no description yet)")+(rec.incomplete?" · saved INCOMPLETE":"")+(startedBy?` · page started by ${startedBy.name}, saved by ${who}`:""), hazardId:id});
@@ -5273,6 +5282,8 @@ function redTagPage(j, h, draft, rep){
     if (reopen){
       const jj = h.jobId ? jobById(h.jobId) : null;
       if (jj){ try{ const snap = await db.doc("jobs/"+jj.id).get(); if (snap && snap.exists){ const d = snap.data()||{}; Object.keys(jj).forEach(k=>{ if (k!=="id") delete jj[k]; }); Object.assign(jj, d); } }catch(e){ console.error(e); } }
+      /* Now a real red tag: the job gets the gas records mark (a "no red tag needed" check on a non-gas job did not set it). */
+      if (jj) await markGasRecords(jj);
       if (jj && isImmediate(h) && !isClosed(jj) && jj.readings?.leftSafe){
         const rr = Object.assign({}, jj.readings); delete rr.leftSafe;
         if (await writeDoc("jobs/"+jj.id, {readings:rr}, true)){ jj.readings = rr; await logEvent(jj.id, "readings", {note:"“Left in safe operating condition” cleared — immediate hazard red tag"}); }
@@ -6716,7 +6727,7 @@ function cancelInfoEl(j){
       const c2 = Object.assign({}, j.canceled, {[key]:{by:me()?.name||"", byId:S.userId, at:now()}});
       if (!(await writeDoc("jobs/"+j.id, {canceled:c2}, true))) return;
       j.canceled = c2;
-      if (gasRules(j)) await markGasRecords(j, "Confirmed, but the job's gas-records mark couldn't be written. Tell your supervisor before this job's trade is changed.");
+      if (gasRules(j)) await markGasRecords(j, "Confirmed, but the job's gas-records mark couldn't be saved. The statement itself is saved.");
       await logEvent(j.id, "edited", {note:"Confirmed: “"+label+"” (job canceled)"});
       if (j.status==="completion_review") await notify(`${me()?.name||"The technician"} confirmed “${label}” on ${j.refNumber}.`, {toRole:"managers", jobId:j.id});
       toast("Confirmed."); renderMain();
@@ -6748,7 +6759,7 @@ function cancelJobForm(j, edit){
   const opt = (name, v, label, on)=> `<label class="check"><input type="radio" name="${name}" value="${v}" ${on?"checked":""}><span>${esc(label)}</span></label>`;
   const b = el(`<form>${modalHead(edit?"Change cancel details":"Job canceled / leaving the job", j.refNumber)}
     <div class="field"><label>Reason *</label><select name="r"><option value="">Choose…</option>${CANCEL_REASONS.map(r=>`<option ${c0.reason===r?"selected":""}>${esc(r)}</option>`).join("")}</select></div>
-    <div class="callout bad mt" data-unsafe hidden ${gasR?"":"data-nogas"}>${icon("tag","sm")}<div>If you found an unsafe condition, record it on the <b>Safety</b> tab (red tag) as well. Canceling the job does not record a red tag.</div></div>
+    <div class="callout bad mt" data-unsafe hidden>${icon("tag","sm")}<div>If you found an unsafe condition, record it on the <b>Safety</b> tab (red tag) as well. Canceling the job does not record a red tag.</div></div>
     <div class="field mt"><label>The appliance *</label>
       ${Object.entries(LEAVE_KINDS).map(([k,l])=>opt("ap", k, l, lv0.kind===k)).join("")}</div>
     <div class="field mt" data-nwf hidden><label class="check"><input type="checkbox" name="nw" ${c0.noWork?"checked":""}><span><b>I did not work on or change the appliance *</b><div class="hint">Saved with your name and the time. It replaces “left in safe operating condition” on the closing checklist.</div></span></label><div class="hint" data-nwno hidden>${esc(WORK_MSG)} — choose “Worked on it partly”.</div>${may?"":`<div class="hint">${esc(stmtWho(j))}</div>`}</div>
