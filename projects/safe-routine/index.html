@@ -363,6 +363,15 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 @keyframes pop2{0%{transform:scale(.2); opacity:0}25%{transform:scale(1.1); opacity:1}75%{transform:scale(1); opacity:1}100%{transform:scale(.9); opacity:0}}
 .net{position:fixed; left:50%; transform:translateX(-50%); top:calc(12px + env(safe-area-inset-top,0px)); z-index:250; background:#7a1d12; color:#fff; padding:9px 14px; border-radius:12px; font-size:13px; display:flex; gap:8px; align-items:center; box-shadow:var(--shadow-lg); max-width:calc(100% - 32px)}
 .net.stale{top:calc(60px + env(safe-area-inset-top,0px)); background:#6b4a00; z-index:249}
+/* Offline work, round 1: the "Offline" chip in the top bar, online-only buttons while offline, the "Restore unsaved entries" bar. */
+.netchip{flex:none; display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:700; padding:4px 10px; border-radius:30px; background:#7a1d12; color:#fff; white-space:nowrap}
+.netchip.warn{background:#6b4a00}
+.btn[data-offdis],.toastbtn[data-offdis]{flex-wrap:wrap; white-space:normal; height:auto}
+.btn[data-offdis]::after,.toastbtn[data-offdis]::after{content:"Needs signal — your entries are kept"; flex-basis:100%; display:block; font-size:11px; font-weight:600; line-height:1.2; text-align:center}
+.nxact .btn[data-offdis]::after{content:"Needs signal"}
+.draftbar{align-items:center; margin-bottom:10px; flex-wrap:wrap}
+.draftbar .dbtx{flex:1 1 180px; min-width:0}
+.draftconf{color:var(--bad); font-weight:600; margin-top:4px}
 @media (prefers-reduced-motion: reduce){.jobcard,.kpi,.hero,.kbcard{transform:none!important}}
 .calm{display:flex; flex-direction:column; gap:22px}
 .calmhero{padding:22px}
@@ -1133,11 +1142,13 @@ function withBusy(btns, fn, opts){
   const list = (Array.isArray(btns) ? btns : [btns]).filter(Boolean);
   return async (...a)=>{
     if (!list.length || list[0].dataset.busy) return;
+    /* Offline round 1: an online-only button does nothing while offline (it is also shown disabled). */
+    if (list.some(b=>b.hasAttribute("data-online")) && needSignal()) return;
     markActionStart(); BUSY_N++; ACTION_N++;
     list.forEach(b=>{ b.dataset.busy = "1"; b.disabled = true; });
     try{ if (!opts?.noUser && !(await requireMe())) return; return await fn(...a); }
     catch(e){ console.error(e); toast("Something went wrong. Check the result before trying again.", "bad"); }
-    finally{ BUSY_N--; list.forEach(b=>{ delete b.dataset.busy; b.disabled = false; }); }
+    finally{ BUSY_N--; list.forEach(b=>{ delete b.dataset.busy; reEnable(b); }); }
   };
 }
 /* Long forms: one step per screen (round 14). Fields are grouped in <div class="fstep" data-title="…">; only the current step
@@ -1183,6 +1194,8 @@ function onSubmit(form, fn, opts){
   form.addEventListener("submit", async e=>{
     e.preventDefault();
     if (form.dataset.busy) return;
+    /* Offline round 1: an online-only form (data-online) is not sent while offline — what was typed stays in it. */
+    if (form.hasAttribute("data-online") && needSignal()) return;
     markActionStart();
     const btns = $$("button:not([type=button])", form);
     /* A date/time the browser can't read (half typed) would otherwise be saved as empty. Number fields check this themselves. */
@@ -1193,7 +1206,7 @@ function onSubmit(form, fn, opts){
     form.dataset.busy = "1"; btns.forEach(b=>b.disabled = true); BUSY_N++; ACTION_N++;
     try{ if (!opts?.noUser && !(await requireMe())) return; await fn(e); }
     catch(err){ console.error(err); toast("Something went wrong. Check the result before trying again.", "bad"); }
-    finally{ BUSY_N--; delete form.dataset.busy; btns.forEach(b=>b.disabled = false); }
+    finally{ BUSY_N--; delete form.dataset.busy; btns.forEach(reEnable); }
   });
 }
 const ACTIVE_KEYS = new Set();
@@ -1462,19 +1475,44 @@ async function loadJobSub(jobId){
     return !failed;
   }catch(e){ console.error("loadJobSub", e); return false; }
 }
+/* Offline work, round 1: every write has a 20 s time limit, and each failure is sorted into
+   "network" (no signal, no answer, timed out) or "refused" (the server answered no: size limit, permission, bad data).
+   writeDoc / addDoc still return true/false and id/null, so every existing caller works as before; writeDocR / addDocR
+   return the details {ok, kind, timedOut, id}. LAST_WRITE keeps the last result (used by the Offline chip). */
+const WRITE_TIMEOUT = 20000;
+let LAST_WRITE = null;
+const NET_RX = /network|fetch|offline|internet|connection|timed? ?out|unreachable|ECONN|ENOTFOUND|Load failed|socket|disconnect/i;
+function writeFailKind(e){
+  if (e && e.srTimeout) return "network";
+  if (isOffline()) return "network";
+  return NET_RX.test(String(e?.message||e||"")) ? "network" : "refused";
+}
+/* A promise with the time limit; a timed-out error is marked (srTimeout) so it is never taken for a refusal. */
+function writeLimit(p){ return withTimeout(Promise.resolve(p), WRITE_TIMEOUT).catch(e=>{ if (e && e.message==="timed out"){ const t = new Error("timed out"); t.srTimeout = true; throw t; } throw e; }); }
+function writeNote(ok, kind, path, timedOut){ LAST_WRITE = {ok, kind:kind||null, timedOut:!!timedOut, at:Date.now(), path}; netNote(ok, kind); }
+/* The toast for a failed write. A timed-out write may still arrive later: say so, so nobody saves it twice without checking. */
+function writeFailMsg(e, r){
+  const big = /exceed|too large|too big|maximum.*size|size.*(limit|maximum)/i.test(String(e?.message||""));
+  if (big) return "Couldn't save — this record is too big (too many photos stored without the file service). Remove some, or add them in a later save.";
+  if (r.timedOut) return "No answer from the server after 20 seconds — this may not have been saved. Check the record before trying again.";
+  return "Couldn't save — check your connection and try again.";
+}
 /* merge=true uses update() (doc must exist). No fallback to set(): a failed update must never replace the whole document. */
-async function writeDoc(path, data, merge, quiet){
+async function writeDocR(path, data, merge, quiet){
   try{
-    if (merge) await db.doc(path).update(data); else await db.doc(path).set(data);
-    return true;
+    await writeLimit(merge ? db.doc(path).update(data) : db.doc(path).set(data));
+    writeNote(true, null, path);
+    return {ok:true, kind:null, timedOut:false};
   }catch(e){
     console.error("write failed", path, e);
+    const r = {ok:false, kind:writeFailKind(e), timedOut:!!e?.srTimeout, error:e};
+    writeNote(false, r.kind, path, r.timedOut);
     /* A record over the database size limit is not a connection problem: say what to do instead. */
-    const big = /exceed|too large|too big|maximum.*size|size.*(limit|maximum)/i.test(String(e?.message||""));
-    if (!quiet) toast(big ? "Couldn't save — this record is too big (too many photos stored without the file service). Remove some, or add them in a later save." : "Couldn't save — check your connection and try again.", "bad");
-    return false;
+    if (!quiet) toast(writeFailMsg(e, r), "bad");
+    return r;
   }
 }
+async function writeDoc(path, data, merge, quiet){ return (await writeDocR(path, data, merge, quiet)).ok; }
 /* Settings: update only the changed fields. If the config doc doesn't exist yet, read it and set the merged object. */
 async function writeConfig(patch){
   try{
@@ -1485,10 +1523,237 @@ async function writeConfig(patch){
     return true;
   }catch(e){ console.error("config write failed", e); toast("Couldn't save — check your connection and try again.", "bad"); return false; }
 }
-async function addDoc(colPath, data, failMsg){
-  try{ const ref = await db.collection(colPath).add(data); if (!ref || !ref.id) throw new Error("no id returned"); return ref.id; }
-  catch(e){ console.error("add failed", colPath, e); toast(failMsg || "Couldn't save — check your connection and try again.", "bad"); return null; }
+async function addDocR(colPath, data, failMsg){
+  try{
+    const ref = await writeLimit(db.collection(colPath).add(data)); if (!ref || !ref.id) throw new Error("no id returned");
+    writeNote(true, null, colPath);
+    return {ok:true, id:ref.id, kind:null, timedOut:false};
+  }catch(e){
+    console.error("add failed", colPath, e);
+    const r = {ok:false, id:null, kind:writeFailKind(e), timedOut:!!e?.srTimeout, error:e};
+    writeNote(false, r.kind, colPath, r.timedOut);
+    /* A timed-out add may still arrive: that warning wins over the caller's own message. */
+    toast(r.timedOut ? writeFailMsg(e, r) : (failMsg || "Couldn't save — check your connection and try again."), "bad");
+    return r;
+  }
 }
+async function addDoc(colPath, data, failMsg){ return (await addDocR(colPath, data, failMsg)).id; }
+
+/* ============================ OFFLINE WORK — ROUND 1 ("never lose typing") ============================
+   See OFFLINE-PLAN.md. This round sends nothing offline: it keeps what is typed on this phone (drafts), shows an
+   "Offline" chip, and disables the online-only buttons while there is no signal. Every server check is unchanged. */
+const NEEDS_SIGNAL = "Needs signal — your entries are kept";
+const isOffline = ()=> navigator.onLine===false;
+/* true (with a toast) when offline: the caller stops before doing anything. */
+function needSignal(){ if (!isOffline()) return false; toast(NEEDS_SIGNAL+".", "bad"); return true; }
+/* Last network result of a write or a live sync: {bad, at}. A network failure turns the chip on; the next success turns it off. */
+const NET = {bad:false, at:0};
+function netNote(ok, kind){
+  const was = NET.bad;
+  if (ok) NET.bad = false; else if (kind==="network") NET.bad = true; else return;
+  NET.at = Date.now();
+  if (was!==NET.bad) try{ renderTop(); }catch(e){ console.error(e); }
+}
+/* The chip in the top bar ("" when online and the last write / sync worked). */
+function netChipHtml(){
+  if (isOffline()) return `<span class="netchip" id="netChip" role="status" title="No signal. What you type in job forms is kept on this phone. Buttons that need the server are off until the signal is back.">${icon("alert","sm")} Offline</span>`;
+  if (NET.bad) return `<span class="netchip warn" id="netChip" role="status" title="The last save or update couldn't reach the server. It will be tried again; check your signal.">${icon("alert","sm")} Offline</span>`;
+  return "";
+}
+/* ---- Online-only buttons: data-online on the button (and on its form). Disabled while offline with the text
+   "Needs signal — your entries are kept" (CSS ::after); enabled again when the signal is back. A button that was already
+   disabled for another reason stays disabled. withBusy / onSubmit also refuse them while offline (Enter key, races). ---- */
+function applyOnline1(b, off){
+  if (b.tagName==="FORM") return;
+  if (off){
+    if (b.dataset.offdis===undefined){ b.dataset.offdis = b.disabled ? "was" : ""; b.dataset.offtitle = b.getAttribute("title")||""; }
+    b.disabled = true; b.title = NEEDS_SIGNAL;
+  } else if (b.dataset.offdis!==undefined){
+    const was = b.dataset.offdis==="was", t = b.dataset.offtitle||"";
+    delete b.dataset.offdis; delete b.dataset.offtitle;
+    if (!b.dataset.busy) b.disabled = was;
+    if (t) b.title = t; else b.removeAttribute("title");
+  }
+}
+function applyOnline(root){ const off = isOffline(); $$("[data-online]", root||document).forEach(b=>applyOnline1(b, off)); }
+/* Re-enabled after an action (withBusy / onSubmit finally): an online-only button goes back to its offline state. */
+function reEnable(b){ b.disabled = false; if (b.hasAttribute("data-online")){ delete b.dataset.offdis; delete b.dataset.offtitle; applyOnline1(b, isOffline()); } }
+if (window.MutationObserver) new MutationObserver(()=>{ if (isOffline()) applyOnline(); }).observe(document.documentElement, {childList:true, subtree:true});
+
+/* ---- Small store on this phone: IndexedDB "sr_offline" (store "drafts"; later rounds add "ops" and "files" by raising
+   OFF_DB_VER). If IndexedDB is missing or blocked: localStorage; if that is blocked too: memory only (lost on reload).
+   API: get / put / del (store, key, value) and keys(store, prefix). ---- */
+const OFF_DB = "sr_offline", OFF_DB_VER = 1, OFF_STORES = ["drafts"], OFF_LS = "sr_off_";
+let OFF_P = null, OFF_KIND = "";
+function offLsApi(){
+  const k = (st, key)=> OFF_LS+st+"/"+key;
+  return {kind:"localStorage",
+    async get(st, key){ const v = localStorage.getItem(k(st, key)); return v==null ? undefined : JSON.parse(v); },
+    async put(st, key, val){ localStorage.setItem(k(st, key), JSON.stringify(val)); },
+    async del(st, key){ localStorage.removeItem(k(st, key)); },
+    async keys(st, prefix){ const p = k(st, prefix||""), out = []; for (let i=0; i<localStorage.length; i++){ const x = localStorage.key(i); if (x && x.startsWith(p)) out.push(x.slice(OFF_LS.length+st.length+1)); } return out; }};
+}
+function offMemApi(){
+  const m = new Map(), k = (st, key)=> st+"/"+key;
+  return {kind:"memory",
+    async get(st, key){ const v = m.get(k(st, key)); return v===undefined ? undefined : JSON.parse(v); },
+    async put(st, key, val){ m.set(k(st, key), JSON.stringify(val)); },
+    async del(st, key){ m.delete(k(st, key)); },
+    async keys(st, prefix){ const p = k(st, prefix||""); return [...m.keys()].filter(x=>x.startsWith(p)).map(x=>x.slice(st.length+1)); }};
+}
+function offIdbApi(d){
+  const run = (st, rw, fn)=> new Promise((res, rej)=>{
+    let req; const t = d.transaction(st, rw ? "readwrite" : "readonly");
+    t.oncomplete = ()=>res(req ? req.result : undefined); t.onerror = ()=>rej(t.error); t.onabort = ()=>rej(t.error || new Error("aborted"));
+    req = fn(t.objectStore(st));
+  });
+  return {kind:"indexedDB",
+    get:(st, key)=> run(st, false, s=>s.get(key)),
+    put:(st, key, val)=> run(st, true, s=>s.put(val, key)),
+    del:(st, key)=> run(st, true, s=>s.delete(key)),
+    keys:async (st, prefix)=> (await run(st, false, s=>s.getAllKeys())).map(String).filter(x=>x.startsWith(prefix||""))};
+}
+function idb(){
+  if (OFF_P) return OFF_P;
+  const lsOk = (()=>{ try{ localStorage.setItem(OFF_LS+"t", "1"); localStorage.removeItem(OFF_LS+"t"); return true; }catch(e){ return false; } })();
+  const fallback = ()=> lsOk ? offLsApi() : offMemApi();
+  OFF_P = new Promise(res=>{
+    let done = false;
+    const fin = api=>{ if (done) return; done = true; OFF_KIND = api.kind; res(api); };
+    let req;
+    try{ if (!window.indexedDB) return fin(fallback()); req = indexedDB.open(OFF_DB, OFF_DB_VER); }
+    catch(e){ console.warn("IndexedDB blocked", e); return fin(fallback()); }
+    /* No answer (e.g. blocked by another tab): use the fallback after 3 s. */
+    const t = setTimeout(()=>{ console.warn("IndexedDB did not open in time"); fin(fallback()); }, 3000);
+    req.onupgradeneeded = ()=>{ const d = req.result; OFF_STORES.forEach(s=>{ if (!d.objectStoreNames.contains(s)) d.createObjectStore(s); }); };
+    req.onsuccess = ()=>{ clearTimeout(t); const d = req.result; if (done){ d.close(); return; } d.onversionchange = ()=>d.close(); fin(offIdbApi(d)); };
+    req.onerror = ()=>{ clearTimeout(t); console.warn("IndexedDB open failed", req.error); fin(fallback()); };
+  });
+  return OFF_P;
+}
+
+/* ---- Drafts of job forms (autoDraft). Key = mode | workspace ("legacy" until D7) | user | job | form name, so a draft is
+   only offered back to the same person, in the same mode (live / preview — the draftModeOk rule), for the same job and form.
+   Saved ~400 ms after typing stops: the named fields (never files), the values the form opened with (base) and an optional
+   record stamp. Restoring only fills the form — it never saves anything. A field the user did not change in the draft keeps
+   today's value (no silent undo of someone else's change); a field changed both here and by someone else is marked. ---- */
+const draftScope = ()=> ({mode:mode==="preview" ? "preview" : "live", ws:"legacy", user:S.userId||""});
+const draftPrefix = sc=> [sc.mode, sc.ws, sc.user].map(encodeURIComponent).join("|")+"|";
+const draftKeyOf = (sc, jobId, name)=> draftPrefix(sc)+encodeURIComponent(jobId||"-")+"|"+encodeURIComponent(name);
+const draftScopeOk = d=> !!d && typeof d==="object" && draftModeOk(d) && d.ws==="legacy" && !!S.userId && d.user===S.userId;
+/* Drafts with unsaved entries for the person using the app (keys) and saves still waiting for the 400 ms pause. */
+const DRAFT_KEYS = new Set(), DRAFT_PENDING = new Map(), AUTO_DRAFTS = new Set();
+let DRAFT_WARNED = false;
+/* Reload the list of drafts for the current person (after a person is chosen). */
+async function draftsRefresh(){
+  const p = draftPrefix(draftScope());
+  try{ const ks = await (await idb()).keys("drafts", p); if (draftPrefix(draftScope())!==p) return; DRAFT_KEYS.clear(); ks.forEach(k=>DRAFT_KEYS.add(k)); }
+  catch(e){ console.error("drafts list", e); }
+}
+/* A draft for a job that is now closed (or no longer loaded) can't be opened again, so it doesn't count for the warning
+   (it stays stored). "-" = a new job not saved yet. */
+const draftsUnsaved = ()=>{
+  const p = draftPrefix(draftScope());
+  const live = k=>{ if (!k.startsWith(p)) return false; const jid = decodeURIComponent(k.slice(p.length).split("|")[0]); if (jid==="-") return true; const j = jobById(jid); return !!j && !isClosed(j); };
+  return DRAFT_PENDING.size>0 || [...DRAFT_KEYS].some(live);
+};
+function draftFlushAll(){ [...DRAFT_PENDING.values()].forEach(fn=>{ try{ fn(); }catch(e){ console.error(e); } }); }
+const dSame = (a, b)=> (!a && !b && typeof a!=="object" && typeof b!=="object") || JSON.stringify(a??"")===JSON.stringify(b??"");
+function autoDraft(root, opts){
+  opts = opts||{};
+  if (!root || !opts.name) return null;
+  const sc = draftScope(); if (!sc.user) return null;
+  const key = draftKeyOf(sc, opts.jobId, opts.name), skip = new Set(opts.skip||[]);
+  const fields = ()=> $$("input[name],select[name],textarea[name]", root).filter(f=> f.type!=="file" && f.type!=="hidden" && f.type!=="password" && !skip.has(f.name) && !f.dataset.nodraft);
+  const keyed = ()=>{ const n = {}; return fields().map(f=>{ const i = n[f.name]||0; n[f.name] = i+1; return [f.name+"#"+i, f]; }); };
+  const valOf = f=> f.type==="checkbox" || f.type==="radio" ? !!f.checked : f.multiple ? [...f.selectedOptions].map(o=>o.value) : f.value;
+  const read = ()=>{ const o = {}; keyed().forEach(([k,f])=>{ o[k] = valOf(f); }); return o; };
+  const edited = (vals, base)=> Object.keys(vals).filter(k=> !dSame(vals[k], base[k]));
+  const base0 = read();
+  let base = base0, timer = 0, paused = true, bar = null;
+  const drop = async ()=>{ DRAFT_KEYS.delete(key); try{ await (await idb()).del("drafts", key); }catch(e){ console.error("draft delete", e); } };
+  const save = async ()=>{
+    clearTimeout(timer); timer = 0; DRAFT_PENDING.delete(key);
+    if (paused) return;
+    const vals = read();
+    if (!edited(vals, base).length){ await drop(); return; }
+    const rec = Object.assign({}, sc, {jobId:opts.jobId||null, name:opts.name, at:now(), base, vals, stamp:opts.stamp??null});
+    DRAFT_KEYS.add(key);
+    try{ await (await idb()).put("drafts", key, rec); }
+    catch(e){ console.error("draft save", e); if (!DRAFT_WARNED){ DRAFT_WARNED = true; toast("Couldn't keep a copy of your typing on this phone (storage full or blocked). Save before leaving this page.", "bad"); } }
+  };
+  const schedule = ()=>{ if (paused) return; clearTimeout(timer); timer = setTimeout(save, 400); DRAFT_PENDING.set(key, save); };
+  root.addEventListener("input", schedule); root.addEventListener("change", schedule);
+  const hide = ()=>{ if (bar){ bar.remove(); bar = null; } };
+  const label = f=> f.closest(".field")?.querySelector("label")?.textContent.replace(/\s*\*\s*$/,"").trim() || f.closest("label")?.textContent.trim().slice(0,60) || f.name;
+  const shown = (f, v)=> f.type==="checkbox" || f.type==="radio" ? (v ? "ticked" : "not ticked") : f.tagName==="SELECT" ? ([...f.options].find(o=>o.value===v)?.textContent || v || "empty") : (String(v??"").trim() || "empty");
+  /* Fill the form from the draft. Only the fields the user changed in the draft; disabled fields are left alone. */
+  const restore = d=>{
+    const dv = d.vals||{}, db0 = d.base||{}, cur = base0;
+    const mine = Object.keys(dv).filter(k=> !dSame(dv[k], db0[k]));
+    const theirs = opts.noConflict ? [] : mine.filter(k=> k in cur && !dSame(cur[k], db0[k]) && !dSame(cur[k], dv[k]));
+    const skipped = [];
+    $$(".draftconf", root).forEach(x=>x.remove());
+    keyed().forEach(([k, f])=>{
+      if (!mine.includes(k)) return;
+      if (f.disabled){ skipped.push(label(f)); return; }
+      const v = dv[k];
+      if (f.type==="radio"){ if (!v) return; f.checked = true; }
+      else if (f.type==="checkbox") f.checked = !!v;
+      else if (f.multiple) [...f.options].forEach(o=>{ o.selected = Array.isArray(v) && v.includes(o.value); });
+      else { f.value = v; if (f.tagName==="SELECT" && f.value!==v){ skipped.push(label(f)); return; } }
+      /* The form's own handlers (show / hide parts, lists) run as if typed. Nothing is saved by them. */
+      f.dispatchEvent(new Event("input", {bubbles:true})); f.dispatchEvent(new Event("change", {bubbles:true}));
+      if (theirs.includes(k)){
+        const host = f.closest(".field") || f.closest("label") || f.parentNode;
+        host.appendChild(el(`<div class="hint draftconf">Changed by someone else since you typed this (now: ${esc(shown(f, cur[k]))}). Check before saving.</div>`));
+      }
+    });
+    /* The base keeps the draft's base for the fields restored here (so a conflict stays visible until saved). */
+    base = Object.assign({}, base0); mine.forEach(k=>{ base[k] = db0[k]; });
+    if (skipped.length) toast(`Not restored (locked or no longer offered): ${skipped.join(", ")}.`, "bad");
+  };
+  const showBar = d=>{
+    const t = Number.isFinite(ts(d.at)) ? (sameDay(d.at, now()) ? fmtTime(d.at) : fmtDate(d.at)) : "earlier";
+    const stampChg = !opts.noConflict && (opts.stamp??null)!==(d.stamp??null);
+    bar = el(`<div class="callout warn draftbar" role="status">${icon("history","sm")}<div class="dbtx"><b>Restore unsaved entries from ${esc(t)}?</b>${stampChg?`<div class="hint">This record was changed by someone else since then. Check every field before saving.</div>`:""}</div><button type="button" class="btn sm primary" data-drestore>Restore</button><button type="button" class="btn sm" data-ddiscard>Discard</button></div>`);
+    $("[data-drestore]", bar).addEventListener("click", ()=>{ hide(); restore(d); paused = false; schedule(); });
+    $("[data-ddiscard]", bar).addEventListener("click", ()=>{ hide(); paused = false; drop(); });
+    const at = opts.at || $(".fsteps", root) || $(".mh", root) || $(".card-h", root);
+    if (at && at.parentNode===root) at.after(bar); else root.prepend(bar);
+  };
+  /* Look for a saved draft. Typing is not saved until this check is done (so an old draft is never overwritten unseen). */
+  (async ()=>{
+    let d = null;
+    try{ d = await (await idb()).get("drafts", key); }catch(e){ console.error("draft read", e); }
+    if (!root.isConnected && !opts.detachedOk){ paused = false; return; }
+    if (d && draftScopeOk(d) && d.name===opts.name && (d.jobId||null)===(opts.jobId||null) && d.vals && typeof d.vals==="object"){
+      const mine = Object.keys(d.vals).filter(k=> !dSame(d.vals[k], (d.base||{})[k]));
+      if (mine.some(k=> !dSame(d.vals[k], base0[k]))){ DRAFT_KEYS.add(key); showBar(d); return; }
+      await drop();
+    }
+    paused = false;
+    if (edited(read(), base).length) schedule();
+  })();
+  const h = {root, key,
+    /* The save to the server worked: forget the draft; what is in the form now is the new base. */
+    done: async ()=>{ clearTimeout(timer); timer = 0; DRAFT_PENDING.delete(key); hide(); $$(".draftconf", root).forEach(x=>x.remove()); base = read(); paused = false; await drop(); },
+    /* The user threw the changes away ("Discard changes?" → Discard). */
+    discard: async ()=>{ clearTimeout(timer); timer = 0; DRAFT_PENDING.delete(key); hide(); paused = true; await drop(); }};
+  root._draft = h;
+  AUTO_DRAFTS.forEach(x=>{ if (!x.root.isConnected) AUTO_DRAFTS.delete(x); }); AUTO_DRAFTS.add(h);
+  return h;
+}
+/* Call after a successful save of a form that has a draft. Not awaited by callers that redraw at once (the delete is queued
+   before any new read, so a redrawn form never sees the old draft). */
+const draftDone = root=> root && root._draft ? root._draft.done() : Promise.resolve();
+/* Leaving the page with typing not saved to the server: the browser asks first. Pending draft saves are started now. */
+window.addEventListener("beforeunload", e=>{
+  draftFlushAll();
+  if (!draftsUnsaved()) return;
+  e.preventDefault(); e.returnValue = ""; return "";
+});
+window.addEventListener("pagehide", draftFlushAll);
 const MAX_INLINE = 700*1024;
 function fileProblem(file){
   const t = String(file.type||"").toLowerCase();
@@ -2067,6 +2332,8 @@ function setUser(userId, silent){
   lsSet("sr_user", u.id); lsSet("sr_role", u.role);
   S.view = {tab:"dashboard", jobId:null, jobTab:"overview", equipmentId:null, customerId:null};
   render();
+  /* Offline round 1: this person's saved drafts (for the "unsaved entries" warning before leaving the page). */
+  draftsRefresh();
   if (!silent) toast(`Now viewing as ${u.name} (${ROLE_LABELS[u.role]}).`);
   return true;
 }
@@ -2182,6 +2449,7 @@ function drawTop(){
   top.innerHTML = `
     ${S.view.jobId||S.view.equipmentId||S.view.customerId ? `<button class="iconbtn" id="topBack" aria-label="Back">${icon("back")}</button>` : ""}
     <div class="crumb">${esc(pageTitle())}</div>
+    ${netChipHtml()}
     <div class="spacer"></div>
     <button class="searchbtn" id="openSearch" aria-label="Search">${icon("search","sm")}<span>Search jobs, customers, equipment</span><kbd>Ctrl K</kbd></button>
     <button class="iconbtn" id="modeBtn" aria-label="Toggle light or dark">${icon(dark?"sun":"moon")}</button>
@@ -2344,7 +2612,11 @@ async function requestClose(){
   const layers = $("#overlays").children; const top = layers[layers.length-1];
   if (!top) return;
   if (top._cancel){ top._cancel(); return; }
-  if (top._isDirty && top._isDirty() && !(await confirmBox("Discard changes?", "You changed this form and haven't saved it. Close it and lose the changes?", "Discard", true))) return;
+  if (top._isDirty && top._isDirty()){
+    if (!(await confirmBox("Discard changes?", "You changed this form and haven't saved it. Close it and lose the changes?", "Discard", true))) return;
+    /* Offline round 1: "Discard" also forgets the copy kept on this phone for the forms in this layer. */
+    AUTO_DRAFTS.forEach(h=>{ if (top.contains(h.root)) h.discard(); });
+  }
   closeOverlay();
 }
 document.addEventListener("keydown", e=>{
@@ -2590,7 +2862,7 @@ function renderHome(){
         <div class="row" style="gap:8px;min-width:0"><span class="upnext-tag">${icon("nav","sm")} Up next</span><span class="nxmeta">${esc(fmtDate(next.scheduledAt))} · ${esc(STATUS[next.status]?.label||next.status)}</span>${next.canceled?`<span class="pill bad">Canceled</span>`:""}</div>
         <div class="nxname">${esc(c?.name||next.refNumber||"")}</div>
         <div class="nxaddr">${esc(next.siteAddress)}${next.jobType?" · "+esc(cap(next.jobType)):""}</div>
-        <div class="nxact"><button class="btn primary lg" id="nxOpen">Open<span class="nxjob"> job</span> ${icon("chev","sm")}</button>${adv?`<button class="btn go lg" id="nxAdv">${esc(adv)}</button>`:""}
+        <div class="nxact"><button class="btn primary lg" id="nxOpen">Open<span class="nxjob"> job</span> ${icon("chev","sm")}</button>${adv?`<button class="btn go lg" id="nxAdv" ${soloCanFinish(next)?"data-online":""}>${esc(adv)}</button>`:""}
           <a class="roundbtn" href="${esc(mapsUrl(next.siteAddress))}" target="_blank" rel="noopener noreferrer" aria-label="Navigate">${icon("nav")}</a>
           ${c?.phone?`<a class="roundbtn" href="tel:${esc(c.phone)}" aria-label="Call ${esc(c.phone)}">${icon("phone")}</a>`:""}</div></div>`);
       $("#nxOpen", nj).addEventListener("click", ()=>openJob(next.id));
@@ -2796,7 +3068,7 @@ function renderReview(){
       <div style="font-weight:750;font-size:16px;margin-top:3px">${esc(customerById(j.customerId)?.name||"")}</div><div class="hint">${esc(j.siteAddress)} · ${esc(cap(j.jobType))} · ${esc(userById(j.technicianId)?.name||"")}</div></div>
       <div class="ring" style="--p:${Math.round(done/items.length*100)}"><span>${done}/${items.length}</span></div></div>
       <div class="row wrap small dim mt">${icon("pencil","sm")} ${liveNotes(s).length} note(s) · ${icon("image","sm")} ${s.media.length} photo(s) · ${icon("gauge","sm")} ${Object.keys(j.readings||{}).filter(k=>!READING_META.has(k)).length} reading(s) · ${icon("receipt","sm")} ${s.materials.length} expense(s)</div>
-      <div class="actionbar mt"><button class="btn" data-open>${icon("eye","sm")} Open job</button>${cantSelfApprove(j)?`<span class="hint">${esc(SELF_APPROVE_MSG)}</span>`:`<button class="btn go" data-ok>${icon("check","sm")} Approve &amp; close</button>`}<button class="btn danger" data-back>${icon("undo","sm")} Send back</button></div></div>`);
+      <div class="actionbar mt"><button class="btn" data-open>${icon("eye","sm")} Open job</button>${cantSelfApprove(j)?`<span class="hint">${esc(SELF_APPROVE_MSG)}</span>`:`<button class="btn go" data-ok data-online>${icon("check","sm")} Approve &amp; close</button>`}<button class="btn danger" data-back>${icon("undo","sm")} Send back</button></div></div>`);
     $("[data-open]", c).addEventListener("click", ()=>openJob(j.id, "completion"));
     { const ok = $("[data-ok]", c); if (ok) ok.addEventListener("click", withBusy(ok, ()=>approveJob(j))); }
     $("[data-back]", c).addEventListener("click", ()=>sendBackJob(j));
@@ -2903,13 +3175,13 @@ function renderJob(id){
   if (soloCanFinish(j) || can.advance(j)){
     /* Solo: "Finish & close" is the self-approval (approveJob with all safety hard blocks). */
     const fin = soloCanFinish(j), label = fin ? "Finish & close" : STATUS[j.status].next;
-    const b = el(`<button class="btn ${fin||j.status==="working"?"primary":"go"} lg">${icon(fin||j.status==="working"?"send":"chev")} ${esc(label)}</button>`);
+    const b = el(`<button class="btn ${fin||j.status==="working"?"primary":"go"} lg" ${fin?"data-online":""}>${icon(fin||j.status==="working"?"send":"chev")} ${esc(label)}</button>`);
     b.addEventListener("click", withBusy(b, ()=>advanceJob(j))); bar.appendChild(b);
   }
   if (can.approve(j)){
     const r = el(`<button class="btn danger lg">${icon("undo")} Send back</button>`); r.addEventListener("click", ()=>sendBackJob(j));
     if (cantSelfApprove(j)) bar.append(el(`<span class="hint selfhint" title="${esc(SELF_APPROVE_MSG)}"><span class="long">${esc(SELF_APPROVE_MSG)}</span><span class="short">${esc(SELF_APPROVE_SHORT)}</span></span>`), r);
-    else { const a = el(`<button class="btn go lg">${icon("check")} Approve &amp; close</button>`); a.addEventListener("click", withBusy(a, ()=>approveJob(j))); bar.append(a, r); }
+    else { const a = el(`<button class="btn go lg" data-online>${icon("check")} Approve &amp; close</button>`); a.addEventListener("click", withBusy(a, ()=>approveJob(j))); bar.append(a, r); }
   }
   if (!closed && j.status==="completion_review" && !can.approve(j)) bar.appendChild(el(`<span class="pill info">Waiting for a supervisor to review</span>`));
   if (!closed && isField() && !isSolo() && j.technicianId===S.userId){ const h = el(`<button class="btn lg helpbtn" aria-label="Ask supervisor" title="Ask supervisor">${icon("lifebuoy")}<span>Ask supervisor</span></button>`); h.addEventListener("click", ()=>openHelpForm(j)); bar.appendChild(h); }
@@ -3047,6 +3319,7 @@ async function advanceJob(j){
    sends it back). Same checks as a status change: the job is re-read and must still be in the step that is undone. */
 const UNDO_STEPS = new Set(["en_route","arrived","working"]);
 async function undoStatus(j, from, to){
+  if (needSignal()) return; /* online only (offline round 1) */
   return once("status:"+j.id, async ()=>{
     if (!UNDO_STEPS.has(from)) return;
     if (!(await freshJob(j))) return;
@@ -3079,6 +3352,7 @@ const cantSelfApprove = j=>{ const u = me(); return !!u && gasRules(j) && worked
    every safety item still hard-blocks, other missing items need a typed reason (saved in the timeline). */
 async function approveJob(j, solo){
   solo = solo===true;
+  if (needSignal()) return; /* approve / Solo finish: online only (offline round 1); every check below is unchanged */
   return once("status:"+j.id, async ()=>{
     /* The approver is fixed when the button is pressed, even if "Viewing as" changes while a box is open. */
     const approver = me();
@@ -3132,8 +3406,8 @@ async function approveJob(j, solo){
   });
 }
 function sendBackJob(j){
-  const b = el(`<form>${modalHead("Send back to technician", j.refNumber)}<div class="field"><label>What needs fixing? *</label><textarea name="r" required placeholder="e.g. Add a photo of the vent termination and the manifold reading."></textarea></div>
-    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn danger solid">${icon("undo","sm")} Send back</button></div></form>`);
+  const b = el(`<form data-online>${modalHead("Send back to technician", j.refNumber)}<div class="field"><label>What needs fixing? *</label><textarea name="r" required placeholder="e.g. Add a photo of the vent termination and the manifold reading."></textarea></div>
+    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn danger solid" data-online>${icon("undo","sm")} Send back</button></div></form>`);
   showModal(b);
   onSubmit(b, ()=> once("status:"+j.id, async ()=>{
     const reason = b.r.value.trim(); if (!reason){ fieldErr(b.r, "Say what needs fixing."); return; }
@@ -3199,7 +3473,7 @@ function openJobForm(j, pre){
   /* Solo: every job is their own — the technician is always the Solo user (fixed). */
   const soloMe = isSolo() ? me() : null;
   const techOpts = soloMe ? `<option value="${esc(soloMe.id)}" selected>${esc(userLabel(soloMe))}</option>` : `<option value="">Unassigned</option>`+(curTech?`<option value="${esc(curTech.id)}" selected>${esc(userLabel(curTech))}</option>`:j?.technicianId && !userById(j.technicianId)?unknownOpt(j.technicianId):"")+pickT.map(u=>`<option value="${esc(u.id)}" ${tech0===u.id?"selected":""}>${esc(techOptLabel(u))}</option>`).join("");
-  const b = el(`<form>${modalHead(editing?"Edit "+j.refNumber:"New job", editing?"Changes are recorded in the job timeline.":"Fields marked * are required.")}
+  const b = el(`<form data-online>${modalHead(editing?"Edit "+j.refNumber:"New job", editing?"Changes are recorded in the job timeline.":"Fields marked * are required.")}
     <div class="fstep" data-title="Customer and address"><div class="grid g2">
       <div class="field"><label>Customer *</label><select name="customerId" required ${eqLocked?"disabled":""}><option value="">Choose…</option>${custOpts}<option value="__new">+ New customer</option></select>${eqLocked?`<div class="hint">${esc(lockWhy)}</div>`:""}</div>
       <div class="field"><label>Reference #</label><input name="refNumber" value="${esc(j?.refNumber||nextRef())}" ${editing?"readonly":""}></div>
@@ -3222,7 +3496,7 @@ function openJobForm(j, pre){
     <div class="grid g2 mt" style="align-items:end"><div class="field"><label>To-do template</label><select name="tpl"><option value="">None</option>${Object.keys(TASK_TEMPLATES).map(k=>`<option value="${esc(k)}">${esc(k)}</option>`).join("")}</select></div><div class="hint">Pick one to fill the list, then edit it.</div></div>
     <div class="field mt"><label>To-do for the technician (one per line)</label><textarea name="tasks" placeholder="Leave empty if there's nothing specific"></textarea></div></div>`}
     <div id="warn" class="stack tight mt"></div>
-    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">${editing?"Save changes":"Create job"}</button></div></form>`);
+    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" data-online>${editing?"Save changes":"Create job"}</button></div></form>`);
   stepWizard(b, {saveAny:editing});
   showModal(b, {wide:true});
   const f = b;
@@ -3269,6 +3543,8 @@ function openJobForm(j, pre){
   const SCHED_F = ["scheduledAt","technicianId","durationMin","requiredLicence","supervisorId","supervisionType","requiredTrade","equipmentId","firstActivation","g3Task"];
   const formVal = k=> k==="siteAddress" ? f.siteAddress.value.trim() : k==="firstActivation" ? f.firstActivation.checked : f[k].value;
   const open0 = {}; FIELDS.forEach(k=> open0[k] = formVal(k));
+  /* Offline round 1: kept on this phone (draft only — saving needs signal). A new job has no record to compare with. */
+  autoDraft(b, {jobId:j?.id||null, name:editing?"jobEdit":"jobNew", skip:["refNumber","tpl"], noConflict:!editing});
   /* Owner decision D1: a job without gas rules can't be linked to an appliance with an open red tag. Checked on red tags just
      re-read (freshHazards). m: the job as it would be saved. true = refused (message shown on the equipment field). */
   const eqTagRefused = m=>{
@@ -3293,6 +3569,7 @@ function openJobForm(j, pre){
       /* Point the form at the saved customer so a retry doesn't create a second one. */
       f.customerId.insertBefore(el(`<option value="${esc(customerId)}">${esc(name)}</option>`), f.customerId.lastElementChild);
       f.customerId.value = customerId; $$(".newc", b).forEach(n=>n.hidden=true);
+      b.dispatchEvent(new Event("input")); /* the kept draft now points at the saved customer too (no second one on restore) */
     }
     const all = {customerId, siteAddress, scheduledAt:when.toISOString(), technicianId:isSolo() ? S.userId : (f.technicianId.value||null),
       requiredTrade:f.requiredTrade.value, jobType:f.jobType.value, priority:f.priority.value, equipmentId:f.equipmentId.value||null,
@@ -3310,7 +3587,7 @@ function openJobForm(j, pre){
     };
     if (editing){
       const touched = FIELDS.filter(k=> formVal(k)!==open0[k]);
-      if (!touched.length){ closeOverlay(); return; }
+      if (!touched.length){ draftDone(b); closeOverlay(); return; }
       if (!(await freshJob(j, OPEN_STATUSES))){ closeOverlay(); return; }
       if (!jobGate(j, can.editJob)) return;
       /* The address was edited here, and also changed on another device since the form was opened: don't replace it silently. */
@@ -3356,7 +3633,7 @@ function openJobForm(j, pre){
         if (j.requiredLicence) data.requiredLicence = null; else delete data.requiredLicence;
       }
       const changes = Object.keys(data);
-      if (!changes.length){ closeOverlay(); render(); return; }
+      if (!changes.length){ draftDone(b); closeOverlay(); render(); return; }
       const changed = k=> changes.includes(k);
       if (j.status==="completion_review" && changed("technicianId")){ toast("The technician can't be changed while the job is waiting for review. Send it back first.","bad"); return; }
       /* A-5: licence / supervision locked once work started (fresh status) — owner only, with a reason (logged). */
@@ -3419,7 +3696,7 @@ function openJobForm(j, pre){
       else if (j.technicianId && changed("scheduledAt")) await notify(`${j.refNumber} was moved to ${fmtDate(j.scheduledAt)}.`, {toUser:j.technicianId, jobId:j.id});
       /* W-1: a trade change re-runs the G3 supervision check (the company rule may only warn). */
       const gi = tradeChg ? g3SupIssue(j) : "";
-      closeOverlay(); toast("Job updated."+(gasCleared.length?` ${gasCleared.join(", ")} cleared — a G2/G1 must confirm it on a gas job.`:"")+(gi?` Supervision: ${gi}.`:""), gasCleared.length||gi?"bad":undefined); render(); return;
+      draftDone(b); closeOverlay(); toast("Job updated."+(gasCleared.length?` ${gasCleared.join(", ")} cleared — a G2/G1 must confirm it on a gas job.`:"")+(gi?` Supervision: ${gi}.`:""), gasCleared.length||gi?"bad":undefined); render(); return;
     }
     if (!THEMES[all.requiredTrade]?.gas){ delete all.requiredLicence; delete all.supervisorId; delete all.supervisionType; delete all.firstActivation; delete all.g3Task; }
     /* D1: no link from a new non-gas job to a red-tagged appliance (red tags re-read first). */
@@ -3439,7 +3716,7 @@ function openJobForm(j, pre){
     if (f.notes.value.trim()){ const n = {text:f.notes.value.trim(), by:me()?.name||"Dispatcher", byId:S.userId, at:now()}; const nid = await addDoc("jobs/"+id+"/notes", n, `${job.refNumber} was created, but the note couldn't be saved. Add it again on the job.`); if (nid) sub(id).notes.unshift(Object.assign({id:nid}, n)); }
     if (job.technicianId) await notify(`New job ${job.refNumber} for you · ${fmtDate(job.scheduledAt)}.`, {toUser:job.technicianId, jobId:id});
     if (job.supervisorId) await logSupervision(jobById(id), {});
-    closeOverlay(); toast(`${job.refNumber} created.`); openJob(id);
+    draftDone(b); closeOverlay(); toast(`${job.refNumber} created.`); openJob(id);
   });
 }
 
@@ -3531,6 +3808,9 @@ function jobReadings(j, s){
   const bar = editable ? addBar() : null; if (bar) $("[data-bar]", form).appendChild(bar.node);
   /* Round 16 C-4: info hint only (no threshold changed). */
   if (form.coAirFree){ const bh = ()=>{ $("[data-boilerco]", form).hidden = !boilerCoHint(j, form.coAirFree.value); }; form.coAirFree.addEventListener("input", bh); bh(); }
+  /* Offline round 1: typed readings are kept on this phone until saved. "Left safe" is never kept or restored: it is a
+     safety statement tied to the red tag state when it is ticked, so it must be ticked again. */
+  if (editable) autoDraft(form, {jobId:j.id, name:"readings", skip:["leftSafe"], stamp:r.savedAt||null});
   onSubmit(form, async ()=>{
     const out = {};
     const prev = j.readings||{};
@@ -3571,7 +3851,7 @@ function jobReadings(j, s){
     if (keepAtt.length) out.attachments = keepAtt;
     out.savedBy = me()?.name||""; out.savedAt = now();
     if (!(await writeDoc("jobs/"+j.id, {readings:out}, true))) return;
-    j.readings = out;
+    j.readings = out; draftDone(form);
     await logEvent(j.id, "readings", {note:isEmpty ? "Readings cleared" : `${Object.keys(out).filter(k=>!READING_META.has(k)).length} reading(s)/check(s) saved`});
     if (droppedSafe) toast("Readings saved. “Left safe” was not saved: the appliance is now red-tagged.","bad");
     else toast("Readings saved."); renderMain();
@@ -3833,7 +4113,7 @@ function textBox(title, value, okLabel){
 function jobNotes(j, s){
   const editable = can.note(j);
   const wrap = el(`<div class="card"><div class="card-h"><div><h3>Notes</h3><div class="hint">Anything worth recording: what the customer reported, what you found, wind, odd details. Time-stamped. Private to the trade team.</div></div></div>
-    ${editable?`<div class="stack" id="nbox"><textarea class="in" id="nt" placeholder="Type a note…"></textarea><div class="row between wrap"><span></span><button class="btn primary" id="add">${icon("plus","sm")} Add note</button></div></div><hr class="sep">`:""}
+    ${editable?`<div class="stack" id="nbox"><textarea class="in" id="nt" name="note" placeholder="Type a note…"></textarea><div class="row between wrap"><span></span><button class="btn primary" id="add">${icon("plus","sm")} Add note</button></div></div><hr class="sep">`:""}
     <div class="stack tight" id="list"></div></div>`);
   const list = $("#list", wrap);
   const live = liveNotes(s), removed = objList(s.notes).filter(n=>n.removed);
@@ -3844,6 +4124,7 @@ function jobNotes(j, s){
     const ta = $("#nt", wrap);
     const bar = addBar({textarea:ta});
     $("#nbox", wrap).insertBefore(bar.node, ta.nextSibling);
+    autoDraft($("#nbox", wrap), {jobId:j.id, name:"note", noConflict:true}); /* offline round 1: the note text is kept until added */
     const addBtn = $("#add", wrap);
     addBtn.addEventListener("click", withBusy(addBtn, async ()=>{
       const text = ta.value.trim(); const pend = bar.pending();
@@ -3855,7 +4136,7 @@ function jobNotes(j, s){
       const rec = {text, by:me()?.name||ROLE_LABELS[S.role], byId:S.userId, at:now()};
       if (up.saved.length) rec.attachments = up.saved;
       const id = await addDoc("jobs/"+j.id+"/notes", rec); if (!id) return;
-      sub(j.id).notes.unshift(Object.assign({id}, rec)); ta.value = ""; bar.clear();
+      sub(j.id).notes.unshift(Object.assign({id}, rec)); ta.value = ""; bar.clear(); draftDone($("#nbox", wrap));
       const target = isField() ? {toRole:"supervisor", jobId:j.id} : (j.technicianId?{toUser:j.technicianId, jobId:j.id}:null);
       if (target) await notify(`${rec.by} added a note on ${j.refNumber}.`, target);
       toast("Note added."); renderMain();
@@ -4008,6 +4289,8 @@ function jobLeak(j){
   }
   return wrap;
 }
+/* Offline round 1: what the job's leak test record was when a leak form was opened (a kept draft notes a change since). */
+const leakStamp = j=> JSON.stringify([String(j?.leakTest?.status||""), String(j?.leakTest?.at||"")]);
 function leakForm(j){
   const b = el(`<form>${modalHead("Record leak test", j.refNumber)}
     <div class="field"><label>Result *</label><select name="result"><option>Pass — no leak detected</option><option>Fail — leak detected</option><option>Inconclusive — re-check needed</option></select></div>
@@ -4017,6 +4300,7 @@ function leakForm(j){
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
   const bar = addBar({textarea:b.notes}); $("[data-bar]", b).appendChild(bar.node);
   showModal(b);
+  autoDraft(b, {jobId:j.id, name:"leak", stamp:leakStamp(j)});
   onSubmit(b, async ()=>{
     if (!(await freshJob(j, EDITABLE_READING_STATUSES))){ closeOverlay(); return; }
     if (!jobGate(j)) return;
@@ -4031,13 +4315,14 @@ function leakForm(j){
     const k = leakResultKind(lt);
     if (k==="fail") await notify(`Leak test FAILED on ${j.refNumber}.`, {toRole:"managers", jobId:j.id});
     else if (k==="inconclusive") await notify(`Leak test INCONCLUSIVE on ${j.refNumber} — re-check needed.`, {toRole:"managers", jobId:j.id});
-    closeOverlay(); toast("Leak test recorded."); renderMain();
+    draftDone(b); closeOverlay(); toast("Leak test recorded."); renderMain();
   });
 }
 function leakSkip(j){
   const b = el(`<form>${modalHead("Skip leak test", j.refNumber)}<div class="field"><label>Reason *</label><input name="reason" required placeholder="e.g. No gas connections touched"></div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Skip</button></div></form>`);
   showModal(b);
+  autoDraft(b, {jobId:j.id, name:"leakSkip", stamp:leakStamp(j)});
   onSubmit(b, async ()=>{
     const reason = b.reason.value.trim(); if (!reason){ fieldErr(b.reason, "Give a reason for skipping the leak test."); return; }
     if (!(await freshJob(j, EDITABLE_READING_STATUSES))){ closeOverlay(); return; }
@@ -4049,7 +4334,7 @@ function leakSkip(j){
     if (!(await writeDoc("jobs/"+j.id, patch, true))) return;
     Object.assign(j, patch);
     await logEvent(j.id, "leak", {note:"Leak test skipped: "+reason});
-    closeOverlay(); toast("Leak test skipped."); renderMain();
+    draftDone(b); closeOverlay(); toast("Leak test skipped."); renderMain();
   });
 }
 
@@ -4132,6 +4417,7 @@ function materialForm(j){
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
   const bar = addBar(); $("[data-bar]", b).appendChild(bar.node);
   showModal(b);
+  autoDraft(b, {jobId:j.id, name:"material", noConflict:true}); /* offline round 1 (the receipt file is not kept) */
   onSubmit(b, async ()=>{
     const description = b.description.value.trim(); if (!description){ fieldErr(b.description, "Enter a description."); return; }
     const qty = parseNum(b.qty.value===""?"1":b.qty.value, false), unitCost = parseNum(b.unitCost.value===""?"0":b.unitCost.value, false);
@@ -4151,7 +4437,7 @@ function materialForm(j){
     const id = await addDoc("jobs/"+j.id+"/materials", rec); if (!id) return;
     sub(j.id).materials.unshift(Object.assign({id}, rec));
     await notify(`New expense on ${j.refNumber}: ${rec.description} (${money(lineTotal(rec))}).`, {toRole:"accountant", jobId:j.id});
-    closeOverlay(); toast("Saved and sent to accounting."); renderMain();
+    draftDone(b); closeOverlay(); toast("Saved and sent to accounting."); renderMain();
   });
 }
 
@@ -4579,7 +4865,7 @@ function hazardCard(h, j){
   if (can.redTag()) mainOffKinds(h).forEach(k=>{ const r = el(`<button type="button" class="btn sm">${icon("flame","sm")} ${k==="meter"?"Record main gas restored (meter)":"Record gas restored by the utility"}</button>`); r.addEventListener("click", ()=>restoreForm(h, k, audit, tagName)); ab.appendChild(r); });
   if (!resolved && !noTag && can.redTag() && jobOpen){
     const blocked = immStepsMissing(h);
-    const r = el(`<button type="button" class="btn sm go" ${blocked?"disabled":""}>${icon("check","sm")} Remove red tag</button>`);
+    const r = el(`<button type="button" class="btn sm go" data-online ${blocked?"disabled":""}>${icon("check","sm")} Remove red tag</button>`);
     r.addEventListener("click", withBusy(r, ()=>once("clear:"+h.id, ()=>clearForm(h, audit, tagName)), {redTag:true}));
     ab.appendChild(r);
     if (blocked) ab.appendChild(el(`<span class="hint">${esc(IMM_REMOVE_BLOCKED)}</span>`));
@@ -4701,6 +4987,7 @@ function clearRule(h){
 }
 const unkHtml = r=> r.known ? "" : `<div class="callout warn mt">${icon("alert","sm")}<div>${esc(r.unknownWhy)} Until then a G2 or G1 is needed; if the appliance is over 400,000 BTU/h, only a G1 may remove this red tag.</div></div>`;
 async function clearForm(h, audit, tagName){
+  if (needSignal()) return; /* red tag removal: online only (D2, offline round 1) */
   if (!roleGate(can.redTag(), rtRoleMsg("Your role can't remove a red tag."))) return;
   if (immStepsMissing(h)){ toast(IMM_REMOVE_BLOCKED,"bad"); return; }
   /* Opened after a re-read: if another window opened or the page changed meanwhile, don't open the form on top of it. */
@@ -4716,7 +5003,7 @@ async function clearForm(h, audit, tagName){
   let eqSeen = !!equipmentById(ruleEquipmentId(h));
   const rcHtml = ()=>{ const rc = ratingChangesSince(h); return rc.length ? `<div class="callout bad mt">${icon("alert","sm")}<div>${rc.map(c=>`<div><b>${esc(ratingChangeLine(c))}</b></div>`).join("")}<div class="hint">Check the rating plate before removing this red tag.</div></div></div>` : ""; };
   let rcSeen = ratingChangesSince(h).length;
-  const b = el(`<form>${modalHead("Remove red tag", tagName)}
+  const b = el(`<form data-online>${modalHead("Remove red tag", tagName)}
     <div class="fstep" data-title="Repair">
     <div class="field"><label>Corrective action — what was repaired *</label><textarea name="fixText"></textarea></div>
     <div class="field mt"><label>Why it is safe now *</label><textarea name="safeReason" placeholder="What you checked that shows it is safe to use."></textarea></div>
@@ -4736,7 +5023,7 @@ async function clearForm(h, audit, tagName){
     <div class="field mt" data-in ${rule.ok?"hidden":""}><label>Inspector name *</label><input name="inspector"></div></div>
     <div class="fstep" data-title="Notice to the gas distributor">
     <div class="field"><label>Removal notice sent to the gas distributor at *</label><input type="datetime-local" name="notice"></div></div>
-    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn go">${icon("check","sm")} Remove red tag</button></div></form>`);
+    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn go" data-online>${icon("check","sm")} Remove red tag</button></div></form>`);
   const bar = addBar({labels:["Repaired appliance","Tag removed","Other"], defaultLabel:"Repaired appliance", textarea:b.safeReason});
   $("[data-bar]", b).appendChild(bar.node);
   addNowBtns(b);
@@ -5307,11 +5594,11 @@ function redTagPage(j, h, draft, rep){
 function shutoffFixForm(h, audit, tagName){
   const kinds = mainKinds(h.shutoff);
   const lbl = k=> k==="meter" ? "Main gas shut off at the meter / main valve" : "Gas utility confirmed the gas is off";
-  const b = el(`<form>${modalHead("Correct a wrong shut-off entry", tagName)}
+  const b = el(`<form data-online>${modalHead("Correct a wrong shut-off entry", tagName)}
     <div class="hint">Only for a shut-off entered by mistake. It is kept in the history (crossed out) with your name and reason. To record turning the gas back on, use “Record main gas restored” instead.</div>
     <div class="stack tight mt">${kinds.map(k=>`<label class="check"><input type="radio" name="kind" value="${k}" ${kinds.length===1?"checked":""}><span>${esc(lbl(k))}</span></label>`).join("")}</div>
     <div class="field mt"><label>Why is this entry wrong? *</label><textarea name="reason"></textarea></div>
-    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn danger solid">Mark as entered in error</button></div></form>`);
+    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn danger solid" data-online>Mark as entered in error</button></div></form>`);
   showModal(b);
   onSubmit(b, async ()=>{
     const kind = b.querySelector("input[name=kind]:checked")?.value; if (!kind){ toast("Choose which entry is wrong.", "bad"); return; }
@@ -5338,7 +5625,7 @@ function shutoffFixForm(h, audit, tagName){
    at the meter by the technician, or by the gas utility. Until recorded, MAIN GAS OFF stays on. No code rule is checked here. */
 function restoreForm(h, kind, audit, tagName){
   const meter = kind==="meter";
-  const b = el(`<form>${modalHead(meter?"Main gas restored at the meter":"Gas restored by the gas utility", tagName)}
+  const b = el(`<form data-online>${modalHead(meter?"Main gas restored at the meter":"Gas restored by the gas utility", tagName)}
     <div class="hint">Record what happened. This clears the MAIN GAS OFF warning for this shut-off.</div>
     <div class="grid g2 mt">
       <div class="field"><label>${meter?"Restored by *":"Who at the utility (if known)"}</label><input name="who" value="${meter?esc(me()?.name||""):""}"></div>
@@ -5347,7 +5634,7 @@ function restoreForm(h, kind, audit, tagName){
       <div class="field" style="grid-column:1/-1"><label>What was checked${meter?" *":" (optional)"}</label><textarea name="checked"></textarea></div>
     </div>
     <div class="field mt" data-bar><label>Photo or other attachment (optional)</label></div>
-    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
+    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" data-online>Save</button></div></form>`);
   const bar = addBar({textarea:b.checked}); $("[data-bar]", b).appendChild(bar.node);
   addNowBtns(b);
   const ov = showModal(b); ov._keep = true;
@@ -5523,6 +5810,7 @@ function openHelpForm(j){
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">${icon("send","sm")} Send</button></div></form>`);
   const bar = addBar({textarea:b.m}); $("[data-bar]", b).appendChild(bar.node);
   showModal(b);
+  autoDraft(b, {jobId:j.id, name:"help", noConflict:true});
   onSubmit(b, async ()=>{
     const message = b.m.value.trim(); if (!message){ fieldErr(b.m, "Describe what you need help with."); return; }
     if (!(await freshJob(j, OPEN_STATUSES))){ closeOverlay(); return; }
@@ -5534,7 +5822,7 @@ function openHelpForm(j){
     const id = await addDoc("jobs/"+j.id+"/help", rec); if (!id) return;
     sub(j.id).help.unshift(Object.assign({id}, rec));
     await notify(`${rec.by} needs help on ${j.refNumber}: ${rec.message}`, {toRole:"supervisor", jobId:j.id});
-    closeOverlay(); toast("Sent to your supervisor."); render();
+    draftDone(b); closeOverlay(); toast("Sent to your supervisor."); render();
   });
 }
 </script>
@@ -6531,13 +6819,14 @@ function taskRow(j, t, editable){
   $(".skip", row)?.addEventListener("click", ()=>{
     const b = el(`<form>${modalHead("Skip task", t.text)}<div class="field"><label>Why is it skipped? *</label><input name="r" maxlength="200" placeholder="e.g. Customer declined, part not on site"></div><div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Skip task</button></div></form>`);
     showModal(b);
+    autoDraft(b, {jobId:j.id, name:"taskSkip:"+t.id, noConflict:true});
     onSubmit(b, async ()=>{
       const reason = b.r.value.trim(); if (!reason){ fieldErr(b.r, "Give a reason for skipping."); return; }
       const ok = await updateTasks(j, can2.tick, tasks=>{
         const x = tasks.find(y=>y.id===t.id); if (!x || x.removed || x.done || x.skipped){ toast("This task was changed on another device.", "bad"); return false; }
         Object.assign(x, {skipped:true, reason, skippedBy:me()?.name||"", skippedById:S.userId, skippedAt:now()});
       }, "Skipped: "+t.text+" — "+reason);
-      if (ok){ closeOverlay(); toast("Task skipped."); }
+      if (ok){ draftDone(b); closeOverlay(); toast("Task skipped."); }
       renderMain();
     });
   });
@@ -6787,6 +7076,9 @@ function cancelJobForm(j, edit){
     $("[data-unsafe]", b).hidden = !(gasR || rtStartAny(j)) || b.r.value!=="Unsafe to work";
   };
   b.addEventListener("change", sync); sync();
+  /* Offline round 1: kept on this phone until saved. The two signed statements ("did not work on", "left OFF") are never kept
+     or restored — they must be ticked again. */
+  autoDraft(b, {jobId:j.id, name:edit?"cancelEdit":"cancel", skip:["nw","lo"], noConflict:!edit, stamp:edit ? (c0.editedAt||c0.at||null) : null});
   onSubmit(b, ()=> once("status:"+j.id, async ()=>{
     const reason = b.r.value; if (!CANCEL_REASONS.includes(reason)){ fieldErr(b.r, "Choose a reason."); return; }
     const kind = b.ap.value; if (!Object.hasOwn(LEAVE_KINDS, kind)){ fieldErr($("input[name=ap]", b), "Choose what happened with the appliance."); return; }
@@ -6838,21 +7130,21 @@ function cancelJobForm(j, edit){
       j.canceled = c;
       await logEvent(j.id, "edited", {note:"Cancel details changed: "+sumNote});
       if (j.status==="completion_review") await notify(`${who?.name||"Someone"} changed the cancel details on ${j.refNumber}: ${cancelSummary(c)}.`, {toRole:"managers", jobId:j.id});
-      closeOverlay(); toast("Saved. The earlier version is kept in the history."); render(); afterSave(); return;
+      draftDone(b); closeOverlay(); toast("Saved. The earlier version is kept in the history."); render(); afterSave(); return;
     }
     /* Solo: no supervisor — the job stays open and is closed with "Finish & close" (self-approval, same checklist). */
     if (who?.role==="solo"){
       if (!(await writeDoc("jobs/"+j.id, {canceled:c}, true))) return;
       j.canceled = c;
       await logEvent(j.id, "edited", {note:"Job canceled on site (Solo, status "+(STATUS[c.status]?.label||c.status)+"): "+sumNote});
-      closeOverlay(); playChime("alert"); toast("Recorded as canceled. Close it with “Finish & close” when the checklist allows."); render(); afterSave(); return;
+      draftDone(b); closeOverlay(); playChime("alert"); toast("Recorded as canceled. Close it with “Finish & close” when the checklist allows."); render(); afterSave(); return;
     }
     const patch = {canceled:c, status:"completion_review", submittedAt:at, submittedById:who?.id||null, submittedBy:who?.name||""};
     if (!(await writeDoc("jobs/"+j.id, patch, true))) return;
     Object.assign(j, patch);
     await logEvent(j.id, "status", {status:"completion_review", note:"Job canceled (was "+(STATUS[c.status]?.label||c.status)+"): "+sumNote});
     await notify(`${c.by} marked ${j.refNumber} as canceled: ${cancelSummary(c)}.`, {toRole:"managers", jobId:j.id});
-    closeOverlay(); playChime("alert"); toast("Sent to your supervisor as canceled."); render(); afterSave();
+    draftDone(b); closeOverlay(); playChime("alert"); toast("Sent to your supervisor as canceled."); render(); afterSave();
   }));
 }
 </script>
@@ -7041,7 +7333,7 @@ function playChime(kind){
 }
 /* ---------- toast with an action button (Undo) and a 6 s progress bar ---------- */
 function toastAction(msg, label, fn){
-  const t = el(`<div class="toast">${icon("check","sm")}<span style="flex:1">${esc(msg)}</span><button type="button" class="toastbtn">${esc(label)}</button><i class="toastbar"></i></div>`);
+  const t = el(`<div class="toast">${icon("check","sm")}<span style="flex:1">${esc(msg)}</span><button type="button" class="toastbtn" data-online>${esc(label)}</button><i class="toastbar"></i></div>`);
   const box = $("#toasts"); t._at = ++TOAST_N; box.insertBefore(t, $(".toast.bad", box));
   const kill = setTimeout(()=>t.remove(), 6000);
   const b = $(".toastbtn", t);
@@ -7089,10 +7381,13 @@ function renderLive(){
 function tickLive(){ const t = $("#liveT"), j = activeJob(); if (t && j){ const s = jobStartedAt(j); t.textContent = s && Number.isFinite(ts(s)) ? fmtElapsed(Date.now()-ts(s)) : ""; } }
 setInterval(tickLive, 1000);
 /* ---------- offline indicator ---------- */
+/* Offline round 1: the old floating banner is replaced by the "Offline" chip in the top bar (drawTop → netChipHtml).
+   Going offline / online redraws the chip, switches the online-only buttons and (online) starts a live sync at once. */
 function netState(){
-  let b = $("#net");
-  if (navigator.onLine){ if (b){ b.remove(); toast("Back online."); } return; }
-  if (!b){ b = el(`<div id="net" class="net" role="status">${icon("alert","sm")} You're offline. Changes made now may not save — wait for signal before submitting.</div>`); document.body.appendChild(b); }
+  try{ renderTop(); }catch(e){ console.error(e); }
+  applyOnline();
+  if (isOffline()) toast("You're offline. What you type in job forms is kept on this phone. Buttons that need the server are off until the signal is back.", "bad");
+  else { toast("Back online."); syncLive(true); }
 }
 window.addEventListener("online", netState); window.addEventListener("offline", netState);
 /* ---------- short vibration on important buttons (Android; iPhone web pages can't vibrate) ---------- */
@@ -7104,7 +7399,8 @@ document.addEventListener("click", e=>{
 /* ---------- new messages: chime + toast (shared storage only) ---------- */
 let POLLING = false;
 async function pollNotifications(){
-  if (mode!=="live" || document.hidden || POLLING || !me()) return;
+  /* Offline round 1: no reads while the phone says it has no signal. */
+  if (mode!=="live" || document.hidden || POLLING || !me() || isOffline()) return;
   POLLING = true;
   try{
     const ns = await db.collection("notifications").orderBy("at","desc").limit(100).get();
@@ -7170,13 +7466,14 @@ const SYNC_STALE_MS = 180000, SYNC_LOADED = Date.now();
 function syncStaleCheck(){
   let b = $("#syncStale");
   /* Not while a save is running (a long save pauses syncing on purpose). */
-  const stale = mode==="live" && !document.hidden && !!me() && !BUSY_N && Date.now()-Math.max(LAST_SYNC, SYNC_LOADED) > SYNC_STALE_MS;
+  /* Not while offline: the Offline chip says it, and "Reload" with no signal would lose the open page. */
+  const stale = mode==="live" && !document.hidden && !!me() && !BUSY_N && !isOffline() && Date.now()-Math.max(LAST_SYNC, SYNC_LOADED) > SYNC_STALE_MS;
   if (!stale){ if (b) b.remove(); return; }
   if (!b){ b = el(`<div id="syncStale" class="net stale" role="status">${icon("alert","sm")} Live updates paused — <button type="button" class="btn sm">Reload</button></div>`); $("button", b).addEventListener("click", ()=>location.reload()); document.body.appendChild(b); }
 }
 setInterval(syncStaleCheck, 15000);
 async function syncLive(force){
-  if (mode!=="live" || SYNCING || syncReadsBusy() || (document.hidden && !force) || !me() || BUSY_N) return;
+  if (mode!=="live" || SYNCING || syncReadsBusy() || (document.hidden && !force) || !me() || BUSY_N || isOffline()) return;
   SYNCING = true; SYNC_N++;
   const a0 = ACTION_N;
   try{
@@ -7192,12 +7489,14 @@ async function syncLive(force){
     ids.forEach((id,i)=>{ if (subs[i]) applyJobSub(id, subs[i].snaps); });
     await withTimeout(syncTrack(freshMe(null, {quiet:true, noRender:true})), SYNC_TIMEOUT).catch(e=>console.error("sync me", e));
     LAST_SYNC = Date.now(); syncStaleCheck();
+    /* The Offline chip: every read of this sync failed = network problem; anything read = the server answered. */
+    netNote(snaps.some(Boolean) || !!vs || !!cfg, "network");
     if (ACTION_N!==a0 || BUSY_N) return;
     if (quietPage()){ const m = $("#main"), y = m ? m.scrollTop : 0; render(); if (m) m.scrollTop = y; }
     else { renderTop(); renderSide(); renderTabbar(); }
     /* W-4: retry linking red tags written from a hazard report whose link failed (after this sync, not awaited). */
     if (can.redTag()) hzRelinkPending().then(n=>{ if (n && quietPage()) render(); }).catch(e=>console.error("relink", e));
-  }catch(e){ console.error("sync", e); }
+  }catch(e){ console.error("sync", e); if (e && e.message==="timed out") netNote(false, "network"); }
   finally{ SYNCING = false; }
 }
 setInterval(syncLive, SYNC_EVERY);
@@ -7472,6 +7771,8 @@ const calView = j=> CAL_PENDING.has(j.id) ? Object.assign({}, j, CAL_PENDING.get
 function calRedraw(){ if (S.view.tab==="calendar" && !S.view.jobId && me()) renderMain(); }
 const SCHED_KEYS = ["technicianId","scheduledAt","durationMin","requiredLicence","supervisorId","supervisionType","firstActivation","g3Task"];
 function calMove(j, target, opts){
+  /* Calendar moves (drag, Move / Reassign, Undo): online only (offline round 1). Nothing is moved on screen. */
+  if (needSignal()) return Promise.resolve(false);
   CAL_PENDING.set(j.id, target); calRedraw();
   const run = withBusy(document.createElement("button"), ()=>calMoveSave(j, target, opts||{}));
   return run().finally(()=>{
@@ -8078,7 +8379,7 @@ function calMoveForm(j, pre){
   const techOpts = isSolo() ? `<option value="${esc(S.userId)}" selected>${esc(userLabel(me()))}</option>`
     : `<option value="">Unassigned</option>${curT?`<option value="${esc(curT.id)}" selected>${esc(userLabel(curT))}</option>`:""}${lanes.map(u=>`<option value="${esc(u.id)}" ${v.technicianId===u.id?"selected":""}>${esc(techOptLabel(u))}</option>`).join("")}`;
   const d = validDate(v.scheduledAt) || new Date();
-  const b = el(`<form>${modalHead("Move / Reassign "+j.refNumber, customerById(j.customerId)?.name||"")}
+  const b = el(`<form data-online>${modalHead("Move / Reassign "+j.refNumber, customerById(j.customerId)?.name||"")}
     <div class="grid g2">
       <div class="field"><label>Technician</label><select name="tech" ${isSolo()||inReview?"disabled":""}>${techOpts}</select>${inReview?`<div class="hint">Locked while waiting for review.</div>`:""}</div>
       <div class="field"><label>Date *</label><input type="date" name="date" value="${esc(dKey(d))}"></div>
@@ -8087,7 +8388,7 @@ function calMoveForm(j, pre){
       ${supFieldsHtml(v, gas, supLocked(j))}
     </div>
     <div id="cmw" class="stack tight mt" aria-live="polite"></div>
-    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
+    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" data-online>Save</button></div></form>`);
   const whenOf = ()=>{ const dd = dFromKey(b.date.value), m = /^(\d{1,2}):(\d{2})/.exec(b.time.value||""); return dd && m ? new Date(dd.getFullYear(), dd.getMonth(), dd.getDate(), +m[1], +m[2]) : null; };
   const target = ()=>{ const w = whenOf(); const t = {technicianId:isSolo() ? S.userId : (b.tech.value||null), scheduledAt:w ? w.toISOString() : null, durationMin:Number(b.dur.value)};
     if (gas){ t.requiredLicence = b.requiredLicence.value; t.supervisorId = b.supervisorId.value||null; t.supervisionType = b.supervisionType.value||null; t.firstActivation = b.firstActivation.checked; t.g3Task = g3TaskOk(b.g3Task.value) ? b.g3Task.value : null; } return t; };
@@ -8115,7 +8416,7 @@ function supervisionSheet(j){
   const s = sub(j.id), sup = userById(j.supervisorId), t = userById(j.technicianId);
   const contacts = liveNotes(s).filter(n=>n.supervision);
   const may = can.note(j) && !!sup;
-  const b = el(`<form>${modalHead("Supervision · "+j.refNumber, "Rules R28 / R32 — not yet checked against the code")}
+  const b = el(`<form data-online>${modalHead("Supervision · "+j.refNumber, "Rules R28 / R32 — not yet checked against the code")}
     <div class="stack tight">
       <div>Requires licence: <b>${esc(needOf(j))}</b> · Technician: ${t?esc(t.name)+" ("+esc(licOf(t))+")":"Unassigned"}</div>
       <div>Supervisor: ${sup?`<b>${esc(sup.name)}</b> (${esc(licOf(sup))}) · ${esc(supTypeLabel(j.supervisionType))}`:`<span class="pill bad">No supervisor named</span>`}</div>
@@ -8127,7 +8428,7 @@ function supervisionSheet(j){
     <h4 class="mt" style="margin-bottom:6px">Supervision contact log</h4><div class="stack tight" data-list></div>
     ${may?`<div class="field mt"><label>Contact type *</label><select name="ctype">${SUP_CONTACTS.map(x=>`<option>${esc(x)}</option>`).join("")}</select></div>
     <div class="field mt"><label>What was discussed or checked</label><textarea name="ctext" placeholder="e.g. Called Priya, sent photos of the venting; she confirmed the clearances."></textarea></div><div data-bar class="mt"></div>`:sup?"":`<div class="hint mt">Name a supervisor on the job (Edit or Move / Reassign) to log contact.</div>`}
-    <div class="mf"><button type="button" class="btn" data-close>Close</button>${may?`<button class="btn primary">Save to job history</button>`:""}</div></form>`);
+    <div class="mf"><button type="button" class="btn" data-close>Close</button>${may?`<button class="btn primary" data-online>Save to job history</button>`:""}</div></form>`);
   const list = $("[data-list]", b);
   if (!contacts.length) list.appendChild(el(`<div class="hint">No supervision contact logged yet.</div>`));
   contacts.forEach(n=> list.appendChild(noteEl(j, n, false)));
