@@ -459,7 +459,9 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 .astrip{flex:none; display:flex; gap:10px; align-items:center; width:100%; text-align:left; padding:8px 12px; border-radius:12px; border:1px solid color-mix(in srgb, var(--c) 40%, transparent); background:color-mix(in srgb, var(--c) 10%, var(--surface)); color:var(--text); font:inherit; cursor:pointer}
 .astrip .lic{width:30px; height:30px; border-radius:9px}
 .astrip .atx{flex:1; min-width:0; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:13.5px; line-height:1.3}
-.hometiles{flex:1 1 0; min-height:0; max-height:420px; grid-auto-rows:minmax(0,1fr)}
+.hometiles{flex:0 0 auto; min-height:0; align-content:start; grid-auto-rows:auto}
+.hometiles .tile{aspect-ratio:1/1}
+@media (min-width:861px){ .hometiles{grid-template-columns:repeat(auto-fill,minmax(130px,144px)); justify-content:start} }
 .hometiles.n3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .hometiles .tile{min-height:0; overflow:hidden; justify-content:center; padding:12px 14px; gap:8px}
 /* Lists: search + chips on top, compact rows, "Show all" for the rest. */
