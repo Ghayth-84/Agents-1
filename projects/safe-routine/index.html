@@ -1323,9 +1323,10 @@ function showSetup(){
   }, {noUser:true});
 }
 function normalizeUser(u){
-  /* R29: the apprentice role was removed. An old apprentice record becomes a technician with no gas licence (flagged:
-     not allowed field work until a G3 is recorded). The stored role is rewritten the next time the owner saves this person. */
-  if (u.role==="apprentice"){ u.role = "technician"; u.gasLicence = "none"; u.wasApprentice = true; } else delete u.wasApprentice;
+  /* R29: the apprentice role was removed. An old apprentice record becomes a technician. A valid gas licence already stored
+     on it (e.g. G3) is kept; only when none is recorded is it "none" (flagged: not allowed field work until a G3 is recorded).
+     The stored role is rewritten the next time the owner saves this person. */
+  if (u.role==="apprentice"){ u.role = "technician"; if (!GAS_LICENCES.includes(u.gasLicence)) u.gasLicence = "none"; u.wasApprentice = true; } else delete u.wasApprentice;
   u.credentials = (u.credentials||[]).map(c=> typeof c==="string" ? {name:c, number:"", expires:""} : c);
   if (u.active===undefined) u.active = true;
   if (!GAS_LICENCES.includes(u.gasLicence)) u.gasLicence = "none";
@@ -1545,13 +1546,15 @@ function jobGate(j, pred){
   const ok = (pred||can.fieldWork)(j);
   return roleGate(ok, isClosed(j) ? "This job is closed — nothing was saved." : (isField() && j.technicianId!==S.userId) ? "This job is no longer assigned to you."
     : !jobInScope(j) ? "This job is outside your teams — nothing was saved."
-    : (!fieldLicOk(me()) && (!pred || pred===can.fieldWork || pred===can.advance)) ? FIELD_LIC_MSG : "Your role can't make this change on this job.");
+    : (!fieldLicOk(me()) && (!pred || pred===can.fieldWork || pred===can.advance)) ? FIELD_LIC_MSG+(j && !isGasJob(j) ? " "+R29_NONGAS : "") : "Your role can't make this change on this job.");
 }
 const fieldRoles = ["technician","solo"];
 /* R29 (owner decision): G3 is the minimum for ANY field work — technician, Solo, or a supervisor / owner doing field work.
    Without G3+ (licence "none"): no field jobs, field work, readings, notes as work, red tags, safety records or statements.
    Office roles may use the app without a licence. Not configurable. Checked after requireMe re-reads the person. */
 const FIELD_LIC_MSG = "Not allowed field work until a G3 (or higher) gas licence is recorded (R29) — nothing was saved.";
+/* R29 is an owner rule for every trade in the app (not only gas): shown on non-gas jobs so it is not a surprise. */
+const R29_NONGAS = "Company rule (R29): a G3 or higher gas licence is the minimum for any field work in this app — also on non-gas jobs like this one. Ask the owner to record your licence under Team.";
 const fieldLicOk = u=> !!u && hasLic(u, "G3");
 const noFieldFlag = u=> !!u && (fieldRoles.includes(u.role) || u.role==="supervisor") && !fieldLicOk(u);
 const NO_FIELD_TXT = "Not allowed field work until a G3 is recorded";
@@ -1575,8 +1578,9 @@ function sub(jobId){ return S.jobSub[jobId] || emptySub(); }
 function isClosed(j){ return j.status==="completed"; }
 /* Team privacy (owner decision, round 16 A-3). One scope for every list and permission: the owner (and the accountant, for
    expenses and reports) sees every job; a dispatcher / supervisor only jobs of technicians in the teams they manage, unassigned
-   jobs of those teams (company rule "Who sees unassigned jobs") and jobs they are the named supervisor of (read-only unless
-   in their teams); technicians and Solo only their own. Screen-only until a real login exists (PRIVACY_NOTE). */
+   jobs of those teams (company rule "Who sees unassigned jobs") and jobs they are the named supervisor of (outside their teams:
+   no office edits, but a G2/G1 named supervisor has the job-level powers of supOnJob — R33); technicians and Solo only their
+   own (plus, as named G2/G1 supervisor, that job — supOnJob). Screen-only until a real login exists (PRIVACY_NOTE). */
 function techInScope(id){
   if (!id) return false;
   if (S.role==="owner" || S.role==="accountant") return true;
@@ -1593,7 +1597,7 @@ function unassignedInScope(j){
 }
 /* In the teams this person manages (may change it when the role allows). */
 const jobInTeamScope = j=> !!j && (j.technicianId ? techInScope(j.technicianId) : unassignedInScope(j));
-/* May see it (team scope, or the named supervisor — read-only). */
+/* May see it (team scope, or the named supervisor — job-level powers only through supOnJob, R33). */
 const jobInScope = j=> !!j && (jobInTeamScope(j) || (!!S.userId && j.supervisorId===S.userId));
 function visibleJobs(){
   if (isField()) return S.jobs.filter(j=>j.technicianId===S.userId);
@@ -1604,12 +1608,14 @@ function visibleJobs(){
 const SAFETY_LIC = "G2";
 const safetyLicOk = u=> !!u && hasLic(u, SAFETY_LIC);
 const RT_LIC_MSG = "Only a G2 or G1 gas technician can record red tags, their steps or on-site safety statements (R32). A G3 reports the hazard to the supervisor.";
-/* The job's named supervisor (active G2/G1, not an office-only role) may open the job and do field work and safety records on
-   it, so a G3's supervisor can write the red tag from a hazard report and confirm the on-site statements (R32/R33). */
+/* R33 (owner rule: the licence decides, not the job title): the job's named supervisor — any active G2/G1 user named on the
+   job, whatever their role (also a dispatcher; never an accountant) — has the same job-level powers on that ONE job: open it,
+   field work, status steps, approve / send back (the usual approval rules still apply: no self-approval below G2), the
+   on-site safety statements and red tags. So a G3's supervisor can write the red tag from a hazard report (R32/R33). */
 /* Owner decision 3: recording "written notice sent to the gas utility" is office paperwork — an owner or dispatcher may record
    it too (logged with who and when). On-site statements, shut-off and restore stay G2+ only. */
 const paperworkRole = ()=> !!me() && ["owner","dispatcher"].includes(S.role);
-const supOnJob = j=>{ const u = me(); return !!u && !!j && j.supervisorId===S.userId && safetyLicOk(u) && !["accountant","dispatcher"].includes(S.role); };
+const supOnJob = j=>{ const u = me(); return !!u && !!j && j.supervisorId===S.userId && safetyLicOk(u) && S.role!=="accountant"; };
 /* A G3 who may send a hazard report on this job (never blocked by job status: it is a safety alert). */
 const g3Reporter = j=>{ const u = me(); return !!u && !!j && licOf(u)==="G3" && S.role!=="accountant" && (isField() ? j.technicianId===S.userId : jobInScope(j)); };
 const can = {
@@ -1618,9 +1624,10 @@ const can = {
   createJob: ()=> ["owner","dispatcher","supervisor","solo"].includes(S.role),
   /* R29: field work needs G3+ for everyone (also an owner or supervisor doing it). */
   fieldWork: j=> !isClosed(j) && fieldLicOk(me()) && ((["owner","supervisor"].includes(S.role) && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j)),
-  note: j=> !isClosed(j) && S.role!=="accountant" && (isField() ? j.technicianId===S.userId : jobInScope(j)),
-  advance: j=> !isClosed(j) && j.status!=="completion_review" && fieldLicOk(me()) && (((S.role==="owner" || S.role==="supervisor") && jobInScope(j)) || (isField() && j.technicianId===S.userId)),
-  approve: j=> j.status==="completion_review" && ["owner","supervisor"].includes(S.role) && jobInScope(j),
+  note: j=> !isClosed(j) && S.role!=="accountant" && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j)),
+  advance: j=> !isClosed(j) && j.status!=="completion_review" && fieldLicOk(me()) && (((S.role==="owner" || S.role==="supervisor") && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j)),
+  /* R33: the job's named supervisor may approve / send back that job too (approveJob still refuses self-approval below G2). */
+  approve: j=> j.status==="completion_review" && ((["owner","supervisor"].includes(S.role) && jobInScope(j)) || supOnJob(j)),
   qr: ()=> S.role!=="accountant",
   manage: ()=> S.role==="owner",
   /* Same roles the screens already show these to: Customers tab (owner, dispatcher); equipment and red-tag buttons (not accountant). */
@@ -1781,6 +1788,16 @@ const hzrOpen = r=> !!r && r.status==="open";
 function hzReportsAt(o){
   return objList(S.hzreports).filter(r=> (o.jobId && r.jobId===o.jobId) || (o.equipmentId && r.equipmentId===o.equipmentId) || (o.customerId && r.customerId===o.customerId));
 }
+/* Open reports this person follows: their own, or on jobs they can open (field: own job or named supervisor; office: scope). */
+const hzReportsMine = ()=> objList(S.hzreports).filter(r=>{ const j = jobById(r.jobId); return hzrOpen(r) && (r.byId===S.userId || (!!j && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j)))); });
+/* W-8 (round 17b): open jobs that fail the G3 supervision safety item (e.g. made before round 17). kind "old" = old
+   indirect / general supervision that now needs the G3 task type and its sign-off. */
+function g3SupProblems(){
+  return S.jobs.filter(j=>!isClosed(j) && jobInScope(j)).map(j=>({j, issue:g3SupIssue(j)})).filter(x=>x.issue)
+    .map(x=>Object.assign(x, {kind: supValid(x.j) && supNorm(x.j.supervisionType)==="general" && !x.j.firstActivation ? "old" : "none"}));
+}
+const g3SupTitle = x=> x.kind==="old" ? `${x.j.refNumber}: old indirect supervision needs task type + sign-off` : `${x.j.refNumber}: G3 on gas job without valid supervisor`;
+function g3SupFix(j){ openJob(j.id); if (can.editJob(j) && !isClosed(j)) openJobForm(j); }
 /* Big banner: "Hazard reported — waiting for G2/G1" (one per open report). null if none. */
 function hzReportBanners(list){
   const open = list.filter(hzrOpen);
@@ -2311,6 +2328,12 @@ const todayJob = j=> { const d = validDate(j.scheduledAt); return !!d && sameDay
 function homeAlerts(){
   const u = me(); if (!u) return [];
   const out = [];
+  /* Round 17b: hazard reports saved on this phone (never dropped silently) and open hazard reports (immediate first). */
+  out.push(...hzSavedAlerts());
+  if (S.role!=="accountant") hzReportsMine().sort((a,b)=>(!!b.immediate-!!a.immediate) || ts(a.at)-ts(b.at)).forEach(r=> out.push({c:r.immediate?"bad":"warn", ic:"alert", rt:true,
+    t:`Hazard reported${r.immediate?" — IMMEDIATE":""} · ${jobById(r.jobId)?.refNumber||"job"} — waiting for G2/G1`, s:`${r.description||""} — ${r.by||"?"} · ${fmtDate(r.at)}`, go:()=>openJob(r.jobId, "safety")}));
+  /* W-8: owner — open jobs that fail the G3 supervision safety item, each with a link to fix it. */
+  if (S.role==="owner") g3SupProblems().forEach(x=> out.push({c:"bad", ic:"shield", t:g3SupTitle(x), s:x.issue+" — tap to fix the supervision.", go:()=>g3SupFix(x.j)}));
   if (isField()){
     const mine = visibleJobs().filter(j=>!isClosed(j));
     const myHelp = S.jobs.flatMap(j=>sub(j.id).help.map(h=>Object.assign({job:j},h))).filter(h=>h.byId===u.id || h.by===u.name);
@@ -2340,7 +2363,7 @@ function openAlertList(items){
 }
 function homeTiles(){
   const u = me(), r = S.role, T = (k, label, ic, c, n, fn)=>({k, label, ic, c, n:n||0, go:fn||(()=>go(k))});
-  const rtN = rtList("attention").length, unread = unreadCount();
+  const rtN = rtList("attention").length + (r==="accountant" ? 0 : hzReportsMine().length), unread = unreadCount();
   const openToday = visibleJobs().filter(j=>!isClosed(j) && (todayJob(j) || isLate(j))).length;
   const newJob = T("newjob","New job","plus","primary",0, ()=>openJobForm());
   const cal = T("calendar", isField() && r!=="solo" ? "My calendar" : "Calendar", "calendar", "primary");
@@ -2425,7 +2448,7 @@ function renderRedTags(){
     <div id="list"></div></div>`);
   $$("[data-f]", wrap).forEach(b=>b.addEventListener("click", ()=>{ S.ui.rtF = b.dataset.f; render(); }));
   /* R32: open hazard reports from G3s (waiting for a G2/G1) on jobs this person can open, above the red tag list. */
-  { const mine = objList(S.hzreports).filter(r=>{ const j = jobById(r.jobId); return hzrOpen(r) && (r.byId===S.userId || (!!j && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j)))); });
+  { const mine = hzReportsMine();
     const rb = hzReportBanners(mine); if (rb){ rb.style.marginBottom = "12px"; $(".pagehead", wrap).after(rb); } }
   const draw = ()=>{
     const q = String(S.ui.rtQ||"").trim().toLowerCase();
@@ -2667,6 +2690,11 @@ function renderJob(id){
   const liveShown = (()=>{ const a = activeJob(); return !!a && a.id!==j.id; })();
   { const bn = siteBanners(tagsAt({jobId:j.id, equipmentId:j.equipmentId, customerId:j.customerId, address:j.siteAddress}), liveShown ? ()=>{ S.view.jobTab = "safety"; renderMain(); scrollMainTop(); } : null); if (bn) wrap.appendChild(bn); }
   { const rb = hzReportBanners(hzReportsAt({jobId:j.id, equipmentId:j.equipmentId})); if (rb) wrap.appendChild(rb); }
+  /* Round 17b (W-2 / W-3): hazard reports (or a G3's older red tag drafts) saved on this phone for this job — not sent yet. */
+  if (S.view.jobTab!=="safety") hzSavedEls(j).forEach(x=>{ x.classList.add("mt"); wrap.appendChild(x); });
+  /* R29 (owner rule, kept): G3 is the minimum for field work in this app, also on non-gas jobs — say so clearly. */
+  if (!closed && !isGasJob(j) && !fieldLicOk(me()) && isField() && j.technicianId===S.userId)
+    wrap.appendChild(el(`<div class="callout warn mt" data-r29nongas>${icon("lock","sm")}<div>${esc(R29_NONGAS)}</div></div>`));
 
   // primary action bar
   const bar = el(`<div class="actionbar mt mobile-sticky jobbar"></div>`);
@@ -2864,7 +2892,7 @@ async function approveJob(j, solo){
         if (!soloEligible(approver)){ toast(SOLO_REFUSE+" "+soloWhy(approver), "bad"); render(); return null; }
         if (j.technicianId!==approver.id){ toast("This job is not yours — nothing was changed.", "bad"); render(); return null; }
       }
-      else if (!["owner","supervisor"].includes(approver.role)){ toast("Only an owner or supervisor can approve a job.", "bad"); render(); return null; }
+      else if (!["owner","supervisor"].includes(approver.role) && !(j.supervisorId===approver.id && hasLic(approver, "G2") && approver.role!=="accountant")){ toast("Only an owner, a supervisor or the job's named G2/G1 supervisor can approve a job.", "bad"); render(); return null; }
       const self = solo || workedOnJob(j, approver.id);
       if (self && !hasLic(approver, "G2")){ toast(SELF_APPROVE_MSG, "bad"); render(); return null; }
       const items = completionItems(j);
@@ -2903,8 +2931,9 @@ function sendBackJob(j){
   showModal(b);
   onSubmit(b, ()=> once("status:"+j.id, async ()=>{
     const reason = b.r.value.trim(); if (!reason){ fieldErr(b.r, "Say what needs fixing."); return; }
-    if (!roleGate(["owner","supervisor"].includes(me()?.role), "Only an owner or supervisor can send a job back.")) return;
+    if (!roleGate(["owner","supervisor"].includes(me()?.role) || supOnJob(j), "Only an owner, a supervisor or the job's named G2/G1 supervisor can send a job back.")) return;
     if (!(await freshJob(j, ["completion_review"]))){ closeOverlay(); return; }
+    if (!jobGate(j, can.approve)) return;
     const patch = {status:"working", review:{decision:"sent_back", reason, by:me()?.name||"Supervisor", at:now()}, sendBacks:(j.sendBacks||0)+1};
     if (!(await writeDoc("jobs/"+j.id, patch, true))) return;
     Object.assign(j, patch);
@@ -2974,7 +3003,7 @@ function openJobForm(j, pre){
     <div class="fstep" data-title="When, who and what"><div class="grid g2">
       <div class="field"><label>Date &amp; time *</label><input type="datetime-local" name="scheduledAt" required value="${esc(toLocalInput(j ? j.scheduledAt : validDate(pv.scheduledAt) ? pv.scheduledAt : null))}"></div>
       <div class="field"><label>Technician</label><select name="technicianId" ${inReview||soloMe?"disabled":""}>${techOpts}</select>${soloMe?`<div class="hint">Solo: your jobs are always yours.</div>`:inReview?`<div class="hint">Locked while waiting for review.</div>`:""}</div>
-      <div class="field"><label>Trade *</label><select name="requiredTrade">${Object.entries(THEMES).map(([k,v])=>`<option value="${k}" ${(j?.requiredTrade||S.config.activeTheme)===k?"selected":""}>${esc(v.label)}</option>`).join("")}</select></div>
+      <div class="field"><label>Trade *</label><select name="requiredTrade" ${editing && supLocked(j) && S.role!=="owner"?"disabled":""}>${Object.entries(THEMES).map(([k,v])=>`<option value="${k}" ${(j?.requiredTrade||S.config.activeTheme)===k?"selected":""}>${esc(v.label)}</option>`).join("")}</select></div>
       <div class="field"><label>Job type *</label><select name="jobType">${JOB_TYPES.map(t=>`<option value="${t}" ${j?.jobType===t?"selected":""}>${cap(t)}</option>`).join("")}</select></div>
       <div class="field"><label>Priority *</label><select name="priority">${PRIORITIES.map(p=>`<option value="${p}" ${(j?.priority||"normal")===p?"selected":""}>${cap(p)}</option>`).join("")}</select></div>
       <div class="field"><label>Equipment</label><select name="equipmentId" ${eqLocked?"disabled":""}></select>${eqLocked?`<div class="hint">${esc(lockWhy)}</div>`:""}</div>
@@ -3069,6 +3098,16 @@ function openJobForm(j, pre){
         : k==="durationMin" ? durOf(j)===all.durationMin : k==="requiredLicence" ? needOf(j)===all.requiredLicence
         : k==="supervisionType" ? String(supNorm(j[k])??"")===String(supNorm(all[k])??"") : k==="firstActivation" ? !!j.firstActivation===!!all.firstActivation : String(j[k]??"")===String(all[k]??"");
       const data = {}; touched.filter(k=>!same(k)).forEach(k=> data[k] = all[k]);
+      /* W-1 (round 17b): trade changed to a non-gas trade — the gas-only fields are cleared (as when a non-gas job is
+         created), so a stale supervisor / licence never stays hidden on the job. */
+      const tradeChg = "requiredTrade" in data, toGas = tradeChg && !!THEMES[data.requiredTrade]?.gas, toNonGas = tradeChg && !toGas && isGasJob(j);
+      if (toNonGas){
+        if (j.supervisorId) data.supervisorId = null; else delete data.supervisorId;
+        if (j.supervisionType) data.supervisionType = null; else delete data.supervisionType;
+        if (j.firstActivation) data.firstActivation = false; else delete data.firstActivation;
+        if (j.g3Task) data.g3Task = null; else delete data.g3Task;
+        if (j.requiredLicence) data.requiredLicence = null; else delete data.requiredLicence;
+      }
       const changes = Object.keys(data);
       if (!changes.length){ closeOverlay(); render(); return; }
       const changed = k=> changes.includes(k);
@@ -3078,7 +3117,21 @@ function openJobForm(j, pre){
       const lockReason = String(f.lockReason?.value||"").trim();
       if (lockHit.length && supLocked(j)){
         if (S.role!=="owner"){ toast(SUP_LOCK_MSG+" Nothing was saved.", "bad"); return; }
-        if (!lockReason){ fieldErr(f.lockReason || f.requiredLicence, "Give a reason for correcting the licence / supervision after work started."); return; }
+        if (!lockReason){ fieldErr(f.lockReason || f.requiredLicence, "Give a reason for correcting the trade / licence / supervision after work started."); return; }
+      }
+      /* W-1: switched to a gas trade — "left safe" and the cancel statements are G2+ safety statements on a gas job (R32).
+         Any of them confirmed by someone who is not an active G2/G1 no longer counts: cleared (logged below). Uses the job just
+         re-read. */
+      const g2Ok = id=>{ const u = id ? userById(id) : null; return !!u && u.active!==false && safetyLicOk(u); };
+      const gasCleared = [];
+      if (toGas && !isGasJob(j)){
+        const r0 = j.readings||{};
+        if (r0.leftSafe && !g2Ok(r0.leftSafeById)){ const rr = Object.assign({}, r0); ["leftSafe","leftSafeAfterClear","leftSafeRemovedIds","leftSafeBy","leftSafeById"].forEach(k=>delete rr[k]); data.readings = rr; gasCleared.push("“left in safe operating condition”"); }
+        if (j.canceled && typeof j.canceled==="object"){
+          const c2 = Object.assign({}, j.canceled); let hit = false;
+          ["noWork","leftOff"].forEach(k=>{ if (c2[k] && !g2Ok(c2[k].byId)){ delete c2[k]; hit = true; gasCleared.push(k==="noWork"?"“did not work on or change the appliance”":"“left the appliance OFF”"); } });
+          if (hit) data.canceled = c2;
+        }
       }
       if (changed("equipmentId") || changed("customerId")){
         const what = changed("customerId") ? "customer" : "equipment"; /* a new customer also changes the equipment list */
@@ -3107,18 +3160,22 @@ function openJobForm(j, pre){
       const otherChanges = changes.filter(k=>k!=="siteAddress");
       if (otherChanges.length) await logEvent(j.id, "edited", {note:"Changed: "+otherChanges.map(k=>({customerId:"customer",siteAddress:"address",scheduledAt:"time",technicianId:"technician",requiredTrade:"trade",jobType:"type",priority:"priority",equipmentId:"equipment",durationMin:"length",requiredLicence:"required licence",supervisorId:"supervisor",supervisionType:"supervision type",firstActivation:"first activation flag",g3Task:"G3 task type"}[k])).join(", ")});
       if (changed("supervisorId") || changed("supervisionType")) await logSupervision(j, supBefore);
+      if (gasCleared.length) await logEvent(j.id, "edited", {note:`Trade changed to a gas trade — ${gasCleared.join(", ")} cleared: on a gas job only a G2/G1 confirms it (R32). Confirm it again.`});
       if (lockHit.length && supLocked(j)){
         await logEvent(j.id, "edited", {note:`Owner correction after work started (${lockHit.join(", ")}) — reason: ${lockReason}`});
         await auditAdd({type:"job_lock_override", jobId:j.id, what:`${j.refNumber}: licence / supervision corrected after work started (${lockHit.join(", ")}). Reason: ${lockReason}`});
       }
       if (changed("technicianId") && j.technicianId && j.technicianId!==prevTech) await notify(`You've been assigned ${j.refNumber} (${fmtDate(j.scheduledAt)}).`, {toUser:j.technicianId, jobId:j.id});
       else if (j.technicianId && changed("scheduledAt")) await notify(`${j.refNumber} was moved to ${fmtDate(j.scheduledAt)}.`, {toUser:j.technicianId, jobId:j.id});
-      closeOverlay(); toast("Job updated."); render(); return;
+      /* W-1: a trade change re-runs the G3 supervision check (the company rule may only warn). */
+      const gi = tradeChg ? g3SupIssue(j) : "";
+      closeOverlay(); toast("Job updated."+(gasCleared.length?` ${gasCleared.join(", ")} cleared — a G2/G1 must confirm it on a gas job.`:"")+(gi?` Supervision: ${gi}.`:""), gasCleared.length||gi?"bad":undefined); render(); return;
     }
     if (!THEMES[all.requiredTrade]?.gas){ delete all.requiredLicence; delete all.supervisorId; delete all.supervisionType; delete all.firstActivation; delete all.g3Task; }
     /* A-2: the job's team = the technician's team (kept later when unassigned). Times are the device's local time in Ontario. */
     if (!(await schedOk(checkInput(all, {jobId:null, fromTechId:null, teamId:null})))) return;
-    all.teamId = all.technicianId ? jobTeamFor({}, all.technicianId) : null;
+    /* Unassigned: the creator's team when they manage exactly one team (so it shows in that team's tray), else none. */
+    all.teamId = all.technicianId ? jobTeamFor({}, all.technicianId) : (managedTeams(S.userId).length===1 ? managedTeams(S.userId)[0].id : null);
     all.tz = "America/Toronto";
     const id = uid("job");
     const ref = await uniqueRef(f.refNumber.value.trim()); if (!ref) return;
@@ -3197,7 +3254,7 @@ function jobReadings(j, s){
   const checkRow = ([k,label,req])=> tagged(k)
     ? `<div class="check" style="align-items:center"><span class="pill bad">${icon("tag","sm")} Appliance is red-tagged — gas shut off</span>${imm.every(h=>stepOk(h.gasShutOffAt))?"":`<span class="hint">Record the gas shut-off time on the red tag (Safety tab).</span>`}</div>`
     : k==="leftSafe" && editable && safeLock()
-    ? `<label class="check"><input type="checkbox" name="${k}" ${r[k]&&leftSafeOk(j)?"checked":""} disabled data-safelock><span>${esc(label)}${req?` <span class="pill nodot warn">Required to close</span>`:""}<div class="hint">Only a G2 or G1 confirms this on a gas job (R32). Ask your supervisor.</div></span></label>`
+    ? `<label class="check"><input type="checkbox" name="${k}" ${r[k]&&leftSafeOk(j)?"checked":""} disabled data-safelock><span>${esc(label)}${req?` <span class="pill nodot warn">Required to close</span>`:""}<div class="hint">Only a G2 or G1 confirms this on a gas job (R32). Ask your supervisor.${stmtWho(j)!==STMT_WHO?" "+esc(STMT_G3):""}</div></span></label>`
     : k==="leftSafe" && r.leftSafe && !leftSafeOk(j)
     ? `<label class="check"><input type="checkbox" name="${k}" ${editable?"":"disabled"}><span>${esc(label)}${req?` <span class="pill nodot warn">Required to close</span>`:""}<div class="hint">Something about this appliance's red tags changed since “left safe” was last saved. Tick it again to confirm.</div></span></label>`
     : `<label class="check"><input type="checkbox" name="${k}" ${r[k]?"checked":""} ${editable?"":"disabled"}><span>${esc(label)}${req?` <span class="pill nodot warn">Required to close</span>`:""}</span></label>`;
@@ -3891,17 +3948,21 @@ const RT_DRAFT_MAX = 700*1024;
 /* Drafts made in the other mode are skipped (a real draft is never sent into example data, and example drafts never reach
    real data). Drafts saved before round 14c have no mode: treated as live. any=true: every draft. */
 const draftModeOk = d=> (d.mode==="preview") === (mode==="preview");
-function rtDrafts(pred, any){
-  const out = [];
+function rtDrafts(pred, any, prefix){
+  const out = [], pre = prefix || RT_DRAFT;
   try{
     for (let i=0; i<localStorage.length; i++){
-      const k = localStorage.key(i); if (!k || !k.startsWith(RT_DRAFT)) continue;
+      const k = localStorage.key(i); if (!k || !k.startsWith(pre)) continue;
       let d = null; try{ d = JSON.parse(localStorage.getItem(k)); }catch(e){}
       if (d && typeof d==="object" && (any || draftModeOk(d)) && pred(d)) out.push(Object.assign(d, {key:k}));
     }
   }catch(e){}
   return out.sort((a,b)=>ts(a.at)-ts(b.at));
 }
+/* Round 17b (W-2): hazard reports (G3) that couldn't be sent are kept on this phone too, under their own prefix (same mode tag
+   and size limits as red tag drafts). Offered to the reporter as "Send saved hazard report" on the job and on Home. */
+const HZ_DRAFT = "sr_hzdraft_";
+const hzDrafts = pred=> rtDrafts(pred, false, HZ_DRAFT);
 /* Waiting Add-bar items as data URLs small enough to keep on the phone. {list, dropped} */
 async function draftItems(items){
   const list = []; let dropped = 0;
@@ -3959,6 +4020,8 @@ function jobSafety(j){
     const c = el(`<div class="callout bad">${icon("alert","sm")}<div style="flex:1"><b>Red tag saved on this phone</b> by ${esc(d.by||"?")} · ${esc(fmtDate(d.at))} — not sent yet.</div><button type="button" class="btn danger solid sm">Send saved red tag</button></div>`);
     $("button", c).addEventListener("click", ()=>redTagPage(j, null, d)); wrap.appendChild(c);
   });
+  /* W-2 / W-3 (round 17b): hazard reports kept on this phone, and older red tag drafts on a G3's phone (sent as a report). */
+  hzSavedEls(j).forEach(x=> wrap.appendChild(x));
   /* Hazard reports from a G3 on this job or its equipment (newest first). */
   const reps = hzReportsAt({jobId:j.id, equipmentId:j.equipmentId}).sort((a,b)=>ts(b.at)-ts(a.at));
   reps.forEach(r=> wrap.appendChild(hzReportCard(r, j)));
@@ -3977,66 +4040,207 @@ function hzReportTargets(j){
 }
 /* "Report hazard to my supervisor" (G3): short description, immediate or not, and the Add bar. Saves a hazard REPORT (not a
    red tag). Never blocked by role or job status for the person reporting (a safety alert) — requireMe still runs. */
-function hazardReportForm(j){
+function hazardReportForm(j, draft){
   if (!j) return;
-  const b = el(`<form>${modalHead("Report hazard to my supervisor", [j.refNumber, customerById(j.customerId)?.name].filter(Boolean).join(" · "))}
+  /* draft: a hazard report kept on this phone (HZ_DRAFT), or an older red tag draft on a G3's phone (RT_DRAFT, W-3) — the
+     form starts with its text, level and files. On a successful send the draft is removed. */
+  const fromRt = !!draft && String(draft.key||"").startsWith(RT_DRAFT);
+  const d0 = !draft ? {} : fromRt ? {description:[draft.r?.description||"", draft.leave ? `(Had to leave the site: ${LEAVE_REASONS[draft.leave.reason]||"Other"}${draft.leave.note?" — "+draft.leave.note:""})` : ""].filter(Boolean).join(" "),
+      immediate:draft.r?.hazardLevel==="immediate" ? true : draft.r?.hazardLevel ? false : null} : {description:draft.description||"", immediate:typeof draft.immediate==="boolean" ? draft.immediate : null};
+  const b = el(`<form>${modalHead(draft ? "Send saved hazard report" : "Report hazard to my supervisor", [j.refNumber, customerById(j.customerId)?.name].filter(Boolean).join(" · "))}
+    ${draft?`<div class="callout bad">${icon("alert","sm")}<div>${fromRt?`A red tag saved on this phone by ${esc(draft.by||"?")} · ${esc(fmtDate(draft.at))}. A G3 can't record red tags (R32): it is sent as a hazard report instead. Check it, then send.`:`Saved on this phone by ${esc(draft.by||"?")} · ${esc(fmtDate(draft.at))} — not sent yet.`}</div></div>`:""}
     <div class="callout warn">${icon("alert","sm")}<div>This is a <b>report</b>, not a red tag. Your supervisor and the managers are told right away; a G2 or G1 checks it and writes the red tag (R32). If there is danger now, keep people away and call your supervisor.</div></div>
-    <div class="field mt"><label>What did you find? *</label><textarea name="desc" maxlength="1000" placeholder="Short and factual: what, where."></textarea></div>
-    <div class="field mt"><label>Is it an immediate hazard? *</label><div class="yn"><label><input type="radio" name="imm" value="yes"> Yes — immediate</label><label><input type="radio" name="imm" value="no"> No — not immediate</label></div></div>
+    <div class="field mt"><label>What did you find? *</label><textarea name="desc" maxlength="1000" placeholder="Short and factual: what, where.">${esc(d0.description||"")}</textarea></div>
+    <div class="field mt"><label>Is it an immediate hazard? *</label><div class="yn"><label><input type="radio" name="imm" value="yes" ${d0.immediate===true?"checked":""}> Yes — immediate</label><label><input type="radio" name="imm" value="no" ${d0.immediate===false?"checked":""}> No — not immediate</label></div></div>
     <div class="field mt" data-bar><label>Photos, video, audio or files (optional)</label></div>
-    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn danger solid">${icon("alert","sm")} Send report</button></div></form>`);
+    ${draft && objList(draft.uploaded).length?`<div class="hint">${objList(draft.uploaded).length} file(s) were already uploaded and are sent with it.</div>`:""}
+    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn danger solid">${icon("alert","sm")} ${draft?"Send saved report":"Send report"}</button></div></form>`);
   const bar = addBar({textarea:b.desc}); $("[data-bar]", b).appendChild(bar.node);
+  if (draft?.items?.length) bar.addItems(draftToItems(draft.items));
   const ov = showModal(b); ov._keep = true;
+  /* Files already uploaded by an earlier try (or a saved draft): reused, never uploaded again. */
+  const upMap = new Map(); const preUp = fromRt ? [] : objList(draft?.uploaded);
+  /* Keep the report on this phone (server not reachable, or the save failed). Never silently dropped. */
+  const keep = async (description, immediate)=>{
+    if (PREVIEW_FALLBACK){ toast("Example data only — this hazard report is NOT kept (not on this phone either). Call your supervisor now, and send it again when the server can be reached.", "bad"); return false; }
+    const pend = bar.pending().filter(it=>!upMap.has(it));
+    const di = await draftItems(pend);
+    const res = rtKeepDraft({key:!fromRt && draft?.key ? draft.key : HZ_DRAFT+uid("d"), kind:"hzreport", at:draft && !fromRt ? draft.at : now(), by:me()?.name||draft?.by||"", byId:S.userId||draft?.byId||null, jobId:j.id,
+      description, immediate, uploaded:preUp.concat([...upMap.values()]), items:di.list, itemsDropped:di.dropped});
+    if (!res.ok){ toast("The hazard report couldn't be sent and couldn't be kept on this phone (storage full or blocked). Don't close this form — call your supervisor and try again.", "bad"); return false; }
+    if (fromRt && draft?.key) lsRemove(draft.key);
+    ov._keep = false; bar.stop(); closeOverlay();
+    toast(`Hazard report saved on this phone — NOT sent yet. Call your supervisor now if there is danger. Send it later with “Send saved hazard report” on the job or on Home.${res.dropped?` ${res.dropped} file(s) were too big to keep on this phone.`:""}`, "bad");
+    render(); return true;
+  };
   onSubmit(b, async ()=>{
     const description = b.desc.value.trim(); if (!description){ fieldErr(b.desc, "Write what you found."); return; }
     const imm = b.querySelector("input[name=imm]:checked")?.value; if (!imm){ fieldErr(b.querySelector("input[name=imm]"), "Choose immediate or not immediate."); return; }
+    /* W-2: the person is checked here (not before the handler) so a report that can't reach the server is kept on the phone. */
+    if (!(await requireMe())){ if (ME_NET_FAIL) await keep(description, imm==="yes"); return; }
     /* A safety alert: only the person and the accountant role are checked (not the job's status or the licence). */
     if (!rtGate(S.role!=="accountant", "Your role can't send a hazard report.")) return;
-    const up = await saveAttachments(bar.pending());
-    if (up.failed){ toast(`${up.failed} file(s) couldn't be uploaded.${RT_KEEP} Remove them or try again.`, "bad"); return; }
+    const pend = bar.pending(), saved = preUp.slice(); let failed = 0;
+    for (const it of pend){
+      if (it.kind!=="text" && upMap.has(it)){ saved.push(Object.assign({}, upMap.get(it), {label:it.label||"", note:String(it.note||"").trim()})); continue; }
+      const up1 = await saveAttachments([it]);
+      if (up1.saved.length){ if (it.kind!=="text") upMap.set(it, up1.saved[0]); saved.push(up1.saved[0]); } else failed += up1.failed;
+    }
+    if (failed){ toast(`${failed} file(s) couldn't be uploaded.${RT_KEEP} Remove them or try again (files already uploaded are not uploaded again).`, "bad"); return; }
+    /* Fresh job and teams for who is told (the supervisor or team may have changed since the page was drawn). */
+    try{ const snap = await db.doc("jobs/"+j.id).get(); if (snap && snap.exists){ const d = snap.data()||{}; Object.keys(j).forEach(k=>{ if (k!=="id") delete j[k]; }); Object.assign(j, d); } }catch(e){ console.error(e); }
+    try{ const tms = await db.collection("teams").get(); mergeList("teams", tms.docs); }catch(e){ console.error(e); }
     const u = me(), at = now(), tg = hzReportTargets(j);
     const rec = {jobId:j.id, equipmentId:j.equipmentId||null, customerId:j.customerId||null, siteAddress:String(j.siteAddress||""), description, immediate:imm==="yes",
-      attachments:up.saved, status:"open", by:u?.name||"", byId:S.userId||null, byLic:licOf(u), at, supervisorId:j.supervisorId||null, notifiedIds:tg.users, notifiedRoles:tg.roles};
-    if (up.saved.length && rtTooBig(rec)){ toast(RT_BIG+RT_KEEP, "bad"); return; }
+      attachments:saved, status:"open", by:u?.name||"", byId:S.userId||null, byLic:licOf(u), at, supervisorId:j.supervisorId||null, notifiedIds:tg.users, notifiedRoles:tg.roles};
+    if (draft) rec.savedOnPhoneAt = String(draft.at||"");
+    if (fromRt) rec.fromRedTagDraft = true;
+    if (saved.length && rtTooBig(rec)){ toast(RT_BIG+RT_KEEP, "bad"); return; }
     const id = uid("hzr");
-    if (!(await writeDoc("hzreports/"+id, rec))) return;
+    if (!(await writeDoc("hzreports/"+id, rec))){ await keep(description, imm==="yes"); return; }
     S.hzreports.push(Object.assign({id}, rec)); ov._keep = false; bar.stop();
-    await logEvent(j.id, "hazard", {note:`Hazard reported by ${rec.by} (${rec.byLic}) — ${rec.immediate?"immediate":"not immediate"}: ${description}${up.saved.length?` · ${up.saved.length} attachment(s)`:""} · waiting for a G2/G1 to write the red tag`, hzReportId:id});
+    if (draft?.key) lsRemove(draft.key);
+    await logEvent(j.id, "hazard", {note:`Hazard reported by ${rec.by} (${rec.byLic}) — ${rec.immediate?"immediate":"not immediate"}: ${description}${saved.length?` · ${saved.length} attachment(s)`:""}${draft?` · saved on the phone ${fmtDate(draft.at)}${fromRt?" (as a red tag draft)":""}, sent later`:""} · waiting for a G2/G1 to write the red tag`, hzReportId:id});
     const msg = `HAZARD REPORTED on ${j.refNumber} by ${rec.by} (${rec.byLic})${rec.immediate?" — IMMEDIATE HAZARD":""}: ${description}. A G2/G1 must check it and write the red tag.`;
-    for (const uid2 of tg.users) await notify(msg, {toUser:uid2, jobId:j.id});
-    for (const r of tg.roles) await notify(msg, {toRole:r, jobId:j.id});
-    closeOverlay(); toast(tg.users.length || tg.roles.length ? "Hazard reported. Your supervisor and the managers were told." : "Hazard reported."); render();
-  }, {redTag:true});
+    let sent = 0, nf = 0;
+    for (const uid2 of tg.users) (await notify(msg, {toUser:uid2, jobId:j.id})) ? sent++ : nf++;
+    for (const r of tg.roles) (await notify(msg, {toRole:r, jobId:j.id})) ? sent++ : nf++;
+    closeOverlay();
+    if (nf) toast(`Hazard report saved, but ${nf} of ${nf+sent} notice(s) couldn't be sent. Call your supervisor now.`, "bad");
+    else toast(sent ? `Hazard reported. ${tg.users.length?"Your supervisor / the G2/G1s and ":""}the ${tg.roles.includes("owner")?"owner":"managers"} were told.` : "Hazard report saved, but no one could be told. Call your supervisor now.", sent?undefined:"bad");
+    render();
+  }, {noUser:true});
 }
-/* May write the red tag from a report on this job: G2/G1 (can.redTag) who can open the job. Not blocked by the job's status. */
-const rtFromReportOk = j=> !!j && can.redTag() && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j));
+/* Saved-on-this-phone items for a job (W-2 / W-3): the reporter's hazard reports, and older red tag drafts for a G3 (who can't
+   record red tags) — "Send as hazard report". Returns callout elements. */
+function hzSavedEls(j){
+  const out = [];
+  hzDrafts(d=>d.jobId===j.id && d.byId===S.userId).forEach(d=>{
+    const c = el(`<div class="callout bad" data-hzdraft>${icon("alert","sm")}<div style="flex:1"><b>Hazard report saved on this phone</b> · ${esc(fmtDate(d.at))} — NOT sent yet.<div class="hint">${esc(String(d.description||"").slice(0,140))}</div></div><button type="button" class="btn danger solid sm">Send saved hazard report</button></div>`);
+    $("button", c).addEventListener("click", ()=>hazardReportForm(j, d)); out.push(c);
+  });
+  if (!can.redTag() && g3Reporter(j)) rtDrafts(d=>d.jobId===j.id).forEach(d=>{
+    const c = el(`<div class="callout bad" data-rtdraftg3>${icon("alert","sm")}<div style="flex:1"><b>Red tag saved on this phone</b> by ${esc(d.by||"?")} · ${esc(fmtDate(d.at))} — not sent. A G3 can't record red tags (R32): send it as a hazard report.</div><button type="button" class="btn danger solid sm">Send as hazard report</button></div>`);
+    $("button", c).addEventListener("click", ()=>hazardReportForm(j, d)); out.push(c);
+  });
+  return out;
+}
+/* Home items for the same (all jobs). */
+function hzSavedAlerts(){
+  const out = [];
+  hzDrafts(d=>d.byId===S.userId).forEach(d=> out.push({c:"bad", ic:"alert", t:`Hazard report saved on this phone — NOT sent${jobById(d.jobId)?" · "+jobById(d.jobId).refNumber:""}`, s:String(d.description||"").slice(0,120),
+    go:()=>{ const j = jobById(d.jobId); if (j) hazardReportForm(j, d); else toast("The job of this saved report isn't loaded. Reload, then try again. Call your supervisor now if there is danger.", "bad"); }}));
+  if (!can.redTag()) rtDrafts(d=>{ const j = jobById(d.jobId); return !!j && g3Reporter(j); }).forEach(d=> out.push({c:"bad", ic:"alert", t:`Red tag saved on this phone — send it as a hazard report · ${jobById(d.jobId).refNumber}`, s:String(d.r?.description||"").slice(0,120), go:()=>hazardReportForm(jobById(d.jobId), d)}));
+  return out;
+}
+/* Who may act on a report on this job (write the red tag, link it, close it): G2/G1 (can.redTag) who can open the job.
+   Not blocked by the job's status. */
+const hzrManageOk = j=> !!j && can.redTag() && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j));
+/* A red tag already written from this report (its link to the report may still be pending). */
+const hzFromReport = r=> !!r && S.hazards.find(h=>h.fromReportId===r.id) || null;
+/* May write the red tag from this report: as above, and no red tag was written from it yet (W-4). */
+const rtFromReportOk = (j, r)=> hzrManageOk(j) && !hzFromReport(r);
+const hzrClosed = r=> !!r && r.status==="closed";
 function hzReportCard(r, j){
-  const open = hzrOpen(r), hz = r.hazardId ? S.hazards.find(h=>h.id===r.hazardId) : null;
+  const open = hzrOpen(r), closedNo = hzrClosed(r), hz = r.hazardId ? S.hazards.find(h=>h.id===r.hazardId) : null, pend = open ? hzFromReport(r) : null;
   const c = el(`<div class="${open?"redtag":"card pasttag"}" data-hzr="${esc(r.id)}">
-    <div class="row between wrap"><div class="tagh">${icon("alert","sm")} ${open?"Hazard reported — waiting for G2/G1":"Hazard report — red tag written"} · ${r.immediate?"Immediate hazard (reported)":"Not immediate (reported)"}</div><span class="hint">${esc(r.by||"")}${r.byLic?" ("+esc(r.byLic)+")":""} · ${esc(fmtDate(r.at))}</span></div>
+    <div class="row between wrap"><div class="tagh">${icon("alert","sm")} ${open?"Hazard reported — waiting for G2/G1":closedNo?"Hazard report — closed, not a hazard":"Hazard report — red tag written"} · ${r.immediate?"Immediate hazard (reported)":"Not immediate (reported)"}</div><span class="hint">${esc(r.by||"")}${r.byLic?" ("+esc(r.byLic)+")":""} · ${esc(fmtDate(r.at))}</span></div>
     <p class="curv" style="margin-top:8px">${esc(r.description||"")}</p>
     <div class="hint">Told: ${esc([...idList(r.notifiedIds).map(id=>userById(id)?.name||id), ...idList(r.notifiedRoles).map(x=>x==="managers"?"managers":x==="owner"?"owner":x)].join(", ")||"—")}</div>
     <div data-att></div>
-    ${!open?`<div class="callout ok mt">${icon("check","sm")}<div>Red tag written from this report by ${esc(r.taggedBy||"?")} · ${esc(fmtDate(r.taggedAt))}${hz?"":" (red tag record not loaded)"}</div></div>`:""}
+    ${pend?`<div class="callout warn mt">${icon("clock","sm")}<div>A red tag was written from this report by ${esc(pend.by||"?")} · ${esc(fmtDate(pend.at))}; linking it to this report is still pending (tried again on each sync).</div></div>`:""}
+    ${closedNo?`<div class="callout mt">${icon("check","sm")}<div>Closed — not a hazard, by ${esc(r.closedBy||"?")} · ${esc(fmtDate(r.closedAt))}<div>Reason: ${esc(r.closedReason||"")}</div></div></div>`
+      :!open?`<div class="callout ok mt">${icon("check","sm")}<div>${r.linkedManually?"Linked by hand to a red tag":"Red tag written from this report"} by ${esc(r.taggedBy||"?")} · ${esc(fmtDate(r.taggedAt))}${hz?"":" (red tag record not loaded)"}</div></div>`:""}
     <div class="actionbar mt"></div></div>`);
   { const al = attListEl(r.attachments); if (al) $("[data-att]", c).appendChild(al); }
-  const jj = j || jobById(r.jobId);
-  if (open && rtFromReportOk(jj)){ const w = el(`<button type="button" class="btn sm danger solid">${icon("tag","sm")} Write red tag from this report</button>`); w.addEventListener("click", ()=>redTagPage(jj, null, null, r)); $(".actionbar", c).appendChild(w); }
-  if (!$(".actionbar", c).children.length) $(".actionbar", c).remove();
+  /* The red tag goes on the report's own job (the report may be shown on another job with the same appliance). */
+  const jj = jobById(r.jobId) || j;
+  const ab = $(".actionbar", c);
+  if (open && rtFromReportOk(jj, r)){ const w = el(`<button type="button" class="btn sm danger solid">${icon("tag","sm")} Write red tag from this report</button>`); w.addEventListener("click", ()=>redTagPage(jj, null, null, r)); ab.appendChild(w); }
+  if (open && hzrManageOk(jj)){
+    const m = el(`<button type="button" class="btn sm">${icon("tag","sm")} Mark linked to red tag…</button>`); m.addEventListener("click", ()=>hzLinkForm(r, jj)); ab.appendChild(m);
+    const x = el(`<button type="button" class="btn sm ghost">${icon("x","sm")} Close report — not a hazard…</button>`); x.addEventListener("click", ()=>hzCloseForm(r, jj)); ab.appendChild(x);
+  }
+  if (!ab.children.length) ab.remove();
   return c;
 }
-/* After a red tag is saved from a report: link the report (re-read first; a report already linked on another device is kept). */
-async function hzReportLink(repId, hz, jobId){
-  if (!repId) return;
-  let cur = null;
-  try{ const snap = await db.doc("hzreports/"+repId).get(); cur = snap && snap.exists ? Object.assign({id:repId}, snap.data()||{}) : null; }catch(e){ console.error(e); }
-  if (!cur){ if (jobId) await logEvent(jobId, "hazard", {note:"Red tag written from a hazard report that couldn't be read — link it by hand.", hazardId:hz.id}); return; }
-  if (!hzrOpen(cur)){ if (jobId) await logEvent(jobId, "hazard", {note:`Hazard report was already linked to another red tag by ${cur.taggedBy||"someone"} — this red tag is kept too.`, hazardId:hz.id}); return; }
-  const p = {status:"tagged", hazardId:hz.id, taggedBy:me()?.name||"", taggedById:S.userId||null, taggedAt:now()};
-  if (!(await writeDoc("hzreports/"+repId, p, true))) return;
-  const loc = objList(S.hzreports).find(x=>x.id===repId); if (loc) Object.assign(loc, cur, p); else S.hzreports.push(Object.assign(cur, p));
-  if (jobId) await logEvent(jobId, "hazard", {note:`Red tag written from the hazard report by ${cur.by||"?"} — by ${p.taggedBy}`, hazardId:hz.id, hzReportId:repId});
+/* Re-read a report: the record, or null (with a toast unless quiet). */
+async function hzReportRead(repId, quiet){
+  try{ const snap = await db.doc("hzreports/"+repId).get(); return snap && snap.exists ? Object.assign({id:repId}, snap.data()||{}) : null; }
+  catch(e){ console.error(e); if (!quiet) toast("Couldn't read the latest version of this hazard report. Try again.", "bad"); return null; }
+}
+const hzReportStore = (repId, cur, p)=>{ const loc = objList(S.hzreports).find(x=>x.id===repId); if (loc) Object.assign(loc, cur, p); else S.hzreports.push(Object.assign({}, cur, p)); };
+/* After a red tag is saved from a report: link the report (re-read first; a report already linked on another device is kept).
+   opts.later: the retry on sync (W-4) — quiet, no timeline entry when the report can't be read or is already handled; the
+   red tag's own writer is recorded as "tagged by", and who linked it later is kept too. */
+async function hzReportLink(repId, hz, jobId, opts){
+  if (!repId) return false;
+  const later = !!opts?.later;
+  const cur = await hzReportRead(repId, true);
+  if (!cur){ if (jobId && !later) await logEvent(jobId, "hazard", {note:"Red tag written from a hazard report that couldn't be linked yet — it is tried again on each sync, or use “Mark linked to red tag…”.", hazardId:hz.id}); return false; }
+  if (!hzrOpen(cur)){ if (jobId && !later) await logEvent(jobId, "hazard", {note:`Hazard report was already linked to another red tag by ${cur.taggedBy||"someone"} — this red tag is kept too.`, hazardId:hz.id}); return false; }
+  const p = later ? {status:"tagged", hazardId:hz.id, taggedBy:hz.by||"", taggedById:hz.byId||null, taggedAt:hz.at||now(), linkedLaterBy:me()?.name||"", linkedLaterAt:now()}
+    : {status:"tagged", hazardId:hz.id, taggedBy:me()?.name||"", taggedById:S.userId||null, taggedAt:now()};
+  if (!(await writeDoc("hzreports/"+repId, p, true, later))) return false;
+  hzReportStore(repId, cur, p);
+  if (jobId) await logEvent(jobId, "hazard", {note:`Red tag written from the hazard report by ${cur.by||"?"} — by ${p.taggedBy}${later?` (link saved later by ${p.linkedLaterBy})`:""}`, hazardId:hz.id, hzReportId:repId});
   if (cur.byId) await notify(`Your hazard report on ${jobById(jobId)?.refNumber||"the job"} was checked: ${p.taggedBy} wrote the red tag.`, Object.assign({toUser:cur.byId}, jobId?{jobId}:{}));
+  return true;
+}
+/* W-4: on each sync, a red tag written from a report whose link failed is linked again (G2/G1 devices only). */
+let HZ_RELINK = false;
+async function hzRelinkPending(){
+  if (HZ_RELINK || !me() || !can.redTag()) return 0;
+  const todo = S.hazards.filter(h=>h.fromReportId && hzrOpen(objList(S.hzreports).find(r=>r.id===h.fromReportId)));
+  if (!todo.length) return 0;
+  HZ_RELINK = true; let n = 0;
+  try{ for (const h of todo) if (await hzReportLink(h.fromReportId, h, h.jobId||null, {later:true})) n++; }
+  catch(e){ console.error("relink", e); }
+  finally{ HZ_RELINK = false; }
+  return n;
+}
+/* W-4: "Mark linked to red tag…" (G2/G1): link an open report to a red tag recorded on its job or appliance. Logged. */
+function hzLinkForm(r, j){
+  const tags = S.hazards.filter(h=>h.jobId===r.jobId || (r.equipmentId && h.equipmentId===r.equipmentId)).sort((a,b)=>ts(b.at)-ts(a.at));
+  if (!tags.length){ toast("No red tag is recorded on this job or its appliance yet. Use “Write red tag from this report”.", "bad"); return; }
+  const b = el(`<form>${modalHead("Mark linked to red tag", j?.refNumber||"")}
+    <div class="field"><label>Red tag *</label><select name="hz"><option value="">Choose…</option>${tags.map(h=>`<option value="${esc(h.id)}">${esc(fmtDate(h.at))} · ${esc(h.by||"?")} · ${esc(String(h.description||"").slice(0,60))}</option>`).join("")}</select></div>
+    <div class="hint mt">The report is then shown as handled by that red tag. Saved with your name and the time.</div>
+    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Link</button></div></form>`);
+  showModal(b);
+  onSubmit(b, async ()=>{
+    const h = tags.find(x=>x.id===b.hz.value); if (!h){ fieldErr(b.hz, "Choose the red tag."); return; }
+    if (!rtGate(hzrManageOk(jobById(r.jobId)||j), RT_LIC_MSG)) return;
+    const cur = await hzReportRead(r.id); if (!cur) return;
+    if (!hzrOpen(cur)){ hzReportStore(r.id, cur, {}); toast("This report was already handled on another device. The screen has been refreshed.", "bad"); closeOverlay(); render(); return; }
+    const p = {status:"tagged", hazardId:h.id, taggedBy:me()?.name||"", taggedById:S.userId||null, taggedAt:now(), linkedManually:true};
+    if (!(await writeDoc("hzreports/"+r.id, p, true))) return;
+    hzReportStore(r.id, cur, p);
+    if (r.jobId) await logEvent(r.jobId, "hazard", {note:`Hazard report by ${cur.by||"?"} linked by hand to the red tag of ${fmtDate(h.at)} — by ${p.taggedBy}`, hazardId:h.id, hzReportId:r.id});
+    if (cur.byId) await notify(`Your hazard report on ${jobById(r.jobId)?.refNumber||"the job"} was checked: ${p.taggedBy} linked it to a red tag.`, Object.assign({toUser:cur.byId}, r.jobId?{jobId:r.jobId}:{}));
+    closeOverlay(); toast("Report linked to the red tag."); render();
+  }, {redTag:true});
+}
+/* W-4: "Close report — not a hazard" (G2/G1, with a reason). Logged; the report stays in the history. */
+function hzCloseForm(r, j){
+  const b = el(`<form>${modalHead("Close report — not a hazard", j?.refNumber||"")}
+    <div class="callout warn">${icon("alert","sm")}<div>Only when a G2/G1 checked it and found no unsafe condition. The report and your reason stay in the history.</div></div>
+    <div class="field mt"><label>Why is it not a hazard? *</label><textarea name="why" maxlength="500"></textarea></div>
+    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Close report</button></div></form>`);
+  showModal(b);
+  onSubmit(b, async ()=>{
+    const why = b.why.value.trim(); if (!why){ fieldErr(b.why, "Give the reason."); return; }
+    if (!rtGate(hzrManageOk(jobById(r.jobId)||j), RT_LIC_MSG)) return;
+    const cur = await hzReportRead(r.id); if (!cur) return;
+    if (!hzrOpen(cur)){ hzReportStore(r.id, cur, {}); toast("This report was already handled on another device. The screen has been refreshed.", "bad"); closeOverlay(); render(); return; }
+    const p = {status:"closed", closedReason:why, closedBy:me()?.name||"", closedById:S.userId||null, closedAt:now()};
+    if (!(await writeDoc("hzreports/"+r.id, p, true))) return;
+    hzReportStore(r.id, cur, p);
+    if (r.jobId) await logEvent(r.jobId, "hazard", {note:`Hazard report by ${cur.by||"?"} closed — not a hazard. Reason: ${why} — by ${p.closedBy}`, hzReportId:r.id});
+    await auditAdd({type:"hzreport_closed", jobId:r.jobId||null, what:`Hazard report by ${cur.by||"?"} on ${jobById(r.jobId)?.refNumber||"a job"} closed as not a hazard. Reason: ${why}`});
+    if (cur.byId) await notify(`Your hazard report on ${jobById(r.jobId)?.refNumber||"the job"} was checked by ${p.closedBy}: not a hazard (${why}).`, Object.assign({toUser:cur.byId}, r.jobId?{jobId:r.jobId}:{}));
+    closeOverlay(); toast("Report closed — not a hazard. It stays in the history."); render();
+  }, {redTag:true});
 }
 function hazardCard(h, j){
   const resolved = h.status==="resolved", noTag = h.status==="no_tag", v2 = isV2(h), so = h.shutoff||{}, rs = h.restored||{};
@@ -4333,7 +4537,7 @@ async function clearForm(h, audit, tagName){
 /* R32: a G3 tapping any red-tag entry point gets the hazard report form instead (a G2/G1 writes the red tag). */
 function hazardForm(j){ return !safetyLicOk(me()) && g3Reporter(j) ? hazardReportForm(j) : redTagPage(j, null); }
 /* Who may add to / change a recorded red tag: the person who recorded it, or an owner / supervisor (role must allow red tags). */
-const rtCanEdit = h=> can.redTag() && !!me() && (h.byId===S.userId || ["owner","supervisor"].includes(S.role));
+const rtCanEdit = h=> can.redTag() && !!me() && (h.byId===S.userId || ["owner","supervisor"].includes(S.role) || supOnJob(jobById(h.jobId)));
 const RT_KEEP = " Nothing was saved — your entries are still here.";
 /* Refusal inside the red tag flow: message only, the open form stays open with its data. */
 function rtGate(ok, msg){ if (ok) return true; toast(msg+RT_KEEP, "bad"); return false; }
@@ -4905,14 +5109,17 @@ function rtHistoryEl(h){
    tag) and "Left OFF" (the technician's own statement). No work recorded → "Did not touch" and "Other" both need the
    technician's statement "I did not work on or change the appliance" ("Other" also needs its reason). All are safety items. */
 const STMT_WHO = "Only a person who was on site for this job (the person who recorded the cancel, or someone with field work recorded on it), or the job's named G2/G1 supervisor, can confirm this. On a gas job it must be a G2 or G1 (R32). A supervisor can send the job back so that person confirms it.";
+/* W-9 (round 17b): on a gas job with a G3 technician, the G3 can never confirm it — say who must, and how to name one. */
+const STMT_G3 = "A G2/G1 must confirm this. Name a G2/G1 supervisor (owner, with a reason, once work has started).";
+const stmtWho = j=> isGasJob(j) && !!j.technicianId && licOf(userById(j.technicianId))==="G3" ? STMT_G3+" "+STMT_WHO : STMT_WHO;
 function cancelLeftSafeItem(j){
   const c = j.canceled, lv = c.leave||{};
-  if (lv.kind==="partial" && lv.state==="off") return {label:"appliance left OFF (not operating) — technician's statement", ok:!!c.leftOff, safety:true, tab:"tasks", hint:"The technician confirms “I left the appliance OFF and not operating” on the To-do tab. "+STMT_WHO};
+  if (lv.kind==="partial" && lv.state==="off") return {label:"appliance left OFF (not operating) — technician's statement", ok:!!c.leftOff, safety:true, tab:"tasks", hint:"The technician confirms “I left the appliance OFF and not operating” on the To-do tab. "+stmtWho(j)};
   if (lv.kind==="partial" && lv.state==="unsafe") return {label:"appliance left unsafe — open red tag recorded", ok:unsafeTagOk(j), bad:true, safety:true, tab:"safety", hint:"Record the red tag on the Safety tab (a removed red tag, or one on another appliance, doesn't count)."};
   if (lv.kind==="partial") return null;
   if (!noWorkRecorded(j)) return null;
-  if (lv.kind==="other") return {label:"other situation — reason and “did not work on or change the appliance” confirmed", ok:!!String(lv.other||"").trim() && !!c.noWork, safety:true, tab:"tasks", hint:"Write the reason in the cancel details. The technician confirms “I did not work on or change the appliance” on the To-do tab. "+STMT_WHO};
-  return {label:"confirmed: did not work on or change the appliance", ok:!!c.noWork, safety:true, tab:"tasks", hint:"The technician confirms it on the To-do tab. "+STMT_WHO};
+  if (lv.kind==="other") return {label:"other situation — reason and “did not work on or change the appliance” confirmed", ok:!!String(lv.other||"").trim() && !!c.noWork, safety:true, tab:"tasks", hint:"Write the reason in the cancel details. The technician confirms “I did not work on or change the appliance” on the To-do tab. "+stmtWho(j)};
+  return {label:"confirmed: did not work on or change the appliance", ok:!!c.noWork, safety:true, tab:"tasks", hint:"The technician confirms it on the To-do tab. "+stmtWho(j)};
 }
 /* When work started on this job: the first "Working" step in the timeline. 0 = it was Working but the step isn't in the
    loaded timeline (every photo counts then); null = never Working. */
@@ -4965,7 +5172,7 @@ function completionItems(j){
     /* Owner decision (round 14b): canceled on site with no work recorded on the appliance — "left in safe operating
        condition" is replaced by the person's own confirmation that they did not work on or change it. Not skippable. */
     else if (k==="leftSafe" && j.canceled && cancelLeftSafeItem(j)) items.push(cancelLeftSafeItem(j));
-    else items.push({label:label.charAt(0).toLowerCase()+label.slice(1), ok:k==="leftSafe" ? leftSafeOk(j) : !!(j.readings||{})[k], safety:k==="leftSafe", tab:"readings", hint:k==="leftSafe" && (j.readings||{}).leftSafe ? "A red tag was removed after this was saved. Confirm it again in Readings." : "Confirm it in Readings."});
+    else items.push({label:label.charAt(0).toLowerCase()+label.slice(1), ok:k==="leftSafe" ? leftSafeOk(j) : !!(j.readings||{})[k], safety:k==="leftSafe", tab:"readings", hint:(k==="leftSafe" && stmtWho(j)!==STMT_WHO ? STMT_G3+" " : "")+(k==="leftSafe" && (j.readings||{}).leftSafe ? "A red tag was removed after this was saved. Confirm it again in Readings." : "Confirm it in Readings.")});
   });
   if (imm.length) items.push({label:"red tag steps 1–3 recorded (gas shut off, customer informed, gas utility told)", ok:imm.every(h=>!immStepsMissing(h)), bad:true, safety:true, tab:"safety", hint:"Record each step with its time on the red tag."});
   const other = hz.filter(h=>!isImmediate(h));
@@ -5691,6 +5898,14 @@ function renderLaunch(){
   ];
   const wrap = el(`<div><div class="pagehead"><div><h1>Launch readiness</h1><div class="sub">This screen has no launch button on purpose.</div></div></div>
     <div class="callout bad" style="margin-bottom:14px">${icon("lock")}<div><b>Launch is blocked.</b> SafeRoutine is not released to real customers until every item below is confirmed by a qualified reviewer and the security work is done.</div></div><div class="stack" id="l"></div></div>`);
+  /* W-8 (round 17b): open jobs that fail the G3 supervision safety item (most made before round 17), each with a fix link. */
+  { const probs = g3SupProblems();
+    if (probs.length){
+      const c = el(`<div class="card" data-g3sup style="margin-bottom:14px"><div class="card-h"><div><h3>Open jobs that fail the G3 supervision check (${probs.length})</h3><div class="hint">R32 / 215/01 s.22. Most were made before round 17. Fix each one before relying on the app.</div></div></div><div class="stack tight"></div></div>`);
+      probs.forEach(x=>{ const r = el(`<div class="alertrow" style="--c:var(--bad)" tabindex="0" role="button"><div class="ic">${icon("shield","sm")}</div><div style="flex:1;min-width:0"><div style="font-weight:650">${esc(g3SupTitle(x))}</div><div class="hint">${esc(x.issue)}</div></div><span class="btn sm">Fix</span></div>`);
+        const goF = ()=>g3SupFix(x.j); r.addEventListener("click", goF); r.addEventListener("keydown", e=>{ if (e.key==="Enter") goF(); }); $(".stack", c).appendChild(r); });
+      $(".callout", wrap).after(c);
+    } }
   items.forEach(([t,d],i)=> $("#l", wrap).appendChild(el(`<div class="card row between top"><div class="row top" style="gap:12px"><span class="mono faint" style="min-width:22px">${String(i+1).padStart(2,"0")}</span><div><b>${esc(t)}</b><div class="hint" style="margin-top:3px">${esc(d)}</div></div></div><span class="pill bad">Open</span></div>`)));
   return wrap;
 }
@@ -6186,7 +6401,7 @@ function cancelInfoEl(j){
       if (!jobGate(j, x=> !!x.canceled && !x.canceled[key] && fieldLicOk(me()) && stmtLicOk(x) && (x.technicianId===S.userId || x.canceled.byId===S.userId || supOnJob(x)))) return;
       if (!(await freshWork(j))) return;
       /* Re-checked on the fresh job and fresh job records (round 14d). */
-      if (!canStateCancel(j, j.canceled)){ toast(STMT_WHO+" Nothing was saved.", "bad"); renderMain(); return; }
+      if (!canStateCancel(j, j.canceled)){ toast(stmtWho(j)+" Nothing was saved.", "bad"); renderMain(); return; }
       const no = why(j); if (no){ toast(no, "bad"); renderMain(); return; }
       const c2 = Object.assign({}, j.canceled, {[key]:{by:me()?.name||"", byId:S.userId, at:now()}});
       if (!(await writeDoc("jobs/"+j.id, {canceled:c2}, true))) return;
@@ -6206,6 +6421,9 @@ function cancelInfoEl(j){
     const l = x.canceled.leave||{};
     return l.kind==="partial" && l.state==="off" ? "" : "The cancel record no longer says “Left OFF” — nothing was saved.";
   });
+  /* W-9: a statement is still needed but this person can't give it — say who must (on a G3 gas job: name a G2/G1). */
+  if (!mayStmt && !isClosed(j) && ((!nw && lv.kind!=="partial" && noWorkRecorded(j)) || (!c.leftOff && lv.kind==="partial" && lv.state==="off")))
+    act.appendChild(el(`<div class="hint" data-stmtwho>${esc(stmtWho(j))}</div>`));
   if (!act.children.length) act.remove();
   return x;
 }
@@ -6220,11 +6438,11 @@ function cancelJobForm(j, edit){
     <div class="callout bad mt" data-unsafe hidden>${icon("tag","sm")}<div>If you found an unsafe condition, record it on the <b>Safety</b> tab (red tag) as well. Canceling the job does not record a red tag.</div></div>
     <div class="field mt"><label>The appliance *</label>
       ${Object.entries(LEAVE_KINDS).map(([k,l])=>opt("ap", k, l, lv0.kind===k)).join("")}</div>
-    <div class="field mt" data-nwf hidden><label class="check"><input type="checkbox" name="nw" ${c0.noWork?"checked":""}><span><b>I did not work on or change the appliance *</b><div class="hint">Saved with your name and the time. It replaces “left in safe operating condition” on the closing checklist.</div></span></label><div class="hint" data-nwno hidden>${esc(WORK_MSG)} — choose “Worked on it partly”.</div>${may?"":`<div class="hint">${esc(STMT_WHO)}</div>`}</div>
+    <div class="field mt" data-nwf hidden><label class="check"><input type="checkbox" name="nw" ${c0.noWork?"checked":""}><span><b>I did not work on or change the appliance *</b><div class="hint">Saved with your name and the time. It replaces “left in safe operating condition” on the closing checklist.</div></span></label><div class="hint" data-nwno hidden>${esc(WORK_MSG)} — choose “Worked on it partly”.</div>${may?"":`<div class="hint">${esc(stmtWho(j))}</div>`}</div>
     <div data-k="partial" hidden>
       <div class="field mt"><label>What was done *</label><textarea name="did" maxlength="600">${esc(lv0.did||"")}</textarea></div>
       <div class="field mt"><label>State the appliance was left in *</label>${Object.entries(LEAVE_STATES).map(([k,l])=>opt("st", k, l, lv0.state===k)).join("")}</div>
-      <div class="field mt" data-stoff hidden><label class="check"><input type="checkbox" name="lo" ${c0.leftOff?"checked":""}><span><b>I left the appliance OFF and not operating *</b><div class="hint">Saved with your name and the time. A safety item on the closing checklist.</div></span></label>${may?"":`<div class="hint">${esc(STMT_WHO)}</div>`}</div>
+      <div class="field mt" data-stoff hidden><label class="check"><input type="checkbox" name="lo" ${c0.leftOff?"checked":""}><span><b>I left the appliance OFF and not operating *</b><div class="hint">Saved with your name and the time. A safety item on the closing checklist.</div></span></label>${may?"":`<div class="hint">${esc(stmtWho(j))}</div>`}</div>
       <div class="callout bad mt" data-stun hidden>${icon("tag","sm")}<div>Left unsafe: a red tag must be recorded. The red tag page opens after saving (the usual red tag rules apply). The job can't be closed until it is recorded.</div></div>
       <div class="hint mt" data-stsafe hidden>“Left in safe operating condition” must then be confirmed in Readings before the job can be closed.</div></div>
     <div class="field mt" data-k="other" hidden><label>Reason *</label><textarea name="oth" maxlength="600">${esc(lv0.other||"")}</textarea></div>
@@ -6265,7 +6483,7 @@ function cancelJobForm(j, edit){
     /* Fresh red tags and job records too: "no work recorded" must be true now, not when the form was opened. */
     if (!(await freshWork(j))) return;
     { const mayBefore = may; may = canStateCancel(j, edit ? j.canceled : {byId:S.userId});
-      if (mayBefore && !may && (((kind==="none" || kind==="other") && b.nw.checked && !c0.noWork) || (kind==="partial" && leave.state==="off" && b.lo.checked && !c0.leftOff))){ sync(); toast(STMT_WHO+" Nothing was saved.", "bad"); return; } }
+      if (mayBefore && !may && (((kind==="none" || kind==="other") && b.nw.checked && !c0.noWork) || (kind==="partial" && leave.state==="off" && b.lo.checked && !c0.leftOff))){ sync(); toast(stmtWho(j)+" Nothing was saved.", "bad"); return; } }
     if (kind==="none" && !noWorkRecorded(j)){ sync(); fieldErr($("input[name=ap]", b), WORK_MSG+" — choose “Worked on it partly” and say what state it was left in."); return; }
     /* The statements: required from the technician; a supervisor / owner can't make them (the checklist item stays open). */
     const nwNeeded = kind==="none" || (kind==="other" && noWorkRecorded(j));
@@ -6653,6 +6871,8 @@ async function syncLive(force){
     if (ACTION_N!==a0 || BUSY_N) return;
     if (quietPage()){ const m = $("#main"), y = m ? m.scrollTop : 0; render(); if (m) m.scrollTop = y; }
     else { renderTop(); renderSide(); renderTabbar(); }
+    /* W-4: retry linking red tags written from a hazard report whose link failed (after this sync, not awaited). */
+    if (can.redTag()) hzRelinkPending().then(n=>{ if (n && quietPage()) render(); }).catch(e=>console.error("relink", e));
   }catch(e){ console.error("sync", e); }
   finally{ SYNCING = false; }
 }
@@ -6766,9 +6986,11 @@ function jobTeamFor(j, techId){
 /* A-5: licence / supervision fields are locked once work started (En route onward) and while in review.
    Only the owner may correct them then, with a reason (logged). */
 const WORK_LOCK_STATUSES = ["en_route","arrived","working","completion_review"];
-const SUP_LOCK_KEYS = ["requiredLicence","supervisorId","supervisionType","firstActivation","g3Task"];
+/* Round 17b (W-1): the trade is locked too — switching gas ↔ non-gas changes who may do the safety records and whether a G3
+   needs a supervisor. */
+const SUP_LOCK_KEYS = ["requiredLicence","supervisorId","supervisionType","firstActivation","g3Task","requiredTrade"];
 const supLocked = j=> !!j && WORK_LOCK_STATUSES.includes(j.status);
-const SUP_LOCK_MSG = "Required licence and supervision are locked once work has started (and in review). Only the owner can correct them, with a reason.";
+const SUP_LOCK_MSG = "Trade, required licence and supervision are locked once work has started (and in review). Only the owner can correct them, with a reason.";
 
 /* ---- teams (owner: Settings → Teams) ---- */
 const idList = a=> (Array.isArray(a) ? a : []).filter(x=>typeof x==="string");
@@ -6808,7 +7030,7 @@ function schedCheck(t, ctx){
     if (!tech || tech.active===false) blocks.push("This technician is not on the active team.");
     else {
       /* R29 (owner decision, not configurable): no field job for anyone without G3 or higher. */
-      if (!fieldLicOk(tech)) blocks.push(`No licence: ${tech.name} has no G3 or higher recorded — not allowed field work (R29).`);
+      if (!fieldLicOk(tech)) blocks.push(`No licence: ${tech.name} has no G3 or higher recorded — not allowed field work (R29).${gas?"":" Company rule: this applies to every trade, also non-gas jobs."}`);
       /* Assigning to someone this person can't see on the calendar (not in a team they manage). */
       if (t.techId!==t.fromTechId && !canSeeTech(t.techId)) blocks.push(`Off-team: ${tech.name} is not in a team you manage.`);
       /* A-2: owner-only rule — the job's own team (kept while unassigned) is checked too, so a job can't leave its team
@@ -7434,7 +7656,7 @@ function calClick(e){
 /* ---- sheets and the Move / Reassign form (the non-drag way) ---- */
 function calJobSheet(j){
   const v = calView(j), t = userById(v.technicianId), c = customerById(j.customerId);
-  const canOpen = isField() ? j.technicianId===S.userId : jobInScope(j);
+  const canOpen = isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j);
   const chk = v.technicianId ? schedCheck(checkInput(v, {fromTechId:v.technicianId})) : {blocks:[], warns:[]};
   const issues = chk.blocks.concat(chk.warns).filter(x=>!/^Off-team/.test(x));
   const body = el(`<div>${modalHead(j.refNumber, c?.name||"")}
@@ -7491,8 +7713,8 @@ function supFieldsHtml(v, gas, lock){
     <label class="check" data-gasonly ${gas?"":"hidden"} style="align-self:end"><input type="checkbox" name="firstActivation" ${v?.firstActivation?"checked":""} ${dis}><span>${esc(FIRST_ACT_TXT)}<div class="hint">A G3 may do this only under direct supervision (215/01 s.22(2)).</div></span></label>
     <div class="field" data-gasonly ${gas?"":"hidden"}><label>G3 task type (optional)</label><select name="g3Task" ${dis}><option value="">—</option>${Object.entries(G3_TASKS).map(([k,l])=>`<option value="${k}" ${v?.g3Task===k?"selected":""}>${esc(l)}</option>`).join("")}</select><div class="hint">Needed for a G3 under general supervision: the G3 must have a sign-off for this task type (215/01 s.22(1)).</div></div>
     <div class="hint" data-gasonly data-gennote ${gas?"":"hidden"} style="grid-column:1/-1">${esc(GENERAL_NOTE)} (R28 / R32, not yet checked.)</div>
-    ${lock?`<div class="callout warn" data-gasonly ${gas?"":"hidden"} style="grid-column:1/-1">${icon("lock","sm")}<div>${esc(SUP_LOCK_MSG)}</div></div>
-    ${S.role==="owner"?`<div class="field" data-gasonly data-lockreason ${gas?"":"hidden"} style="grid-column:1/-1"><label>Reason for the correction (needed if you change licence or supervision)</label><input name="lockReason" maxlength="200"></div>`:""}`:""}`;
+    ${lock?`<div class="callout warn" style="grid-column:1/-1">${icon("lock","sm")}<div>${esc(SUP_LOCK_MSG)}</div></div>
+    ${S.role==="owner"?`<div class="field" data-lockreason style="grid-column:1/-1"><label>Reason for the correction (needed if you change trade, licence or supervision)</label><input name="lockReason" maxlength="200"></div>`:""}`:""}`;
 }
 const checkHtml = chk=> chk.blocks.map(x=>`<div class="callout bad" data-block>${icon("alert","sm")}<div><b>${esc(x)}</b></div></div>`).join("") + chk.warns.map(x=>`<div class="callout warn">${icon("alert","sm")}<div>${esc(x)}</div></div>`).join("");
 function calMoveForm(j, pre){
@@ -7785,6 +8007,7 @@ async function resetExampleData(){
   /* Round 14d: also drafts with no mode (made before round 14c) whose job is one of the fixed example job ids. */
   rtDrafts(d=> (d.mode==="preview" && ((d.jobId && pvJobs.has(d.jobId)) || (d.hazardId && pvHz.has(d.hazardId))))
     || (!d.mode && !!d.jobId && PV_SEED_JOB_IDS.has(d.jobId)), true).forEach(d=>lsRemove(d.key));
+  rtDrafts(d=> d.mode==="preview" && !!d.jobId && pvJobs.has(d.jobId), true, HZ_DRAFT).forEach(d=>lsRemove(d.key));
   S.view = {tab:"dashboard", jobId:null, jobTab:"overview", equipmentId:null, customerId:null};
   if (keepUser && pickableUsers().some(u=>u.id===keepUser)) setUser(keepUser, true); else restoreUser();
   render(); scrollMainTop();
