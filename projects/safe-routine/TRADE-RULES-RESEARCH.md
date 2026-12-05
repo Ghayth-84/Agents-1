@@ -237,3 +237,171 @@ certification rules (municipal / OWWA, not allowed). One e-Laws request got "403
 - City of Toronto (and other municipal) by-laws, OWWA backflow rules and TSSA pages were **not reachable** from this environment.
 - I read BOSTA s. 1–11 only (not the enforcement/penalty sections in detail) and O. Reg. 12/23 s. 1–2 only.
 - Trade codes (309A, 309C, 442A, 306A, 438A, 404C, 404D, 403A) come from the Skilled Trades Ontario website table, not from the regulations (the regulations use trade names only).
+
+---
+
+## Refrigeration and A/C (Ontario)
+
+> **Research aid, not legal advice; the owner must approve each rule.** Added 2026-12-05. Same labels as above
+> (LAW / GUIDANCE / PRACTICE / UNKNOWN). e-Laws pages showed "e-Laws currency date November 27, 2026".
+> All official text below was read in headless Chrome (Playwright) from ontario.ca (e-Laws), skilledtradesontario.ca
+> and tssa.org. Wording is our own; only a few words are quoted. IDs start with **RF-** so they do not clash with
+> `CODE-RULES.md` (R1–R34).
+
+Short words: **313A** = Refrigeration and Air Conditioning Systems Mechanic. **313D** = Residential Air Conditioning
+Systems Mechanic. **ODP card** = Ozone Depletion Prevention certificate (Ontario environment certificate for handling
+refrigerants; في العربية: شهادة التعامل مع غازات التبريد). **Halocarbon** = a family of chemicals used as refrigerant,
+including HFCs such as R-32 and R-125 (so R-410A and R-454B, which contain them, are covered).
+
+### Sources read for this part (with URLs)
+
+| # | Source | URL | Read? |
+|---|---|---|---|
+| S18 | O. Reg. 876/21 Prescribed Trades (re-read for this part) | https://www.ontario.ca/laws/regulation/210876 | Yes, s. 1–4 |
+| S19 | O. Reg. 875/21 Scopes of Practice | https://www.ontario.ca/laws/regulation/210875 | s. 116, 119 (and table of contents) |
+| S20 | BOSTA, S.O. 2021, c. 28 | https://www.ontario.ca/laws/statute/21b28 | s. 6–9, 10(3)–(6) |
+| S21 | O. Reg. 463/10 Ozone Depleting Substances and Other Halocarbons (Environmental Protection Act; last amendment 336/24) | https://www.ontario.ca/laws/regulation/100463 | s. 1 (definitions), Part V s. 17–36, s. 41 |
+| S22 | Ontario.ca "Certificate to handle refrigerants" (Ministry of the Environment page) | https://www.ontario.ca/page/certificate-handle-refrigerants | Yes, whole page |
+| S23 | O. Reg. 215/01 Fuel Industry Certificates (re-read for this part; last amendment 887/21) | https://www.ontario.ca/laws/regulation/010215 | s. 20, 21, 22, 30, 31, 39 |
+| S24 | O. Reg. 219/01 Operating Engineers (TSSA Act; "No amendments") | https://www.ontario.ca/laws/regulation/010219 | s. 1 (definitions), 3, 4, 10; **Table 6** (read from the e-Laws table images) |
+| S25 | O. Reg. 220/01 Boilers and Pressure Vessels (TSSA Act; last amendment 420/17) | https://www.ontario.ca/laws/regulation/010220 | s. 1, 2, 7, 13 |
+| S26 | Skilled Trades Ontario: trade pages 313A and 313D; trades table search (codes) | https://www.skilledtradesontario.ca/trade-information/refrigeration-and-air-conditioning-systems-mechanic/ · https://www.skilledtradesontario.ca/trade-information/residential-air-conditioning-systems-mechanic/ · https://www.skilledtradesontario.ca/about-trades/trades-information/ | Yes |
+| S27 | TSSA: Operating Engineer certification page; OE dashboard; grocery-store refrigeration webinar notice (Nov 12, 2026) | https://www.tssa.org/certification-operating-engineer · https://www.tssa.org/operating-engineers-oe-dashboard · https://www.tssa.org/join-tssas-webinar-grocery-store-refrigeration-requirements-registration-updates | Yes |
+| S28 | Federal Halocarbon Regulations, 2022 (SOR/2022-110) | https://laws-lois.justice.gc.ca/eng/regulations/SOR-2022-110 · https://www.canada.ca/en/environment-climate-change/services/air-pollution/issues/ozone-layer/measures-protect/federal-halocarbon-regulations-information.html | **No** — only web-search summaries (Canada.ca / Justice Laws not opened) |
+
+**Not readable here:** O. Reg. 877/21 (e-Laws gave "403 Forbidden", retried once after 30 s, still 403 — so the
+877/21 points below come from the earlier research in this file, not a new read); the TSSA BPV **Code Adoption
+Document** (brazer rules, CSA B52) and **CSA B52** itself (paid standard); the "Environmental Code of Practice"
+named in 463/10 s. 17 (federal 1996 document); the 313A/313D Apprenticeship Training Standards (PDFs not opened);
+TSSA website search (returned an error page).
+
+### RF-A. Is it a licensed (compulsory) trade? Scope of practice
+
+| # | Point (our words) | Label | Exact source |
+|---|---|---|---|
+| RF1 | **313A** (refrigeration and air conditioning systems mechanic) and **313D** (residential air conditioning systems mechanic) are both **compulsory trades**. | LAW | O. Reg. 876/21 s. 2 items 15 and 16 |
+| RF2 | In a compulsory trade, a person may only do the work if they are a registered apprentice (training agreement not suspended), or hold a CofQ / provisional CofQ (not suspended), or a regulation exempts them. An employer **may not send** anyone else to do it. | LAW | BOSTA s. 6, s. 7 |
+| RF3 | Trade codes **313A** and **313D**; both compulsory, both have a certifying exam. 313A is a Red Seal trade; the 313D page does not say Red Seal. | GUIDANCE | STO trades table and trade pages (S26) |
+| RF4 | **313A scope:** for any **cooling system or heating-cooling combination system** in a residential, industrial, commercial or institutional setting: planning and layout; installing, start-up and checking; installing and connecting **refrigerant piping** (primary and secondary cooling); maintaining, servicing, repairing and replacing parts, **including the electrical and electronic parts of the system**; servicing, testing, adjusting, commissioning and decommissioning. Factory production of systems is not included. | LAW | O. Reg. 875/21 s. 116(1), (2) |
+| RF5 | **313A does not give gas (TSSA) rights:** nothing in the 313A scope lets a CofQ holder do work that needs a certificate under the Technical Standards and Safety Act, 2000 (e.g. gas work under O. Reg. 215/01). | LAW | O. Reg. 875/21 s. 116(3) |
+| RF6 | **313D scope** = same as 313A, but **only** for residential A/C systems that are: installed as an **independent unit in a residential family dwelling**; **≤ 240 V single phase**, branch circuit **≤ 60 A**, cooling **≤ 60,000 Btu/h**, and saturated suction temperature **above 2 °C (35 °F)** in cooling. | LAW | O. Reg. 875/21 s. 119(1) |
+| RF7 | Not in the **313D** scope: repair/installation of single-phase, hermetically sealed, self-contained **portable plug-in** appliances (≤ 240 V, factory pre-charged) — e.g. window / portable units. **Unknown:** whether this exclusion also takes such units out of 313A (s. 116 has no such sentence). | LAW + **UNKNOWN** | O. Reg. 875/21 s. 119(2), s. 116 |
+| RF8 | **Heat pumps:** the 313A scope covers "heating-cooling combination" systems, and STO says the trade includes **geo-exchange** systems. A normal air-source heat pump is therefore most likely 313A/313D work. The law text does not use the words "heat pump". | LAW (scope) + GUIDANCE (STO wording); exact heat-pump fit = **UNKNOWN** until STO confirms | O. Reg. 875/21 s. 116(1); STO 313A and 313D pages |
+| RF9 | Words not defined in what I read: "residential family dwelling", "independent unit" (e.g. is each suite in a condo or a duplex one dwelling?). | **UNKNOWN** | O. Reg. 875/21 s. 119 — ask STO |
+
+### RF-B. Apprentices, ratio, certificate term
+
+| # | Point (our words) | Label | Exact source |
+|---|---|---|---|
+| RF10 | 313A and 313D are on the **ratio list**. Ratio = **1 apprentice per journeyperson** in the trade (no other ratio found). | LAW | O. Reg. 876/21 s. 4 items 24 and 26; BOSTA s. 8 |
+| RF11 | Employer-journeyperson counts as the first journeyperson; provisional CofQ holder counts as an apprentice. | LAW (from earlier read; 877/21 not re-read today — 403) | O. Reg. 877/21 s. 1(2), (3) (see E-A3, E-A4 above) |
+| RF12 | A worker in a compulsory trade must **carry proof** of CofQ / apprenticeship and show it to an inspector when asked. | LAW | BOSTA s. 9(1), (2) |
+| RF13 | A CofQ in a compulsory trade has the prescribed term, or **3 years** if no term is prescribed; it **expires** at the end of the term; if renewal is applied for before expiry, it stays valid until the Registrar decides. I did not find a different prescribed term (877/21 could not be re-read). STO says the 313A/313D CofQ "must be renewed to be valid". | LAW + GUIDANCE (exact term for 313A/D = **UNKNOWN** until 877/21 is read) | BOSTA s. 10(3)–(6); STO 313A/313D pages |
+| RF14 | Apprenticeship length: 313A = 9,000 h (8,280 on the job + 720 school); 313D = 4,500 h (4,020 + 480). | GUIDANCE | STO 313A / 313D pages |
+| RF15 | How close an apprentice must be supervised (same site? direct?) — not found. | **UNKNOWN** | Same gap as E-A6 |
+
+### RF-C. Refrigerant handling — Ontario O. Reg. 463/10 (environment law, separate from the trade licence)
+
+| # | Point (our words) | Label | Exact source |
+|---|---|---|---|
+| RF16 | "Refrigeration equipment" includes **air-conditioning, heat pump, refrigeration or freezer** units (and car A/C) that are designed to hold, hold, or held an ODS or halocarbon. "Halocarbon" covers HFCs and PFCs and any mixture containing them. | LAW | O. Reg. 463/10 s. 1 ("refrigeration equipment", "refrigerant", "halocarbon") |
+| RF17 | **No person may service or test** refrigeration equipment that contains refrigerant unless **certified under s. 34** (the ODP card) **and** the person or employer **owns recovery equipment** or has a **written contract** giving immediate access to it. | LAW | O. Reg. 463/10 s. 22(1) |
+| RF18 | No discharge of HCFC / halocarbon refrigerant into the environment or inside a building. A discharge of **100 kg or more** must be reported to the Ministry as soon as reasonably possible. | LAW | O. Reg. 463/10 s. 19(1), (2) |
+| RF19 | Using refrigerant just to fill equipment **for testing** is not allowed (car A/C has a special rule). Leak tests must follow the federal "Environmental Code of Practice"; the tester must tell the owner the result. | LAW | O. Reg. 463/10 s. 22(2)–(5), s. 17 |
+| RF20 | **Service record** (made promptly) after servicing or testing: refrigerant bought/obtained (amount, type, supplier); any discharge (amount + why); date, technician name, employer; what was done, refrigerant used, type recovered and estimated amount recovered. Refrigerant type must be named with the regulation's terms (e.g. "HFC-32"). | LAW | O. Reg. 463/10 s. 23(1), (2) |
+| RF21 | **Leak-test tag** on the equipment: date, name, **ODP certificate number and expiry date**, employer, result, and — if leaking — a statement that no refrigerant may be added until the leak is repaired. Nobody may remove the tag except to put on a new one. (Car / mobile units: tag may go on the door frame.) | LAW | O. Reg. 463/10 s. 23(3), (4), (6) |
+| RF22 | Records and tags are kept **2 years** from the date of service/test — by the **employer** if the tech is an employee, otherwise by the tech. | LAW | O. Reg. 463/10 s. 23(7) |
+| RF23 | **Recharging** ("refill") is allowed only if the person is certified, there is a **"no leak" tag not older than 6 months**, and no visible damage that could leak. Exception: immediate danger to life/health (or to farm/food), but then the **owner** must report to the Director, leak-test and repair within **7 days**, and send a report. | LAW | O. Reg. 463/10 s. 24, s. 25 |
+| RF24 | Only a certified person may fill a refrigerant **container**, and it must be a refillable, labelled container (label content set in the law). Sellers may sell refrigerant in containers only to resellers, certified people, or employers of certified people, and must record the buyer's certificate number. | LAW | O. Reg. 463/10 s. 28, s. 29(2), s. 30(4) |
+| RF25 | Only a certified person may decide equipment is **empty** of refrigerant; they must tag it (date, name, cert no. + expiry, employer, "no longer contains refrigerant") and keep a copy 2 years. Equipment that held refrigerant may not be scrapped / landfilled without that tag. | LAW | O. Reg. 463/10 s. 32, s. 41(1) |
+| RF26 | ODP certificate: earned by passing a Director-approved course; holds name, number, expiry; valid **5 years**; renew before expiry. | LAW | O. Reg. 463/10 s. 34(1), (4)–(7) |
+| RF27 | The ministry page says: course is **one day**, pass mark **75%**, offered by **HRAI** (and partners; Local 787 members via their JTAC); card valid 5 years; **if it expires you must retake the course**. It also says the ODP card **alone does not let you work on or fix** A/C or refrigeration equipment — you also need a **CofQ** in the right trade. It says the rule does **not cover** hydrocarbon refrigerants (e.g. propane R-290). | GUIDANCE | ontario.ca "Certificate to handle refrigerants" (S22) |
+| RF28 | **Federal** Halocarbon Regulations, 2022 (SOR/2022-110): per search summaries, they apply to systems on **federal or Indigenous lands** or owned by federal bodies / federal works and undertakings, and require a certified person to install/service such systems. Most home jobs are under Ontario's 463/10 instead. | **UNKNOWN** (search results only; text not read) | S28 |
+
+### RF-D. TSSA: does refrigeration fall under TSSA?
+
+| # | Point (our words) | Label | Exact source |
+|---|---|---|---|
+| RF29 | **Operating Engineers (O. Reg. 219/01)** covers the **operation** of registered "plants", including **refrigeration plants**. A plant must be **registered** before use. It does **not** apply to a person (other than an operating engineer/operator) who is **installing, testing or repairing** a plant, and not to refrigeration compressors working at **≤ 15 psi**. So it is about the building owner and plant operators, **not** about the service tech's licence. | LAW | O. Reg. 219/01 s. 3(1), 3(2)(b), 3(2)(h), s. 4(1), s. 1 "refrigeration plant" |
+| RF30 | Size where registration starts (Table 6, by compressor power): **self-contained** systems **< 75 kW (100 BHP)** = "unregistered" (code R5); **built-up** (site-assembled) plants **< 37 kW (50 BHP)** = "unregistered" (R10). Bigger plants need registration and, above set sizes, operator attendance (Class A / B refrigeration operator). Plants using refrigerants other than class 1 or 2 need the Chief Officer's approval. → **A normal home A/C or heat pump is far below these sizes** (60,000 Btu/h ≈ 5 tons of cooling). | LAW (read from the official table images on e-Laws) | O. Reg. 219/01 Table 6 |
+| RF31 | TSSA confirms it certifies Class "A" and "B" **refrigeration operators** (exam + experience; certificates renewed yearly). TSSA is now holding webinars on **grocery-store refrigeration plant** registration (Nov–Dec 2026). | GUIDANCE | TSSA OE certification page; OE dashboard notice (S27) |
+| RF32 | **Boilers and Pressure Vessels (O. Reg. 220/01)** does **not** apply to refrigeration piping of **≤ 3 tons (11 kW)** of refrigeration, or **≤ 5 tons (18 kW)** in an **air-conditioning** system. Above that, the BPV rules apply (design registration, repair only with inspector/insurer agreement unless a self-inspection program exists, and **brazers** must be certified per the Code Adoption Document). | LAW (exact brazer/B52 details = **UNKNOWN**, CAD not read) | O. Reg. 220/01 s. 2(1), 2(2)(i), s. 7(3)–(5), s. 13(3) |
+
+### RF-E. Gas certificate (G2/G3) and A/C — who may do what
+
+| # | Point (our words) | Label | Exact source |
+|---|---|---|---|
+| RF33 | **G1** (and **G2**, which may do the G1 list of s. 20(2) para 1–10 for appliances ≤ 400,000 Btuh) may install/service/replace parts of the **gas side** of a refrigerating or air-conditioning unit, but **must not go beyond the gas side** unless they also hold a **313A or 313D** CofQ / provisional CofQ (not suspended). | LAW | O. Reg. 215/01 s. 20(2) para 6; s. 21(1), 21(2) para 1 |
+| RF34 | So a **G2 alone may not** do refrigerant-circuit work (brazing line sets, charging, recovering, replacing a compressor, condenser or evaporator coil) on an A/C or heat pump. A G2 also needs the **ODP card** to touch refrigerant (RF17), and the ODP card alone is not enough either (RF27). | LAW (inference from RF2, RF4, RF33, RF17) | BOSTA s. 6; 875/21 s. 116; 215/01 s. 20(2) para 6; 463/10 s. 22 |
+| RF35 | A **313A/313D alone may not** do gas work (gas piping, gas valve, burner, venting, gas-fired furnace or the gas section of a rooftop unit) — that needs a TSSA gas certificate. | LAW | O. Reg. 875/21 s. 116(3); O. Reg. 215/01 s. 3(1) (see N4 above) |
+| RF36 | A **G3** may only work under a G1/G2/DA's supervision and only within the supervisor's scope; the supervisor's scope already stops at the gas side (RF33). So a G3 has **no** A/C refrigerant-side rights from the gas certificate. | LAW (inference) | O. Reg. 215/01 s. 22(1), 22(4) |
+| RF37 | Other gas-type certificates: **OBT-1** (oil) may do the **fire side** only of a refrigerating/A/C unit unless also 313A/313D; **IMT** may **not** work on refrigerating/A/C units at all; **DA** covers gas **vented refrigerators** ≤ 100,000 Btuh (gas absorption fridges) — that is gas-appliance work, not 313A refrigeration work. | LAW | O. Reg. 215/01 s. 39(2) para 4; s. 30(1) para 1; s. 31(1) |
+| RF38 | Electrical side: 313A/313D scope includes the system's own electrical/electronic parts (RF4). The G1/G2 wiring permission (s. 20(2) para 7) is tied to **gas appliances**. Whether new wiring for an A/C (new circuit from the panel, disconnect) needs an electrician / LEC and ESA notification is **not checked** in this part — see Part 1 (Electrical). | LAW (scope) + **UNKNOWN** (ESA/OESC side) | O. Reg. 875/21 s. 116(1) para 4; O. Reg. 215/01 s. 20(2) para 7 |
+| RF39 | Combo jobs (gas furnace + A/C coil on the same plenum; rooftop unit with gas heat and DX cooling; dual-fuel heat pump): the **gas part needs a gas certificate**, the **refrigerant part needs 313A/313D (or apprentice) + ODP card**. One person may do both only if they hold both. | LAW (inference from RF33–RF35) | as RF33–RF35 |
+| RF40 | Many Ontario residential HVAC companies keep technicians who hold **both** a G2 and 313D (or 313A), plus the ODP card, so one tech can do furnace + A/C. | **PRACTICE** (common industry practice; not from an official source, not verified) | — |
+
+### RF-F. Recommendation: own path, not under Gas
+
+**Recommendation: give Refrigeration / A/C (incl. heat pumps) its own path with its own licence rules — do not put it
+under the Gas path.** Reasons:
+
+1. **Different licence, different regulator.** Refrigeration/A/C work is a **compulsory trade under BOSTA / Skilled
+   Trades Ontario** (313A / 313D), not a TSSA fuel certificate (RF1, RF2). Gas is TSSA (O. Reg. 215/01).
+2. **The law itself draws the line between them.** A G1/G2 stops at the **gas side** of an A/C unit unless they also
+   hold 313A/313D (RF33); a 313A gets **no** TSSA gas rights (RF35). Putting refrigeration under Gas would let the app
+   treat a G2 as qualified for A/C work, which the law does not allow (RF34).
+3. **A second, separate certificate is needed for refrigerant.** The ODP card (O. Reg. 463/10, Ministry of the
+   Environment) has its own expiry (5 years), its own service records, leak tags, "empty" tags and 2-year record
+   keeping (RF17–RF26). None of the gas rules (R1–R33) fit these.
+4. **Different size tiers.** 313D vs 313A depends on voltage/amps/Btu/suction temperature (RF6); gas depends on
+   Btuh input (G2 ≤ 400,000). TSSA only enters refrigeration for **large** plants/piping (RF29–RF32), not home A/C.
+5. **Ratio and proof rules** are the BOSTA ones (1:1, carry proof) — same family as the Electrical and Plumbing paths,
+   not the Gas path (RF10–RF12).
+
+**But combo jobs are normal** (furnace + A/C). So the app should allow **one job to need two paths** (or a
+"Gas + Refrigeration" combo job) where each task is checked against its own licence: gas tasks → gas certificate;
+refrigerant tasks → 313A/313D (or apprentice in ratio) **and** a valid ODP card. This is a **design decision for the
+owner** (see questions below).
+
+### RF-G. Suggested app rules — Refrigeration/A/C path (all **Not checked**, need owner approval)
+
+| ID | Suggested app rule | Based on |
+|---|---|---|
+| RFL1 | Worker licence fields: 313A or 313D CofQ (number, expiry), or apprentice (training agreement) / provisional CofQ; **plus** ODP card (number, expiry). Block assigning refrigerant tasks if either is missing or expired. | RF2, RF13, RF17, RF26 |
+| RFL2 | Job field "system size": if the job is outside 313D limits (> 240 V single phase, > 60 A, > 60,000 Btu/h, suction ≤ 2 °C, not a single residential dwelling) → require **313A**. If unknown → warn. | RF6, RF9 |
+| RFL3 | A G1/G2/G3 with no 313A/313D can be assigned **only gas-side tasks** on an A/C/heat-pump job. | RF33, RF34, RF36 |
+| RFL4 | A 313A/313D with no gas certificate can **not** be assigned gas tasks (furnace, gas piping, venting, gas section of RTU). | RF35 |
+| RFL5 | Apprentice ratio warning (1:1 per trade, employer-journeyperson counts first). | RF10, RF11 |
+| RFL6 | Refrigerant service record per job (fields from 463/10 s. 23(1)): refrigerant bought + supplier; discharge amount + reason; date, tech, employer; work done; refrigerant type used / recovered + estimated amount. Use regulation names (e.g. HFC-32). Keep **≥ 2 years**, owned by the employer. | RF20, RF22 |
+| RFL7 | Leak-test tag helper: print/record the tag content (incl. ODP number + expiry; "do not add refrigerant until repaired" if leaking). | RF21 |
+| RFL8 | Before a **recharge** task: ask "Is there a no-leak tag ≤ 6 months old and no visible damage?" If no → stop, unless emergency; then remind the **owner's** 7-day test/repair/report duty. | RF23 |
+| RFL9 | Decommission / removal job: require an "empty" tag record by a certified person before disposal. | RF25 |
+| RFL10 | Company setting: recovery equipment owned, or written access contract on file — required before refrigerant tasks. | RF17 |
+| RFL11 | Warning for large systems: commercial plants that may be TSSA-registered (self-contained ≥ 75 kW, built-up ≥ 37 kW) or piping > 5 tons A/C / > 3 tons refrigeration (BPV rules, certified brazers). App only warns; it does not decide. | RF29–RF32 |
+| RFL12 | Electrical work on an A/C job (new circuit, disconnect) → link to the Electrical path rules (not decided here). | RF38 |
+
+### RF-H. Open questions for the owner
+
+1. **Path design:** separate "Refrigeration/A/C" path + allow combo jobs with two paths? Or one "HVAC" path whose tasks
+   carry separate gas and refrigeration licence checks? (Design decision — not for the agent.)
+2. CODE-RULES.md R34 says refrigeration jobs currently "keep the handling they had before (including the gas rules)".
+   This research says the gas rules alone are **not** the right licence check for refrigerant work. Owner to decide
+   when to change that.
+3. Ask **STO**: exact CofQ term for 313A/313D (877/21 not readable here); does "heating-cooling combination" cover all
+   heat pumps; meaning of "independent unit in a residential family dwelling" for duplexes/condos; is a window/portable
+   unit outside 313A too?
+4. Ask **ESA**: who may run the A/C circuit / disconnect, and does it need an ESA notification?
+5. Hydrocarbon refrigerants (R-290 etc.) are outside 463/10 per the ministry page — any other rule (TSSA, B52)? Not
+   checked.
+
+### RF-I. What was not done / limits (honest list)
+
+- O. Reg. 877/21 could not be re-read (403 twice). RF11 and RF13 rely on the earlier read / BOSTA default.
+- CSA B52 (Mechanical Refrigeration Code), the TSSA BPV Code Adoption Document and the federal "Environmental Code of
+  Practice" (1996) were **not** read. Leak-test method, brazer certification details and machinery-room rules are
+  **UNKNOWN**.
+- Federal Halocarbon Regulations, 2022: only search summaries, text not opened (RF28 = UNKNOWN).
+- 313A/313D Apprenticeship Training Standards (PDF) not opened; apprentice supervision rule not found.
+- TSSA site search did not work; I found **no TSSA page** that speaks directly about gas technicians doing A/C work —
+  RF33–RF36 come from the regulation text only.
+- RF40 (companies hold both G2 and 313D) is general industry practice, not verified from an official source.
