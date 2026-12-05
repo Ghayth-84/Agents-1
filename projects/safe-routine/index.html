@@ -1892,8 +1892,10 @@ async function draftsClearMode(m){
 const draftsUnsaved = ()=>{
   if (DRAFT_PENDING.size>0 || DRAFT_SAVING>0 || DRAFT_FAILED.size>0) return true;
   if (OFF_KIND!=="memory") return false;
+  /* Round 1l W1: a pending timeline entry counts even when its job is done (it is kept until written). Round 1m S2: an entry
+     of ANY person on this device counts (pendAny). */
+  if (pendAny()) return true;
   const p = draftPrefix(draftScope());
-  /* Round 1l W1: a pending timeline entry counts even when its job is done (it is kept until written). */
   const live = k=>{ if (!k.startsWith(p)) return false; if (pendLogNid(p, k)) return true; const jid = draftJobOf(p, k); if (jid==="-") return true; const j = jobById(jid); return !!j && !isClosed(j); };
   return [...DRAFT_KEYS].some(live);
 };
@@ -2119,10 +2121,14 @@ async function logEvent(jobId, type, extra){
 /* Round 1i W1: a timeline entry with a FIXED id (jobs/<job>/events/<eid>), written at most once: with transactions "is it
    there? no → write it" is one step; without, the server is read first, then written (same id, so a late first try and a
    retry are the same entry — never two). Any device may write it when it is missing. quiet: no toast (background retry).
+   Round 1m W1: by / byId = the ACTOR (who caused the event): a stored pending entry's actor first (pendActor), else actor
+   (taken when the tell started), else the person using the app now. recordedBy / recordedById = whoever's device writes it.
    true = the entry is on the server (written now or found). */
-async function logEventOnce(jobId, eid, type, extra, quiet){
+async function logEventOnce(jobId, eid, type, extra, quiet, actor){
   if (!SAFE_ID.test(String(jobId||"")) || !SAFE_ID.test(String(eid||""))) return false;
-  const rec = Object.assign({type, at:now(), by:me()?.name||ROLE_LABELS[S.role], byId:me()?.id||null}, extra||{});
+  const who = {by:me()?.name||ROLE_LABELS[S.role], byId:me()?.id||null};
+  const act = (/^(immkept|lateupd)_/.test(eid) ? await pendActor(jobId, eid) : null) || (actor && actor.byId!==undefined ? {by:actor.by||"", byId:actor.byId||null} : who);
+  const rec = Object.assign({type, at:now(), by:act.by, byId:act.byId, recordedBy:who.by, recordedById:who.byId}, extra||{});
   const path = "jobs/"+jobId+"/events/"+eid;
   const r = typeof db.runTransaction==="function" ? await noteCreateTx(path, rec) : await createDocR(path, rec, true, true);
   if (!r.ok){
@@ -2805,9 +2811,7 @@ function setUser(userId, silent){
   const u = pickableUsers().find(x=>x.id===userId);
   if (!u) return false;
   draftFlushAll(); /* typing waiting for its 400 ms pause is kept for the person who typed it, before the switch */
-  /* Round 1l W2: pending timeline entries in memory belong to the person before; their phone copies stay and are loaded
-     again (draftsRefresh below) for the person who is now using the app. */
-  if (S.userId!==u.id){ HZ_IMMLOG.clear(); HZ_LATELOG.clear(); }
+  /* Round 1m W1: pending timeline entries are kept over a person switch — each carries its own actor (who caused it). */
   S.userId = u.id; S.role = u.role; S.roleChangedPending = null;
   lsSet("sr_user", u.id); lsSet("sr_role", u.role);
   S.view = {tab:"dashboard", jobId:null, jobTab:"overview", equipmentId:null, customerId:null};
@@ -5490,7 +5494,7 @@ const hzrToldFlag = async (repId, key)=>{ const v = now(); if (!(await writeDoc(
    wait (noteFail, not a refusal) and the caller (hzrCloseChain) lists it as unlogged, so it is retried (HZ_UNTOLD). */
 async function hzrImmKeptTell(keptId, r, p, jobId, cur, bg){
   const nid = "immkept_"+keptId; if (NOTE_LOGGED.has(nid)) return "before";
-  cur = cur || {}; const ctx = pendCtx(); /* round 1l W2: whose entry this is */
+  cur = cur || {}; const ctx = pendCtx(); /* round 1m W1: the actor (who caused the event), taken now */
   const jid = cur.jobId || jobId || null, ref = jobById(jid)?.refNumber || "a job";
   const msg = p.status==="closed"
     ? `IMMEDIATE hazard report ${keptId} on ${ref} is still OPEN — another report in its chain (${r.id}) was closed as not a hazard. A G2/G1 must review it on its own.`
@@ -5500,13 +5504,12 @@ async function hzrImmKeptTell(keptId, r, p, jobId, cur, bg){
   if (!res.ok) return false;
   /* Round 1j S4: an entry the server refused (or with an expired sign-in) is not tried again in the background on this page. */
   if (bg && NOTE_RETRY.get(nid)?.refused) return res.created ? "told" : "before";
-  /* Round 1l W2: another person's entry is waiting for this notice: never written under this person's name. */
-  if (pendOther(nid)) return res.created ? "told" : "before";
   const note = p.status==="closed"
       ? `IMMEDIATE hazard report ${keptId} left OPEN — report ${r.id} of the same chain was closed as not a hazard. Needs review by a G2/G1 on its own.`
       : `IMMEDIATE hazard report ${keptId} left OPEN — the red tag written from report ${r.id} isn't immediate. Needs review by a G2/G1.`;
-  /* W2: the person changed while this ran: the entry is not written now (kept for the person who started it). */
-  if (!(await noteFollow(nid, res, !!cur.immKeptToldAt, ()=> !jid || (pendSame(ctx) && logEventOnce(jid, nid, "hazard", {note, hzReportId:keptId}, bg)),
+  /* Round 1m W1: written with the actor taken at the start (or a stored pending entry's actor), even if the person changed
+     meanwhile; recordedBy says whose device wrote it. A Reset meanwhile (pendCur): not written. */
+  if (!(await noteFollow(nid, res, !!cur.immKeptToldAt, ()=> !jid || (pendCur(ctx) && logEventOnce(jid, nid, "hazard", {note, hzReportId:keptId}, bg, ctx)),
     ()=> hzrToldFlag(keptId, "immKeptToldAt")))){
     noteFail(nid, null, keptId);
     /* Round 1j W1: notice confirmed, entry missing — kept on its own retry list, whatever happens to the report later.
@@ -5526,8 +5529,7 @@ const hzrSameTxt = cc=> cc && cc.same ? ` Your ${cc.same} earlier report(s) of t
 async function hzrLateUpdateTell(rep, cache, bg, form){
   if (!rep) return false;
   const nid = "lateupd_"+rep.id; if (NOTE_LOGGED.has(nid)) return "done";
-  if (pendOther(nid)) return NOTE_OK.has(nid) ? "sent" : false; /* round 1l W2: another person's entry is waiting */
-  const ctx = pendCtx();
+  const ctx = pendCtx(); /* round 1m W1: the actor (who caused the event), taken now */
   const sent = NOTE_OK.has(nid); /* notice confirmed on this page: only the entry may be missing */
   if (!sent && !hzrOpen(rep)) return false;
   if (!sent && !hzrChain(rep, cache).some(x=> !hzrOpen(x) && hzrOlderEq(x, rep))) return false;
@@ -5540,7 +5542,7 @@ async function hzrLateUpdateTell(rep, cache, bg, form){
   if (!res.ok) return false;
   /* Timeline entry not written yet (fixed id, so a retry never doubles it): looked at again later (with the wait). */
   const note = `Update to an already handled hazard report (report ${rep.id}) — left open, needs review by a G2/G1`;
-  if (!(await noteFollow(nid, res, !!cur.handledChainToldAt, ()=> !cur.jobId || (pendSame(ctx) && logEventOnce(cur.jobId, nid, "hazard", {note, hzReportId:rep.id}, bg)),
+  if (!(await noteFollow(nid, res, !!cur.handledChainToldAt, ()=> !cur.jobId || (pendCur(ctx) && logEventOnce(cur.jobId, nid, "hazard", {note, hzReportId:rep.id}, bg, ctx)),
     ()=> hzrToldFlag(rep.id, "handledChainToldAt")))){ noteFail(nid, null, rep.id);
     /* Round 1k W2: kept on its own retry list (and on this phone), even if the report is handled or the page reloaded. */
     if (!NOTE_RETRY.get(nid)?.refused) await pendLogPut(nid, Object.assign({jid:cur.jobId||null, note, repId:rep.id}, ctx));
@@ -5582,74 +5584,99 @@ const HZ_UNTOLD = new Map();
 const HZ_IMMLOG = new Map();
 /* Round 1k W2: the same for lateupd_ notices: lateupd_ notice id → {jid, note, repId} (notice confirmed, entry missing). */
 const HZ_LATELOG = new Map();
-/* Round 1k W2: a pending timeline entry is also kept in the phone's store (idb(): the drafts store, with the drafts' mode /
-   workspace / user key), under the job: key name "~nlog:<notice id>". Stored: ids and the app's own entry text only.
-   Loaded again after a reload (pendLogLoad, from draftsRefresh). Removed when the entry is written (noteFollow) or really
-   refused (noteFail), and on "Reset example data". Round 1l W1 (owner): it is the app's own safety audit data (no customer
-   details), so it is NOT deleted when the job is done — it is retried until written or really refused.
-   Round 1l W2: each entry carries the person / mode / workspace it belongs to (sc); it is only written while that same
-   person uses the app (never with someone else's name). Round 1l S3: PEND_GEN goes up on "Reset example data" — work
-   started before it never puts an entry back. */
-const PEND_LOG = "~nlog:";
+/* Round 1k W2: a pending timeline entry is also kept in the phone's store (idb(): the drafts store), under the key
+   "<mode>|<workspace>|~pend|<job>|~nlog:<notice id>" (pendKey). Stored: ids, the app's own entry text and who caused the
+   event (by / byId) — no customer details. Round 1m W1: NOT tied to the person using the app: any person on this device loads
+   it (same mode / workspace only) and retries it; the entry is always written with the stored actor (logEventOnce), plus
+   recordedBy = whoever's device wrote it. Loaded again after a reload (pendLogLoad, from draftsRefresh). Removed when the
+   entry is written (noteFollow) or really refused (noteFail), and on "Reset example data". Round 1l W1 (owner): it is the
+   app's own safety audit data, so it is NOT deleted when the job is done — it is retried until written or really refused.
+   Round 1l S3: PEND_GEN goes up on "Reset example data" — work started before it never puts an entry back. */
+const PEND_LOG = "~nlog:", PEND_USER = "~pend";
 let PEND_GEN = 0;
 const pendLogMap = nid=> String(nid).startsWith("lateupd_") ? HZ_LATELOG : HZ_IMMLOG;
-/* Who / which data a notice's entry belongs to: taken when the tell starts. */
-const pendCtx = ()=> ({sc:draftScope(), gen:PEND_GEN});
-/* W2: notice id → whose pending entry it is (drafts prefix). Kept when the person changes (the lists are emptied then), so
-   another person on this page never writes it under their own name; it is written when its owner uses the app again. */
-const PEND_OWNER = new Map();
-const pendOther = nid=> PEND_OWNER.has(nid) && PEND_OWNER.get(nid)!==draftPrefix(draftScope());
-/* The entry belongs to the person / mode in use now (and to the current example data). */
-const pendSame = x=> !!x && !!x.sc && !!x.sc.user && draftPrefix(x.sc)===draftPrefix(draftScope()) && (x.gen===undefined || x.gen===PEND_GEN);
+/* Round 1m W1: taken when a tell starts — the mode / workspace / data it belongs to, and the ACTOR (who caused the event). */
+const pendCtx = ()=>{ const sc = draftScope(); return {mode:sc.mode, ws:sc.ws, gen:PEND_GEN, by:me()?.name||ROLE_LABELS[S.role]||"", byId:me()?.id||null}; };
+/* The phone-store prefix / key of pending entries (mode + workspace only, never the person). */
+const pendPrefix = ()=>{ const sc = draftScope(); return draftPrefix({mode:sc.mode, ws:sc.ws, user:PEND_USER}); };
+const pendKey = (jid, nid)=> pendPrefix()+encodeURIComponent(jid||"-")+"|"+encodeURIComponent(PEND_LOG+nid);
+/* The entry belongs to the mode / workspace in use now and to the current example data (any person on this device). */
+const pendCur = x=>{ const sc = draftScope(); return !!x && x.mode===sc.mode && x.ws===sc.ws && (x.gen===undefined || x.gen===PEND_GEN); };
+/* A stored copy is usable here: same mode (draftModeOk) and workspace. */
+const pendScopeOk = d=> !!d && typeof d==="object" && draftModeOk(d) && d.ws==="legacy";
+/* Any pending entry (any person) with a job waiting on this device — for the memory-only note and the leave warning (S2). */
+const pendAny = ()=> [...HZ_IMMLOG.values(), ...HZ_LATELOG.values()].some(x=> x && x.jid && pendCur(x));
 async function pendLogPut(nid, x){
   if (x.gen!==undefined && x.gen!==PEND_GEN) return; /* S3: started before a Reset */
   /* S2: an entry already written or really refused is never put back. */
   if (NOTE_LOGGED.has(nid) || NOTE_RETRY.get(nid)?.refused) return;
-  const sc = x.sc || draftScope(); x.sc = sc;
-  const m = pendLogMap(nid); PEND_OWNER.set(nid, draftPrefix(sc));
-  /* W2: kept in memory only for the person in use now (another person's copy stays on the phone and loads for them). */
-  if (pendSame(x)) m.set(nid, x);
+  if (!pendCur(x)) return;
+  const m = pendLogMap(nid), old = m.get(nid);
+  /* W1: an entry already waiting keeps its first actor (a later retry by another person never takes it over). */
+  if (old && old.byId!==undefined){ x.by = old.by; x.byId = old.byId; }
+  if (old?.skey && !x.skey) x.skey = old.skey;
+  m.set(nid, x);
   pendLogNoteUpd();
   if (!x.jid) return; /* no job: no entry to write */
   try{
-    if (!sc.user || !SAFE_ID.test(String(x.jid))) return;
-    const key = draftKeyOf(sc, x.jid, PEND_LOG+nid); x.skey = key;
+    if (!SAFE_ID.test(String(x.jid))) return;
+    const key = pendKey(x.jid, nid);
     const api = await idb();
     if (x.gen!==undefined && x.gen!==PEND_GEN) return;
-    await api.put("drafts", key, Object.assign({}, sc, {at:now(), nid, jid:x.jid, note:String(x.note||"")}, x.keptId?{keptId:x.keptId}:{}, x.repId?{repId:x.repId}:{}));
+    await api.put("drafts", key, {mode:x.mode, ws:x.ws, at:now(), nid, jid:x.jid, note:String(x.note||""), by:x.by||"", byId:x.byId||null, ...(x.keptId?{keptId:x.keptId}:{}), ...(x.repId?{repId:x.repId}:{})});
     /* S2/S3: written, refused or Reset while this was being stored: the copy is removed again (a delete never loses the race). */
     if (NOTE_LOGGED.has(nid) || NOTE_RETRY.get(nid)?.refused || (x.gen!==undefined && x.gen!==PEND_GEN)){ await api.del("drafts", key); draftKeyDel(key); }
-    else draftKeyAdd(key);
+    else { if (x.skey && x.skey!==key){ try{ await api.del("drafts", x.skey); draftKeyDel(x.skey); }catch(e){ console.error(e); } } x.skey = key; draftKeyAdd(key); }
   }catch(e){ console.error("pending entry store", e); }
   pendLogNoteUpd();
 }
-/* S1 (round 1l): the phone's store is memory only (lost on reload) and a timeline entry is waiting: a short note on the page. */
+/* S1 (round 1l): the phone's store is memory only (lost on reload) and a timeline entry is waiting: a short note on the page.
+   Round 1m S2: an entry of ANY person on this device counts. */
 function pendLogNoteUpd(){
   const n = document.getElementById("pendNote"); if (!n) return;
-  const show = OFF_KIND==="memory" && [...HZ_IMMLOG.values(), ...HZ_LATELOG.values()].some(x=> x && x.jid && pendSame(x));
+  const show = OFF_KIND==="memory" && pendAny();
   if (show && n.hidden) n.innerHTML = `${icon("alert","sm")}<div>A safety timeline entry is waiting to be saved — don't close this page.</div>`;
   n.hidden = !show;
 }
 /* Forget a pending entry (memory and the phone's store). */
 async function pendLogDel(nid){
-  const m = pendLogMap(nid), x = m.get(nid); m.delete(nid); PEND_OWNER.delete(nid); pendLogNoteUpd();
+  const m = pendLogMap(nid), x = m.get(nid); m.delete(nid); pendLogNoteUpd();
   if (!x?.skey) return;
   try{ const api = await idb(); await api.del("drafts", x.skey); draftKeyDel(x.skey); }catch(e){ console.error("pending entry delete", e); }
 }
-/* The notice id of a stored pending entry key (p = the drafts prefix), or "" for an ordinary draft key. */
+/* The notice id of a stored pending entry key (p = the key prefix), or "" for an ordinary draft key. */
 const pendLogNid = (p, k)=>{ try{ const n = decodeURIComponent(k.slice(p.length).split("|")[1]||""); return n.startsWith(PEND_LOG) ? n.slice(PEND_LOG.length) : ""; }catch(e){ return ""; } };
-/* Load the stored pending entries of this person / mode (keys ks of the drafts store). An entry already written or refused
-   on this page is removed instead. loaded: the notice was confirmed before the reload (no NOTE_OK on this page). */
+/* The stored actor of a pending entry for this notice: in memory, else the phone copy (so a write that runs before the copy
+   is loaded still uses it). null = no stored entry. */
+async function pendActor(jid, nid){
+  const x = pendLogMap(nid).get(nid);
+  if (x && pendCur(x) && x.byId!==undefined) return {by:x.by||"", byId:x.byId||null};
+  try{ const d = await (await idb()).get("drafts", pendKey(jid, nid));
+    if (pendScopeOk(d) && d.nid===nid && d.byId!==undefined) return {by:String(d.by||""), byId:d.byId||null}; }
+  catch(e){ console.error("pending entry read", e); }
+  return null;
+}
+/* Load the stored pending entries of this mode / workspace (any person). p, ks: the current person's draft keys — copies
+   kept per person before round 1m are loaded too (their person is the actor). An entry already written or refused on this
+   page is removed instead. loaded: the notice was confirmed before the reload (no NOTE_OK on this page).
+   Round 1m S3: a "Reset example data" during the load stops it (nothing put back). */
 async function pendLogLoad(api, p, ks){
-  for (const k of ks){
-    const nid = pendLogNid(p, k); if (!nid || !/^(immkept|lateupd)_/.test(nid)) continue;
+  const g = PEND_GEN, pp = pendPrefix();
+  let ks2 = [];
+  try{ ks2 = await api.keys("drafts", pp); }catch(e){ console.error("pending entries list", e); }
+  const all = ks2.map(k=> [pp, k]).concat((ks||[]).map(k=> [p, k]));
+  for (const [pre, k] of all){
+    if (g!==PEND_GEN) break;
+    const nid = pendLogNid(pre, k); if (!nid || !/^(immkept|lateupd)_/.test(nid)) continue;
     try{
       const d = await api.get("drafts", k);
-      if (!draftScopeOk(d) || d.nid!==nid || !SAFE_ID.test(String(d.jid||""))) continue;
+      if (g!==PEND_GEN) break;
+      const legacy = pre!==pp;
+      if (!(legacy ? draftScopeOk(d) : pendScopeOk(d)) || d.nid!==nid || !SAFE_ID.test(String(d.jid||""))) continue;
       if (NOTE_LOGGED.has(nid) || NOTE_RETRY.get(nid)?.refused){ await api.del("drafts", k); draftKeyDel(k); continue; }
-      PEND_OWNER.set(nid, p);
       const m = pendLogMap(nid); if (m.has(nid)){ m.get(nid).skey = m.get(nid).skey || k; continue; }
-      m.set(nid, Object.assign({jid:d.jid, note:String(d.note||""), skey:k, loaded:true, sc:{mode:d.mode, ws:d.ws, user:d.user}, gen:PEND_GEN}, nid.startsWith("lateupd_") ? {repId:d.repId} : {keptId:d.keptId}));
+      const act = legacy ? {by:userById(d.user)?.name||"", byId:d.user||null} : {by:String(d.by||""), byId:d.byId||null};
+      m.set(nid, Object.assign({jid:d.jid, note:String(d.note||""), skey:k, loaded:true, mode:d.mode, ws:d.ws, gen:g}, act, nid.startsWith("lateupd_") ? {repId:d.repId} : {keptId:d.keptId}));
     }catch(e){ console.error("pending entry load", e); }
   }
   pendLogNoteUpd();
@@ -5661,7 +5688,7 @@ async function hzRelinkPending(){
   const todo = S.hazards.filter(h=>h.fromReportId && hzrOpen(repOf(h)));
   const olderOpen = r=> hzrChain(r, cache).some(x=> hzrOpen(x) && hzrOlderEq(x, r));
   const closeDue = r=> !(Date.now()-(HZ_RECHECK.get(r.id)||0) < HZ_RECHECK_MS);
-  const noteDueIds = r=> (HZ_UNTOLD.get(r.id)||[]).filter(k=> noteDue("immkept_"+k) && !pendOther("immkept_"+k));
+  const noteDueIds = r=> (HZ_UNTOLD.get(r.id)||[]).filter(k=> noteDue("immkept_"+k));
   const isHandled = r=> r && !r.chainOf && (r.status==="tagged" || r.status==="closed") && olderOpen(r);
   /* Round 1i: entries no longer needed are dropped (report no longer handled with older open ones; notice and entry done). */
   for (const [k, ids] of [...HZ_UNTOLD]){
@@ -5670,15 +5697,16 @@ async function hzRelinkPending(){
   }
   /* Round 1l W1 (owner): a pending entry is NOT dropped when its job is done — only when written or really refused. */
   for (const m of [HZ_IMMLOG, HZ_LATELOG]) for (const [nid, x] of [...m]) if (NOTE_LOGGED.has(nid) || NOTE_RETRY.get(nid)?.refused) await pendLogDel(nid);
-  /* Round 1l W2: only the entries of the person / mode in use now (pendSame). S3: gen — stops if "Reset example data" runs. */
+  /* Round 1m W1: the entries of this mode / workspace, whoever's they are (pendCur) — written with their stored actor.
+     S3: gen — stops if "Reset example data" runs. */
   const gen = PEND_GEN;
-  const logDue = m=> [...m].filter(([nid, x])=> pendSame(x) && (NOTE_OK.has(nid) || x.loaded) && !NOTE_LOGGED.has(nid) && noteDue(nid));
+  const logDue = m=> [...m].filter(([nid, x])=> pendCur(x) && (NOTE_OK.has(nid) || x.loaded) && !NOTE_LOGGED.has(nid) && noteDue(nid));
   const immLogDue = ()=> logDue(HZ_IMMLOG), lateLogDue = ()=> logDue(HZ_LATELOG);
-  /* Still this entry, this person, this example data (checked right before each write — the write takes the name at once). */
-  const still = (nid, x)=> gen===PEND_GEN && pendLogMap(nid).get(nid)===x && pendSame(x);
+  /* Still this entry and this example data (checked right before each write). */
+  const still = (nid, x)=> gen===PEND_GEN && pendLogMap(nid).get(nid)===x && pendCur(x);
   const handled = reps.filter(r=> isHandled(r) && (closeDue(r) || noteDueIds(r).length));
   /* A late-update notice to send, or (round 1i) one confirmed on this page whose timeline entry is still missing. */
-  const late = reps.filter(r=> r && !NOTE_LOGGED.has("lateupd_"+r.id) && noteDue("lateupd_"+r.id) && !pendOther("lateupd_"+r.id)
+  const late = reps.filter(r=> r && !NOTE_LOGGED.has("lateupd_"+r.id) && noteDue("lateupd_"+r.id)
     && (NOTE_OK.has("lateupd_"+r.id) || (hzrOpen(r) && hzrChain(r, cache).some(x=> !hzrOpen(x) && hzrOlderEq(x, r)))));
   if (!todo.length && !handled.length && !late.length && !immLogDue().length && !lateLogDue().length) return 0;
   HZ_RELINK = true; let n = 0;
@@ -5704,13 +5732,13 @@ async function hzRelinkPending(){
     /* Round 1j W1: entries still missing for confirmed immkept_ notices (looked at after the chain retries above). */
     for (const [nid, x] of immLogDue()){
       if (gen!==PEND_GEN) break; if (!still(nid, x)) continue;
-      if (await noteFollow(nid, {created:true}, false, ()=> !x.jid || (still(nid, x) && logEventOnce(x.jid, nid, "hazard", {note:x.note, hzReportId:x.keptId}, true)), ()=> hzrToldFlag(x.keptId, "immKeptToldAt"))){ await pendLogDel(nid); n++; }
+      if (await noteFollow(nid, {created:true}, false, ()=> !x.jid || (still(nid, x) && logEventOnce(x.jid, nid, "hazard", {note:x.note, hzReportId:x.keptId}, true, x)), ()=> hzrToldFlag(x.keptId, "immKeptToldAt"))){ await pendLogDel(nid); n++; }
       else noteFail(nid, null, x.keptId);
     }
     /* Round 1k W2: the same for lateupd_ entries (the report may be handled since, or the page reloaded). */
     for (const [nid, x] of lateLogDue()){
       if (gen!==PEND_GEN) break; if (!still(nid, x)) continue;
-      if (await noteFollow(nid, {created:true}, false, ()=> !x.jid || (still(nid, x) && logEventOnce(x.jid, nid, "hazard", {note:x.note, hzReportId:x.repId}, true)), ()=> hzrToldFlag(x.repId, "handledChainToldAt"))){ await pendLogDel(nid); n++; }
+      if (await noteFollow(nid, {created:true}, false, ()=> !x.jid || (still(nid, x) && logEventOnce(x.jid, nid, "hazard", {note:x.note, hzReportId:x.repId}, true, x)), ()=> hzrToldFlag(x.repId, "handledChainToldAt"))){ await pendLogDel(nid); n++; }
       else noteFail(nid, null, x.repId);
     }
   }
@@ -6949,7 +6977,7 @@ function timelineItem(f){
     if (kind==="status" && f.note && f.status!=="completed") text += ` · ${f.note}`;
   }
   const [ic, c] = (typeof kind==="string" && Object.hasOwn(map, kind)) ? map[kind] : ["clock","slate"];
-  return el(`<div class="ev" style="--c:var(--${c})"><div class="dot">${icon(ic)}</div><div>${f.job?`<span class="mono small">${esc(f.job.refNumber)}</span> · `:""}${esc(text)}</div><div class="meta">${esc(f.by||"")} · ${esc(fmtDate(f.at))}</div></div>`);
+  return el(`<div class="ev" style="--c:var(--${c})"><div class="dot">${icon(ic)}</div><div>${f.job?`<span class="mono small">${esc(f.job.refNumber)}</span> · `:""}${esc(text)}</div><div class="meta">${esc(f.by||"")}${f.recordedBy && (f.recordedById||null)!==(f.byId||null) ? ` (recorded by ${esc(f.recordedBy)}'s device)` : ""} · ${esc(fmtDate(f.at))}</div></div>`);
 }
 function jobTimeline(j, s){
   const f = [];
@@ -9903,7 +9931,7 @@ async function resetExampleData(){
   if (mode!=="preview" || PREVIEW_FALLBACK) return false;
   /* Round 1l S3: pending timeline entries of the old example data go first (before any wait), and work already running
      (PEND_GEN) can't put them back. */
-  PEND_GEN++; HZ_IMMLOG.clear(); HZ_LATELOG.clear(); PEND_OWNER.clear();
+  PEND_GEN++; HZ_IMMLOG.clear(); HZ_LATELOG.clear();
   const keepUser = S.userId;
   /* Only drafts made in preview for this example data are removed (never a real or older draft). */
   const pvJobs = new Set(S.jobs.map(x=>x.id)), pvHz = new Set(S.hazards.map(x=>x.id));
@@ -9921,7 +9949,7 @@ async function resetExampleData(){
      example data: removed too. Live-mode drafts are never touched. */
   await draftsClearMode("preview");
   /* Round 1k W2: pending timeline entries of the old example data (their phone copies went with the preview drafts above). */
-  HZ_IMMLOG.clear(); HZ_LATELOG.clear(); PEND_OWNER.clear();
+  HZ_IMMLOG.clear(); HZ_LATELOG.clear(); pendLogNoteUpd();
   S.view = {tab:"dashboard", jobId:null, jobTab:"overview", equipmentId:null, customerId:null};
   if (keepUser && pickableUsers().some(u=>u.id===keepUser)) setUser(keepUser, true); else restoreUser();
   render(); scrollMainTop();
