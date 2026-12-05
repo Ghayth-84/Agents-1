@@ -97,6 +97,9 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
 - **Red tag (changes P4):** the technician fills the **paper red tag by hand**, then shares it with the app as photos
   (front/back) + an optional note + a few quick taps (which appliance, IMMEDIATE or not, gas off yes/no). The customer's
   name is NOT typed into the app (it is on the paper tag in the photo). Normal taps, not "press and hold".
+  Then a short checklist of ticks (owner: keep): customer told, gas utility called, gas off at (appliance valve / main
+  at the meter / by the utility), written notice given. No typing. This keeps rules R1–R3, R12, R13, R21–R23 as they
+  are (still "Not checked" until the owner approves them against the codes).
 - Remove customer addresses from notice texts (found in round 2c): 4498, rtIncompleteNotify, 7339–7362 (old lines).
 - Photos of a filled tag show the customer's name: they follow the same "who may see" rules as the address.
 
