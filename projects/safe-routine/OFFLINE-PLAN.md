@@ -101,3 +101,9 @@ Owner decisions still open:
     If a safety notice to the office (D12: high CO, left unsafe, leak test skipped) cannot be sent — the server says no,
     or it is still unsent after 30 minutes — the person is told once: "not sent yet — it is tried again; call them now".
     It keeps being retried.
+  - (After round 2f review; Claude decided.) If the office notice about a refused line ALSO cannot be sent, the person is
+    told once: "The office could NOT be told — call the office now and ask them to add this line by hand", and the
+    banner says so (never "being sent" when it is not).
+    A refused line is cleaned up from the phone when the line is found on the server OR the office notice shows it was
+    solved. If this phone can read neither (no access), the banner changes to "Office told — nothing more this phone can
+    do" (quiet, no pulse) and the phone checks only once an hour.
