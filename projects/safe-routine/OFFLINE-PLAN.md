@@ -107,3 +107,14 @@ Owner decisions still open:
     A refused line is cleaned up from the phone when the line is found on the server OR the office notice shows it was
     solved. If this phone can read neither (no access), the banner changes to "Office told — nothing more this phone can
     do" (quiet, no pulse) and the phone checks only once an hour.
+
+## Offline round 2 (safety notices, alarm, D9–D13) — DONE (Dec 2026, rounds 2a–2h, last commit 944ad29)
+Last review: no Critical; its one Warning fixed in 2h; all 26 test suites pass on the final file.
+Follow-ups (small, not blocking):
+- Hard-refused office notice + both reads refused: reads stay every 5 min (could move to 1 hour; banner stays red).
+- Office notice deleted on the server after "office told": quiet state ends and it says "was told"; should send it again.
+- Old-format kept line saved before round 2a has no causeId → one possible false "call them" toast (use immCauseOf).
+- Office notice failing with an expired sign-in ("auth"): the person is never told to sign in again.
+- 7-day case with a refused office notice: "being told" and "could NOT be told" toasts appear back to back.
+- Must test on the REAL database before publishing: error codes, transactions, where()/orderBy/limit, read-mark and
+  notice permissions. Until then, "refused" from message text is treated as a temporary error.
