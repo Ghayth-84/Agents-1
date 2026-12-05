@@ -76,3 +76,6 @@ Owner decisions still open:
   own colour, icon + word, slower pulse, one softer tone + short vibration. "Safety alert sound" on/off per device
   (default on). NEVER block anyone's work. Limits: no sound/vibration with the screen off or the app closed until push
   notifications exist (needs the installable app/server); iPhone browsers do not vibrate.
+- D12 (DECIDED by owner, Dec 2026): NEW level-2 SAFETY notices to the supervisor + managers (owner when no supervisor,
+  same rule as hazard reports) for: high flue CO warning, job "left unsafe", leak test skipped, written notice overdue.
+  "Add the missing line by hand" (D9): owner, supervisor, dispatcher (not accountant, not technicians).
