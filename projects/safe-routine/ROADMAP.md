@@ -105,6 +105,13 @@ show in the office so the management will know."
   job's work first (R32 etc.); if it is not valid, forwarding is refused with the reason.
 - **Privacy:** the new technician sees the customer details only once the job is theirs; the old one loses access as
   with a reassign today (initials only etc., P2–P8).
+- **Where the progress comes from (owner, Dec 2026):** the job's progress is kept in the company's database (the same
+  records the office computer sees), not only on the old technician's phone. The new technician's app loads it from
+  there when the job becomes theirs. Nothing is copied phone-to-phone.
+- **Unsent work on the old phone:** before Pause or Forward finishes, the app checks this phone for work not sent yet
+  (no signal, unsent typing). If there is any, it says so and sends it first; if it can't (no signal), Pause still works
+  (never block) but the job shows "some work is still on <name>'s phone, not sent yet" to the office and to the next
+  technician, until it arrives.
 - **Solo:** just Pause / Resume (no forwarding).
 - **Office view:** a "Paused" list with the reason, the days paused and who has it.
 - Open points for later: a pause longer than N days warns the office? Time on site per visit (for billing)?
