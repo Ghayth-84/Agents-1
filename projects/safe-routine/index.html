@@ -1104,15 +1104,16 @@ function safeUrl(u, kind){
 }
 /* Busy guards: ignore repeat clicks/submits while an async save is running. */
 /* Every action first checks the current person (requireMe: one read of their record), unless opts.noUser
-   (first-start setup and the "setup not finished" screen, where no one is chosen yet). Then the Solo check (soloGate),
-   unless opts.redTag: a red tag write is never blocked by Solo eligibility (owner rule). */
+   (first-start setup and the "setup not finished" screen, where no one is chosen yet). Then the Solo check (soloGate, with
+   opts.job when given), unless opts.redTag: a red tag write is never blocked by Solo eligibility (owner rule).
+   R27 is per job path (round 18b): every job write also checks it in freshJob (gas-rule jobs only). */
 function withBusy(btns, fn, opts){
   const list = (Array.isArray(btns) ? btns : [btns]).filter(Boolean);
   return async (...a)=>{
     if (!list.length || list[0].dataset.busy) return;
     markActionStart(); BUSY_N++; ACTION_N++;
     list.forEach(b=>{ b.dataset.busy = "1"; b.disabled = true; });
-    try{ if (!opts?.noUser && (!(await requireMe()) || (!opts?.redTag && !soloGate()))) return; return await fn(...a); }
+    try{ if (!opts?.noUser && (!(await requireMe()) || (!opts?.redTag && !soloGate(opts?.job)))) return; return await fn(...a); }
     catch(e){ console.error(e); toast("Something went wrong. Check the result before trying again.", "bad"); }
     finally{ BUSY_N--; list.forEach(b=>{ delete b.dataset.busy; b.disabled = false; }); }
   };
@@ -1168,7 +1169,7 @@ function onSubmit(form, fn, opts){
     const bad = $$("input:not([type=number])", form).find(x=>!x.disabled && !hiddenOff(x) && x.validity && x.validity.badInput);
     if (bad){ const l = bad.closest(".field")?.querySelector("label")?.textContent.replace(/\s*\*\s*$/,"") || "A date"; fieldErr(bad, `${l}: this entry is not complete. Finish it or clear it.`); return; }
     form.dataset.busy = "1"; btns.forEach(b=>b.disabled = true); BUSY_N++; ACTION_N++;
-    try{ if (!opts?.noUser && (!(await requireMe()) || (!opts?.redTag && !soloGate()))) return; await fn(e); }
+    try{ if (!opts?.noUser && (!(await requireMe()) || (!opts?.redTag && !soloGate(opts?.job)))) return; await fn(e); }
     catch(err){ console.error(err); toast("Something went wrong. Check the result before trying again.", "bad"); }
     finally{ BUSY_N--; delete form.dataset.busy; btns.forEach(b=>b.disabled = false); }
   });
@@ -1606,12 +1607,18 @@ async function requireMe(){
   ME_READ_N = ACTION_N;
   return true;
 }
-/* R27: a Solo user may do ordinary work (jobs, status, closing, tasks, notes, materials, van, readings…) only with a fresh
-   G2/G1 licence and a contractor registration. Call right after requireMe (which re-reads the user).
+/* R27 (owner decision 2, round 18b): R27 applies to Solo GAS work only. A Solo user may work on no-licence-path jobs without
+   any licence, and on electrical / plumbing jobs under the same trade-licence company rule as anyone (warning by default).
+   GAS-rule jobs (gas path, or no path e.g. refrigeration) need a fresh G2/G1 licence and a contractor registration.
+   j = the job (or {requiredTrade}) the action is on; no job = not gas work (customers, expenses, van…). Call right after
+   requireMe (which re-reads the user). Every job write also checks it in freshJob.
    Owner rule: red tag writes are NEVER blocked by this — they have their own licence/role checks (G2+ to record, R32). */
-function soloGate(){
+const soloGasBlocked = (u, j)=> !!u && u.role==="solo" && !soloEligible(u) && !!j && gasRules(j);
+const soloJobOk = j=> !soloGasBlocked(me(), j);
+function soloGate(j){
+  if (typeof j==="function") j = j();
   const u = me();
-  if (u && u.role==="solo" && !soloEligible(u)){ toast(SOLO_REFUSE+" "+soloWhy(u),"bad"); renderSide(); renderMain(); return false; }
+  if (soloGasBlocked(u, j)){ toast(SOLO_REFUSE+" "+soloWhy(u),"bad"); renderSide(); renderMain(); return false; }
   return true;
 }
 /* Closes any open form or box. Returns true only if a real form was closed — not the More sheet, a photo view or the
@@ -1628,7 +1635,7 @@ function roleGate(ok, msg){ if (ok) return true; toast(msg, "bad"); clearOverlay
    reassigned or closed, or the role changed, since the page or form was drawn. pred defaults to can.fieldWork. */
 function jobGate(j, pred){
   const ok = (pred||can.fieldWork)(j);
-  return roleGate(ok, isClosed(j) ? "This job is closed — nothing was saved." : (isField() && j.technicianId!==S.userId) ? "This job is no longer assigned to you."
+  return roleGate(ok, isClosed(j) ? "This job is closed — nothing was saved." : soloGasBlocked(me(), j) ? SOLO_REFUSE+" "+soloWhy(me()) : (isField() && j.technicianId!==S.userId) ? "This job is no longer assigned to you."
     : !jobInScope(j) ? "This job is outside your teams — nothing was saved."
     : (!fieldOk(me(), j) && (!pred || pred===can.fieldWork || pred===can.advance)) ? FIELD_LIC_MSG : "Your role can't make this change on this job.");
 }
@@ -1644,12 +1651,14 @@ const fieldLicOk = u=> !!u && hasLic(u, "G3");
 const fieldOk = (u, j)=> !!u && (j && !gasRules(j) ? true : fieldLicOk(u));
 const noFieldFlag = u=> !!u && (fieldRoles.includes(u.role) || u.role==="supervisor") && !fieldLicOk(u);
 const NO_FIELD_TXT = "No gas licence — no gas field work until a G3 is recorded";
-/* R27 (owner decision): Solo (self-employed) = fresh gas licence G2 or G1 AND a contractor registration (province + number).
-   A G3 or unlicensed person can never be Solo. Checked in the Team form and on every Solo action except red tags (soloGate, after requireMe re-reads the user). */
-const SOLO_REFUSE = "Solo (self-employed) is only for a G2 or G1 with a contractor registration — nothing was saved.";
+/* R27 (owner decision): Solo (self-employed) GAS work = fresh gas licence G2 or G1 AND a contractor registration (province +
+   number). A G3 or unlicensed Solo can never do gas work. Round 18b (owner decision 2): R27 is for gas work only — a Solo user
+   without it may still work on no-licence / electrical / plumbing jobs. Checked on every Solo action on a gas-rule job except
+   red tags (soloGate / freshJob, after requireMe re-reads the user). */
+const SOLO_REFUSE = "Solo (self-employed) gas work is only for a G2 or G1 with a contractor registration (R27) — nothing was saved.";
 function soloWhy(u){
   if (!u) return "Choose who you are first.";
-  if (!hasLic(u, "G2")) return licOf(u)==="G3" ? "A G3 can only work under an employer, not as Solo." : "A G2 or G1 gas licence is needed.";
+  if (!hasLic(u, "G2")) return licOf(u)==="G3" ? "A G3 can do gas work only under an employer, not as Solo." : "A G2 or G1 gas licence is needed for gas work.";
   if (!PROVINCES.includes(u.contractorProvince)) return "The contractor registration province is missing.";
   if (!String(u.contractorRegNumber||"").trim()) return "The contractor registration number is missing.";
   return "";
@@ -1696,7 +1705,7 @@ const safetyLicOk = u=> !!u && hasLic(u, SAFETY_LIC);
 const RT_LIC_MSG = "Only a G2 or G1 gas technician can record red tags, their steps or on-site safety statements (R32). A G3 reports the hazard to the supervisor.";
 /* R33 (owner rule: the licence decides, not the job title): the job's named supervisor — any active G2/G1 user named on the
    job, whatever their role (also a dispatcher; never an accountant) — has the same job-level powers on that ONE job: open it,
-   field work, status steps, approve / send back (the usual approval rules still apply: no self-approval below G2), the
+   field work, status steps, approve / send back (the usual approval rules still apply: no self-approval below G2 on gas jobs), the
    on-site safety statements and red tags. So a G3's supervisor can write the red tag from a hazard report (R32/R33). */
 /* Owner decision 3: recording "written notice sent to the gas utility" is office paperwork — an owner or dispatcher may record
    it too (logged with who and when). On-site statements, shut-off and restore stay G2+ only. */
@@ -1704,16 +1713,21 @@ const paperworkRole = ()=> !!me() && ["owner","dispatcher"].includes(S.role);
 const supOnJob = j=>{ const u = me(); return !!u && !!j && j.supervisorId===S.userId && safetyLicOk(u) && S.role!=="accountant"; };
 /* A G3 who may send a hazard report on this job (never blocked by job status: it is a safety alert). */
 const g3Reporter = j=>{ const u = me(); return !!u && !!j && gasRules(j) && licOf(u)==="G3" && S.role!=="accountant" && (isField() ? j.technicianId===S.userId : jobInScope(j)); };
+/* Round 18b (owner decision 3): on a job without gas rules (no-licence, electrical, plumbing) the job's named supervisor may
+   approve without a gas licence (normal approval rules: not an accountant). Gas-rule jobs: G2/G1 named supervisor (R33). */
+const namedSupApprover = (u, j)=> !!u && !!j && j.supervisorId===u.id && u.role!=="accountant" && (gasRules(j) ? hasLic(u, "G2") : true);
 const can = {
   /* Solo edits only their own jobs (j given), and creates jobs for themselves. Office: only jobs in their teams (A-3). */
-  editJob: j=> (["owner","dispatcher","supervisor"].includes(S.role) && (!j || jobInTeamScope(j))) || (isSolo() && (!j || j.technicianId===S.userId)),
+  editJob: j=> (["owner","dispatcher","supervisor"].includes(S.role) && (!j || jobInTeamScope(j))) || (isSolo() && (!j || (j.technicianId===S.userId && soloJobOk(j)))),
   createJob: ()=> ["owner","dispatcher","supervisor","solo"].includes(S.role),
   /* R29: gas field work needs G3+ for everyone (also an owner or supervisor doing it). R34: gas-rule jobs only (fieldOk). */
-  fieldWork: j=> !isClosed(j) && fieldOk(me(), j) && ((["owner","supervisor"].includes(S.role) && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j)),
-  note: j=> !isClosed(j) && S.role!=="accountant" && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j)),
-  advance: j=> !isClosed(j) && j.status!=="completion_review" && fieldOk(me(), j) && (((S.role==="owner" || S.role==="supervisor") && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j)),
-  /* R33: the job's named supervisor may approve / send back that job too (approveJob still refuses self-approval below G2). */
-  approve: j=> j.status==="completion_review" && ((["owner","supervisor"].includes(S.role) && jobInScope(j)) || supOnJob(j)),
+  fieldWork: j=> can.fieldWorkAny(j) && soloJobOk(j),
+  /* The same without the R27 Solo check (round 18b): used only for the red tag button — red tags are never blocked by Solo eligibility. */
+  fieldWorkAny: j=> !isClosed(j) && fieldOk(me(), j) && ((["owner","supervisor"].includes(S.role) && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j)),
+  note: j=> !isClosed(j) && S.role!=="accountant" && soloJobOk(j) && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j)),
+  advance: j=> !isClosed(j) && j.status!=="completion_review" && fieldOk(me(), j) && soloJobOk(j) && (((S.role==="owner" || S.role==="supervisor") && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j)),
+  /* R33: the job's named supervisor may approve / send back that job too (approveJob still refuses self-approval below G2 on gas-rule jobs). */
+  approve: j=> j.status==="completion_review" && ((["owner","supervisor"].includes(S.role) && jobInScope(j)) || supOnJob(j) || (!gasRules(j) && namedSupApprover(me(), j))),
   qr: ()=> S.role!=="accountant",
   manage: ()=> S.role==="owner",
   /* Same roles the screens already show these to: Customers tab (owner, dispatcher); equipment and red-tag buttons (not accountant). */
@@ -1917,6 +1931,29 @@ function siteWarnings(o){
   list.filter(mainGasOff).forEach(h=> out.push("MAIN GAS OFF — "+mainOffText(h)));
   list.filter(tagOpen).forEach(h=> out.push(`${rtLabel(h)}: ${h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"no appliance linked"} at ${tagAddress(h)||"this site"} — ${h.description||"(no description)"}.${isV2(h)&&rtMissing(h).length?" INCOMPLETE — "+missingText(h)+".":""} You can still create the job.`));
   return out;
+}
+/* R35 (owner decision, round 18b): gas safety INFO on every path. An open red tag, an open (pending) hazard report or MAIN GAS OFF
+   at the same job / appliance / customer (+ site address) / address is shown as information on jobs of every path, in the job
+   form and in the calendar sheet. Info only: it never blocks non-gas work, and no gas action is offered from it. */
+function hzReportsNear(o){
+  const a = normAddr(o.address);
+  return objList(S.hzreports).filter(r=> hzrOpen(r) && ((o.jobId && r.jobId===o.jobId) || (o.equipmentId && r.equipmentId===o.equipmentId)
+    || (o.customerId && r.customerId===o.customerId && (()=>{ const ra = normAddr(r.siteAddress); return !a || !ra || ra===a; })())
+    || (!o.customerId && !!a && normAddr(r.siteAddress)===a)));
+}
+const GAS_INFO_HEAD = "Gas safety warning at this address:";
+const GAS_INFO_TAIL = "(gas work only by licensed gas technicians)";
+function gasSafetyInfo(o){
+  const list = tagsAt(o), out = [], eqName = id=> id ? equipmentLabel(equipmentById(id)) : "no appliance linked";
+  list.filter(mainGasOff).forEach(h=> out.push("MAIN GAS OFF — "+mainOffText(h)));
+  list.filter(tagOpen).forEach(h=> out.push(`open red tag (${rtLabel(h)}) — ${eqName(h.equipmentId)} at ${tagAddress(h)||"this site"} — ${h.description||"(no description)"}`));
+  hzReportsNear(o).forEach(r=> out.push(`hazard reported, waiting for a G2/G1 — ${eqName(r.equipmentId)} at ${r.siteAddress||"this site"} — ${r.description||"(no description)"}`));
+  return out;
+}
+/* The info box (null if nothing). Not clickable: no gas action is offered from it. */
+function gasInfoEl(o){
+  const items = gasSafetyInfo(o); if (!items.length) return null;
+  return el(`<div class="callout mt" data-gasinfo role="note">${icon("flame","sm")}<div><b>${esc(GAS_INFO_HEAD)}</b>${items.map(x=>`<div>${esc(x)}</div>`).join("")}<div class="hint">${esc(GAS_INFO_TAIL)}. Information only — it does not block this job.</div></div></div>`);
 }
 
 /* ------------------------------ SEEN / NEW BADGES ------------------------------ */
@@ -2482,7 +2519,7 @@ function renderHome(){
   if (!u){ wrap.appendChild(el(`<div class="card">${emptyState("user","No team member has this role yet. Add one under Team.")}</div>`)); return wrap; }
   const day = new Date().toLocaleDateString(undefined,{weekday:"long", month:"long", day:"numeric"});
   const hero = el(`<section class="hero homehero"><div class="eyebrow">${esc(day)}${!isField()?" · "+esc(S.config.companyName||""):""}</div><h1>${greeting()}, ${esc(firstName(u.name))}</h1><div id="nextJob"></div></section>`);
-  if (isSolo() && !soloEligible(u)) hero.appendChild(el(`<div class="callout bad" style="margin-top:8px">${icon("lock","sm")}<div><b>Solo is not allowed for this account.</b> ${esc(soloWhy(u))} Ask the owner to fix it under Team. Until then only red tags can be saved.</div></div>`));
+  if (isSolo() && !soloEligible(u)) hero.appendChild(el(`<div class="callout bad" style="margin-top:8px">${icon("lock","sm")}<div><b>Solo gas work is not allowed for this account (R27).</b> ${esc(soloWhy(u))} Ask the owner to fix it under Team. Until then gas jobs are read-only (red tags can still be saved); no-licence, electrical and plumbing jobs are allowed.</div></div>`));
   if (isField()){
     const mine = visibleJobs().filter(j=>!isClosed(j)).sort(byTime);
     const next = mine.find(j=>j.status!=="completion_review");
@@ -2795,6 +2832,8 @@ function renderJob(id){
   if (S.view.jobTab!=="safety") hzSavedEls(j).forEach(x=>{ x.classList.add("mt"); wrap.appendChild(x); });
   /* R34: path notes — no-licence path (no licensed work under it); electrical / plumbing (rules not configured yet). */
   { const pn = pathNoteEl(jobPath(j), j); if (pn) wrap.appendChild(pn); }
+  /* R35: gas safety info at this address on a non-gas job (info only; gas jobs show the full banners above). */
+  if (!gasR){ const gi = gasInfoEl({jobId:j.id, equipmentId:j.equipmentId, customerId:j.customerId, address:j.siteAddress}); if (gi) wrap.appendChild(gi); }
 
   // primary action bar
   const bar = el(`<div class="actionbar mt mobile-sticky jobbar"></div>`);
@@ -2897,6 +2936,8 @@ async function freshJob(j, allowed){
   const data = snap.data() || {};
   Object.keys(j).forEach(k=>{ if (k!=="id") delete j[k]; });
   Object.assign(j, data);
+  /* R27 per job path (round 18b): a Solo user without R27 can't change a gas-rule job (red tag writes don't use freshJob). */
+  if (soloGasBlocked(me(), j)){ toast(SOLO_REFUSE+" "+soloWhy(me()), "bad"); render(); return null; }
   if (allowed && !allowed.includes(j.status)){
     toast(`${j.refNumber} was changed on another device (now ${STATUS[j.status]?.label||j.status}). The screen has been refreshed — nothing was saved.`, "bad");
     render(); return null;
@@ -2909,7 +2950,7 @@ const EDITABLE_READING_STATUSES = STATUSES.filter(s=>s!=="completed" && s!=="com
    any open status — no fake status steps), or when it is waiting for review (it was submitted before the person became
    Solo, so there is no supervisor to approve it). */
 const soloFinishOk = j=> j.status==="working" || j.status==="completion_review" || (!!j.canceled && OPEN_STATUSES.includes(j.status));
-const soloCanFinish = j=> isSolo() && !!j && !isClosed(j) && j.technicianId===S.userId && soloFinishOk(j);
+const soloCanFinish = j=> isSolo() && !!j && !isClosed(j) && j.technicianId===S.userId && soloFinishOk(j) && soloJobOk(j);
 async function advanceJob(j){
   /* Solo "Finish & close" = self-approval: the same checks as approving (fresh job, fresh user, every safety item). */
   if (soloCanFinish(j)) return approveJob(j, true);
@@ -2965,10 +3006,12 @@ function workedOnJob(j, userId){
   if (["notes","media","materials"].some(k=>(s[k]||[]).some(x=>x.byId===userId))) return true;
   return (s.events||[]).some(e=>e.byId===userId && (FIELD_EVENTS.has(e.type) || (e.type==="status" && e.status==="completion_review")));
 }
-const SELF_APPROVE_MSG = "Only a G2 or G1 can approve a job they worked on. Another supervisor (G2 or higher) must approve.";
+/* A1 self-approval (round 18b, owner decision 3): gas-rule jobs only (gas path, or no path e.g. refrigeration). On no-licence,
+   electrical and plumbing jobs the normal approval rules apply, with no gas licence needed. */
+const SELF_APPROVE_MSG = "Only a G2 or G1 can approve a gas job they worked on. Another supervisor (G2 or higher) must approve.";
 const SELF_APPROVE_SHORT = "Another G2+ must approve";
 /* The person viewing worked on this job and isn't G2/G1: the Approve button is not shown (approveJob still checks). */
-const cantSelfApprove = j=>{ const u = me(); return !!u && workedOnJob(j, u.id) && !hasLic(u, "G2"); };
+const cantSelfApprove = j=>{ const u = me(); return !!u && gasRules(j) && workedOnJob(j, u.id) && !hasLic(u, "G2"); };
 /* solo=true: a Solo user's "Finish & close" on their own job (status Working). Self-approval: R27 checked on a fresh read,
    every safety item still hard-blocks, other missing items need a typed reason (saved in the timeline). */
 async function approveJob(j, solo){
@@ -2989,12 +3032,12 @@ async function approveJob(j, solo){
       if (approver.active===false){ toast(OFF_MSG, "bad"); render(); return null; }
       if (solo){
         if (approver.role!=="solo"){ toast("Only a Solo user can finish and close their own job.", "bad"); render(); return null; }
-        if (!soloEligible(approver)){ toast(SOLO_REFUSE+" "+soloWhy(approver), "bad"); render(); return null; }
+        if (gasRules(j) && !soloEligible(approver)){ toast(SOLO_REFUSE+" "+soloWhy(approver), "bad"); render(); return null; }
         if (j.technicianId!==approver.id){ toast("This job is not yours — nothing was changed.", "bad"); render(); return null; }
       }
-      else if (!["owner","supervisor"].includes(approver.role) && !(j.supervisorId===approver.id && hasLic(approver, "G2") && approver.role!=="accountant")){ toast("Only an owner, a supervisor or the job's named G2/G1 supervisor can approve a job.", "bad"); render(); return null; }
+      else if (!["owner","supervisor"].includes(approver.role) && !namedSupApprover(approver, j)){ toast(gasRules(j) ? "Only an owner, a supervisor or the job's named G2/G1 supervisor can approve a gas job." : "Only an owner, a supervisor or the job's named supervisor can approve a job.", "bad"); render(); return null; }
       const self = solo || workedOnJob(j, approver.id);
-      if (self && !hasLic(approver, "G2")){ toast(SELF_APPROVE_MSG, "bad"); render(); return null; }
+      if (self && gasRules(j) && !hasLic(approver, "G2")){ toast(SELF_APPROVE_MSG, "bad"); render(); return null; }
       const items = completionItems(j);
       const hard = items.filter(i=>!i.ok && i.safety);
       if (hard.length){ toast("Can't close — safety items can't be skipped: "+hard.map(m=>m.label).join(", ")+".", "bad"); S.view.jobTab="completion"; render(); return null; }
@@ -3142,7 +3185,9 @@ function openJobForm(j, pre){
     const chk = chkNow();
     const cid = f.customerId.value && f.customerId.value!=="__new" ? f.customerId.value : null;
     const sw = gasRules({requiredTrade:f.requiredTrade.value}) && (cid || f.siteAddress.value.trim() || f.equipmentId.value) ? siteWarnings({customerId:cid, address:f.siteAddress.value, equipmentId:f.equipmentId.value||null}) : [];
-    $("#warn", b).innerHTML = sw.map(x=>`<div class="callout bad" data-sitewarn>${icon("tag","sm")}<div><b>${esc(x)}</b></div></div>`).join("") + checkHtml(chk);
+    /* R35: a non-gas job shows the same site's gas safety items as info (never blocks). */
+    const gi = !gasRules({requiredTrade:f.requiredTrade.value}) && (cid || f.siteAddress.value.trim() || f.equipmentId.value) ? gasInfoEl({customerId:cid, address:f.siteAddress.value, equipmentId:f.equipmentId.value||null, jobId:j?.id||null}) : null;
+    $("#warn", b).innerHTML = sw.map(x=>`<div class="callout bad" data-sitewarn>${icon("tag","sm")}<div><b>${esc(x)}</b></div></div>`).join("") + (gi ? (gi.classList.remove("mt"), gi.outerHTML) : "") + checkHtml(chk);
   }
   f.customerId.addEventListener("change", ()=>{
     const isNew = f.customerId.value==="__new"; $$(".newc", b).forEach(n=>n.hidden=!isNew);
@@ -3162,6 +3207,8 @@ function openJobForm(j, pre){
   const open0 = {}; FIELDS.forEach(k=> open0[k] = formVal(k));
   onSubmit(b, async ()=>{
     if (!roleGate(editing ? can.editJob(j) : can.createJob(), editing ? "Your role can't change jobs." : "Your role can't create jobs.")) return;
+    /* R27 per job path (round 18b): a Solo user without R27 can't create (or change a job into) a gas-rule job. */
+    if (isSolo() && soloGasBlocked(me(), {requiredTrade:f.requiredTrade.value})){ fieldErr(f.requiredTrade, SOLO_REFUSE+" "+soloWhy(me())); return; }
     let customerId = f.customerId.value;
     const siteAddress = f.siteAddress.value.trim();
     if (!customerId && !f.customerId.disabled){ fieldErr(f.customerId, "Choose a customer."); return; }
@@ -3762,7 +3809,7 @@ function jobMedia(j, s){
     markActionStart(); BUSY_N++; ACTION_N++;
     try{
       /* Same account check as every other action: a turned-off or deleted account must not add files. */
-      if (!(await requireMe()) || !soloGate()) return;
+      if (!(await requireMe()) || !soloGate(j)) return;
       if (!can.fieldWork(j)){ toast("You can't add photos to this job.","bad"); render(); return; }
       if (!(await freshJob(j, OPEN_STATUSES))) return;
       if (!jobGate(j)) return;
@@ -4119,7 +4166,7 @@ function jobSafety(j){
   const wrap = el(`<div class="stack"></div>`);
   const list = S.hazards.filter(h=>h.jobId===j.id || (j.equipmentId && h.equipmentId===j.equipmentId)).sort((a,b)=>ts(b.at)-ts(a.at));
   /* R32 (round 17): a G2/G1 records the red tag; a G3 (helper) reports the hazard to the supervisor instead. */
-  const canTag = can.fieldWork(j), licOk = safetyLicOk(me()), g3 = !licOk && g3Reporter(j);
+  const canTag = can.fieldWorkAny(j) /* R27 never blocks red tags (owner rule) */, licOk = safetyLicOk(me()), g3 = !licOk && g3Reporter(j);
   const head = el(`<div class="card"><div class="card-h"><div><h3>Unsafe conditions (red tag)</h3><div class="hint">Record any unacceptable condition you find. The record follows the equipment, so the next technician sees it.</div></div>${g3?`<button class="btn danger solid" id="report">${icon("alert","sm")} Report hazard to my supervisor</button>`:canTag?`<button class="btn danger" id="add" ${licOk?"":"disabled"}>${icon("tag","sm")} Report unsafe condition</button>`:""}</div>
     ${g3?`<div class="callout warn" style="margin-bottom:8px">${icon("alert","sm")}<div>A G3 works as a helper: report the hazard to your supervisor — a G2 or G1 writes the red tag (R32).</div></div>`:canTag && !licOk?`<div class="callout warn" style="margin-bottom:8px">${icon("lock","sm")}<div>${esc(RT_LIC_MSG)}</div></div>`:""}
     <div class="hint">Based on a summary of Ontario O. Reg. 212/01 ss. 13–14 (immediate hazard vs. no immediate hazard). Always follow the regulation and CSA B149.1 themselves.</div></div>`);
@@ -5815,7 +5862,7 @@ function renderTeam(){
       ${[["electrical","Electrical"],["plumbing","Plumbing"]].map(([p,l])=>{ const x = tradeLicOf(u,p); return x?`<div class="hint mt" data-tradelic="${p}">${esc(l)} licence: ${esc(x.type||"—")} · ${esc(x.number||"—")}${x.expires?" · exp. "+esc(x.expires):""}${tradeLicIssue(u,p)?` <span class="pill bad">${esc(tradeLicIssue(u,p))}</span>`:""}</div>`:""; }).join("")}
       ${noFieldFlag(u)?`<div class="mt"><span class="pill ${[null,"gas"].includes(pathOfTrade(u.trade))?"bad":"slate"} incpill" data-nofieldpill>${esc(NO_FIELD_TXT)}${u.wasApprentice?" (was Apprentice)":""}</span></div>`:""}
       ${licOf(u)==="G3"?`<div class="hint mt" data-signoffs>G3 skills sign-offs (general supervision): ${esc(signOffText(u))}${legacySignOff(u)?` · <span style="color:var(--bad)">${esc(legacySignOff(u))}</span>`:""}</div>`:""}
-      ${u.role==="solo"?`<div class="hint mt">Contractor registration: ${esc(u.contractorProvince||"—")} · ${esc(u.contractorRegNumber||"—")}</div>${soloEligible(u)?"":`<div class="mt"><span class="pill bad incpill">Solo not allowed: ${esc(soloWhy(u))}</span></div>`}`:""}
+      ${u.role==="solo"?`<div class="hint mt">Contractor registration: ${esc(u.contractorProvince||"—")} · ${esc(u.contractorRegNumber||"—")}</div>${soloEligible(u)?"":`<div class="mt"><span class="pill bad incpill">Solo gas work not allowed (R27): ${esc(soloWhy(u))}</span></div>`}`:""}
       <div class="row wrap mt">${creds||`<span class="hint">No licences on file.</span>`}</div>${u.active===false?`<div class="mt"><span class="pill slate">Deactivated</span></div>`:""}</div>`);
     $("button", c).addEventListener("click", ()=>userForm(u));
     $("#g", wrap).appendChild(c);
@@ -5830,7 +5877,7 @@ function userForm(u){
     <div class="field"><label>Email</label><input name="email" type="email" value="${esc(u?.email||"")}"></div>
     <div class="field"><label>Role *</label><select name="role">${Object.entries(ROLE_LABELS).map(([k,v])=>`<option value="${k}" ${u?.role===k?"selected":""}>${v}</option>`).join("")}</select></div>
     <div class="field"><label>Trade</label><select name="trade">${Object.entries(THEMES).map(([k,v])=>`<option value="${k}" ${u?.trade===k?"selected":""}>${v.label}</option>`).join("")}</select></div>
-    <div class="callout warn" data-solohint style="grid-column:1/-1" hidden>${icon("alert","sm")}<div>Solo (self-employed) needs a G2 or G1 gas licence and a contractor registration (province and number) — next step. A G3 can only work under an employer.</div></div>
+    <div class="callout warn" data-solohint style="grid-column:1/-1" hidden>${icon("alert","sm")}<div>Solo (self-employed) GAS work needs a G2 or G1 gas licence and a contractor registration (province and number) — next step (R27). A G3 can do gas work only under an employer. Without it, a Solo person can still work on no-licence, electrical and plumbing jobs.</div></div>
     </div></div>
     <div class="fstep" data-title="Licence and registration"><div class="grid g2">
     <div class="field"><label>Gas licence (gas path)</label><select name="gasLicence">${GAS_LICENCES.map(l=>`<option value="${l}" ${licOf(u)===l?"selected":""}>${l==="none"?"None":l}</option>`).join("")}</select></div>
@@ -5886,16 +5933,16 @@ function userForm(u){
       if (dup){ fieldErr(rows.map(r=>$('[data-k="taskType"]', r)).filter(x=>x.value===dup)[1], `Skills sign-off: “${G3_TASKS[dup]}” is listed twice. Keep one row per task type.`); return; }
     }
     if (b.email.validity.typeMismatch){ fieldErr(b.email, "Enter a valid email address, or leave it empty."); return; }
-    /* R27: Solo only for a G2/G1 with a contractor registration. Checked on the record as it will be saved. */
-    const soloCheck = rec=>{
+    /* R27 (round 18b, owner decision 2): Solo GAS work needs a G2/G1 and a contractor registration. A Solo person without it may
+       still be saved (no-licence / electrical / plumbing work); the owner confirms that gas work stays blocked. */
+    const soloCheck = async rec=>{
       if (rec.role!=="solo") return true;
       const why = soloWhy(rec); if (!why) return true;
-      /* A Solo person whose licence is being lowered below G2: say the order that works. */
-      if (u && u.role==="solo" && !hasLic(rec, "G2")){ fieldErr(b.gasLicence, "This person is Solo. Change the role from Solo first, then the licence."); return false; }
-      fieldErr(!hasLic(rec, "G2") ? b.gasLicence : !PROVINCES.includes(rec.contractorProvince) ? b.contractorProvince : b.contractorRegNumber, "Can't make this person Solo: "+why+" Solo needs a G2 or G1 licence and a contractor registration (province and number).");
+      if (await confirmBox("Solo without gas work?", `${why} As Solo this person can't do gas work (R27: G2 or G1 and a contractor registration). They can still work on no-licence, electrical and plumbing jobs. Save anyway?`, "Save")) return true;
+      fieldErr(!hasLic(rec, "G2") ? b.gasLicence : !PROVINCES.includes(rec.contractorProvince) ? b.contractorProvince : b.contractorRegNumber, "Solo gas work needs a G2 or G1 licence and a contractor registration (province and number) — R27.");
       return false;
     };
-    if (!soloCheck(d)) return;
+    if (!(await soloCheck(d))) return;
     if (u){
       const touched = Object.keys(d).filter(k=> JSON.stringify(d[k])!==JSON.stringify(open0[k]));
       if (!touched.length){ closeOverlay(); return; }
@@ -5910,7 +5957,8 @@ function userForm(u){
       /* Turning an account back on also clears the "duplicate setup owner" marker. */
       if (("active" in patch ? patch.active : fresh.active!==false) && fresh.setupDuplicateOf) patch.setupDuplicateOf = null;
       /* Check again on the latest record + these changes (the licence may have been changed on another device). */
-      { const merged = Object.assign({}, fresh, patch); normalizeUser(merged); if (!soloCheck(merged)) return; }
+      /* Asked again only if the latest record is not R27-eligible while the form (already confirmed or eligible) was. */
+      { const merged = Object.assign({}, fresh, patch); normalizeUser(merged); if (merged.role==="solo" && soloWhy(merged) && !(d.role==="solo" && soloWhy(d)) && !(await soloCheck(merged))) return; }
       if (!(await writeDoc("users/"+u.id, patch, true))) return;
       Object.keys(u).forEach(k=>{ if (k!=="id") delete u[k]; });
       Object.assign(u, fresh, patch); normalizeUser(u);
@@ -7846,10 +7894,13 @@ function calJobSheet(j){
       ${supMissing(v)?`<div class="callout bad">${icon("alert","sm")}<div>Supervision: ${esc(g3SupIssue(v))}.</div></div>`:""}
       ${!calCanDrag(j) && !isField() && !jobInTeamScope(j) && j.supervisorId===S.userId?`<div class="hint">You supervise this job; it is outside your teams, so you can't move or reassign it.</div>`:""}
       ${issues.map(x=>`<div class="callout warn calwarn">${icon("alert","sm")}<div>${esc(x)}</div></div>`).join("")}
+      <div data-gasinfoslot></div>
     </div>
     <div class="mf"><button type="button" class="btn" data-close>Close</button>${canOpen?`<button type="button" class="btn" data-open>${icon("eye","sm")} Open job</button>`:""}${calCanDrag(j)?`<button type="button" class="btn primary" data-move>Move / Reassign</button>`:""}</div></div>`);
   $("[data-open]", body)?.addEventListener("click", ()=>openJob(j.id));
   $("[data-move]", body)?.addEventListener("click", ()=>calMoveForm(j));
+  /* R35: gas safety info at this address (every path; info only). */
+  { const gi = gasInfoEl({jobId:j.id, equipmentId:j.equipmentId, customerId:j.customerId, address:j.siteAddress}), slot = $("[data-gasinfoslot]", body); if (gi){ gi.classList.remove("mt"); slot.replaceWith(gi); } else slot.remove(); }
   showModal(body, {sheet:true, noFocus:true});
 }
 function calSlotSheet(techId, key, min){
