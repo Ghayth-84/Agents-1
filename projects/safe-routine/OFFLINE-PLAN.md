@@ -43,6 +43,8 @@ Owner decisions still open:
 - D7: add a company workspace id to existing live data (one-time write).
 - D8 (DECIDED by owner): form drafts on a phone are deleted when the job is done (completed — a cancelled job's drafts are deleted when the cancelled job is closed), on save,
   on Discard, when the job is reassigned away, and on "Reset example data". No extra day limit.
+  Ids (no typed data) are kept after Discard until the record is confirmed; for a new-job form (no job yet) they are also
+  deleted at start-up once older than 7 days.
 
 ## Platform limits (state honestly)
 - Inside a claude.ai artifact there is no service worker: offline works only while the page is already open.

@@ -1588,7 +1588,7 @@ const LATE_SAME = "This had already reached the server from an earlier try — i
 /* W1/W4 (records made once from an admin form: equipment, customer, person, team): the earlier try is the record; the newer
    values stay in the open form (Save again creates nothing new — the same id is found again). */
 const lateAdminMsg = what=> `An earlier try already created this ${what}. Your newer changes were NOT saved — they are still in this form. Close it, open the ${what} and use Edit to change them.`;
-const lateNewMsg = what=> `An earlier try already reached the server. Your newer changes were NOT saved yet — they are still in the form. Press Save to add them as ${what}.`;
+const lateNewMsg = (what, btn)=> `An earlier try already reached the server. Your newer changes were NOT saved yet — they are still in the form. Press ${btn||"Save"} to add them as ${what}.`;
 /* One id per new record of a form, kept on the form (root._cids) across retries, and in the form's kept draft (autoDraft)
    so a retry after a reload uses it too. tried = a write with this id was attempted (a retry reads first). */
 function formCid(root, slot, prefix){
@@ -1598,8 +1598,8 @@ function formCid(root, slot, prefix){
 }
 /* Create the record for form slot `slot` in collection colPath. Returns the createDocR result plus {id}. On success the slot
    is freed (the next record of the same form gets a new id); on failure the id is kept and the draft is saved with it.
-   An earlier try that already arrived (existed): opts.match keys must be the same (else that id belongs to another record:
-   a new id is made and this try is written — W2); the content (opts.keys, stamps left out) is compared with this try (W1):
+   An earlier try that already arrived (existed) under an id kept after a Discard (loose) with other content belongs to another
+   record: a new id is made and this try is written (W2). The content (opts.keys, stamps left out) is compared with this try (W1):
    r.diff = the keys that differ. A toast says it reached the server already (unless quiet), and with differences that the
    newer changes were NOT saved (opts.what: "a new note" …) — the caller keeps the form text then. */
 async function createOnce(root, slot, prefix, colPath, data, quiet, keepSlot, opts){
@@ -1607,11 +1607,11 @@ async function createOnce(root, slot, prefix, colPath, data, quiet, keepSlot, op
   let c = formCid(root, slot, prefix);
   let r = await createDocR(colPath+"/"+c.id, data, quiet, c.tried);
   c.tried = true;
-  if (r.existed && ((opts.match && lateDiff(data, r.data, opts.match).length) || (c.loose && lateDiff(data, r.data, opts.keys).length))){
+  if (r.existed && c.loose && lateDiff(data, r.data, opts.keys).length){
     delete root._cids[slot]; c = formCid(root, slot, prefix);
     r = await createDocR(colPath+"/"+c.id, data, quiet, false); c.tried = true;
   }
-  if (r.existed){ r.diff = lateDiff(data, r.data, opts.keys); if (!quiet) toast(r.diff.length ? opts.newerMsg || lateNewMsg(opts.what||"a new record") : LATE_SAME, "bad"); }
+  if (r.existed){ r.diff = lateDiff(data, r.data, opts.keys); if (!quiet) toast(r.diff.length ? opts.newerMsg || lateNewMsg(opts.what||"a new record", opts.btn) : LATE_SAME, "bad"); }
   if (r.ok && !keepSlot) delete root._cids[slot];
   if ((!r.ok || r.diff?.length) && root._draft) root._draft.touch();
   return Object.assign(r, {id:c.id});
@@ -1770,7 +1770,12 @@ function idb(){
          memory meanwhile is moved into it. localStorage in use: IndexedDB is read as the other store (moved to localStorage). */
       if (OFF_CUR && OFF_CUR.kind==="memory"){
         OFF_ALT = OFF_CUR; OFF_CUR = offIdbApi(d); OFF_KIND = "indexedDB";
-        OFF_P.then(api=> Promise.all(OFF_STORES.map(st=> api.keys(st, "")))).catch(e=>console.error("memory → IndexedDB", e));
+        /* A key kept in both: the newer copy (by its saved time) is kept in IndexedDB; then keys only in memory are moved. */
+        const mem = OFF_ALT, cur = OFF_CUR;
+        (async ()=>{ for (const st of OFF_STORES){ for (const k of await mem.keys(st, "")){
+            const mv = await mem.get(st, k), iv = await cur.get(st, k);
+            if (iv!==undefined){ if (mv!==undefined && ts(mv?.at) > ts(iv?.at)) await cur.put(st, k, mv); await mem.del(st, k); } } } })()
+          .then(()=> OFF_P).then(api=> Promise.all(OFF_STORES.map(st=> api.keys(st, "")))).catch(e=>console.error("memory → IndexedDB", e));
       } else OFF_ALT = offIdbApi(d); };
     req.onerror = ()=>{ clearTimeout(t); console.warn("IndexedDB open failed", req.error); fin(fallback()); };
   });
@@ -1802,7 +1807,7 @@ const SAFETY_NODRAFT = new Set(Object.values(READINGS).flatMap(t=>t.checks.map(c
 const SAFETY_HINT = "Safety checks are never restored — tick them again.";
 /* Drafts stored for the person using the app (keys), saves waiting for the 400 ms pause, saves running, failed saves. */
 const DRAFT_KEYS = new Set(), DRAFT_PENDING = new Map(), AUTO_DRAFTS = new Set(), DRAFT_FAILED = new Set();
-let DRAFT_WARNED = false, DRAFT_SAVING = 0, DRAFT_REFRESH = null, DRAFT_AGED = false;
+let DRAFT_WARNED = false, DRAFT_SAVING = 0, DRAFT_REFRESH = null, DRAFT_AGED = false, DRAFT_IDS_AGED = false;
 /* Keys added / removed while the list is being re-read (so a refresh never undoes them). */
 const DRAFT_DIRTY = new Set();
 const draftKeyAdd = k=>{ DRAFT_KEYS.add(k); DRAFT_DIRTY.add(k); };
@@ -1830,6 +1835,15 @@ async function draftsRefresh1(){
     if (DRAFT_MAX_AGE_DAYS && !DRAFT_AGED){
       DRAFT_AGED = true; const lim = Date.now()-DRAFT_MAX_AGE_DAYS*DAY;
       for (const k of ks){ if (gone.includes(k)) continue; try{ const d = await api.get("drafts", k); if (d && Number.isFinite(ts(d.at)) && ts(d.at) < lim) gone.push(k); }catch(e){ console.error(e); } }
+    }
+    /* Pending ids (|~ids, no typed data) of new-job forms are deleted when the job is confirmed (draftDone), or here at
+       start-up once they are older than 7 days (a new job has no job to close, so they would never be deleted otherwise). */
+    if (!DRAFT_IDS_AGED){
+      DRAFT_IDS_AGED = true; const lim = Date.now()-7*DAY;
+      for (const k of ks){ if (gone.includes(k) || !k.endsWith(DRAFT_IDS) || draftJobOf(p, k)!=="-") continue;
+        let nm = ""; try{ nm = decodeURIComponent(k.slice(p.length).split("|")[1]||""); }catch(e){}
+        if (!nm.startsWith("jobNew")) continue;
+        try{ const d = await api.get("drafts", k); if (d && Number.isFinite(ts(d.at)) && ts(d.at) < lim) gone.push(k); }catch(e){ console.error(e); } }
     }
     const open = new Set([...AUTO_DRAFTS].filter(h=>h.root.isConnected).flatMap(h=>[h.key, h.key+DRAFT_PREV]));
     for (const k of gone){ if (open.has(k)) continue; try{ await api.del("drafts", k); }catch(e){ console.error("draft delete", e); } }
@@ -1984,7 +1998,9 @@ function autoDraft(root, opts){
       if (useful(p)){ cand = p; draftKeyAdd(prevKey); }
       else if (p){ try{ await a.del("drafts", prevKey); }catch(e){ console.error(e); } draftKeyDel(prevKey); }
     }
-    if (cand){ showBar(cand); if (held){ draftKeyAdd(key); return; } }
+    /* opts.noOffer: the form was just filled in by the app (late create) — an older draft stays kept (offered next time),
+       unless it couldn't be moved aside (then it is offered, never overwritten unseen). */
+    if (cand && (!opts.noOffer || held)){ showBar(cand); if (held){ draftKeyAdd(key); return; } }
     paused = false;
     if (edited(read(), base).length) schedule();
   })();
@@ -2458,12 +2474,30 @@ function siteBanners(list, mini){
 }
 /* ---- hazard reports (R32, round 17): a G3 reports a hazard to the supervisor; a G2/G1 writes the red tag from it. ---- */
 const hzrOpen = r=> !!r && r.status==="open";
-/* Reports linked to a job, an appliance or a customer (any status; filter with hzrOpen). */
-function hzReportsAt(o){
-  return objList(S.hzreports).filter(r=> (o.jobId && r.jobId===o.jobId) || (o.equipmentId && r.equipmentId===o.equipmentId) || (o.customerId && r.customerId===o.customerId));
+/* W5: a report sent again as an update of an earlier one (followUpOf) is one chain with it. The chain is known by its first
+   report's id (an earlier report that isn't loaded counts by its id). */
+function hzrRoot(r){
+  let x = r; const seen = new Set();
+  while (x && x.followUpOf && !seen.has(x.id)){ seen.add(x.id); const p = objList(S.hzreports).find(y=>y.id===x.followUpOf); if (!p) return String(x.followUpOf); x = p; }
+  return x ? x.id : null;
+}
+/* The other reports of r's chain (any status). */
+const hzrChain = r=>{ const k = hzrRoot(r); return objList(S.hzreports).filter(x=> x.id!==r.id && hzrRoot(x)===k); };
+/* W5: open reports of one chain count once (the newest open one is kept); closed / tagged ones are all kept. Counting and
+   banners only — the trade-change guard and jobGasOwn count every report. */
+function hzrOnce(list){
+  const best = new Map();
+  list.forEach(r=>{ if (!hzrOpen(r)) return; const k = hzrRoot(r), b0 = best.get(k); if (!b0 || ts(r.at)>ts(b0.at)) best.set(k, r); });
+  return list.filter(r=> !hzrOpen(r) || best.get(hzrRoot(r))===r);
+}
+/* Reports linked to a job, an appliance or a customer (any status; filter with hzrOpen). all=true: every report of a chain
+   (the job's Safety tab shows each card with its link). */
+function hzReportsAt(o, all){
+  const list = objList(S.hzreports).filter(r=> (o.jobId && r.jobId===o.jobId) || (o.equipmentId && r.equipmentId===o.equipmentId) || (o.customerId && r.customerId===o.customerId));
+  return all ? list : hzrOnce(list);
 }
 /* Open reports this person follows: their own, or on jobs they can open (field: own job or named supervisor; office: scope). */
-const hzReportsMine = ()=> objList(S.hzreports).filter(r=>{ const j = jobById(r.jobId); return hzrOpen(r) && (r.byId===S.userId || (!!j && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j)))); });
+const hzReportsMine = ()=> hzrOnce(objList(S.hzreports).filter(r=>{ const j = jobById(r.jobId); return hzrOpen(r) && (r.byId===S.userId || (!!j && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j)))); }));
 /* W-8 (round 17b): open jobs that fail the G3 supervision safety item (e.g. made before round 17). kind "old" = old
    indirect / general supervision that now needs the G3 task type and its sign-off. */
 function g3SupProblems(){
@@ -2497,9 +2531,9 @@ function siteWarnings(o){
    form and in the calendar sheet. Info only: it never blocks non-gas work, and no gas action is offered from it. */
 function hzReportsNear(o){
   const a = normAddr(o.address);
-  return objList(S.hzreports).filter(r=> hzrOpen(r) && ((o.jobId && r.jobId===o.jobId) || (o.equipmentId && r.equipmentId===o.equipmentId)
+  return hzrOnce(objList(S.hzreports).filter(r=> hzrOpen(r) && ((o.jobId && r.jobId===o.jobId) || (o.equipmentId && r.equipmentId===o.equipmentId)
     || (o.customerId && r.customerId===o.customerId && (()=>{ const ra = normAddr(r.siteAddress); return !a || !ra || ra===a; })())
-    || (!o.customerId && !!a && normAddr(r.siteAddress)===a)));
+    || (!o.customerId && !!a && normAddr(r.siteAddress)===a))));
 }
 const GAS_INFO_HEAD = "Gas safety warning at this address:";
 const GAS_INFO_TAIL = "(gas work only by licensed gas technicians)";
@@ -3815,7 +3849,8 @@ function openJobForm(j, pre){
   /* W2: a new job's draft is kept per prefill (customer / equipment / calendar slot), so a draft (and the job id it tried)
      is only offered back to a form opened the same way — never into a new job for another customer. */
   const preTag = editing ? "" : ["customerId","equipmentId","technicianId","scheduledAt","durationMin"].map(k=> pv[k]==null ? "" : String(pv[k])).join(",").replace(/^,+$/, "");
-  autoDraft(b, {jobId:j?.id||null, name:editing?"jobEdit":"jobNew"+(preTag?"~"+preTag:""), skip:["refNumber","tpl"], noConflict:!editing, fixed:preFixed});
+  autoDraft(b, {jobId:j?.id||null, name:editing?"jobEdit":"jobNew"+(preTag?"~"+preTag:""), skip:["refNumber","tpl"], noConflict:!editing, fixed:preFixed,
+    noOffer:editing && !!pre?.lateFill}); /* filled in after a late create: an older Edit draft is kept, not offered over it */
   /* Owner decision D1: a job without gas rules can't be linked to an appliance with an open red tag. Checked on red tags just
      re-read (freshHazards). m: the job as it would be saved. true = refused (message shown on the equipment field). */
   const eqTagRefused = m=>{
@@ -3985,18 +4020,21 @@ function openJobForm(j, pre){
        late, it is that job (same JOB number) — nothing is written again and the follow-up steps below run once. */
     const JOB_CMP = ["siteAddress","scheduledAt","technicianId","requiredTrade","jobType","priority","equipmentId","durationMin","requiredLicence","supervisorId","supervisionType","firstActivation","g3Task"];
     let jc = formCid(b, "job", "job");
-    let job = null;
+    let job = null, ghost = false;
     if (jc.tried){
       const chk = await createCheck("jobs/"+jc.id);
       if (chk.state==="unknown"){ createUnknown("jobs/"+jc.id, chk); return; }
-      /* W2: a job found under this id for another customer is not this form's job (e.g. an id from another form's draft):
+      /* W2: an id kept after a Discard (loose) whose job differs (another customer or other content) is not this form's job:
          a new id is made and this job is written. */
-      if (chk.state==="yes" && ((chk.data||{}).customerId!==all.customerId || (jc.loose && lateDiff(all, chk.data||{}, JOB_CMP).length))){ delete b._cids.job; jc = formCid(b, "job", "job"); }
-      else if (chk.state==="yes"){ job = Object.assign({}, chk.data||{}); writeNote(true, null, "jobs/"+jc.id); }
+      if (chk.state==="yes" && jc.loose && ((chk.data||{}).customerId!==all.customerId || lateDiff(all, chk.data||{}, JOB_CMP).length)){ delete b._cids.job; jc = formCid(b, "job", "job"); }
+      else if (chk.state==="yes"){ job = Object.assign({}, chk.data||{}); writeNote(true, null, "jobs/"+jc.id);
+        /* W3: this form's own earlier try arrived with another customer: that job is this form's job (never a second one) —
+           it is opened so it can be edited (the customer is filled in) or cancelled. */
+        ghost = (job.customerId||null)!==(all.customerId||null); }
     }
     const id = jc.id, jobLate = !!job;
     /* W1: an earlier try arrived. What differs from this try is not saved yet: offered as an edit after the follow-ups. */
-    const lateKeys = job ? lateDiff(all, job, JOB_CMP) : [];
+    const lateKeys = job ? (ghost ? ["customerId"] : []).concat(lateDiff(all, job, JOB_CMP)) : [];
     const lateTasks = job && canonW(parseTasks(f.tasks.value, "office").map(t=>t.text))!==canonW(objList(job.tasks).map(t=>t.text));
     if (!job){
       /* The number tried before is reused when still free (never a second JOB number for the same job). */
@@ -4016,7 +4054,7 @@ function openJobForm(j, pre){
       /* W1: an earlier try saved a different note text: the newer text is added as a second note (never dropped). */
       if (nr.ok && nr.diff?.length){ const n2 = await createOnce(b, "note2", "n", "jobs/"+id+"/notes", n, true);
         if (n2.ok && !n2.existed) sub(id).notes.unshift(Object.assign({id:n2.id}, n));
-        toast(n2.ok ? "An earlier try already saved a different note on this job — your newer note was added as a second note." : `An earlier try saved an older note on ${job.refNumber}. Your newer note was NOT saved — add it on the job.`, "bad"); } }
+        toast(n2.ok && !(n2.existed && n2.diff?.length) ? "An earlier try already saved a different note on this job — your newer note was added as a second note." : `An earlier try saved an older note on ${job.refNumber}. Your newer note was NOT saved — add it on the job.`, "bad"); } }
     if (job.technicianId) await notify(`New job ${job.refNumber} for you · ${fmtDate(job.scheduledAt)}.`, {toUser:job.technicianId, jobId:id});
     if (job.supervisorId) await logSupervision(jobById(id), {});
     draftDone(b); closeOverlay();
@@ -4024,19 +4062,20 @@ function openJobForm(j, pre){
     /* W1: the job from the earlier try is stored; the newer values of this try are filled into the normal Edit form (fresh
        checks on save). Nothing is saved until the person presses Save changes. */
     openJob(id);
-    const names = {siteAddress:"address", scheduledAt:"time", technicianId:"technician", requiredTrade:"trade", jobType:"type", priority:"priority", equipmentId:"equipment", durationMin:"length", requiredLicence:"required licence", supervisorId:"supervisor", supervisionType:"supervision type", firstActivation:"first activation flag", g3Task:"G3 task type"};
+    const names = {customerId:"customer", siteAddress:"address", scheduledAt:"time", technicianId:"technician", requiredTrade:"trade", jobType:"type", priority:"priority", equipmentId:"equipment", durationMin:"length", requiredLicence:"required licence", supervisorId:"supervisor", supervisionType:"supervision type", firstActivation:"first activation flag", g3Task:"G3 task type"};
     const notFilled = lateKeys.slice();
     if (lateKeys.length && jobById(id) && can.editJob(jobById(id))){
-      openJobForm(jobById(id));
+      openJobForm(jobById(id), {lateFill:true});
       const f2 = [...$$("#overlays form")].pop();
       if (f2) lateKeys.forEach(k=>{ const x = f2[k]; if (!x || x.disabled) return;
         const v = k==="scheduledAt" ? toLocalInput(all[k]) : String(all[k]??"");
         if (k==="firstActivation") x.checked = !!all[k]; else x.value = v;
         x.dispatchEvent(new Event("change", {bubbles:true})); x.dispatchEvent(new Event("input", {bubbles:true}));
-        if (k==="firstActivation" || x.value===v) notFilled.splice(notFilled.indexOf(k), 1); });
+        if ((k==="firstActivation" && !x.closest("[hidden]")) || (k!=="firstActivation" && x.value===v)) notFilled.splice(notFilled.indexOf(k), 1); });
     }
     const filled = lateKeys.filter(k=>!notFilled.includes(k));
-    toast(`An earlier try already created ${job.refNumber}. Your newer changes${lateKeys.length?` (${lateKeys.map(k=>names[k]).join(", ")})`:""} were NOT saved yet.`
+    toast((ghost ? `${job.refNumber} was already created for ${customerById(job.customerId)?.name||"another customer"} — opening it so you can edit or cancel it. ` : "")
+      +`An earlier try already created ${job.refNumber}. Your newer changes${lateKeys.length?` (${lateKeys.map(k=>names[k]).join(", ")})`:""} were NOT saved yet.`
       +(filled.length?` ${filled.map(k=>names[k]).join(", ")}: filled in below — press Save changes to add them as an edit.`:"")
       +(notFilled.length?` ${notFilled.map(k=>names[k]).join(", ")}: change by hand with Edit.`:"")+(lateTasks?" The to-do list differs too — change it on the job.":""), "bad");
   });
@@ -4462,7 +4501,7 @@ function jobNotes(j, s){
       const rec = {text, by:me()?.name||ROLE_LABELS[S.role], byId:S.userId, at:now()};
       if (up.saved.length) rec.attachments = up.saved;
       /* Fixed id per note (kept across retries and in the draft): a late write is found, never saved twice. */
-      const cr = await createOnce($("#nbox", wrap), "note", "n", "jobs/"+j.id+"/notes", rec, false, false, {what:"a new note"}); if (!cr.ok) return;
+      const cr = await createOnce($("#nbox", wrap), "note", "n", "jobs/"+j.id+"/notes", rec, false, false, {what:"a new note", btn:"“Add note”"}); if (!cr.ok) return;
       const stored = cr.existed && cr.data ? cr.data : rec, newer = !!cr.diff?.length;
       const id = cr.id; if (!liveNotes(sub(j.id)).some(x=>x.id===id)) sub(j.id).notes.unshift(Object.assign({id}, stored));
       /* W1: the earlier try is what is stored. Newer changes stay in the form (not cleared) — Save adds them as a new note. */
@@ -4750,6 +4789,8 @@ function materialForm(j){
   showModal(b);
   autoDraft(b, {jobId:j.id, name:"material", noConflict:true}); /* offline round 1 (the receipt file is not kept) */
   onSubmit(b, async ()=>{
+    /* W6: an earlier try already saved this expense — only the choice shown in the form (never a second expense). */
+    if (b._expLate){ toast("Choose “Replace earlier expense” or “Keep earlier and discard this”.", "bad"); return; }
     const description = b.description.value.trim(); if (!description){ fieldErr(b.description, "Enter a description."); return; }
     const qty = parseNum(b.qty.value===""?"1":b.qty.value, false), unitCost = parseNum(b.unitCost.value===""?"0":b.unitCost.value, false);
     if (qty===null || b.qty.validity.badInput){ fieldErr(b.qty, "Quantity must be a number, 0 or more."); return; }
@@ -4766,15 +4807,56 @@ function materialForm(j){
     if (more.failed){ toast(`${more.failed} file(s) couldn't be uploaded. Nothing was saved — your entries are still here.`, "bad"); return; }
     const rec = {description, qty, unitCost, source:b.source.value, receiptUrl:up.url, receiptAssetId:up.assetId, receiptType:file?String(file.type||""):null, status:"pending", by:me()?.name||"", byId:S.userId, at:now()};
     if (more.saved.length) rec.attachments = more.saved;
-    const cr = await createOnce(b, "material", "m", "jobs/"+j.id+"/materials", rec, false, false, {what:"a new expense", keys:["description","qty","unitCost","source","receiptUrl","receiptType","attachments"]}); if (!cr.ok) return;
+    const EXP_KEYS = ["description","qty","unitCost","source","receiptUrl","receiptType","attachments"];
+    const cr = await createOnce(b, "material", "m", "jobs/"+j.id+"/materials", rec, false, false, {what:"a new expense", keys:EXP_KEYS,
+      newerMsg:"An earlier try already saved this expense. Your newer changes were NOT saved yet — they are still in the form. Choose below."}); if (!cr.ok) return;
     const stored = cr.existed && cr.data ? cr.data : rec;
     const id = cr.id; if (!sub(j.id).materials.some(x=>x.id===id)) sub(j.id).materials.unshift(Object.assign({id}, stored));
     /* W1: accounting is told about the expense actually stored. */
     await notify(`New expense on ${j.refNumber}: ${stored.description} (${money(lineTotal(stored))}).`, {toRole:"accountant", jobId:j.id});
-    if (cr.diff?.length){ b._rcpt = null; return; } /* newer changes stay in the form; Save adds them as a new expense */
+    if (cr.diff?.length){ b._rcpt = null; expLateChoice(b, j, cr.id, stored, rec); return; } /* W6: replace the earlier expense, or keep it */
     draftDone(b); closeOverlay(); if (!cr.existed) toast("Saved and sent to accounting."); renderMain();
   });
 }
+
+/* W6: an earlier try of a new expense arrived and this try differs. Never a second expense: still pending (not decided) →
+   "Replace earlier expense" (fresh re-read, still pending, then the newer values are written over it, the old values kept in
+   its history, accounting told) or "Keep earlier and discard this". Already decided → say so; the form text stays. */
+const EXP_DECIDED = {approved:"approved", rejected:"rejected", clarify:"questioned by accounting"};
+function expLateChoice(b, j, mid, stored, rec){
+  $("[data-explate]", b)?.remove(); b._expLate = true;
+  const saveB = b.querySelector(".mf .btn.primary"); if (saveB) saveB.hidden = true;
+  const decided = st=> (st||"pending")!=="pending";
+  const box = el(`<div class="callout bad mt" data-explate role="alert">${icon("alert","sm")}<div style="flex:1"></div></div>`);
+  const body = $("div", box);
+  const showDecided = st=>{ body.innerHTML = `<b>The earlier expense was already ${esc(EXP_DECIDED[st]||st)} — talk to accounting.</b><div class="hint">Your newer entries are still in this form (not saved).</div>`; };
+  if (decided(stored.status)) showDecided(stored.status);
+  else {
+    body.innerHTML = `<b>An earlier try already saved this expense (${esc(stored.description||"")}, ${esc(money(lineTotal(stored)))}). Your newer entries are NOT saved.</b><div class="row wrap mt"><button type="button" class="btn primary sm" data-exprep>Replace earlier expense</button><button type="button" class="btn sm" data-expkeep>Keep earlier and discard this</button></div>`;
+    const rb = $("[data-exprep]", box), kb = $("[data-expkeep]", box);
+    kb.addEventListener("click", ()=>{ draftDone(b); closeOverlay(); toast("The earlier expense is kept. This one was discarded."); renderMain(); });
+    rb.addEventListener("click", withBusy([rb, kb], async ()=>{
+      if (!(await freshJob(j, OPEN_STATUSES))){ closeOverlay(); return; }
+      if (!jobGate(j)) return;
+      const path = "jobs/"+j.id+"/materials/"+mid;
+      let cur = null;
+      try{ const snap = await db.doc(path).get(); cur = snap && snap.exists ? (snap.data()||{}) : null; }
+      catch(e){ console.error(e); toast("Couldn't read the earlier expense. Try again — nothing was changed.", "bad"); return; }
+      if (!cur){ toast("The earlier expense no longer exists. Nothing was changed.", "bad"); return; }
+      if (decided(cur.status)){ showDecided(cur.status); return; }
+      const at = now(), who = me()?.name||"";
+      const patch = {}; EXP_KEYS_REPL.forEach(k=>{ patch[k] = rec[k] ?? null; });
+      patch.history = objList(cur.history).concat([{at, by:who, byId:S.userId||null, replaced:EXP_KEYS_REPL.reduce((o,k)=>{ o[k] = cur[k] ?? null; return o; }, {})}]);
+      patch.updatedAt = at; patch.updatedBy = who;
+      if (!(await writeDoc(path, patch, true))) return;
+      const loc = sub(j.id).materials.find(x=>x.id===mid); if (loc) Object.assign(loc, cur, patch); else sub(j.id).materials.unshift(Object.assign({id:mid}, cur, patch));
+      await notify(`Expense updated on ${j.refNumber}: ${patch.description} (${money(lineTotal(Object.assign({}, cur, patch)))}) — replaces “${cur.description||""}” (${money(lineTotal(cur))}).`, {toRole:"accountant", jobId:j.id});
+      draftDone(b); closeOverlay(); toast("Earlier expense replaced. Accounting was told."); renderMain();
+    }));
+  }
+  (b.querySelector(".mf") || b).before(box);
+}
+const EXP_KEYS_REPL = ["description","qty","unitCost","source","receiptUrl","receiptAssetId","receiptType","attachments"];
 
 /* ---- safety / red tag ---- */
 /* Re-read red tags before a status change, so a tag added or removed on another device is counted. */
@@ -4858,12 +4940,14 @@ async function freshHzReports(){
 /* Waiting Add-bar items as data URLs small enough to keep on the phone. {list, dropped} */
 async function draftItems(items){
   const list = []; let dropped = 0;
+  /* W4: the attachment id given at the first upload try is kept, so a stored record can be matched to the item by id. */
+  const aid = it=> SAFE_ID.test(String(it._att?.id||"")) ? {attId:String(it._att.id)} : {};
   for (const it of items||[]){
-    if (it.kind==="text"){ if (String(it.text||"").trim()) list.push({kind:"text", text:it.text, label:it.label||"", note:it.note||""}); continue; }
+    if (it.kind==="text"){ if (String(it.text||"").trim()) list.push(Object.assign({kind:"text", text:it.text, label:it.label||"", note:it.note||""}, aid(it))); continue; }
     let url = null;
     try{ url = await shrinkImage(it.file); }catch(e){ url = null; }
     if (!url && it.file && it.file.size <= RT_DRAFT_MAX){ try{ url = await new Promise((res, rej)=>{ const r = new FileReader(); r.onload=()=>res(r.result); r.onerror=()=>rej(r.error); r.readAsDataURL(it.file); }); }catch(e){ url = null; } }
-    if (typeof url==="string" && /^data:[^;,]*;base64,/.test(url) && url.length <= RT_DRAFT_MAX*1.4) list.push({kind:it.kind, url, type:url.slice(5, url.indexOf(";")), name:String(it.file?.name||"file"), label:it.label||"", note:it.note||""});
+    if (typeof url==="string" && /^data:[^;,]*;base64,/.test(url) && url.length <= RT_DRAFT_MAX*1.4) list.push(Object.assign({kind:it.kind, url, type:url.slice(5, url.indexOf(";")), name:String(it.file?.name||"file"), label:it.label||"", note:it.note||""}, aid(it)));
     else dropped++;
   }
   return {list, dropped};
@@ -4880,11 +4964,13 @@ function rtKeepDraft(d){
 }
 /* Draft items back to Add-bar items (files rebuilt from their data URLs). */
 function draftToItems(list){
+  /* W4: the attachment id kept in the draft is put back (_att), so the upload reuses it and a stored record is matched by it. */
+  const withId = (it, x)=> SAFE_ID.test(String(x.attId||"")) ? Object.assign(it, {_att:{id:String(x.attId)}}) : it;
   return (list||[]).map(x=>{
-    if (x.kind==="text") return x;
+    if (x.kind==="text") return withId(Object.assign({}, x), x);
     if (x.file) return x; /* already a file (an edit opened right after a late create — rtLateEdit) */
     try{ const bin = atob(String(x.url).slice(String(x.url).indexOf(",")+1)); const a = new Uint8Array(bin.length); for (let i=0; i<bin.length; i++) a[i] = bin.charCodeAt(i);
-      return {kind:x.kind, label:x.label, note:x.note, file:new File([a], x.name||"file", {type:x.type||""})}; }catch(e){ console.error(e); return null; }
+      return withId({kind:x.kind, label:x.label, note:x.note, file:new File([a], x.name||"file", {type:x.type||""})}, x); }catch(e){ console.error(e); return null; }
   }).filter(Boolean);
 }
 const draftMsg = r=> r.ok ? `Saved on this phone — it will be sent when you're back online. Open the job and press “Send saved red tag”.${r.dropped?` ${r.dropped} file(s) were too big to keep on this phone.`:""}` : "Couldn't save on this phone either (storage full or blocked). Don't close this page — try again.";
@@ -4918,7 +5004,7 @@ function jobSafety(j){
   /* W-2 / W-3 (round 17b): hazard reports kept on this phone, and older red tag drafts on a G3's phone (sent as a report). */
   hzSavedEls(j).forEach(x=> wrap.appendChild(x));
   /* Hazard reports from a G3 on this job or its equipment (newest first). */
-  const reps = hzReportsAt({jobId:j.id, equipmentId:j.equipmentId}).sort((a,b)=>ts(b.at)-ts(a.at));
+  const reps = hzReportsAt({jobId:j.id, equipmentId:j.equipmentId}, true).sort((a,b)=>ts(b.at)-ts(a.at));
   reps.forEach(r=> wrap.appendChild(hzReportCard(r, j)));
   if (!list.length && !reps.length) wrap.appendChild(el(`<div class="card">${emptyState("shield","No unsafe conditions recorded for this job or its equipment.")}</div>`));
   list.forEach(h=> wrap.appendChild(hazardCard(h, j)));
@@ -5075,6 +5161,10 @@ function hzReportCard(r, j){
   const c = el(`<div class="${open?"redtag":"card pasttag"}" data-hzr="${esc(r.id)}">
     <div class="row between wrap"><div class="tagh">${icon("alert","sm")} ${open?"Hazard reported — waiting for G2/G1":closedNo?"Hazard report — closed, not a hazard":"Hazard report — red tag written"} · ${r.immediate?"Immediate hazard (reported)":"Not immediate (reported)"}</div><span class="hint">${esc(r.by||"")}${r.byLic?" ("+esc(r.byLic)+")":""} · ${esc(fmtDate(r.at))}</span></div>
     <p class="curv" style="margin-top:8px">${esc(r.description||"")}</p>
+    ${(()=>{ const all = objList(S.hzreports), par = r.followUpOf ? all.find(x=>x.id===r.followUpOf) : null, kids = all.filter(x=>x.followUpOf===r.id);
+      return (r.followUpOf?`<div class="hint" data-hzrup>Update of report ${esc(String(r.followUpOf))}${par?" · "+esc(fmtDate(par.at)):""}</div>`:"")
+        + kids.map(x=>`<div class="hint" data-hzrupby>Updated by report ${esc(x.id)} · ${esc(fmtDate(x.at))}</div>`).join("")
+        + (r.chainNote?`<div class="hint" data-hzrchain>${esc(r.chainNote)}</div>`:""); })()}
     <div class="hint">Told: ${esc([...idList(r.notifiedIds).map(id=>userById(id)?.name||id), ...idList(r.notifiedRoles).map(x=>x==="managers"?"managers":x==="owner"?"owner":x)].join(", ")||"—")}</div>
     <div data-att></div>
     ${pend?`<div class="callout warn mt">${icon("clock","sm")}<div>A red tag was written from this report by ${esc(pend.by||"?")} · ${esc(fmtDate(pend.at))}; linking it to this report is still pending (tried again on each sync).</div></div>`:""}
@@ -5099,6 +5189,17 @@ async function hzReportRead(repId, quiet){
   catch(e){ console.error(e); if (!quiet) toast("Couldn't read the latest version of this hazard report. Try again.", "bad"); return null; }
 }
 const hzReportStore = (repId, cur, p)=>{ const loc = objList(S.hzreports).find(x=>x.id===repId); if (loc) Object.assign(loc, cur, p); else S.hzreports.push(Object.assign({}, cur, p)); };
+/* W5: a report of a chain was handled (red tag written / linked, or closed as not a hazard): the other OPEN reports of the
+   same chain get the same outcome, with the note "closed with update <id>" (each re-read first; one already handled is left). */
+async function hzrCloseChain(r, p, jobId){
+  for (const x of hzrChain(r).filter(hzrOpen)){
+    const cur = await hzReportRead(x.id, true); if (!cur || !hzrOpen(cur)) continue;
+    const p2 = Object.assign({}, p, {chainNote:`closed with update ${r.id}`, chainOf:r.id});
+    if (!(await writeDoc("hzreports/"+x.id, p2, true, true))) continue;
+    hzReportStore(x.id, cur, p2);
+    if (jobId || x.jobId) await logEvent(x.jobId || jobId, "hazard", {note:`Hazard report by ${cur.by||"?"} (same report, sent again) — closed with update ${r.id}`, hzReportId:x.id});
+  }
+}
 /* After a red tag is saved from a report: link the report (re-read first; a report already linked on another device is kept).
    opts.later: the retry on sync (W-4) — quiet, no timeline entry when the report can't be read or is already handled; the
    red tag's own writer is recorded as "tagged by", and who linked it later is kept too. */
@@ -5113,6 +5214,7 @@ async function hzReportLink(repId, hz, jobId, opts){
   if (!(await writeDoc("hzreports/"+repId, p, true, later))) return false;
   hzReportStore(repId, cur, p);
   if (jobId) await logEvent(jobId, "hazard", {note:`Red tag written from the hazard report by ${cur.by||"?"} — by ${p.taggedBy}${later?` (link saved later by ${p.linkedLaterBy})`:""}`, hazardId:hz.id, hzReportId:repId});
+  await hzrCloseChain(Object.assign({id:repId}, cur), p, jobId);
   if (cur.byId) await notify(`Your hazard report on ${jobById(jobId)?.refNumber||"the job"} was checked: ${p.taggedBy} wrote the red tag.`, Object.assign({toUser:cur.byId}, jobId?{jobId}:{}));
   return true;
 }
@@ -5120,10 +5222,16 @@ async function hzReportLink(repId, hz, jobId, opts){
 let HZ_RELINK = false;
 async function hzRelinkPending(){
   if (HZ_RELINK || !me() || !can.redTag()) return 0;
-  const todo = S.hazards.filter(h=>h.fromReportId && hzrOpen(objList(S.hzreports).find(r=>r.id===h.fromReportId)));
+  const repOf = h=> objList(S.hzreports).find(r=>r.id===h.fromReportId);
+  /* W5: also a red tag whose report is handled but another report of the same chain is still open. */
+  const todo = S.hazards.filter(h=>h.fromReportId && (hzrOpen(repOf(h)) || (repOf(h) && hzrChain(repOf(h)).some(hzrOpen))));
   if (!todo.length) return 0;
   HZ_RELINK = true; let n = 0;
-  try{ for (const h of todo) if (await hzReportLink(h.fromReportId, h, h.jobId||null, {later:true})) n++; }
+  try{ for (const h of todo){
+    const r = repOf(h);
+    if (hzrOpen(r)){ if (await hzReportLink(h.fromReportId, h, h.jobId||null, {later:true})) n++; }
+    else if (r.status==="tagged") await hzrCloseChain(r, {status:"tagged", hazardId:r.hazardId||h.id, taggedBy:r.taggedBy||h.by||"", taggedById:r.taggedById||h.byId||null, taggedAt:r.taggedAt||h.at||now()}, h.jobId||null);
+  } }
   catch(e){ console.error("relink", e); }
   finally{ HZ_RELINK = false; }
   return n;
@@ -5146,6 +5254,7 @@ function hzLinkForm(r, j){
     if (!(await writeDoc("hzreports/"+r.id, p, true))) return;
     hzReportStore(r.id, cur, p);
     if (r.jobId) await logEvent(r.jobId, "hazard", {note:`Hazard report by ${cur.by||"?"} linked by hand to the red tag of ${fmtDate(h.at)} — by ${p.taggedBy}`, hazardId:h.id, hzReportId:r.id});
+    await hzrCloseChain(Object.assign({id:r.id}, cur), p, r.jobId||null);
     if (cur.byId) await notify(`Your hazard report on ${jobById(r.jobId)?.refNumber||"the job"} was checked: ${p.taggedBy} linked it to a red tag.`, Object.assign({toUser:cur.byId}, r.jobId?{jobId:r.jobId}:{}));
     closeOverlay(); toast("Report linked to the red tag."); render();
   }, {redTag:true});
@@ -5167,6 +5276,7 @@ function hzCloseForm(r, j){
     hzReportStore(r.id, cur, p);
     if (r.jobId) await logEvent(r.jobId, "hazard", {note:`Hazard report by ${cur.by||"?"} closed — not a hazard. Reason: ${why} — by ${p.closedBy}`, hzReportId:r.id});
     await auditAdd({type:"hzreport_closed", jobId:r.jobId||null, what:`Hazard report by ${cur.by||"?"} on ${jobById(r.jobId)?.refNumber||"a job"} closed as not a hazard. Reason: ${why}`});
+    await hzrCloseChain(Object.assign({id:r.id}, cur), p, r.jobId||null);
     if (cur.byId) await notify(`Your hazard report on ${jobById(r.jobId)?.refNumber||"the job"} was checked by ${p.closedBy}: not a hazard (${why}).`, Object.assign({toUser:cur.byId}, r.jobId?{jobId:r.jobId}:{}));
     closeOverlay(); toast("Report closed — not a hazard. It stays in the history."); render();
   }, {redTag:true});
@@ -5532,7 +5642,7 @@ function leaveBox(){
 }
 async function rtIncompleteNotify(h, jobId, leave){
   const where = `${h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"no appliance linked"} at ${tagAddress(h)||"site"}`;
-  const msg = `${leave?`${h.by||"The technician"} had to leave the site (${LEAVE_REASONS[leave.reason]||"Other"}). `:""}Red tag saved INCOMPLETE (${where}) — missing: ${missingText(h)}.`;
+  const msg = `${leave?`${leave.by||h.by||"The technician"} had to leave the site (${LEAVE_REASONS[leave.reason]||"Other"}${leave.note?": "+leave.note:""}). `:""}Red tag saved INCOMPLETE (${where}) — missing: ${missingText(h)}.`;
   const t = jobId ? {jobId} : {};
   await notify(msg, Object.assign({toRole:"managers"}, t));
   /* Also to the technician who recorded it (shown to them even though they sent it). */
@@ -5550,9 +5660,18 @@ function rtNewer(sv, r, items, leftSite){
   const keys = Object.keys(RT_FIELD_NAMES).filter(k=> k!=="rtv" && !sameVal(sv[k], next[k]));
   const svAtts = objList(sv.attachments), used = new Set(); let attLbl = 0;
   const txt = v=> String(v||"").trim();
+  /* W4: an item without an id (e.g. a draft kept before ids were kept) is matched by its content only when exactly one stored
+     attachment and exactly one item look the same; otherwise it is treated as new (uploaded) — never dropped silently. */
+  const same = (a, it)=> a.kind===it.kind && txt(a.label)===txt(it.label) && txt(a.note)===txt(it.note) && (it.kind==="text" ? txt(a.text)===txt(it.text) : txt(a.name)===txt(it.file?.name));
+  const noId = (items||[]).filter(x=>!x._att?.id);
   const newItems = (items||[]).filter(it=>{
-    const m = svAtts.find(a=> a && !used.has(a.id) && (it._att ? a.id===it._att.id
-      : a.kind===it.kind && txt(a.label)===txt(it.label) && txt(a.note)===txt(it.note) && (it.kind==="text" ? txt(a.text)===txt(it.text) : txt(a.name)===txt(it.file?.name))));
+    let m = null;
+    if (it._att?.id) m = svAtts.find(a=> a && !used.has(a.id) && a.id===it._att.id) || null;
+    else {
+      const c = svAtts.filter(a=> a && !used.has(a.id) && same(a, it));
+      const twins = noId.filter(x=> x.kind===it.kind && txt(x.label)===txt(it.label) && txt(x.note)===txt(it.note) && (it.kind==="text" ? txt(x.text)===txt(it.text) : txt(x.file?.name)===txt(it.file?.name))).length;
+      m = c.length===1 && twins===1 ? c[0] : null;
+    }
     if (!m) return true;
     used.add(m.id); if (txt(m.label)!==txt(it.label) || txt(m.note)!==txt(it.note) || (it.kind==="text" && txt(m.text)!==txt(it.text))) attLbl++;
     return false;
@@ -5562,20 +5681,27 @@ function rtNewer(sv, r, items, leftSite){
 }
 /* W1: the newer changes are kept as an edit draft of the stored red tag (on this phone, with the new files) and the page is
    opened again in edit mode with them filled in: pressing Save runs the normal edit (fresh re-read, changed fields only, the
-   same checks, files uploaded and linked). "Had to leave": kept on the phone only (the page opens only if that fails). */
+   same checks, files uploaded and linked). W2 "Had to leave": the edit is written at once (lenient, like "had to leave" on
+   create) with the newer data and files; it stays on the phone only if that write fails.
+   R38: a newer "Immediate hazard" on a tag stored as "No immediate hazard" is an upgrade (allowed, G2/G1); a lower level and
+   another appliance are never written. */
 async function rtLateEdit(j, hz, newer, o){
   const ed = {at:o.at, by:o.who, byId:S.userId, jobId:j.id, hazardId:hz.id, r:o.r, leave:newer.leaveNew && o.leftSite ? {reason:o.leftSite.reason, note:o.leftSite.note} : null, late:true};
   const di = await draftItems(newer.newItems);
   const res = PREVIEW_FALLBACK ? {ok:false} : rtKeepDraft(Object.assign({}, ed, {items:di.list, itemsDropped:di.dropped}));
   const what = [...new Set(newer.keys.map(k=>RT_FIELD_NAMES[k]||k))].concat(newer.newItems.length?[`${newer.newItems.length} new attachment(s)`]:[], newer.attLbl?["attachment labels / notes"]:[], newer.leaveNew?["had to leave the site"]:[]);
-  const locked = hz.status!=="no_tag" && newer.keys.some(k=>k==="hazardLevel" || k==="equipmentId");
-  const open = !o.leaveMode || !res.ok;
+  const core = hz.status!=="no_tag", lvl = core && newer.keys.includes("hazardLevel");
+  const up = lvl && tagOpen(hz) && hz.hazardLevel==="not_immediate" && o.r?.hazardLevel==="immediate";
+  const eqLocked = core && newer.keys.includes("equipmentId");
+  const auto = !!o.leaveMode && !!o.leftSite;
   const msg = `An earlier try already reached the server. Your newer changes were NOT saved yet (${what.join(", ")}).`
-    +(open ? " They are filled in below — press Save to add them as an edit." : " They are kept on this phone — open the red tag and press “Send saved red tag” to add them as an edit.")
-    +(open && res.ok && di.dropped ? ` ${di.dropped} file(s) were too big to keep on this phone — save now.` : "")
-    +(locked ? " The hazard level / appliance can't be changed on a recorded red tag — ask a supervisor." : "")
+    +(auto ? " They are being added to it now as an edit (had to leave)." : " They are filled in below — press Save to add them as an edit.")
+    +(!auto && res.ok && di.dropped ? ` ${di.dropped} file(s) were too big to keep on this phone — save now.` : "")
+    +(up && !auto ? " IMMEDIATE HAZARD is NOT recorded yet: the stored red tag says “No immediate hazard” — press Save to upgrade it to Immediate hazard." : "")
+    +(lvl && !up ? " The hazard level can't be lowered on a recorded red tag — ask a supervisor." : "")
+    +(eqLocked ? " The appliance can't be changed on a recorded red tag — record a new red tag for the other appliance." : "")
     +(newer.attLbl ? " Check the labels / notes of the attachments already sent." : "");
-  if (open) redTagPage(j, hz, Object.assign({}, ed, {key:res.ok ? res.key : null, lateMsg:msg,
+  redTagPage(j, hz, Object.assign({}, ed, {key:res.ok ? res.key : null, lateMsg:msg, autoLeave:auto ? {reason:o.leftSite.reason, note:o.leftSite.note} : null, leaveTold:!!o.leaveTold,
     items:newer.newItems.map(it=> it.kind==="text" ? {kind:"text", text:it.text||"", label:it.label||"", note:it.note||""} : {kind:it.kind, file:it.file, label:it.label||"", note:it.note||""})}));
   toast(msg, "bad");
 }
@@ -5591,6 +5717,9 @@ function redTagPage(j, h, draft, rep){
   /* On a recorded red tag the hazard level, the appliance and "no red tag needed" can't be changed here: the removal and
      closing rules depend on them. */
   const lockCore = editing && h.status!=="no_tag";
+  /* R38 (lead decision, safety-increasing): an open red tag recorded as "No immediate hazard" may be RAISED to "Immediate
+     hazard" by a G2/G1 (checked on save). Never lowered: an immediate red tag keeps its level. */
+  const canUpLevel = lockCore && tagOpen(h) && h.hazardLevel==="not_immediate";
   const cust = customerById(j?.customerId || h?.customerId);
   const eqList = editing ? S.equipment.filter(e=>e.id===st.equipmentId || (!lockCore && e.siteCustomerId===(h.customerId||j?.customerId)))
     : S.equipment.filter(e=>e.siteCustomerId===j.customerId || e.id===j.equipmentId);
@@ -5628,12 +5757,13 @@ function redTagPage(j, h, draft, rep){
       <section class="rtsec" data-sec="hazard"><h4>2. Hazard</h4>
         <div class="grid g2">
           <div class="field"><label>Appliance</label><select name="equipmentId" ${lockCore?"disabled":""}>${eqSel&&lockCore?"":`<option value="">Not linked</option>`}${eqList.map(e=>`<option value="${esc(e.id)}" ${eqSel===e.id?"selected":""}>${esc(equipmentLabel(e))}</option>`).join("")}${eqSel && !eqList.some(e=>e.id===eqSel)?`<option value="${esc(eqSel)}" selected>(unknown — ${esc(eqSel)})</option>`:""}</select></div>
-          <div class="field"><label>Hazard level *</label><select name="level" ${lockCore?"disabled":""}><option value="immediate" ${st.hazardLevel==="immediate"?"selected":""}>Immediate hazard</option><option value="not_immediate" ${st.hazardLevel==="not_immediate"?"selected":""}>No immediate hazard</option></select></div>
+          <div class="field"><label>Hazard level *</label><select name="level" ${lockCore&&!canUpLevel?"disabled":""}><option value="immediate" ${st.hazardLevel==="immediate"?"selected":""}>Immediate hazard</option><option value="not_immediate" ${st.hazardLevel==="not_immediate"?"selected":""}>No immediate hazard</option></select></div>
           <div class="field" style="grid-column:1/-1"><label>What did you find? *</label><textarea name="description" placeholder="Objective observations only."></textarea></div>
           <div class="field"><label>Code clause (CSA B149.1 / regulation)</label><input name="codeRef" placeholder="e.g. B149.1 clause …" value="${esc(st.codeRef)}"></div>
           <label class="check" style="align-self:end"><input type="checkbox" name="tssa" ${st.tssaNotified?"checked":""}><span>TSSA notified (CO poisoning, asphyxiation, explosion or fire may be gas-related)</span></label>
         </div>
-        ${lockCore?`<div class="hint mt">The hazard level and appliance can't be changed on a recorded red tag (the removal and closing rules depend on them). Ask a supervisor if they are wrong.</div>`:""}
+        ${canUpLevel?`<div class="hint mt" data-uphint>Recorded as “No immediate hazard”. A G2/G1 can raise it to <b>Immediate hazard</b> (R38) — it can't be lowered again. The appliance can't be changed: record a new red tag for another appliance.</div>`
+          :lockCore?`<div class="hint mt">The hazard level and appliance can't be changed on a recorded red tag (the removal and closing rules depend on them). An immediate hazard is never lowered. For another appliance, record a new red tag.</div>`:""}
       </section>
       <section class="rtsec" data-sec="photos"><h4>3. Photos and attachments</h4>
         <div class="hint">Add as many as you need, each with a label and an optional note. For a physical tag, add a photo labelled Tag front, Tag back or Close-up. You can add more later.</div>
@@ -5716,7 +5846,7 @@ function redTagPage(j, h, draft, rep){
     if (K.has("noTagReason")) b.noTagReason.value = s.noTagReason||"";
     if (K.has("noTagNote")) b.noTagNote.value = s.noTagNote||"";
     if (K.has("equipmentId") && !lockCore) b.equipmentId.value = s.equipmentId||"";
-    if (K.has("hazardLevel") && !lockCore) b.level.value = s.hazardLevel==="not_immediate" ? "not_immediate" : "immediate";
+    if (K.has("hazardLevel") && (!lockCore || canUpLevel)) b.level.value = s.hazardLevel==="not_immediate" ? "not_immediate" : "immediate";
     if (K.has("description")) b.description.value = s.description||"";
     if (K.has("codeRef")) b.codeRef.value = s.codeRef||"";
     if (K.has("tssaNotified")) b.tssa.checked = !!s.tssaNotified;
@@ -5762,7 +5892,7 @@ function redTagPage(j, h, draft, rep){
     const r = {rtv:2, tagOutcome:radio("outcome"), noTagReason:b.noTagReason.value, noTagNote:b.noTagNote.value.trim(), equipmentId:b.equipmentId.value||null,
       hazardLevel:b.level.value==="not_immediate"?"not_immediate":"immediate", description:b.description.value.trim(), codeRef:b.codeRef.value.trim(), tssaNotified:b.tssa.checked, shutoff:sh, told};
     if (r.tagOutcome!=="not_attached"){ r.noTagReason = ""; r.noTagNote = ""; }
-    if (lockCore){ r.hazardLevel = h.hazardLevel; r.equipmentId = h.equipmentId||null; if (r.tagOutcome==="none_needed" && h.tagOutcome!=="none_needed") r.tagOutcome = h.tagOutcome||""; }
+    if (lockCore){ r.hazardLevel = canUpLevel && tagOpen(h) && h.hazardLevel==="not_immediate" && b.level.value==="immediate" ? "immediate" : h.hazardLevel; r.equipmentId = h.equipmentId||null; if (r.tagOutcome==="none_needed" && h.tagOutcome!=="none_needed") r.tagOutcome = h.tagOutcome||""; }
     return {r, err};
   };
   /* Editing: what the record and the page held when the page was opened. Only keys this person changes are written, and a
@@ -5927,9 +6057,12 @@ function redTagPage(j, h, draft, rep){
         if (await writeDoc("jobs/"+j.id, {readings:rr}, true)){ j.readings = rr; await logEvent(j.id, "readings", {note:"“Left in safe operating condition” cleared — immediate hazard red tag"}); }
       }
       if (rec.status!=="no_tag") await notify(`Red tag on ${j.refNumber}: ${rec.description||"(no description yet)"}${mainGasOff(rec)?" · MAIN GAS OFF":""}${closed||reassigned?" (recorded after the job was reassigned/closed)":""}`, {toRole:"managers", jobId:j.id});
-      if (rec.incomplete) await rtIncompleteNotify(hz, j.id, !late ? leave : recLeft ? {reason:recLeft.reason, note:recLeft.note} : null);
+      /* W2: a late "had to leave" try: the managers are told this person had to leave, and why (also when the stored record
+         from the earlier try has no "had to leave"). */
+      const lateLeave = late && mode==="leave" && !recLeft ? {reason:leave.reason, note:leave.note, by:who} : null;
+      if (rec.incomplete) await rtIncompleteNotify(hz, j.id, !late ? leave : recLeft ? {reason:recLeft.reason, note:recLeft.note} : lateLeave);
       closeOverlay();
-      if (newer){ render(); await rtLateEdit(j, hz, newer, {at, who, r, leftSite, leaveMode:mode==="leave"}); return; }
+      if (newer){ render(); await rtLateEdit(j, hz, newer, {at, who, r, leftSite, leaveMode:mode==="leave", leaveTold:!!rec.incomplete && !!(recLeft || lateLeave)}); return; }
       toast((late ? LATE_SAME+" " : "")+(recLeft ? "Saved as INCOMPLETE. Stay safe — complete it later." : rec.incomplete ? "Red tag saved as INCOMPLETE. It stays flagged until completed." : rec.status==="no_tag" ? "Saved: no red tag needed." : "Red tag saved.")+kept, late?"bad":undefined);
       render(); return;
     }
@@ -5956,6 +6089,13 @@ function redTagPage(j, h, draft, rep){
     }
     const patch = {}, changes = {};
     wkeys.forEach(k=>{ patch[k] = next[k]; changes[k] = {from:h[k]??null, to:next[k]??null}; });
+    /* R38: the hazard level of a recorded red tag only goes up (not immediate → immediate, open tag, G2/G1). Anything else
+       is never written. The appliance stays locked. */
+    if (lockCore && Object.hasOwn(patch, "hazardLevel") && !(patch.hazardLevel==="immediate" && h.hazardLevel==="not_immediate" && tagOpen(h))){ delete patch.hazardLevel; delete changes.hazardLevel; }
+    if (lockCore && Object.hasOwn(patch, "equipmentId")){ delete patch.equipmentId; delete changes.equipmentId; }
+    const upgrade = lockCore && patch.hazardLevel==="immediate";
+    if (upgrade && !rtGate(safetyLicOk(u), RT_LIC_MSG)) return;
+    const mainOffBefore = mainGasOff(h);
     HZ_STEPS.forEach(s=>{ if (Object.hasOwn(patch, s.k) && stepOk(patch[s.k])){ patch[s.by] = who; patch[s.rec] = at; } });
     const after0 = Object.assign({}, h, patch);
     if (Object.hasOwn(patch, "distributorNotifiedAt") && stepOk(patch.distributorNotifiedAt) && !isImmediate(after0) && !h.writtenNoticeDue) patch.writtenNoticeDue = new Date(ts(patch.distributorNotifiedAt)+14*DAY).toISOString();
@@ -5989,8 +6129,15 @@ function redTagPage(j, h, draft, rep){
       added = []; keepItems = pendingAll; if (attChanged) patch.attachments = all; else delete patch.attachments;
     }
     if (leftSite) patch.leftSite = leftSite;
+    /* R38: the same as recording an immediate hazard — written notice due 14 days after the red tag (kept if already set);
+       who raised it and when is kept on the record and in its history. */
+    if (upgrade){
+      if (!h.writtenNoticeDueAt && Number.isFinite(ts(hazardAt(h)))) patch.writtenNoticeDueAt = new Date(ts(hazardAt(h))+14*DAY).toISOString();
+      patch.upgradedToImmediate = {at, by:who, byId:S.userId||null};
+    }
     if (!Object.keys(patch).length && !keepItems.length){ finishOk(); closeOverlay(); toast("Nothing was changed."); return; }
     const hist = {at, by:who, byId:S.userId, changes, attAdded:added.length, attChanged, leftSite:!!leftSite};
+    if (upgrade) hist.note = "UPGRADED TO IMMEDIATE HAZARD (was: no immediate hazard)";
     if (startedBy){ hist.startedBy = startedBy.name; hist.startedById = startedBy.id; }
     patch.history = objList(h.history).concat([hist]);
     const missOld = rtMissing(h).map(m=>m.t), wasInc = missOld.length>0;
@@ -6014,9 +6161,29 @@ function redTagPage(j, h, draft, rep){
       if (logId) await logEvent(logId, "hazard", {note:`“No red tag needed” changed to a red tag by ${who}: ${h.description||"(no description yet)"}`, hazardId:h.id});
       await notify(`Red tag on ${jj?.refNumber || tagAddress(h) || "site"}: ${h.description||"(no description yet)"}${mainGasOff(h)?" · MAIN GAS OFF":""} (changed from “no red tag needed”)`, logId?{toRole:"managers", jobId:logId}:{toRole:"managers"});
     }
+    /* R38: raised to immediate — the same steps as recording an immediate hazard: an earlier "left in safe operating
+       condition" on the (open) job no longer holds, and the managers are told. */
+    if (upgrade){
+      const jj = h.jobId ? jobById(h.jobId) : null;
+      if (jj){ try{ const snap = await db.doc("jobs/"+jj.id).get(); if (snap && snap.exists){ const d = snap.data()||{}; Object.keys(jj).forEach(k=>{ if (k!=="id") delete jj[k]; }); Object.assign(jj, d); } }catch(e){ console.error(e); } }
+      if (jj && !isClosed(jj) && jj.readings?.leftSafe){
+        const rr = Object.assign({}, jj.readings); delete rr.leftSafe;
+        if (await writeDoc("jobs/"+jj.id, {readings:rr}, true)){ jj.readings = rr; await logEvent(jj.id, "readings", {note:"“Left in safe operating condition” cleared — red tag upgraded to immediate hazard"}); }
+      }
+      if (logId) await logEvent(logId, "hazard", {note:`Red tag UPGRADED TO IMMEDIATE HAZARD by ${who} (was: no immediate hazard): ${h.description||"(no description yet)"}`, hazardId:h.id});
+      await auditAdd({type:"redtag_upgraded", jobId:logId||null, what:`Red tag on ${jj?.refNumber || tagAddress(h) || "site"} upgraded to immediate hazard by ${who}.`});
+      await notify(`Red tag on ${jj?.refNumber || tagAddress(h) || "site"}: UPGRADED TO IMMEDIATE HAZARD by ${who} — ${h.description||"(no description yet)"}${mainGasOff(h)?" · MAIN GAS OFF":""}`, logId?{toRole:"managers", jobId:logId}:{toRole:"managers"});
+    }
+    /* W1: a main gas shut-off added after the red tag was recorded — the managers get the same MAIN GAS OFF notice as on create. */
+    if (!mainOffBefore && mainGasOff(h) && !reopen && !upgrade){
+      const jj = h.jobId ? jobById(h.jobId) : null;
+      await notify(`Red tag on ${jj?.refNumber || tagAddress(h) || "site"}: ${h.description||"(no description yet)"} · MAIN GAS OFF (shut-off added by ${who})`, logId?{toRole:"managers", jobId:logId}:{toRole:"managers"});
+    }
     /* Incomplete: tell the managers on the first incomplete save, on "had to leave", or when what is missing changed. */
-    if (miss.length && (!wasInc || leftSite || canonJ(missOld)!==canonJ(miss.map(m=>m.t)))) await rtIncompleteNotify(h, logId, leave);
+    if (miss.length && (!wasInc || (leftSite && !draft?.leaveTold) || canonJ(missOld)!==canonJ(miss.map(m=>m.t)))) await rtIncompleteNotify(h, logId, leave ? Object.assign({by:who}, leave) : null);
     else if (wasInc && !miss.length) await notify(`Red tag now complete: ${h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"no appliance linked"} at ${tagAddress(h)||"site"}.`, logId?{toRole:"managers", jobId:logId}:{toRole:"managers"});
+    /* "Had to leave" with nothing missing: the managers are still told that the technician had to leave, and why. */
+    if (mode==="leave" && !miss.length && !draft?.leaveTold) await notify(`${who||"The technician"} had to leave the site (${LEAVE_REASONS[leave.reason]||"Other"}${leave.note?": "+leave.note:""}). Red tag saved (${tagAddress(h)||"site"}).`, logId?{toRole:"managers", jobId:logId}:{toRole:"managers"});
     closeOverlay(); toast((miss.length ? "Saved. Still INCOMPLETE — "+missingText(h)+"." : "Saved. The red tag is complete.")+kept); render();
   };
   const okB = $("[data-ok]", b), incB = $("[data-inc]", b), backB = $("[data-back]", b), leaveB = $("[data-leave]", b);
@@ -6024,6 +6191,8 @@ function redTagPage(j, h, draft, rep){
   okB.addEventListener("click", withBusy([okB, incB, backB, leaveB], ()=>save("ok"), {noUser:true}));
   incB.addEventListener("click", withBusy([incB, okB, backB, leaveB], ()=>save("incomplete"), {noUser:true}));
   leaveB.addEventListener("click", withBusy([leaveB, okB, incB], async ()=>{ const lv = await leaveBox(); if (!lv) return; await save("leave", lv); }, {noUser:true}));
+  /* W2: a late "had to leave" try — the newer data is written at once as an edit (kept on this phone if that fails). */
+  if (editing && draft?.autoLeave) setTimeout(()=>{ withBusy([leaveB, okB, incB], ()=>save("leave", draft.autoLeave), {noUser:true})(); }, 0);
 }
 /* "Correct a wrong shut-off entry" (like crossing it out on paper): a main gas shut-off entered by mistake is marked as
    entered in error, with a required reason. The old entry stays in the record (shutoffErrors) and in the history (grey). */
@@ -6255,7 +6424,7 @@ function openHelpForm(j){
     if (up.failed){ toast(`${up.failed} file(s) couldn't be uploaded. Nothing was sent — your request is still here.`, "bad"); return; }
     const rec = {message, by:me()?.name||"", byId:S.userId, at:now(), status:"open"};
     if (up.saved.length) rec.attachments = up.saved;
-    const cr = await createOnce(b, "help", "hp", "jobs/"+j.id+"/help", rec, false, false, {what:"a new help request", keys:["message","attachments"]}); if (!cr.ok) return;
+    const cr = await createOnce(b, "help", "hp", "jobs/"+j.id+"/help", rec, false, false, {what:"a new help request", btn:"“Send”", keys:["message","attachments"]}); if (!cr.ok) return;
     const stored = cr.existed && cr.data ? cr.data : rec;
     const id = cr.id; if (!sub(j.id).help.some(x=>x.id===id)) sub(j.id).help.unshift(Object.assign({id}, stored));
     /* W1: the supervisor is told what is actually stored. */
@@ -8909,7 +9078,7 @@ function supervisionSheet(j){
     const type = SUP_CONTACTS.includes(b.ctype.value) ? b.ctype.value : "Other";
     const rec = {text:`Supervision contact (${type}) with ${supNow.name}${text?": "+text:""}`, supervision:{type, supervisorId:supNow.id, supervisionType:j.supervisionType||null}, by:me()?.name||ROLE_LABELS[S.role], byId:S.userId, at:now()};
     if (up.saved.length) rec.attachments = up.saved;
-    const cr = await createOnce(b, "note", "n", "jobs/"+j.id+"/notes", rec, false, false, {what:"a new contact entry"}); if (!cr.ok) return;
+    const cr = await createOnce(b, "note", "n", "jobs/"+j.id+"/notes", rec, false, false, {what:"a new contact entry", btn:"“Save to job history”"}); if (!cr.ok) return;
     const stored = cr.existed && cr.data ? cr.data : rec, sv = stored.supervision && typeof stored.supervision==="object" ? stored.supervision : rec.supervision;
     const id = cr.id; if (!objList(sub(j.id).notes).some(x=>x.id===id)) sub(j.id).notes.unshift(Object.assign({id}, stored));
     if (!cr.diff?.length) bar.clear();
