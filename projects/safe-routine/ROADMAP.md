@@ -100,6 +100,12 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
   Then a short checklist of ticks (owner: keep): customer told, gas utility called, gas off at (appliance valve / main
   at the meter / by the utility), written notice given. No typing. This keeps rules R1–R3, R12, R13, R21–R23 as they
   are (still "Not checked" until the owner approves them against the codes).
+  Learning tip (owner, Dec 2026): above the 3 taps, a short tip explains WHY they are needed. It shows open the first
+  times, then folds into an "ⓘ Why these 3 taps?" line the person can open again. Draft text:
+  "Why these 3 taps? The app can't read handwriting. These answers let it: (1) link the tag to the right appliance,
+  (2) start the red IMMEDIATE alarm and tell the office if it is an immediate hazard, (3) show MAIN GAS OFF to everyone
+  who goes to this address. Your photo stays the official record."
+  (Wording to be checked by the owner; no code rule is claimed in it.)
 - Remove customer addresses from notice texts (found in round 2c): 4498, rtIncompleteNotify, 7339–7362 (old lines).
 - Photos of a filled tag show the customer's name: they follow the same "who may see" rules as the address.
 
