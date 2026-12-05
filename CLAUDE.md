@@ -35,6 +35,7 @@ The agents cannot talk to each other. The main session carries each report to th
 - `projects/water-heater-simulator/` — 3-D G2 Module 18 water-heater trainer (single HTML file, Three.js r128). It is a copy of a claude.ai artifact; changes here do not change the live page until it is republished with the owner's OK.
 - `projects/safe-routine/` — SafeRoutine field-service app (single HTML file). Copy of a claude.ai artifact; same republish rule as above.
   - **Never publish SafeRoutine** until every rule in `projects/safe-routine/CODE-RULES.md` is marked Approved by the owner against the TSSA / Ontario codes (CSA B149.1 etc.).
+  - Every legal/privacy question goes into `projects/safe-routine/legal/LAWYER-QUESTIONS.md` (the owner exports it for the lawyer before publishing; the answers decide how the app works).
   - Never invent or guess a code rule or limit. A rule with no checked source stays "Not checked".
 
 ## Copyright (G2/G3 book)

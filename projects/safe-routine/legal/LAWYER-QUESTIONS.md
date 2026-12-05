@@ -1,0 +1,224 @@
+# SafeRoutine — Questions for the Lawyer
+
+> **Status:** working document. Started 2026-12-05. Claude adds to it every time a legal question comes up.
+> **How it is used:** before publishing, the owner exports this document (Word/PDF) and gives it to an Ontario lawyer.
+> The lawyer writes an answer under each question. **The answers decide how the app works.** After that, Claude
+> changes the app to match each answer and marks the question "Answered — built".
+> **This document is not legal advice.** The "What we know" parts are research notes (sources are in
+> `../PRIVACY-RESEARCH.md`, `../CODE-RULES-CHECK.md` and `../TRADE-RULES-RESEARCH.md`). The lawyer must check them.
+
+## About the app (for the lawyer)
+
+SafeRoutine is a phone and computer app for Ontario trade businesses: gas/HVAC, refrigeration and A/C, electrical,
+plumbing, and trades with no licence. It schedules jobs, records the work (readings, leak tests, photos, statements),
+records safety events (red tags, hazard reports), checks each worker's licence before licensed work, and keeps
+customer records. It can be used by one person ("Solo") or by a company with an office, dispatchers, supervisors and
+technicians. Many separate businesses may use the same app.
+
+The owner's intent: **the app is only a tool (an electronic system).** Each business and its workers stay responsible
+for their work and for following the codes (TSSA, CSA B149.1, the Electrical Safety Code, the Plumbing Code, etc.).
+
+## How to answer
+
+Each question has: **Q** (the question), **What we know**, **Our plan now** (the owner's decision or Claude's
+recommendation), and **Lawyer's answer**. Please write in the answer box. "Change the plan to …" is a fine answer.
+
+---
+
+## A. Terms of Use and responsibility
+
+**A1. "Only a tool" disclaimer**
+- Q: Can the Terms of Use make each business and its users fully responsible for their work and decisions, so that the
+  app, its owner and its creator are not responsible for injury, death, fire, gas leak, CO exposure, fines or lost data?
+- What we know: the draft is in `../TERMS-DRAFT.md`, section 4. In Ontario, some limits may not be enforceable (for
+  example gross negligence, or consumer protection law if a user is a consumer).
+- Our plan now: every user must read and accept the Terms before using the app. The app records who accepted which
+  version, and when.
+- Lawyer's answer:
+
+**A2. Liability cap**
+- Q: Should there be a cap (for example "fees paid in the last 12 months")? What can and cannot be limited?
+- Lawyer's answer:
+
+**A3. Safety features that warn but do not block**
+- Q: Some checks only warn and don't stop the user (for example high flue CO shows a warning). Others block (for example
+  a red tag step). Does a warning that a user can ignore create responsibility for the app? How should the Terms
+  describe the safety features?
+- Our plan now: the safety rules themselves are approved by the owner against the codes (see `../CODE-RULES.md`).
+  The lawyer is asked only about responsibility and wording, not about the technical codes.
+- Lawyer's answer:
+
+**A4. Licence checks**
+- Q: The app checks a worker's licence (G1/G2/G3, 313A/313D, ODP card, electrician, plumber) before licensed work. It
+  relies on what the business enters. If the information entered is wrong and an unlicensed person does licensed
+  work, who is responsible? What must the Terms and the app say?
+- Lawyer's answer:
+
+**A5. Governing law and disputes**
+- Q: Confirm "laws of Ontario and the federal laws of Canada", and add wording for disputes and the court location.
+- Lawyer's answer:
+
+**A6. Terms between the app provider and each business**
+- Q: Do we need a separate agreement with each business (a data-processing agreement), saying the business controls
+  its customers' information and the app provider only processes it?
+- What we know: under PIPEDA, the business stays accountable for information it gives to a service provider, and needs
+  a contract for "comparable" protection (PIPEDA Sch. 1, 4.1.3).
+- Lawyer's answer:
+
+---
+
+## B. Customer privacy (PIPEDA)
+
+**B1. How long the office keeps customer details**
+- Q: How long may the office keep customer names, addresses and phone numbers after a job is done?
+- What we know: PIPEDA has no fixed number of days. The business must set and write down a minimum and maximum period
+  per type of record, and destroy what is no longer needed (Sch. 1, 4.5.2–4.5.3).
+- Owner's wishes (they conflict — please help choose one period):
+  - Earlier: "the main office should have the names, even forever, because it's records."
+  - Later: done jobs move to a separate "Completed jobs" area, kept "for a year".
+  - Also: we want to be able to answer a government or TSSA question about a job from several years ago (for
+    example 4 years).
+- Claude's recommendation: one period long enough for the legal and safety questions, set by you, written in the
+  privacy notice. The details stay locked in "Completed jobs", office only, with a log of who opened them.
+- Lawyer's answer:
+
+**B2. Keeping the app's own safety data long-term**
+- Q: Can we keep the safety history (red tags, hazard reports, the job timeline, readings, leak tests, appliance serial
+  numbers) for a very long time, or "forever"?
+- What we know: if this data is linked to a home address or a person, it can still be personal information (the
+  "serious possibility" test).
+- Claude's recommendation: keep the safety data by job number and appliance serial number. Only the office can link it
+  to the address or the customer. Is that enough?
+- Lawyer's answer:
+
+**B3. Minimum time for safety records**
+- Q: Is there a legal minimum time to keep red tag records and gas job records?
+- What we know: we found no period in O. Reg. 212/01 or 215/01. The TSSA Act does not allow destroying records that
+  matter to an inspection. Refrigerant (ODP) records: 2 years (O. Reg. 463/10).
+- Lawyer's answer:
+
+**B4. Technicians see initials only**
+- Q: Is our plan enough under PIPEDA ("only what they need, when they need it")?
+- Our plan now (owner decisions P2, P3, P7): technicians see customer initials only. Before a job is assigned they see
+  the street and city, with no house number. While a job is active they see the full address, the map, access notes and
+  a "Call customer" button. When the job is done, the address, access notes and phone number disappear.
+- Note: a web app cannot hide the number from the phone's own call log.
+- Lawyer's answer:
+
+**B5. The red tag needs the customer's full name**
+- Q: When a technician red-tags an appliance, the app asks the dispatcher for the customer's full name, or the
+  technician types the name the customer gives on site (owner decision P4). Is that acceptable?
+- Lawyer's answer:
+
+**B6. Solo users see everything**
+- Q: A Solo is both the office and the technician, so a Solo sees full customer details, including the phone number, on
+  all their own jobs (owner decisions P5, P8). Any problem?
+- Lawyer's answer:
+
+**B7. Privacy notice and consent at booking**
+- Q: Please write (or approve) a plain-language notice for customers: what we collect, why, who sees it, where it is
+  stored, how long, and how to ask for access or complain. Is consent at booking enough?
+- Lawyer's answer:
+
+**B8. Where the data is stored**
+- Q: The app's database may be stored outside Canada (it depends on the hosting provider). Is that allowed? What must
+  the hosting contract and the privacy notice say?
+- Lawyer's answer:
+
+**B9. Privacy between businesses**
+- Q: Many businesses use the same app. Each business must see only its own data. Does the app provider (the owner)
+  need written limits on its own access to the businesses' data?
+- Lawyer's answer:
+
+**B10. New federal privacy law**
+- Q: Bill C-36 (tabled 2026-06-15) may replace PIPEDA Part 1. What is its status, and what would change for the app?
+- Lawyer's answer:
+
+---
+
+## C. Phones, offline work and lost phones
+
+**C1. Company data on the phone**
+- Q: To work with no signal, the app may keep a copy of the company's data on the phone (open decision D1 in
+  `../OFFLINE-PLAN.md`). How much customer data may it keep, and for how long? Does it need a lock or a remote wipe?
+- Lawyer's answer:
+
+**C2. Lost phone**
+- Q: Please give a written procedure for a lost or stolen phone. When is it a "real risk of significant harm" that must
+  be reported to the Privacy Commissioner and to customers? Does it count if the data was encrypted, masked
+  (initials) or the phone was locked?
+- What we know: every breach must be recorded for 24 months, even if it is not reported (PIPEDA s. 10.3;
+  SOR/2018-64 s. 6).
+- Lawyer's answer:
+
+**C3. Workers' own phones vs company phones**
+- Q: What changes if technicians use their own phones?
+- Lawyer's answer:
+
+**C4. Unsent typing (drafts) and pending safety lines**
+- Q: Are these rules acceptable?
+  - Unsent typing on a phone is deleted when the job is done (owner decision D8).
+  - Exception: a safety timeline line that is still waiting to be sent is kept until it is saved. It holds only app
+    text and record numbers.
+- Lawyer's answer:
+
+---
+
+## D. Workers (employees)
+
+**D1. Recording how workers use the app (the "experience" folders idea)**
+- Q: The owner wants to record how each type of worker uses the app (the steps, times, where they get stuck) in order
+  to improve it. Does this need Ontario's written electronic-monitoring policy for employers? What else is needed?
+- Claude's recommendation: store it by role and trade, not by person's name, and never mix customer data into it.
+- Lawyer's answer:
+
+**D2. Technician's personal proof of their own work**
+- Q: A technician can download, or automatically receive, a record of their own work (owner decisions P9, P10). It
+  holds: job number, customer initials, street and city (no house number), appliance model and serial number, the
+  readings and photos, the tags left, and the times, with a record number and a digital fingerprint (hash).
+  - Is this allowed?
+  - May the technician keep it after leaving the company?
+  - Who owns these records?
+- Lawyer's answer:
+
+---
+
+## E. Records as evidence
+
+**E1. Can the app's records prove what happened?**
+- Q: Records are never secretly deleted; edits keep a visible history (rule R26). Records made offline show both the
+  time on the phone and the time they were sent (decision D6). Is this good enough as evidence for TSSA, insurance or a
+  court? What should be added (for example signatures or fingerprints)?
+- Lawyer's answer:
+
+**E2. Answering a government or TSSA request**
+- Q: When the government or TSSA asks about a job from years ago, who in the business may export the records? What may
+  be given, and must the customer be told?
+- Lawyer's answer:
+
+**E3. Insurance**
+- Q: Is the "initials only" approach, together with the access-note rules, enough for the business's insurance?
+- Lawyer's answer:
+
+---
+
+## F. Money records
+
+**F1. Expenses and accounting**
+- Q: How long must expense and accounting records in the app be kept for tax purposes? May the app delete them after
+  that time?
+- Lawyer's answer:
+
+---
+
+## Not for the lawyer (owner and TSSA / code questions — listed so nothing is lost)
+
+These are decided by the owner against the codes, not by the lawyer:
+- R13: check the code requirement that a red tag can only be removed after steps R1–R3.
+- R16: the "removed by a TSSA inspector" option.
+- R17: who may change the BTU rating while a red tag is open.
+- R18: removing a red tag when the BTU rating can't be read clearly.
+- Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
+
+## Change log
+- 2026-12-05: document created from the privacy research, Terms draft, offline plan, roadmap and owner decisions so far.
