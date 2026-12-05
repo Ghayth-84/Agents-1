@@ -41,6 +41,9 @@ Owner decisions still open:
 - D1: keep a copy of company data on the phone so the app can start with no signal? (privacy: customer names/addresses
   on a lost phone — how long to keep, lock/wipe) — may need the lawyer (PIPEDA).
 - D7: add a company workspace id to existing live data (one-time write).
+- D8: how long typing kept on a phone (form drafts) is kept before it is deleted (privacy). Until decided: no expiry
+  (`DRAFT_MAX_AGE_DAYS = null`); drafts are deleted on save, on Discard, when the job is closed or reassigned away, and on
+  "Reset example data" (preview drafts only).
 
 ## Platform limits (state honestly)
 - Inside a claude.ai artifact there is no service worker: offline works only while the page is already open.

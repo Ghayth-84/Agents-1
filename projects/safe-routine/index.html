@@ -1494,10 +1494,30 @@ function writeNote(ok, kind, path, timedOut){ LAST_WRITE = {ok, kind:kind||null,
 function writeFailMsg(e, r){
   const big = /exceed|too large|too big|maximum.*size|size.*(limit|maximum)/i.test(String(e?.message||""));
   if (big) return "Couldn't save — this record is too big (too many photos stored without the file service). Remove some, or add them in a later save.";
-  if (r.timedOut) return "No answer from the server after 20 seconds — this may not have been saved. Check the record before trying again.";
+  if (r.timedOut && r.verified==="no") return "Not saved — the server didn't answer in 20 seconds and the change isn't on the record. Try again.";
+  if (r.timedOut) return "No answer from the server after 20 seconds — result unknown. Check the record before trying again.";
   return "Couldn't save — check your connection and try again.";
 }
-/* merge=true uses update() (doc must exist). No fallback to set(): a failed update must never replace the whole document. */
+/* Stable JSON (keys sorted, undefined left out), to compare what was sent with what is read back. */
+function canonW(v){
+  if (Array.isArray(v)) return "["+v.map(x=> x===undefined ? "null" : canonW(x)).join(",")+"]";
+  if (v && typeof v==="object") return "{"+Object.keys(v).filter(k=>v[k]!==undefined).sort().map(k=>JSON.stringify(k)+":"+canonW(v[k])).join(",")+"}";
+  return v===undefined ? "null" : JSON.stringify(v);
+}
+/* After a timed-out write: read the record again and look for our change. "yes" = every field we sent is there (the write
+   arrived late); "no" = the record was read and our change is not there; "unknown" = the record couldn't be read from the server. */
+async function verifyWrite(path, data){
+  try{
+    const snap = await withTimeout(Promise.resolve(db.doc(path).get()), WRITE_TIMEOUT);
+    if (!snap || (snap.metadata && snap.metadata.fromCache)) return "unknown";
+    if (!snap.exists) return "no";
+    const cur = (typeof snap.data==="function" ? snap.data() : null) || {};
+    return Object.keys(data).every(k=> data[k]===undefined || canonW(cur[k])===canonW(data[k])) ? "yes" : "no";
+  }catch(e){ console.error("verify failed", path, e); return "unknown"; }
+}
+/* merge=true uses update() (doc must exist). No fallback to set(): a failed update must never replace the whole document.
+   A write that times out is checked by reading the record again (verifyWrite): found = success (the caller's follow-up steps
+   run as usual); not there = failure; can't read = "result unknown — check before trying again" and no follow-up steps. */
 async function writeDocR(path, data, merge, quiet){
   try{
     await writeLimit(merge ? db.doc(path).update(data) : db.doc(path).set(data));
@@ -1506,15 +1526,66 @@ async function writeDocR(path, data, merge, quiet){
   }catch(e){
     console.error("write failed", path, e);
     const r = {ok:false, kind:writeFailKind(e), timedOut:!!e?.srTimeout, error:e};
+    if (r.timedOut){
+      r.verified = await verifyWrite(path, data);
+      if (r.verified==="yes"){ writeNote(true, null, path); return {ok:true, kind:null, timedOut:true, late:true}; }
+    }
     writeNote(false, r.kind, path, r.timedOut);
     /* A record over the database size limit is not a connection problem: say what to do instead. */
     if (!quiet) toast(writeFailMsg(e, r), "bad");
     return r;
   }
 }
+/* Create a record with a fixed id (made once per form / try, kept across retries). retry=true (the same id was tried before,
+   maybe on an earlier page load): the record is read first; if it is already there, the earlier try arrived — success
+   ({existed:true, data}), nothing is written again (never overwritten). A failed read stops (result unknown), so a retry can
+   never write a second copy or replace a record someone changed since. */
+/* Is a record with this id already there? {state:"yes", data} / {state:"no"} / {state:"unknown", error} (couldn't read it
+   from the server). */
+async function createCheck(path){
+  try{
+    const snap = await writeLimit(db.doc(path).get());
+    if (snap && snap.metadata && snap.metadata.fromCache) return {state:"unknown", error:new Error("read from cache only")};
+    if (snap && snap.exists) return {state:"yes", data:(typeof snap.data==="function" ? snap.data() : null) || null};
+    return {state:"no"};
+  }catch(e){ console.error("create check failed", path, e); return {state:"unknown", error:e}; }
+}
+/* The failure result (and toast) when createCheck couldn't read: result unknown, nothing written. */
+function createUnknown(path, chk, quiet){
+  const r = {ok:false, kind:writeFailKind(chk.error), timedOut:true, verified:"unknown", error:chk.error};
+  writeNote(false, r.kind, path, true);
+  if (!quiet) toast(writeFailMsg(chk.error, r), "bad");
+  return r;
+}
+async function createDocR(path, data, quiet, retry){
+  if (retry){
+    const chk = await createCheck(path);
+    if (chk.state==="unknown") return createUnknown(path, chk, quiet);
+    if (chk.state==="yes"){ writeNote(true, null, path); return {ok:true, kind:null, timedOut:false, existed:true, data:chk.data || data}; }
+  }
+  return writeDocR(path, data, false, quiet);
+}
+/* One id per new record of a form, kept on the form (root._cids) across retries, and in the form's kept draft (autoDraft)
+   so a retry after a reload uses it too. tried = a write with this id was attempted (a retry reads first). */
+function formCid(root, slot, prefix){
+  const m = root._cids || (root._cids = {});
+  if (!m[slot] || !SAFE_ID.test(String(m[slot].id||""))) m[slot] = {id:uid(prefix), tried:false};
+  return m[slot];
+}
+/* Create the record for form slot `slot` in collection colPath. Returns the createDocR result plus {id}. On success the slot
+   is freed (the next record of the same form gets a new id); on failure the id is kept and the draft is saved with it. */
+async function createOnce(root, slot, prefix, colPath, data, quiet, keepSlot){
+  const c = formCid(root, slot, prefix);
+  const r = await createDocR(colPath+"/"+c.id, data, quiet, c.tried);
+  c.tried = true;
+  if (r.ok && !keepSlot) delete root._cids[slot];
+  if (!r.ok && root._draft) root._draft.touch();
+  return Object.assign(r, {id:c.id});
+}
 async function writeDoc(path, data, merge, quiet){ return (await writeDocR(path, data, merge, quiet)).ok; }
 /* Settings: update only the changed fields. If the config doc doesn't exist yet, read it and set the merged object. */
 async function writeConfig(patch){
+  if (needSignal()) return false; /* settings / company rules: online only (OFFLINE-PLAN) */
   try{
     const ref = db.doc("app/config"); const snap = await ref.get();
     if (snap.exists) await ref.update(patch);
@@ -1557,7 +1628,7 @@ function netNote(ok, kind){
 /* The chip in the top bar ("" when online and the last write / sync worked). */
 function netChipHtml(){
   if (isOffline()) return `<span class="netchip" id="netChip" role="status" title="No signal. What you type in job forms is kept on this phone. Buttons that need the server are off until the signal is back.">${icon("alert","sm")} Offline</span>`;
-  if (NET.bad) return `<span class="netchip warn" id="netChip" role="status" title="The last save or update couldn't reach the server. It will be tried again; check your signal.">${icon("alert","sm")} Offline</span>`;
+  if (NET.bad) return `<span class="netchip warn" id="netChip" role="status" title="The last save or update couldn't reach the server. It will be tried again; check your signal.">${icon("alert","sm")} Weak signal</span>`;
   return "";
 }
 /* ---- Online-only buttons: data-online on the button (and on its form). Disabled while offline with the text
@@ -1578,13 +1649,23 @@ function applyOnline1(b, off){
 function applyOnline(root){ const off = isOffline(); $$("[data-online]", root||document).forEach(b=>applyOnline1(b, off)); }
 /* Re-enabled after an action (withBusy / onSubmit finally): an online-only button goes back to its offline state. */
 function reEnable(b){ b.disabled = false; if (b.hasAttribute("data-online")){ delete b.dataset.offdis; delete b.dataset.offtitle; applyOnline1(b, isOffline()); } }
-if (window.MutationObserver) new MutationObserver(()=>{ if (isOffline()) applyOnline(); }).observe(document.documentElement, {childList:true, subtree:true});
+/* New nodes only: offline, their online-only buttons are switched off; online, a button drawn while offline is switched back on. */
+if (window.MutationObserver) new MutationObserver(ms=>{
+  const off = isOffline();
+  ms.forEach(m=> m.addedNodes.forEach(n=>{
+    if (n.nodeType!==1) return;
+    const list = (n.matches && n.matches("[data-online]") ? [n] : []).concat($$("[data-online]", n));
+    list.forEach(b=>{ if (off || b.dataset.offdis!==undefined) applyOnline1(b, off); });
+  }));
+}).observe(document.documentElement, {childList:true, subtree:true});
 
 /* ---- Small store on this phone: IndexedDB "sr_offline" (store "drafts"; later rounds add "ops" and "files" by raising
    OFF_DB_VER). If IndexedDB is missing or blocked: localStorage; if that is blocked too: memory only (lost on reload).
-   API: get / put / del (store, key, value) and keys(store, prefix). ---- */
+   API: get / put / del (store, key, value) and keys(store, prefix). The other store (OFF_ALT: localStorage when IndexedDB
+   works, or IndexedDB when it opened too late) is read too, so a draft kept there earlier is never hidden; what is found
+   there is moved to the store in use. ---- */
 const OFF_DB = "sr_offline", OFF_DB_VER = 1, OFF_STORES = ["drafts"], OFF_LS = "sr_off_";
-let OFF_P = null, OFF_KIND = "";
+let OFF_P = null, OFF_KIND = "", OFF_ALT = null;
 function offLsApi(){
   const k = (st, key)=> OFF_LS+st+"/"+key;
   return {kind:"localStorage",
@@ -1613,20 +1694,40 @@ function offIdbApi(d){
     del:(st, key)=> run(st, true, s=>s.delete(key)),
     keys:async (st, prefix)=> (await run(st, false, s=>s.getAllKeys())).map(String).filter(x=>x.startsWith(prefix||""))};
 }
+/* The store in use (p) plus the other one (OFF_ALT). An entry found only in the other store is moved to p. */
+function offDual(p){
+  const move = async (st, key)=>{
+    let w; try{ w = await OFF_ALT.get(st, key); }catch(e){ console.error("other store read", e); return undefined; }
+    if (w!==undefined){ try{ await p.put(st, key, w); await OFF_ALT.del(st, key); }catch(e){ console.error("draft move", e); } }
+    return w;
+  };
+  return {get kind(){ return p.kind; },
+    async get(st, key){ const v = await p.get(st, key); return v!==undefined || !OFF_ALT ? v : move(st, key); },
+    put:(st, key, val)=> p.put(st, key, val),
+    async del(st, key){ await p.del(st, key); if (OFF_ALT){ try{ await OFF_ALT.del(st, key); }catch(e){ console.error("other store delete", e); } } },
+    async keys(st, prefix){
+      const a = await p.keys(st, prefix); if (!OFF_ALT) return a;
+      let b = []; try{ b = await OFF_ALT.keys(st, prefix); }catch(e){ console.error("other store keys", e); }
+      for (const k of b) if (!a.includes(k)){ await move(st, k); a.push(k); }
+      return a;
+    }};
+}
 function idb(){
   if (OFF_P) return OFF_P;
   const lsOk = (()=>{ try{ localStorage.setItem(OFF_LS+"t", "1"); localStorage.removeItem(OFF_LS+"t"); return true; }catch(e){ return false; } })();
   const fallback = ()=> lsOk ? offLsApi() : offMemApi();
   OFF_P = new Promise(res=>{
     let done = false;
-    const fin = api=>{ if (done) return; done = true; OFF_KIND = api.kind; res(api); };
+    const fin = api=>{ if (done) return; done = true; OFF_KIND = api.kind; if (api.kind==="indexedDB" && lsOk) OFF_ALT = offLsApi(); res(offDual(api)); };
     let req;
     try{ if (!window.indexedDB) return fin(fallback()); req = indexedDB.open(OFF_DB, OFF_DB_VER); }
     catch(e){ console.warn("IndexedDB blocked", e); return fin(fallback()); }
-    /* No answer (e.g. blocked by another tab): use the fallback after 3 s. */
+    /* No answer (e.g. blocked by another tab): use the fallback after 3 s. If IndexedDB opens later, it is read as the
+       other store (drafts kept there earlier are found and moved). */
     const t = setTimeout(()=>{ console.warn("IndexedDB did not open in time"); fin(fallback()); }, 3000);
     req.onupgradeneeded = ()=>{ const d = req.result; OFF_STORES.forEach(s=>{ if (!d.objectStoreNames.contains(s)) d.createObjectStore(s); }); };
-    req.onsuccess = ()=>{ clearTimeout(t); const d = req.result; if (done){ d.close(); return; } d.onversionchange = ()=>d.close(); fin(offIdbApi(d)); };
+    req.onsuccess = ()=>{ clearTimeout(t); const d = req.result; d.onversionchange = ()=>{ d.close(); if (OFF_ALT && OFF_ALT.kind==="indexedDB") OFF_ALT = null; };
+      if (done){ OFF_ALT = offIdbApi(d); return; } fin(offIdbApi(d)); };
     req.onerror = ()=>{ clearTimeout(t); console.warn("IndexedDB open failed", req.error); fin(fallback()); };
   });
   return OFF_P;
@@ -1634,69 +1735,135 @@ function idb(){
 
 /* ---- Drafts of job forms (autoDraft). Key = mode | workspace ("legacy" until D7) | user | job | form name, so a draft is
    only offered back to the same person, in the same mode (live / preview — the draftModeOk rule), for the same job and form.
-   Saved ~400 ms after typing stops: the named fields (never files), the values the form opened with (base) and an optional
-   record stamp. Restoring only fills the form — it never saves anything. A field the user did not change in the draft keeps
-   today's value (no silent undo of someone else's change); a field changed both here and by someone else is marked. ---- */
+   Saved ~400 ms after typing stops: the named fields (never files), the values the form opened with (base), an optional
+   record stamp and the ids of new records already tried (cids). Restoring only fills the form — it never saves anything.
+   A field the user did not change in the draft keeps today's value (no silent undo of someone else's change); a field
+   changed both here and by someone else is marked. Safety ticks and safety results are never kept or restored (lead
+   decision): they must be ticked again. ---- */
 const draftScope = ()=> ({mode:mode==="preview" ? "preview" : "live", ws:"legacy", user:S.userId||""});
 const draftPrefix = sc=> [sc.mode, sc.ws, sc.user].map(encodeURIComponent).join("|")+"|";
 const draftKeyOf = (sc, jobId, name)=> draftPrefix(sc)+encodeURIComponent(jobId||"-")+"|"+encodeURIComponent(name);
 const draftScopeOk = d=> !!d && typeof d==="object" && draftModeOk(d) && d.ws==="legacy" && !!S.userId && d.user===S.userId;
-/* Drafts with unsaved entries for the person using the app (keys) and saves still waiting for the 400 ms pause. */
-const DRAFT_KEYS = new Set(), DRAFT_PENDING = new Map(), AUTO_DRAFTS = new Set();
-let DRAFT_WARNED = false;
-/* Reload the list of drafts for the current person (after a person is chosen). */
-async function draftsRefresh(){
-  const p = draftPrefix(draftScope());
-  try{ const ks = await (await idb()).keys("drafts", p); if (draftPrefix(draftScope())!==p) return; DRAFT_KEYS.clear(); ks.forEach(k=>DRAFT_KEYS.add(k)); }
-  catch(e){ console.error("drafts list", e); }
+/* An older draft waiting for "Restore / Discard" is moved here, so new typing is kept under the normal key meanwhile. */
+const DRAFT_PREV = "|~prev";
+/* Owner decision D8 pending (privacy: how long typing is kept on a phone). null = no expiry yet. A number = drafts older
+   than that many days are deleted at start-up. */
+const DRAFT_MAX_AGE_DAYS = null;
+/* Never kept in a draft or restored: every readings check (safety ticks), and the cancel statements. Forms add their own
+   (leak test result, cancel "state left in") with opts.safety. */
+const SAFETY_NODRAFT = new Set(Object.values(READINGS).flatMap(t=>t.checks.map(c=>c[0])).concat(["nw","lo"]));
+const SAFETY_HINT = "Safety checks are never restored — tick them again.";
+/* Drafts stored for the person using the app (keys), saves waiting for the 400 ms pause, saves running, failed saves. */
+const DRAFT_KEYS = new Set(), DRAFT_PENDING = new Map(), AUTO_DRAFTS = new Set(), DRAFT_FAILED = new Set();
+let DRAFT_WARNED = false, DRAFT_SAVING = 0, DRAFT_REFRESH = null, DRAFT_AGED = false;
+/* Keys added / removed while the list is being re-read (so a refresh never undoes them). */
+const DRAFT_DIRTY = new Set();
+const draftKeyAdd = k=>{ DRAFT_KEYS.add(k); DRAFT_DIRTY.add(k); };
+const draftKeyDel = k=>{ DRAFT_KEYS.delete(k); DRAFT_DIRTY.add(k); DRAFT_FAILED.delete(k); };
+const draftJobOf = (p, k)=> decodeURIComponent(k.slice(p.length).split("|")[0]);
+/* Reload the list of drafts for the current person (after a person is chosen and after each live sync). Also deletes the
+   drafts of jobs that are now closed, and (technician / Solo) of jobs reassigned to someone else: they can't be opened
+   again. A job that is not loaded keeps its drafts. DRAFT_MAX_AGE_DAYS (if set) is applied once per page load. */
+function draftsRefresh(){
+  /* One refresh at a time; a call while one runs runs again after it (so the newest person / jobs are used). */
+  if (DRAFT_REFRESH){ DRAFT_REFRESH.again = true; return DRAFT_REFRESH; }
+  const run = DRAFT_REFRESH = draftsRefresh1().finally(()=>{ const again = run.again; DRAFT_REFRESH = null; if (again) draftsRefresh(); });
+  return run;
 }
-/* A draft for a job that is now closed (or no longer loaded) can't be opened again, so it doesn't count for the warning
-   (it stays stored). "-" = a new job not saved yet. */
-const draftsUnsaved = ()=>{
+async function draftsRefresh1(){
   const p = draftPrefix(draftScope());
-  const live = k=>{ if (!k.startsWith(p)) return false; const jid = decodeURIComponent(k.slice(p.length).split("|")[0]); if (jid==="-") return true; const j = jobById(jid); return !!j && !isClosed(j); };
-  return DRAFT_PENDING.size>0 || [...DRAFT_KEYS].some(live);
+  if (!S.userId) return;
+  DRAFT_DIRTY.clear();
+  try{
+    const api = await idb(); const ks = await api.keys("drafts", p);
+    if (draftPrefix(draftScope())!==p) return;
+    const gone = [];
+    ks.forEach(k=>{ const jid = draftJobOf(p, k); if (jid==="-") return; const j = jobById(jid);
+      if (j && (isClosed(j) || (isField() && (j.technicianId||null)!==S.userId))) gone.push(k); });
+    if (DRAFT_MAX_AGE_DAYS && !DRAFT_AGED){
+      DRAFT_AGED = true; const lim = Date.now()-DRAFT_MAX_AGE_DAYS*DAY;
+      for (const k of ks){ if (gone.includes(k)) continue; try{ const d = await api.get("drafts", k); if (d && Number.isFinite(ts(d.at)) && ts(d.at) < lim) gone.push(k); }catch(e){ console.error(e); } }
+    }
+    const open = new Set([...AUTO_DRAFTS].filter(h=>h.root.isConnected).flatMap(h=>[h.key, h.key+DRAFT_PREV]));
+    for (const k of gone){ if (open.has(k)) continue; try{ await api.del("drafts", k); }catch(e){ console.error("draft delete", e); } }
+    const next = new Set(ks.filter(k=>!gone.includes(k) || open.has(k)));
+    DRAFT_DIRTY.forEach(k=>{ if (DRAFT_KEYS.has(k)) next.add(k); else next.delete(k); });
+    [...DRAFT_KEYS].forEach(k=>{ if (k.startsWith(p)) DRAFT_KEYS.delete(k); });
+    next.forEach(k=>DRAFT_KEYS.add(k));
+  }catch(e){ console.error("drafts list", e); }
+}
+/* Delete every draft of one mode ("preview" on "Reset example data"). */
+async function draftsClearMode(m){
+  try{ const api = await idb(); const pre = encodeURIComponent(m)+"|";
+    for (const k of await api.keys("drafts", pre)){ await api.del("drafts", k); DRAFT_KEYS.delete(k); DRAFT_FAILED.delete(k); } }
+  catch(e){ console.error("drafts clear", e); }
+}
+/* The browser warns before leaving only when typing is not yet stored safely on this phone: a save waiting or running, a
+   save that failed, or a store that is lost on reload (memory only). Drafts already stored don't count. */
+const draftsUnsaved = ()=>{
+  if (DRAFT_PENDING.size>0 || DRAFT_SAVING>0 || DRAFT_FAILED.size>0) return true;
+  if (OFF_KIND!=="memory") return false;
+  const p = draftPrefix(draftScope());
+  const live = k=>{ if (!k.startsWith(p)) return false; const jid = draftJobOf(p, k); if (jid==="-") return true; const j = jobById(jid); return !!j && !isClosed(j); };
+  return [...DRAFT_KEYS].some(live);
 };
 function draftFlushAll(){ [...DRAFT_PENDING.values()].forEach(fn=>{ try{ fn(); }catch(e){ console.error(e); } }); }
 const dSame = (a, b)=> (!a && !b && typeof a!=="object" && typeof b!=="object") || JSON.stringify(a??"")===JSON.stringify(b??"");
+/* opts: name, jobId, skip (names never kept), safety (names never kept — safety; a hint is shown after a restore),
+   fixed (names chosen by the caller, e.g. the customer when "New job" is opened from a customer: a restore never changes
+   them), stamp, noConflict, at, detachedOk. */
 function autoDraft(root, opts){
   opts = opts||{};
   if (!root || !opts.name) return null;
   const sc = draftScope(); if (!sc.user) return null;
-  const key = draftKeyOf(sc, opts.jobId, opts.name), skip = new Set(opts.skip||[]);
-  const fields = ()=> $$("input[name],select[name],textarea[name]", root).filter(f=> f.type!=="file" && f.type!=="hidden" && f.type!=="password" && !skip.has(f.name) && !f.dataset.nodraft);
-  const keyed = ()=>{ const n = {}; return fields().map(f=>{ const i = n[f.name]||0; n[f.name] = i+1; return [f.name+"#"+i, f]; }); };
+  const key = draftKeyOf(sc, opts.jobId, opts.name), prevKey = key+DRAFT_PREV, skip = new Set(opts.skip||[]), fixed = new Set(opts.fixed||[]);
+  const isSafety = n=> SAFETY_NODRAFT.has(n) || (opts.safety||[]).includes(n);
+  const allNamed = ()=> $$("input[name],select[name],textarea[name]", root);
+  const fields = ()=> allNamed().filter(f=> f.type!=="file" && f.type!=="hidden" && f.type!=="password" && !skip.has(f.name) && !isSafety(f.name) && !f.dataset.nodraft);
+  /* Radios are keyed by their value (name=value), other fields by position (name#i). */
+  const keyed = ()=>{ const n = {}; return fields().map(f=>{ if (f.type==="radio") return [f.name+"="+f.value, f]; const i = n[f.name]||0; n[f.name] = i+1; return [f.name+"#"+i, f]; }); };
+  const nameOfKey = k=>{ const i = Math.max(k.lastIndexOf("#"), k.lastIndexOf("=")); return i<0 ? k : k.slice(0, i); };
   const valOf = f=> f.type==="checkbox" || f.type==="radio" ? !!f.checked : f.multiple ? [...f.selectedOptions].map(o=>o.value) : f.value;
   const read = ()=>{ const o = {}; keyed().forEach(([k,f])=>{ o[k] = valOf(f); }); return o; };
   const edited = (vals, base)=> Object.keys(vals).filter(k=> !dSame(vals[k], base[k]));
   const base0 = read();
-  let base = base0, timer = 0, paused = true, bar = null;
-  const drop = async ()=>{ DRAFT_KEYS.delete(key); try{ await (await idb()).del("drafts", key); }catch(e){ console.error("draft delete", e); } };
+  /* The draft's own changes that this form can show (never a safety field, never a field no longer on the form). */
+  const mineOf = d=> Object.keys(d.vals||{}).filter(k=> k in base0 && !isSafety(nameOfKey(k)) && !dSame(d.vals[k], (d.base||{})[k]));
+  let base = base0, timer = 0, paused = true, bar = null, stopped = false;
+  const api = ()=> idb();
+  const drop = async ()=>{ draftKeyDel(key); try{ await (await api()).del("drafts", key); }catch(e){ console.error("draft delete", e); } };
+  const dropPrev = async ()=>{ draftKeyDel(prevKey); try{ await (await api()).del("drafts", prevKey); }catch(e){ console.error("draft delete", e); } };
+  /* "Viewing as" changed (or the mode): this form's typing is no longer kept for anyone. */
+  const scopeOk = ()=> draftPrefix(draftScope())===draftPrefix(sc);
   const save = async ()=>{
     clearTimeout(timer); timer = 0; DRAFT_PENDING.delete(key);
-    if (paused) return;
+    if (paused || stopped) return;
+    if (!scopeOk()){ stopped = true; return; }
     const vals = read();
     if (!edited(vals, base).length){ await drop(); return; }
-    const rec = Object.assign({}, sc, {jobId:opts.jobId||null, name:opts.name, at:now(), base, vals, stamp:opts.stamp??null});
-    DRAFT_KEYS.add(key);
-    try{ await (await idb()).put("drafts", key, rec); }
-    catch(e){ console.error("draft save", e); if (!DRAFT_WARNED){ DRAFT_WARNED = true; toast("Couldn't keep a copy of your typing on this phone (storage full or blocked). Save before leaving this page.", "bad"); } }
+    const cids = {}; Object.entries(root._cids||{}).forEach(([s, c])=>{ if (c && c.tried && SAFE_ID.test(String(c.id||""))) cids[s] = Object.assign({id:c.id, tried:true}, c.ref ? {ref:String(c.ref)} : {}); });
+    const rec = Object.assign({}, sc, {jobId:opts.jobId||null, name:opts.name, at:now(), base, vals, stamp:opts.stamp??null, cids});
+    draftKeyAdd(key); DRAFT_SAVING++;
+    try{ await (await api()).put("drafts", key, rec); DRAFT_FAILED.delete(key); }
+    catch(e){ console.error("draft save", e); DRAFT_FAILED.add(key); if (!DRAFT_WARNED){ DRAFT_WARNED = true; toast("Couldn't keep a copy of your typing on this phone (storage full or blocked). Save before leaving this page.", "bad"); } }
+    finally{ DRAFT_SAVING--; }
   };
-  const schedule = ()=>{ if (paused) return; clearTimeout(timer); timer = setTimeout(save, 400); DRAFT_PENDING.set(key, save); };
+  const schedule = ()=>{ if (paused || stopped) return; if (!scopeOk()){ stopped = true; return; } clearTimeout(timer); timer = setTimeout(save, 400); DRAFT_PENDING.set(key, save); };
   root.addEventListener("input", schedule); root.addEventListener("change", schedule);
   const hide = ()=>{ if (bar){ bar.remove(); bar = null; } };
   const label = f=> f.closest(".field")?.querySelector("label")?.textContent.replace(/\s*\*\s*$/,"").trim() || f.closest("label")?.textContent.trim().slice(0,60) || f.name;
   const shown = (f, v)=> f.type==="checkbox" || f.type==="radio" ? (v ? "ticked" : "not ticked") : f.tagName==="SELECT" ? ([...f.options].find(o=>o.value===v)?.textContent || v || "empty") : (String(v??"").trim() || "empty");
-  /* Fill the form from the draft. Only the fields the user changed in the draft; disabled fields are left alone. */
+  /* Fill the form from the draft. Only the fields the user changed in the draft; disabled fields and the fields the caller
+     chose (fixed) are left alone. */
   const restore = d=>{
     const dv = d.vals||{}, db0 = d.base||{}, cur = base0;
-    const mine = Object.keys(dv).filter(k=> !dSame(dv[k], db0[k]));
+    const mine = mineOf(d);
     const theirs = opts.noConflict ? [] : mine.filter(k=> k in cur && !dSame(cur[k], db0[k]) && !dSame(cur[k], dv[k]));
     const skipped = [];
-    $$(".draftconf", root).forEach(x=>x.remove());
+    $$(".draftconf,.draftsafe", root).forEach(x=>x.remove());
     keyed().forEach(([k, f])=>{
       if (!mine.includes(k)) return;
-      if (f.disabled){ skipped.push(label(f)); return; }
+      if (f.disabled || fixed.has(f.name)){ if (!dSame(valOf(f), dv[k])) skipped.push(label(f)); return; }
       const v = dv[k];
       if (f.type==="radio"){ if (!v) return; f.checked = true; }
       else if (f.type==="checkbox") f.checked = !!v;
@@ -1709,37 +1876,61 @@ function autoDraft(root, opts){
         host.appendChild(el(`<div class="hint draftconf">Changed by someone else since you typed this (now: ${esc(shown(f, cur[k]))}). Check before saving.</div>`));
       }
     });
+    /* Ids of new records already tried from this draft: a retry uses them (no second copy). */
+    if (d.cids && typeof d.cids==="object"){ const m = root._cids || (root._cids = {}); Object.entries(d.cids).forEach(([s, c])=>{ if (c && SAFE_ID.test(String(c.id||"")) && !m[s]) m[s] = Object.assign({id:String(c.id), tried:true}, typeof c.ref==="string" ? {ref:c.ref} : {}); }); }
     /* The base keeps the draft's base for the fields restored here (so a conflict stays visible until saved). */
     base = Object.assign({}, base0); mine.forEach(k=>{ base[k] = db0[k]; });
-    if (skipped.length) toast(`Not restored (locked or no longer offered): ${skipped.join(", ")}.`, "bad");
+    if (skipped.length) toast(`Not restored (locked, chosen here or no longer offered): ${skipped.join(", ")}.`, "bad");
+    if (allNamed().some(f=> isSafety(f.name) && f.type!=="hidden")){
+      const hint = el(`<div class="callout warn draftsafe" role="status">${icon("alert","sm")}<div>${esc(SAFETY_HINT)}</div></div>`);
+      const at = opts.at || $(".fsteps", root) || $(".mh", root) || $(".card-h", root);
+      if (at && at.parentNode===root) at.after(hint); else root.prepend(hint);
+    }
   };
   const showBar = d=>{
     const t = Number.isFinite(ts(d.at)) ? (sameDay(d.at, now()) ? fmtTime(d.at) : fmtDate(d.at)) : "earlier";
     const stampChg = !opts.noConflict && (opts.stamp??null)!==(d.stamp??null);
     bar = el(`<div class="callout warn draftbar" role="status">${icon("history","sm")}<div class="dbtx"><b>Restore unsaved entries from ${esc(t)}?</b>${stampChg?`<div class="hint">This record was changed by someone else since then. Check every field before saving.</div>`:""}</div><button type="button" class="btn sm primary" data-drestore>Restore</button><button type="button" class="btn sm" data-ddiscard>Discard</button></div>`);
-    $("[data-drestore]", bar).addEventListener("click", ()=>{ hide(); restore(d); paused = false; schedule(); });
-    $("[data-ddiscard]", bar).addEventListener("click", ()=>{ hide(); paused = false; drop(); });
+    $("[data-drestore]", bar).addEventListener("click", ()=>{ hide(); restore(d); paused = false; dropPrev(); schedule(); });
+    $("[data-ddiscard]", bar).addEventListener("click", ()=>{ hide(); paused = false; dropPrev(); schedule(); });
     const at = opts.at || $(".fsteps", root) || $(".mh", root) || $(".card-h", root);
     if (at && at.parentNode===root) at.after(bar); else root.prepend(bar);
   };
-  /* Look for a saved draft. Typing is not saved until this check is done (so an old draft is never overwritten unseen). */
+  /* Look for a saved draft. An older draft is moved to the "previous" key (prevKey) first and offered with Restore / Discard;
+     new typing is kept under the normal key meanwhile. If it can't be moved, typing is not saved until it is answered (an
+     old draft is never overwritten unseen). */
   (async ()=>{
-    let d = null;
-    try{ d = await (await idb()).get("drafts", key); }catch(e){ console.error("draft read", e); }
+    let d = null, p = null, a = null;
+    try{ a = await api(); d = await a.get("drafts", key); }catch(e){ console.error("draft read", e); }
+    try{ if (a) p = await a.get("drafts", prevKey); }catch(e){ console.error("draft read", e); }
     if (!root.isConnected && !opts.detachedOk){ paused = false; return; }
-    if (d && draftScopeOk(d) && d.name===opts.name && (d.jobId||null)===(opts.jobId||null) && d.vals && typeof d.vals==="object"){
-      const mine = Object.keys(d.vals).filter(k=> !dSame(d.vals[k], (d.base||{})[k]));
-      if (mine.some(k=> !dSame(d.vals[k], base0[k]))){ DRAFT_KEYS.add(key); showBar(d); return; }
-      await drop();
+    const ok = x=> !!x && draftScopeOk(x) && x.name===opts.name && (x.jobId||null)===(opts.jobId||null) && !!x.vals && typeof x.vals==="object";
+    const useful = x=> ok(x) && mineOf(x).some(k=> !dSame(x.vals[k], base0[k]));
+    /* Both kept (typing done while an older draft's bar was not answered, then the page was reloaded): offered as one — the
+       older draft's changes plus the newer ones (newer wins on the same field). */
+    const merge = (older, newer)=>{ const vals = {}, base = {}; [older, newer].forEach(x=> mineOf(x).forEach(k=>{ vals[k] = x.vals[k]; base[k] = (x.base||{})[k]; }));
+      return Object.assign({}, newer, {vals, base, cids:Object.assign({}, older.cids||{}, newer.cids||{}), stamp:older.stamp??newer.stamp??null}); };
+    let cand = null, held = false;
+    if (useful(d)){
+      cand = useful(p) ? merge(p, d) : d;
+      try{ await a.put("drafts", prevKey, cand); draftKeyAdd(prevKey); await drop(); }catch(e){ console.error("draft move", e); held = true; cand = d; }
+    } else {
+      if (d) await drop();
+      if (useful(p)){ cand = p; draftKeyAdd(prevKey); }
+      else if (p){ try{ await a.del("drafts", prevKey); }catch(e){ console.error(e); } draftKeyDel(prevKey); }
     }
+    if (cand){ showBar(cand); if (held){ draftKeyAdd(key); return; } }
     paused = false;
     if (edited(read(), base).length) schedule();
   })();
   const h = {root, key,
-    /* The save to the server worked: forget the draft; what is in the form now is the new base. */
-    done: async ()=>{ clearTimeout(timer); timer = 0; DRAFT_PENDING.delete(key); hide(); $$(".draftconf", root).forEach(x=>x.remove()); base = read(); paused = false; await drop(); },
-    /* The user threw the changes away ("Discard changes?" → Discard). */
-    discard: async ()=>{ clearTimeout(timer); timer = 0; DRAFT_PENDING.delete(key); hide(); paused = true; await drop(); }};
+    /* The save to the server worked: forget this draft; what is in the form now is the new base. An older draft still
+       waiting for "Restore / Discard" is kept (it is offered again next time if it still differs). */
+    done: async ()=>{ clearTimeout(timer); timer = 0; DRAFT_PENDING.delete(key); hide(); $$(".draftconf,.draftsafe", root).forEach(x=>x.remove()); base = read(); paused = false; root._cids = {}; await drop(); },
+    /* The user threw the changes away ("Discard changes?" → Discard). The older draft is only deleted if its bar was answered. */
+    discard: async ()=>{ clearTimeout(timer); timer = 0; DRAFT_PENDING.delete(key); hide(); paused = true; await drop(); },
+    /* Save now (e.g. a new record's id was just tried). */
+    touch: ()=>{ schedule(); }};
   root._draft = h;
   AUTO_DRAFTS.forEach(x=>{ if (!x.root.isConnected) AUTO_DRAFTS.delete(x); }); AUTO_DRAFTS.add(h);
   return h;
@@ -1747,13 +1938,14 @@ function autoDraft(root, opts){
 /* Call after a successful save of a form that has a draft. Not awaited by callers that redraw at once (the delete is queued
    before any new read, so a redrawn form never sees the old draft). */
 const draftDone = root=> root && root._draft ? root._draft.done() : Promise.resolve();
-/* Leaving the page with typing not saved to the server: the browser asks first. Pending draft saves are started now. */
+/* Leaving the page with typing not stored on this phone yet: the browser asks first. Pending draft saves are started now. */
 window.addEventListener("beforeunload", e=>{
   draftFlushAll();
   if (!draftsUnsaved()) return;
   e.preventDefault(); e.returnValue = ""; return "";
 });
 window.addEventListener("pagehide", draftFlushAll);
+document.addEventListener("visibilitychange", ()=>{ if (document.visibilityState==="hidden") draftFlushAll(); });
 const MAX_INLINE = 700*1024;
 function fileProblem(file){
   const t = String(file.type||"").toLowerCase();
@@ -3450,7 +3642,9 @@ function techWarnings(techId, whenIso, trade, excludeId, opts){
   (u.credentials||[]).forEach(c=>{ if (c.expires && ts(c.expires) < t) out.push(`${u.name}'s ${c.name} expires before this job (${fmtDateOnly(c.expires)}).`); });
   return out;
 }
-/* pre (new job only, from the calendar): {technicianId, scheduledAt, durationMin} to start with. */
+/* pre (new job only): {technicianId, scheduledAt, durationMin} from the calendar, {customerId, equipmentId} from a customer or
+   an equipment page. Applied before the draft starts, so an untouched prefilled form keeps no draft, and a restore never
+   changes the customer / equipment chosen here. */
 function openJobForm(j, pre){
   const editing = !!j;
   const pv = !j && pre && typeof pre==="object" ? pre : {};
@@ -3536,6 +3730,9 @@ function openJobForm(j, pre){
   ["technicianId","scheduledAt","requiredTrade","equipmentId","siteAddress","durationMin","requiredLicence","supervisorId","supervisionType","firstActivation","g3Task"].forEach(n=> f[n].addEventListener("change", warn));
   f.tpl?.addEventListener("change", ()=>{ const k = f.tpl.value; if (k && Object.hasOwn(TASK_TEMPLATES, k)) f.tasks.value = TASK_TEMPLATES[k].join("\n"); });
   fillEquip(); warn();
+  const preFixed = [];
+  if (!editing && pv.customerId && customerById(pv.customerId)){ f.customerId.value = pv.customerId; f.customerId.dispatchEvent(new Event("change")); preFixed.push("customerId"); }
+  if (!editing && pv.equipmentId && [...f.equipmentId.options].some(o=>o.value===pv.equipmentId)){ f.equipmentId.value = pv.equipmentId; f.equipmentId.dispatchEvent(new Event("change")); preFixed.push("equipmentId"); }
   /* Values when the form was opened. On save only the fields the user changed are written, so a stale form
      doesn't undo changes made on another device meanwhile. (Time is compared at minute precision, as the form shows it.) */
   const FIELDS = ["customerId","siteAddress","scheduledAt","technicianId","requiredTrade","jobType","priority","equipmentId","durationMin","requiredLicence","supervisorId","supervisionType","firstActivation","g3Task"];
@@ -3544,7 +3741,7 @@ function openJobForm(j, pre){
   const formVal = k=> k==="siteAddress" ? f.siteAddress.value.trim() : k==="firstActivation" ? f.firstActivation.checked : f[k].value;
   const open0 = {}; FIELDS.forEach(k=> open0[k] = formVal(k));
   /* Offline round 1: kept on this phone (draft only — saving needs signal). A new job has no record to compare with. */
-  autoDraft(b, {jobId:j?.id||null, name:editing?"jobEdit":"jobNew", skip:["refNumber","tpl"], noConflict:!editing});
+  autoDraft(b, {jobId:j?.id||null, name:editing?"jobEdit":"jobNew", skip:["refNumber","tpl"], noConflict:!editing, fixed:preFixed});
   /* Owner decision D1: a job without gas rules can't be linked to an appliance with an open red tag. Checked on red tags just
      re-read (freshHazards). m: the job as it would be saved. true = refused (message shown on the equipment field). */
   const eqTagRefused = m=>{
@@ -3563,9 +3760,11 @@ function openJobForm(j, pre){
     const when = validDate(f.scheduledAt.value); if (!when){ fieldErr(f.scheduledAt, "Enter a valid date and time."); return; }
     if (customerId==="__new"){
       const name = f.newName.value.trim(); if (!name){ fieldErr(f.newName, "Enter the new customer's name."); return; }
-      customerId = uid("cust"); const c = {name, phone:f.newPhone.value.trim(), email:"", address:siteAddress, createdAt:now()};
-      if (!(await writeDoc("customers/"+customerId, c))) return;
-      S.customers.push(Object.assign({id:customerId}, c));
+      /* One customer id per form (kept across retries and in the draft): a retry after a late write finds it, never a second one. */
+      let c = {name, phone:f.newPhone.value.trim(), email:"", address:siteAddress, createdAt:now()};
+      const cr = await createOnce(b, "cust", "cust", "customers", c); if (!cr.ok) return;
+      customerId = cr.id; if (cr.existed && cr.data) c = cr.data;
+      if (!customerById(customerId)) S.customers.push(Object.assign({id:customerId}, c));
       /* Point the form at the saved customer so a retry doesn't create a second one. */
       f.customerId.insertBefore(el(`<option value="${esc(customerId)}">${esc(name)}</option>`), f.customerId.lastElementChild);
       f.customerId.value = customerId; $$(".newc", b).forEach(n=>n.hidden=true);
@@ -3706,14 +3905,30 @@ function openJobForm(j, pre){
     /* Unassigned: the creator's team when they manage exactly one team (so it shows in that team's tray), else none. */
     all.teamId = all.technicianId ? jobTeamFor({}, all.technicianId) : (managedTeams(S.userId).length===1 ? managedTeams(S.userId)[0].id : null);
     all.tz = "America/Toronto";
-    const id = uid("job");
-    const ref = await uniqueRef(f.refNumber.value.trim()); if (!ref) return;
-    const job = Object.assign({refNumber:ref, status:"assigned", leakTest:{status:"not_set"}, createdAt:now(), createdBy:me()?.name||ROLE_LABELS[S.role]}, all);
-    { const tasks = parseTasks(f.tasks.value, "office"); if (tasks.length) job.tasks = tasks; }
-    if (!(await writeDoc("jobs/"+id, job))) return;
-    S.jobs.push(Object.assign({id}, job)); S.jobSub[id] = emptySub();
+    /* One job id per form (kept across retries and in the draft). A retry first reads that id: if the earlier try arrived
+       late, it is that job (same JOB number) — nothing is written again and the follow-up steps below run once. */
+    const jc = formCid(b, "job", "job"), id = jc.id;
+    let job = null;
+    if (jc.tried){
+      const chk = await createCheck("jobs/"+id);
+      if (chk.state==="unknown"){ createUnknown("jobs/"+id, chk); return; }
+      if (chk.state==="yes"){ job = Object.assign({}, chk.data||{}); writeNote(true, null, "jobs/"+id); }
+    }
+    if (!job){
+      /* The number tried before is reused when still free (never a second JOB number for the same job). */
+      const ref = await uniqueRef(jc.ref || f.refNumber.value.trim()); if (!ref) return;
+      jc.ref = ref;
+      job = Object.assign({refNumber:ref, status:"assigned", leakTest:{status:"not_set"}, createdAt:now(), createdBy:me()?.name||ROLE_LABELS[S.role]}, all);
+      { const tasks = parseTasks(f.tasks.value, "office"); if (tasks.length) job.tasks = tasks; }
+      const wr = await writeDocR("jobs/"+id, job); jc.tried = true;
+      if (!wr.ok){ b._draft?.touch(); return; }
+    }
+    if (!jobById(id)) S.jobs.push(Object.assign({id}, job)); S.jobSub[id] = S.jobSub[id] || emptySub();
     await logEvent(id, "created", {note:job.technicianId?`Assigned to ${userById(job.technicianId)?.name}`:"Waiting for a technician"});
-    if (f.notes.value.trim()){ const n = {text:f.notes.value.trim(), by:me()?.name||"Dispatcher", byId:S.userId, at:now()}; const nid = await addDoc("jobs/"+id+"/notes", n, `${job.refNumber} was created, but the note couldn't be saved. Add it again on the job.`); if (nid) sub(id).notes.unshift(Object.assign({id:nid}, n)); }
+    if (f.notes.value.trim()){ const n = {text:f.notes.value.trim(), by:me()?.name||"Dispatcher", byId:S.userId, at:now()};
+      const nr = await createOnce(b, "note", "n", "jobs/"+id+"/notes", n, true);
+      if (nr.ok) sub(id).notes.unshift(Object.assign({id:nr.id}, nr.existed && nr.data ? nr.data : n));
+      else toast(nr.timedOut ? writeFailMsg(nr.error, nr) : `${job.refNumber} was created, but the note couldn't be saved. Add it again on the job.`, "bad"); }
     if (job.technicianId) await notify(`New job ${job.refNumber} for you · ${fmtDate(job.scheduledAt)}.`, {toUser:job.technicianId, jobId:id});
     if (job.supervisorId) await logSupervision(jobById(id), {});
     draftDone(b); closeOverlay(); toast(`${job.refNumber} created.`); openJob(id);
@@ -3808,9 +4023,9 @@ function jobReadings(j, s){
   const bar = editable ? addBar() : null; if (bar) $("[data-bar]", form).appendChild(bar.node);
   /* Round 16 C-4: info hint only (no threshold changed). */
   if (form.coAirFree){ const bh = ()=>{ $("[data-boilerco]", form).hidden = !boilerCoHint(j, form.coAirFree.value); }; form.coAirFree.addEventListener("input", bh); bh(); }
-  /* Offline round 1: typed readings are kept on this phone until saved. "Left safe" is never kept or restored: it is a
-     safety statement tied to the red tag state when it is ticked, so it must be ticked again. */
-  if (editable) autoDraft(form, {jobId:j.id, name:"readings", skip:["leftSafe"], stamp:r.savedAt||null});
+  /* Offline round 1: typed readings are kept on this phone until saved. No safety check (the ticks, incl. "left safe") is
+     ever kept or restored (SAFETY_NODRAFT): each must be ticked again. */
+  if (editable) autoDraft(form, {jobId:j.id, name:"readings", safety:def.checks.map(c=>c[0]), stamp:r.savedAt||null});
   onSubmit(form, async ()=>{
     const out = {};
     const prev = j.readings||{};
@@ -4135,8 +4350,9 @@ function jobNotes(j, s){
       if (up.failed){ toast(`${up.failed} file(s) couldn't be uploaded. Nothing was saved — your note is still here.`, "bad"); return; }
       const rec = {text, by:me()?.name||ROLE_LABELS[S.role], byId:S.userId, at:now()};
       if (up.saved.length) rec.attachments = up.saved;
-      const id = await addDoc("jobs/"+j.id+"/notes", rec); if (!id) return;
-      sub(j.id).notes.unshift(Object.assign({id}, rec)); ta.value = ""; bar.clear(); draftDone($("#nbox", wrap));
+      /* Fixed id per note (kept across retries and in the draft): a late write is found, never saved twice. */
+      const cr = await createOnce($("#nbox", wrap), "note", "n", "jobs/"+j.id+"/notes", rec); if (!cr.ok) return;
+      const id = cr.id; if (!liveNotes(sub(j.id)).some(x=>x.id===id)) sub(j.id).notes.unshift(Object.assign({id}, cr.existed && cr.data ? cr.data : rec)); ta.value = ""; bar.clear(); draftDone($("#nbox", wrap));
       const target = isField() ? {toRole:"supervisor", jobId:j.id} : (j.technicianId?{toUser:j.technicianId, jobId:j.id}:null);
       if (target) await notify(`${rec.by} added a note on ${j.refNumber}.`, target);
       toast("Note added."); renderMain();
@@ -4300,7 +4516,7 @@ function leakForm(j){
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
   const bar = addBar({textarea:b.notes}); $("[data-bar]", b).appendChild(bar.node);
   showModal(b);
-  autoDraft(b, {jobId:j.id, name:"leak", stamp:leakStamp(j)});
+  autoDraft(b, {jobId:j.id, name:"leak", safety:["result"], stamp:leakStamp(j)}); /* the result is a safety record: never restored */
   onSubmit(b, async ()=>{
     if (!(await freshJob(j, EDITABLE_READING_STATUSES))){ closeOverlay(); return; }
     if (!jobGate(j)) return;
@@ -4434,8 +4650,8 @@ function materialForm(j){
     if (more.failed){ toast(`${more.failed} file(s) couldn't be uploaded. Nothing was saved — your entries are still here.`, "bad"); return; }
     const rec = {description, qty, unitCost, source:b.source.value, receiptUrl:up.url, receiptAssetId:up.assetId, receiptType:file?String(file.type||""):null, status:"pending", by:me()?.name||"", byId:S.userId, at:now()};
     if (more.saved.length) rec.attachments = more.saved;
-    const id = await addDoc("jobs/"+j.id+"/materials", rec); if (!id) return;
-    sub(j.id).materials.unshift(Object.assign({id}, rec));
+    const cr = await createOnce(b, "material", "m", "jobs/"+j.id+"/materials", rec); if (!cr.ok) return;
+    const id = cr.id; if (!sub(j.id).materials.some(x=>x.id===id)) sub(j.id).materials.unshift(Object.assign({id}, cr.existed && cr.data ? cr.data : rec));
     await notify(`New expense on ${j.refNumber}: ${rec.description} (${money(lineTotal(rec))}).`, {toRole:"accountant", jobId:j.id});
     draftDone(b); closeOverlay(); toast("Saved and sent to accounting."); renderMain();
   });
@@ -4619,13 +4835,15 @@ function hazardReportForm(j, draft){
   const ov = showModal(b); ov._keep = true;
   /* Files already uploaded by an earlier try (or a saved draft): reused, never uploaded again. */
   const upMap = new Map(); const preUp = fromRt ? [] : objList(draft?.uploaded);
+  /* One report id per form (or the one kept in its saved draft): a send after a late write finds it, never a second report. */
+  const hzr = !fromRt && draft && SAFE_ID.test(String(draft.newHzrId||"")) ? {id:String(draft.newHzrId), tried:draft.newHzrTried!==false} : {id:uid("hzr"), tried:false};
   /* Keep the report on this phone (server not reachable, or the save failed). Never silently dropped. */
   const keep = async (description, immediate)=>{
     if (PREVIEW_FALLBACK){ toast("Example data only — this hazard report is NOT kept (not on this phone either). Call your supervisor now, and send it again when the server can be reached.", "bad"); return false; }
     const pend = bar.pending().filter(it=>!upMap.has(it));
     const di = await draftItems(pend);
     const res = rtKeepDraft({key:!fromRt && draft?.key ? draft.key : HZ_DRAFT+uid("d"), kind:"hzreport", at:draft && !fromRt ? draft.at : now(), by:me()?.name||draft?.by||"", byId:S.userId||draft?.byId||null, jobId:j.id,
-      description, immediate, uploaded:preUp.concat([...upMap.values()]), items:di.list, itemsDropped:di.dropped});
+      description, immediate, uploaded:preUp.concat([...upMap.values()]), items:di.list, itemsDropped:di.dropped, newHzrId:hzr.id, newHzrTried:hzr.tried});
     if (!res.ok){ toast("The hazard report couldn't be sent and couldn't be kept on this phone (storage full or blocked). Don't close this form — call your supervisor and try again.", "bad"); return false; }
     if (fromRt && draft?.key) lsRemove(draft.key);
     ov._keep = false; bar.stop(); closeOverlay();
@@ -4650,14 +4868,16 @@ function hazardReportForm(j, draft){
     try{ const snap = await db.doc("jobs/"+j.id).get(); if (snap && snap.exists){ const d = snap.data()||{}; Object.keys(j).forEach(k=>{ if (k!=="id") delete j[k]; }); Object.assign(j, d); } }catch(e){ console.error(e); }
     try{ const tms = await db.collection("teams").get(); mergeList("teams", tms.docs); }catch(e){ console.error(e); }
     const u = me(), at = now(), tg = hzReportTargets(j);
-    const rec = {jobId:j.id, equipmentId:j.equipmentId||null, customerId:j.customerId||null, siteAddress:String(j.siteAddress||""), description, immediate:imm==="yes",
+    let rec = {jobId:j.id, equipmentId:j.equipmentId||null, customerId:j.customerId||null, siteAddress:String(j.siteAddress||""), description, immediate:imm==="yes",
       attachments:saved, status:"open", by:u?.name||"", byId:S.userId||null, byLic:licOf(u), at, supervisorId:j.supervisorId||null, notifiedIds:tg.users, notifiedRoles:tg.roles};
     if (draft) rec.savedOnPhoneAt = String(draft.at||"");
     if (fromRt) rec.fromRedTagDraft = true;
     if (saved.length && rtTooBig(rec)){ toast(RT_BIG+RT_KEEP, "bad"); return; }
-    const id = uid("hzr");
-    if (!(await writeDoc("hzreports/"+id, rec))){ await keep(description, imm==="yes"); return; }
-    S.hzreports.push(Object.assign({id}, rec)); ov._keep = false; bar.stop();
+    const id = hzr.id;
+    const wr = await createDocR("hzreports/"+id, rec, false, hzr.tried); hzr.tried = true;
+    if (!wr.ok){ await keep(description, imm==="yes"); return; }
+    if (wr.existed && wr.data){ rec = Object.assign({}, wr.data); toast("This hazard report had already reached the server from an earlier try — it was not sent twice.", "bad"); }
+    if (!objList(S.hzreports).some(x=>x && x.id===id)) S.hzreports.push(Object.assign({id}, rec)); ov._keep = false; bar.stop();
     await markGasRecords(j);
     if (draft?.key) lsRemove(draft.key);
     await logEvent(j.id, "hazard", {note:`Hazard reported by ${rec.by} (${rec.byLic}) — ${rec.immediate?"immediate":"not immediate"}: ${description}${saved.length?` · ${saved.length} attachment(s)`:""}${draft?` · saved on the phone ${fmtDate(draft.at)}${fromRt?" (as a red tag draft)":""}, sent later`:""} · waiting for a G2/G1 to write the red tag`, hzReportId:id});
@@ -4763,10 +4983,10 @@ async function hzRelinkPending(){
 function hzLinkForm(r, j){
   const tags = S.hazards.filter(h=>h.jobId===r.jobId || (r.equipmentId && h.equipmentId===r.equipmentId)).sort((a,b)=>ts(b.at)-ts(a.at));
   if (!tags.length){ toast("No red tag is recorded on this job or its appliance yet. Use “Write red tag from this report”.", "bad"); return; }
-  const b = el(`<form>${modalHead("Mark linked to red tag", j?.refNumber||"")}
+  const b = el(`<form data-online>${modalHead("Mark linked to red tag", j?.refNumber||"")}
     <div class="field"><label>Red tag *</label><select name="hz"><option value="">Choose…</option>${tags.map(h=>`<option value="${esc(h.id)}">${esc(fmtDate(h.at))} · ${esc(h.by||"?")} · ${esc(String(h.description||"").slice(0,60))}</option>`).join("")}</select></div>
     <div class="hint mt">The report is then shown as handled by that red tag. Saved with your name and the time.</div>
-    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Link</button></div></form>`);
+    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" data-online>Link</button></div></form>`);
   showModal(b);
   onSubmit(b, async ()=>{
     const h = tags.find(x=>x.id===b.hz.value); if (!h){ fieldErr(b.hz, "Choose the red tag."); return; }
@@ -4783,10 +5003,10 @@ function hzLinkForm(r, j){
 }
 /* W-4: "Close report — not a hazard" (G2/G1, with a reason). Logged; the report stays in the history. */
 function hzCloseForm(r, j){
-  const b = el(`<form>${modalHead("Close report — not a hazard", j?.refNumber||"")}
+  const b = el(`<form data-online>${modalHead("Close report — not a hazard", j?.refNumber||"")}
     <div class="callout warn">${icon("alert","sm")}<div>Only when a G2/G1 checked it and found no unsafe condition. The report and your reason stay in the history.</div></div>
     <div class="field mt"><label>Why is it not a hazard? *</label><textarea name="why" maxlength="500"></textarea></div>
-    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Close report</button></div></form>`);
+    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" data-online>Close report</button></div></form>`);
   showModal(b);
   onSubmit(b, async ()=>{
     const why = b.why.value.trim(); if (!why){ fieldErr(b.why, "Give the reason."); return; }
@@ -5191,6 +5411,9 @@ function redTagPage(j, h, draft, rep){
   const dtv = iso=> stepOk(iso) ? toLocalInput(iso) : "";
   /* Who started this page (a draft: the person who saved it on this phone). A different saver is asked and recorded. */
   const opened = draft ? {id:draft.byId||null, name:draft.by||""} : {id:S.userId||null, name:me()?.name||""};
+  /* A new red tag gets ONE id when the page opens (or the one kept in its saved draft), used for every try. A try that timed
+     out but arrived later is then found (createDocR reads it first) — "Send saved red tag" can never write a second one. */
+  const newHz = !editing && draft && SAFE_ID.test(String(draft.newHzId||"")) ? {id:String(draft.newHzId), tried:draft.newHzTried!==false} : {id:uid("hz"), tried:false};
   /* Main gas shut-offs already saved can't be unticked here: only "Record main gas restored", or "Correct a wrong shut-off entry". */
   const lockOf = k=> editing && !!(h.shutoff||{})[k];
   const LOCK_TXT = "Saved — can't be unticked here. Use “Record main gas restored” on the red tag to record turning it back on, or “Correct a wrong shut-off entry” if it was entered by mistake.";
@@ -5415,7 +5638,8 @@ function redTagPage(j, h, draft, rep){
     if (PREVIEW_FALLBACK){ toast("Example data only — this red tag is NOT kept. Reconnect and record it again.", "bad"); return false; }
     const di = await draftItems(bar1.pending().concat(bar2.pending()));
     const res = rtKeepDraft({key:draft?.key, at:now(), by:me()?.name||opened.name||"", byId:S.userId||opened.id||null, jobId:j?.id||h?.jobId||null,
-      hazardId:editing?h.id:null, fromReportId:fromRep?.id||null, r, leave:leave||draft?.leave||null, items:di.list, itemsDropped:di.dropped});
+      hazardId:editing?h.id:null, fromReportId:fromRep?.id||null, r, leave:leave||draft?.leave||null, items:di.list, itemsDropped:di.dropped,
+      newHzId:editing?null:newHz.id, newHzTried:editing?false:newHz.tried});
     toast(draftMsg(res), res.ok?undefined:"bad");
     if (res.ok){ ov._keep = false; bar1.stop(); bar2.stop(); closeOverlay(); render(); }
     return res.ok;
@@ -5459,13 +5683,13 @@ function redTagPage(j, h, draft, rep){
       /* Re-read the job only to log a late red tag. A closed or reassigned job never stops the save. */
       try{ const snap = await db.doc("jobs/"+j.id).get(); if (snap && snap.exists){ const d = snap.data()||{}; Object.keys(j).forEach(k=>{ if (k!=="id") delete j[k]; }); Object.assign(j, d); } }catch(e){ console.error(e); }
       const closed = isClosed(j), reassigned = (j.technicianId||null)!==tech0 || (isField() && j.technicianId!==S.userId);
-      const rec = Object.assign({}, r, rtMapped(r), {jobId:j.id, customerId:j.customerId||null, siteAddress:String(j.siteAddress||""), attachments:repAtts.concat(up.saved),
+      let rec = Object.assign({}, r, rtMapped(r), {jobId:j.id, customerId:j.customerId||null, siteAddress:String(j.siteAddress||""), attachments:repAtts.concat(up.saved),
         status:r.tagOutcome==="none_needed" ? "no_tag" : "open", by:who, byId:S.userId, at, createdAt:at,
         history:startedBy ? [{at, by:who, byId:S.userId, startedBy:startedBy.name, startedById:startedBy.id}] : []});
       HZ_STEPS.forEach(s=>{ if (stepOk(rec[s.k])){ rec[s.by] = who; rec[s.rec] = at; } });
       const markEq = rec.equipmentId || j.equipmentId || null;
       if (markEq){ await freshEquipment(markEq, true); const e0 = equipmentById(markEq); rec.ratingMark = {equipmentId:markEq, n:Array.isArray(e0?.ratingChanges) ? e0.ratingChanges.length : 0}; }
-      const imm = rec.hazardLevel==="immediate";
+      let imm = rec.hazardLevel==="immediate";
       /* 14 days counted from finding the condition, for both hazard levels (212/01 s.13(3)(d), s.14(3)(c); round 16 C-2). */
       if (rec.status!=="no_tag") rec.writtenNoticeDueAt = new Date(ts(at)+14*DAY).toISOString();
       if (stepOk(rec.writtenNoticeSentAt)){ const due = noticeDue(rec); if (due && (badDate(due) || ts(rec.writtenNoticeSentAt) > ts(due))) rec.writtenNoticeLate = true; }
@@ -5475,9 +5699,13 @@ function redTagPage(j, h, draft, rep){
       if (up.saved.length && rtTooBig(rec)){ if (mode!=="leave"){ toast(RT_BIG+RT_KEEP, "bad"); return; } rec.attachments = repAtts.slice(); keepItems = pendingAll; }
       if (keepItems.length) rec.uploadFailedCount = keepItems.length;
       const miss = rtMissing(rec); rec.incomplete = miss.length>0; rec.missingAtSave = miss.map(m=>m.t);
-      const id = uid("hz");
-      if (!(await writeDoc("hazards/"+id, rec, false, mode==="leave"))){ if (mode==="leave") await keepDraft(r, leave); return; }
-      const hz = Object.assign({id}, rec); S.hazards.push(hz);
+      const id = newHz.id;
+      const wr = await createDocR("hazards/"+id, rec, mode==="leave", newHz.tried); newHz.tried = true;
+      if (!wr.ok){ if (mode==="leave") await keepDraft(r, leave); return; }
+      /* An earlier try arrived late: that record is the red tag (nothing written again); the follow-up steps below run now. */
+      const late = !!wr.existed;
+      if (late && wr.data){ rec = Object.assign({}, wr.data); imm = rec.hazardLevel==="immediate"; }
+      const hz = Object.assign({id}, rec); { const i = S.hazards.findIndex(x=>x && x.id===id); if (i>=0) S.hazards[i] = hz; else S.hazards.push(hz); }
       finishOk();
       /* A "no red tag needed" check on a job without gas rules does not mark it (lead decision, R37). */
       if (rec.status!=="no_tag" || gasRules(j)) await markGasRecords(j, rec.status==="no_tag" ? "Check saved, but the job's gas-records mark couldn't be written. Tell your supervisor before this job's trade is changed." : undefined);
@@ -5494,7 +5722,7 @@ function redTagPage(j, h, draft, rep){
       if (rec.status!=="no_tag") await notify(`Red tag on ${j.refNumber}: ${rec.description||"(no description yet)"}${mainGasOff(rec)?" · MAIN GAS OFF":""}${closed||reassigned?" (recorded after the job was reassigned/closed)":""}`, {toRole:"managers", jobId:j.id});
       if (rec.incomplete) await rtIncompleteNotify(hz, j.id, leave);
       closeOverlay();
-      toast((leftSite ? "Saved as INCOMPLETE. Stay safe — complete it later." : rec.incomplete ? "Red tag saved as INCOMPLETE. It stays flagged until completed." : rec.status==="no_tag" ? "Saved: no red tag needed." : "Red tag saved.")+kept);
+      toast((late ? "This red tag had already reached the server from an earlier try — it was not saved twice. Check it: anything changed since that try is not in it. " : "")+(leftSite ? "Saved as INCOMPLETE. Stay safe — complete it later." : rec.incomplete ? "Red tag saved as INCOMPLETE. It stays flagged until completed." : rec.status==="no_tag" ? "Saved: no red tag needed." : "Red tag saved.")+kept, late?"bad":undefined);
       render(); return;
     }
     /* Editing: re-read the record; write only what this person changed since the page was opened. */
@@ -5819,8 +6047,8 @@ function openHelpForm(j){
     if (up.failed){ toast(`${up.failed} file(s) couldn't be uploaded. Nothing was sent — your request is still here.`, "bad"); return; }
     const rec = {message, by:me()?.name||"", byId:S.userId, at:now(), status:"open"};
     if (up.saved.length) rec.attachments = up.saved;
-    const id = await addDoc("jobs/"+j.id+"/help", rec); if (!id) return;
-    sub(j.id).help.unshift(Object.assign({id}, rec));
+    const cr = await createOnce(b, "help", "hp", "jobs/"+j.id+"/help", rec); if (!cr.ok) return;
+    const id = cr.id; if (!sub(j.id).help.some(x=>x.id===id)) sub(j.id).help.unshift(Object.assign({id}, cr.existed && cr.data ? cr.data : rec));
     await notify(`${rec.by} needs help on ${j.refNumber}: ${rec.message}`, {toRole:"supervisor", jobId:j.id});
     draftDone(b); closeOverlay(); toast("Sent to your supervisor."); render();
   });
@@ -5963,7 +6191,7 @@ function renderEquipmentDetail(id){
     <h1 style="margin-top:8px">${esc(e.manufacturer)} ${esc(e.model)}</h1><div class="sub mono">S/N ${esc(e.serial||"—")}</div></div>
     <div class="row">${S.role!=="accountant"?`<button class="btn" id="ed">${icon("pencil","sm")} Edit</button>`:""}${can.createJob()?`<button class="btn primary" id="nj">${icon("plus","sm")} New job for this unit</button>`:""}</div></div>`));
   $("#ed", wrap)?.addEventListener("click", ()=>equipmentForm(e));
-  $("#nj", wrap)?.addEventListener("click", ()=>{ openJobForm(); const f = $("#overlays form"); if (f){ f.customerId.value = e.siteCustomerId||""; f.customerId.dispatchEvent(new Event("change")); f.equipmentId.value = e.id; f.equipmentId.dispatchEvent(new Event("change")); } });
+  $("#nj", wrap)?.addEventListener("click", ()=>openJobForm(null, {customerId:e.siteCustomerId||"", equipmentId:e.id}));
   { const site = tagsAt({customerId:e.siteCustomerId, address:c?.address}).filter(mainGasOff); const bn = siteBanners(hz.filter(tagOpen).concat(site.filter(h=>!hz.includes(h)))); if (bn) wrap.appendChild(bn); }
   { const rb = hzReportBanners(hzReportsAt({equipmentId:e.id})); if (rb) wrap.appendChild(rb); }
   hz.filter(h=>h.status!=="resolved").forEach(h=> wrap.appendChild(hazardCard(h, h.jobId?jobById(h.jobId):null)));
@@ -6025,6 +6253,7 @@ function newToken(){ const a = new Uint8Array(16); crypto.getRandomValues(a); re
    Approval: the consent record is written first, so a QR is never active without its signed record.
    Decline / withdrawal: the equipment is updated first, so the QR stops working even if the record write then fails. */
 async function saveQr(e, patch, rec){
+  if (needSignal()) return false; /* QR consent / signature: online only (OFFLINE-PLAN) */
   const r = Object.assign({type:"qr_activation", equipmentId:e.id, policyVersion:QR_CONSENT_VERSION, at:now(), by:me()?.name||""}, rec);
   const writeRecord = async msg=>{ const id = await addDoc("consent", r, msg); if (id) S.consent.push(Object.assign({id}, r)); return !!id; };
   if (patch.qrStatus==="active"){
@@ -6044,7 +6273,7 @@ function qrConsentForm(e){
     <div class="field mt"><label>Sign here *</label><canvas class="sig" id="pad" width="600" height="200"></canvas><div class="row between"><span class="hint">Sign with a finger or mouse.</span><button type="button" class="btn ghost sm" id="clr">Clear</button></div></div>
     <label class="check mt"><input type="checkbox" id="ag"><span>I understand and agree to share this equipment's information as described above.</span></label>
     <div class="callout warn mt">${icon("alert","sm")}<div>Draft wording. A lawyer must review the text and the e-signature method (Ontario / Canada) before real use.</div></div>
-    <div class="mf"><button class="btn" id="no">Homeowner declines</button><button class="btn primary" id="yes">${icon("check","sm")} Approve and sign</button></div></div>`);
+    <div class="mf"><button class="btn" id="no" data-online>Homeowner declines</button><button class="btn primary" id="yes" data-online>${icon("check","sm")} Approve and sign</button></div></div>`);
   showModal(b, {wide:true});
   const cv = $("#pad", b), ctx = cv.getContext("2d"); ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#0c1830";
   let drawing = false, inked = false;
@@ -6125,7 +6354,7 @@ function renderCustomerDetail(id){
   const wrap = el(`<div><div class="pagehead"><div class="row">${avatar(c,"lg")}<div><h1>${esc(c.name)}</h1><div class="sub">${esc(c.address||"")}</div></div></div>
     <div class="row wrap">${can.customers()?`<button class="btn" id="ed">${icon("pencil","sm")} Edit</button>`:""}${can.createJob()?`<button class="btn primary" id="nj">${icon("plus","sm")} New job</button>`:""}</div></div></div>`);
   $("#ed", wrap)?.addEventListener("click", ()=>customerForm(c));
-  $("#nj", wrap)?.addEventListener("click", ()=>{ openJobForm(); const f = $("#overlays form"); if (f){ f.customerId.value = c.id; f.customerId.dispatchEvent(new Event("change")); } });
+  $("#nj", wrap)?.addEventListener("click", ()=>openJobForm(null, {customerId:c.id}));
   { const bn = siteBanners(tagsAt({customerId:c.id})); if (bn){ bn.style.marginBottom = "12px"; wrap.appendChild(bn); } }
   { const rb = hzReportBanners(hzReportsAt({customerId:c.id})); if (rb){ rb.style.marginBottom = "12px"; wrap.appendChild(rb); } }
   const g = el(`<div class="grid g-main"><div class="stack" id="l"></div><div class="stack" id="r"></div></div>`);
@@ -6197,11 +6426,12 @@ function expenseTable(list){
     $("a", tr).addEventListener("click", e=>{ e.preventDefault(); openJob(job.id, "materials"); });
     $("[data-rc]", tr)?.addEventListener("click", ()=>openReceipt(item));
     if (can.expenses() && (item.status||"pending")==="pending"){
-      const a = el(`<button class="btn go sm">Approve</button>`), r = el(`<button class="btn danger sm">Reject</button>`), q = el(`<button class="btn sm">Ask</button>`);
+      const a = el(`<button class="btn go sm" data-online>Approve</button>`), r = el(`<button class="btn danger sm" data-online>Reject</button>`), q = el(`<button class="btn sm" data-online>Ask</button>`);
       a.addEventListener("click", withBusy([a, r, q], ()=>decideExpense(job, item, "approved")));
       r.addEventListener("click", withBusy([r, a, q], ()=>decideExpense(job, item, "rejected")));
       q.addEventListener("click", ()=>{
-        const b = el(`<form>${modalHead("Ask the technician", item.description)}<div class="field"><label>Your question *</label><textarea name="m" required placeholder="e.g. Can you add the supplier receipt?"></textarea></div><div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Send</button></div></form>`);
+        if (needSignal()) return;
+        const b = el(`<form data-online>${modalHead("Ask the technician", item.description)}<div class="field"><label>Your question *</label><textarea name="m" required placeholder="e.g. Can you add the supplier receipt?"></textarea></div><div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" data-online>Send</button></div></form>`);
         showModal(b);
         onSubmit(b, async ()=>{
           const m = b.m.value.trim(); if (!m){ fieldErr(b.m, "Type your question first."); return; }
@@ -6215,6 +6445,7 @@ function expenseTable(list){
   return t;
 }
 async function decideExpense(job, item, status, msg){
+  if (needSignal()) return false; /* expense decisions: online only (OFFLINE-PLAN) */
   if (!roleGate(can.expenses(), "Only an owner or accountant can decide expenses.")) return false;
   const patch = {status, decidedBy:me()?.name||"Accounting", decidedAt:now()}; if (msg) patch.clarifyMsg = msg;
   if (!(await writeDoc("jobs/"+job.id+"/materials/"+item.id, patch, true))) return false;
@@ -6279,7 +6510,7 @@ function renderTeam(){
 }
 function userForm(u){
   const creds = (u?.credentials||[]).map(c=>Object.assign({}, c)); /* deep copy: typing must not change the saved user until Save succeeds */
-  const b = el(`<form>${modalHead(u?"Edit "+u.name:"Add person", u?"":"In the real app this sends a sign-in invite.")}
+  const b = el(`<form data-online>${modalHead(u?"Edit "+u.name:"Add person", u?"":"In the real app this sends a sign-in invite.")}
     <div class="fstep" data-title="Person and role"><div class="grid g2">
     <div class="field"><label>Full name *</label><input name="name" required value="${esc(u?.name||"")}"></div>
     <div class="field"><label>Email</label><input name="email" type="email" value="${esc(u?.email||"")}"></div>
@@ -6300,7 +6531,7 @@ function userForm(u){
     <div class="stack tight" id="cl"></div>
     <button type="button" class="btn sm mt" id="ac">${icon("plus","sm")} Add licence</button>
     ${u?`<label class="check mt"><input type="checkbox" name="active" ${u.active!==false?"checked":""}><span>Active (unticking removes them from scheduling but keeps their history)</span></label>`:""}</div>
-    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
+    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" data-online>Save</button></div></form>`);
   const drawC = ()=>{ const cl = $("#cl", b); cl.innerHTML = ""; if (!creds.length) cl.innerHTML = `<div class="hint">None yet. e.g. G3, G2, ODP, 313A, 309A, Working at Heights.</div>`;
     creds.forEach((c,i)=>{ const r = el(`<div class="grid g3" style="align-items:end"><div class="field"><label>Licence</label><input value="${esc(c.name)}" data-k="name"></div><div class="field"><label>Number</label><input value="${esc(c.number||"")}" data-k="number"></div><div class="field"><label>Expires</label><div class="row"><input type="date" value="${esc(c.expires||"")}" data-k="expires"><button type="button" class="btn ghost sm" aria-label="Remove">${icon("x","sm")}</button></div></div></div>`);
       $$("[data-k]", r).forEach(inp=>inp.addEventListener("input", ()=>{ creds[i][inp.dataset.k] = inp.value; }));
@@ -7076,9 +7307,9 @@ function cancelJobForm(j, edit){
     $("[data-unsafe]", b).hidden = !(gasR || rtStartAny(j)) || b.r.value!=="Unsafe to work";
   };
   b.addEventListener("change", sync); sync();
-  /* Offline round 1: kept on this phone until saved. The two signed statements ("did not work on", "left OFF") are never kept
-     or restored — they must be ticked again. */
-  autoDraft(b, {jobId:j.id, name:edit?"cancelEdit":"cancel", skip:["nw","lo"], noConflict:!edit, stamp:edit ? (c0.editedAt||c0.at||null) : null});
+  /* Offline round 1: kept on this phone until saved. The two signed statements ("did not work on", "left OFF") and the state
+     the appliance was left in are never kept or restored — they must be chosen again. */
+  autoDraft(b, {jobId:j.id, name:edit?"cancelEdit":"cancel", safety:["nw","lo","st"], noConflict:!edit, stamp:edit ? (c0.editedAt||c0.at||null) : null});
   onSubmit(b, ()=> once("status:"+j.id, async ()=>{
     const reason = b.r.value; if (!CANCEL_REASONS.includes(reason)){ fieldErr(b.r, "Choose a reason."); return; }
     const kind = b.ap.value; if (!Object.hasOwn(LEAVE_KINDS, kind)){ fieldErr($("input[name=ap]", b), "Choose what happened with the appliance."); return; }
@@ -7383,11 +7614,18 @@ setInterval(tickLive, 1000);
 /* ---------- offline indicator ---------- */
 /* Offline round 1: the old floating banner is replaced by the "Offline" chip in the top bar (drawTop → netChipHtml).
    Going offline / online redraws the chip, switches the online-only buttons and (online) starts a live sync at once. */
+/* The buttons and the chip follow the browser at once; the toast (and the sync when back) waits ~2 s so a flapping signal
+   doesn't show a row of "offline / back online" messages. */
+let NET_TOAST_T = 0, NET_TOAST_LAST = null;
 function netState(){
   try{ renderTop(); }catch(e){ console.error(e); }
   applyOnline();
-  if (isOffline()) toast("You're offline. What you type in job forms is kept on this phone. Buttons that need the server are off until the signal is back.", "bad");
-  else { toast("Back online."); syncLive(true); }
+  clearTimeout(NET_TOAST_T);
+  NET_TOAST_T = setTimeout(()=>{
+    const off = isOffline(); if (off===NET_TOAST_LAST) return; NET_TOAST_LAST = off;
+    if (off) toast("You're offline. What you type in job forms is kept on this phone. Buttons that need the server are off until the signal is back.", "bad");
+    else { toast("Back online."); syncLive(true); }
+  }, 2000);
 }
 window.addEventListener("online", netState); window.addEventListener("offline", netState);
 /* ---------- short vibration on important buttons (Android; iPhone web pages can't vibrate) ---------- */
@@ -7479,9 +7717,12 @@ async function syncLive(force){
   try{
     const full = force || SYNC_N % 2 === 0;
     const got = await withTimeout(syncTrack(syncRead(full)), SYNC_TIMEOUT);
+    const {names, snaps, vs, cfg, ids, subs} = got;
+    /* The Offline chip: every read of this sync failed = network problem; anything read = the server answered (noted even when
+       the results are dropped below). */
+    netNote(snaps.some(Boolean) || !!vs || !!cfg, "network");
     /* A save or other action started while reading: these results may be older than what it wrote. Drop them. */
     if (ACTION_N!==a0 || BUSY_N) return;
-    const {names, snaps, vs, cfg, ids, subs} = got;
     names.forEach((n,i)=>{ if (snaps[i]) mergeList(n, snaps[i].docs, n==="users" ? S.userId : null); });
     if (full) S.users.forEach(normalizeUser);
     if (vs){ const v = {}; vs.docs.filter(d=>SAFE_ID.test(String(d.id))).forEach(d=>{ v[d.id] = objList((d.data()||{}).items); }); S.van = v; }
@@ -7489,14 +7730,14 @@ async function syncLive(force){
     ids.forEach((id,i)=>{ if (subs[i]) applyJobSub(id, subs[i].snaps); });
     await withTimeout(syncTrack(freshMe(null, {quiet:true, noRender:true})), SYNC_TIMEOUT).catch(e=>console.error("sync me", e));
     LAST_SYNC = Date.now(); syncStaleCheck();
-    /* The Offline chip: every read of this sync failed = network problem; anything read = the server answered. */
-    netNote(snaps.some(Boolean) || !!vs || !!cfg, "network");
+    /* Drafts of jobs closed or reassigned away from this person are deleted (draftsRefresh). Not awaited. */
+    draftsRefresh();
     if (ACTION_N!==a0 || BUSY_N) return;
     if (quietPage()){ const m = $("#main"), y = m ? m.scrollTop : 0; render(); if (m) m.scrollTop = y; }
     else { renderTop(); renderSide(); renderTabbar(); }
     /* W-4: retry linking red tags written from a hazard report whose link failed (after this sync, not awaited). */
     if (can.redTag()) hzRelinkPending().then(n=>{ if (n && quietPage()) render(); }).catch(e=>console.error("relink", e));
-  }catch(e){ console.error("sync", e); if (e && e.message==="timed out") netNote(false, "network"); }
+  }catch(e){ console.error("sync", e); if (e && (e.message==="timed out" || NET_RX.test(String(e.message||e)))) netNote(false, "network"); }
   finally{ SYNCING = false; }
 }
 setInterval(syncLive, SYNC_EVERY);
@@ -8447,8 +8688,8 @@ function supervisionSheet(j){
     const type = SUP_CONTACTS.includes(b.ctype.value) ? b.ctype.value : "Other";
     const rec = {text:`Supervision contact (${type}) with ${supNow.name}${text?": "+text:""}`, supervision:{type, supervisorId:supNow.id, supervisionType:j.supervisionType||null}, by:me()?.name||ROLE_LABELS[S.role], byId:S.userId, at:now()};
     if (up.saved.length) rec.attachments = up.saved;
-    const id = await addDoc("jobs/"+j.id+"/notes", rec); if (!id) return;
-    sub(j.id).notes.unshift(Object.assign({id}, rec)); bar.clear();
+    const cr = await createOnce(b, "note", "n", "jobs/"+j.id+"/notes", rec); if (!cr.ok) return;
+    const id = cr.id; if (!objList(sub(j.id).notes).some(x=>x.id===id)) sub(j.id).notes.unshift(Object.assign({id}, cr.existed && cr.data ? cr.data : rec)); bar.clear();
     await logEvent(j.id, "supervision", {note:`Supervision contact logged (${type}) with ${supNow.name}${up.saved.length?` · ${up.saved.length} attachment(s)`:""}`});
     if (supNow.id!==S.userId) await notify(`${rec.by} logged a supervision contact on ${j.refNumber}.`, {toUser:supNow.id, jobId:j.id});
     closeOverlay(); toast("Supervision contact saved to the job history."); render();
@@ -8480,12 +8721,12 @@ function teamForm(t){
   const mgrs = activeUsers().filter(u=>u.role==="dispatcher" || u.role==="supervisor").sort((a,b)=>String(a.name).localeCompare(String(b.name)));
   const mem0 = idList(t?.memberIds), man0 = idList(t?.managerIds);
   const box = (name, list, sel)=> list.map(u=>`<label class="check"><input type="checkbox" name="${name}" value="${esc(u.id)}" ${sel.includes(u.id)?"checked":""}><span>${esc(userLabel(u))}</span></label>`).join("") || `<div class="hint">Nobody with this role yet.</div>`;
-  const b = el(`<form>${modalHead(t?"Edit team":"New team", "Every change is saved to the Audit log.")}
+  const b = el(`<form data-online>${modalHead(t?"Edit team":"New team", "Every change is saved to the Audit log.")}
     <div class="field"><label>Team name *</label><input name="name" maxlength="60" value="${esc(t?.name||"")}"></div>
     <h4 class="mt" style="margin-bottom:6px">Technicians in this team</h4><div class="stack tight">${box("mem", techs, mem0)}</div>
     <h4 class="mt" style="margin-bottom:6px">Managers (see and dispatch this team)</h4><div class="stack tight">${box("man", mgrs, man0)}</div>
     ${t?`<label class="check mt"><input type="checkbox" name="active" ${t.active!==false?"checked":""}><span>In use (unticking hides the team but keeps its history)</span></label>`:""}
-    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
+    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" data-online>Save</button></div></form>`);
   showModal(b);
   const vals = name=> $$(`input[name=${name}]:checked`, b).map(x=>x.value);
   const name0 = String(t?.name||"").trim(), act0 = t ? t.active!==false : true;
@@ -8526,11 +8767,11 @@ function teamForm(t){
 }
 function renderRulesTab(box){
   const cur = companyRules();
-  const f = el(`<form class="card" style="max-width:760px"><div class="stack">
+  const f = el(`<form class="card" style="max-width:760px" data-online><div class="stack">
     <div class="callout warn">${icon("alert","sm")}<div><b>${esc(RULES_NOTE)}</b></div></div>
     ${Object.entries(COMPANY_RULES).map(([k,r])=>`<fieldset class="check" style="flex-direction:column;gap:6px;margin:0"><legend style="font-weight:700;padding:0 4px">${esc(r.label)}</legend>${Object.entries(r.opts).map(([v,l])=>`<label class="row" style="gap:8px"><input type="radio" name="${k}" value="${esc(v)}" ${cur[k]===v?"checked":""}><span>${esc(l)}${v===r.def?" <span class=\"faint\">(default)</span>":""}</span></label>`).join("")}</fieldset>`).join("")}
     <div class="hint">Every change is saved to the Audit log: who, when, and from → to. The rules apply on the calendar while dragging and again when a job is saved.</div>
-    <div class="mf" style="margin-top:4px"><button class="btn primary">Save company rules</button></div></div></form>`);
+    <div class="mf" style="margin-top:4px"><button class="btn primary" data-online>Save company rules</button></div></div></form>`);
   const open0 = cur;
   onSubmit(f, async ()=>{
     if (!roleGate(can.manage(), SETTINGS_ROLE_MSG)) return;
@@ -8670,6 +8911,9 @@ async function resetExampleData(){
   rtDrafts(d=> (d.mode==="preview" && ((d.jobId && pvJobs.has(d.jobId)) || (d.hazardId && pvHz.has(d.hazardId))))
     || (!d.mode && !!d.jobId && PV_SEED_JOB_IDS.has(d.jobId)), true).forEach(d=>lsRemove(d.key));
   rtDrafts(d=> d.mode==="preview" && !!d.jobId && pvJobs.has(d.jobId), true, HZ_DRAFT).forEach(d=>lsRemove(d.key));
+  /* Offline round 1: typing kept on this phone in preview mode (job form drafts, IndexedDB or its fallback) belongs to the old
+     example data: removed too. Live-mode drafts are never touched. */
+  await draftsClearMode("preview");
   S.view = {tab:"dashboard", jobId:null, jobTab:"overview", equipmentId:null, customerId:null};
   if (keepUser && pickableUsers().some(u=>u.id===keepUser)) setUser(keepUser, true); else restoreUser();
   render(); scrollMainTop();
