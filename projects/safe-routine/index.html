@@ -1399,9 +1399,7 @@ async function loadAll(){
     if (ns){ S.notifications = keepSafe(ns.docs).map(d=>Object.assign({id:d.id}, d.data())); alertPrime(); /* D11: these don't ring (D13: unread level-1 ones do) */
       /* Round 2c W2: the pinned notices are read AFTER the first screen (not awaited here — van stock, job details and the
          screen don't wait for it), then the screen is redrawn. Ones it adds don't ring (except unread level-1, D13). */
-      const gen = ++NOTE_LOAD_GEN; /* a newer load (e.g. "Reset example data") makes this run stop */
-      NOTE_PIN_LOAD = new Promise(res=> setTimeout(res, 0)).then(()=> gen===NOTE_LOAD_GEN ? noticePinRead(S.notifications.slice(), true) : false)
-        .then(ch=>{ if (ch && gen===NOTE_LOAD_GEN){ alertPrime(); noticeRedraw(); } return ch; }, e=>{ console.error(e); return false; }); }
+      noticePinStart(); }
     /* Van stock: one record per person ({items:[…]}). A failed read keeps the lists already loaded. */
     const vs = await tryGet("van stock", db.collection("vanstock").get());
     if (vs){ const v = {}; keepSafe(vs.docs).forEach(d=>{ v[d.id] = objList((d.data()||{}).items); }); S.van = v; }
@@ -2830,14 +2828,21 @@ const markSeen = (jobId, sec)=> lsSet(seenKey(jobId,sec), now());
 const jobUnseen = jobId=> TRACKED.reduce((n,s)=> n+sectionUnseen(jobId,s).length, 0);
 
 /* ------------------------------ NOTIFICATIONS ------------------------------ */
+/* Round 2d W4: a D12 role notice (id <event>__r-<role>) is hidden from a person in its notTo ONLY when this page really holds
+   that person's own copy (<event>__<person id>). If their own copy was refused (or not sent / not loaded), they see the role
+   notice — never nothing. A two-copies case (own copy older than the newest 100) is the safe side. */
+const D12_ROLE_RX = /__r-[\w-]+$/;
 function myNotifs(){
+  let held = null;
+  const ownHeld = n=>{ if (n.kind!=="d12" || typeof n.id!=="string" || !D12_ROLE_RX.test(n.id)) return true;
+    held = held || new Set(S.notifications.map(x=>x && x.id)); return held.has(n.id.replace(D12_ROLE_RX, "__"+S.userId)); };
   return S.notifications.filter(n=>{
     /* D13 (owner, Dec 2026): a SAFETY / IMMEDIATE notice is shown to everyone it is addressed to, also the person who caused it. */
     if (n.fromId && n.fromId===S.userId && !noticeLevel(n)) return false;
     if (n.toUser) return n.toUser===S.userId;
     /* Round 2c: a role notice that lists people who got their own copy of the same event (notTo) is not shown to them —
        one person, one notice per event (e.g. the job's supervisor is also one of the managers). */
-    if (Array.isArray(n.notTo) && n.notTo.includes(S.userId)) return false;
+    if (Array.isArray(n.notTo) && n.notTo.includes(S.userId) && ownHeld(n)) return false;
     /* Team privacy (A-3): a role notice about a job outside this person's scope is not listed. */
     if (n.jobId){ const j = jobById(n.jobId); if (j && !jobInScope(j)) return false; }
     if (n.toRole) return n.toRole===S.role || n.toRole==="all" || (n.toRole==="managers" && ["owner","supervisor"].includes(S.role));
@@ -2925,6 +2930,7 @@ function setUser(userId, silent){
   render();
   /* Offline round 1: this person's saved drafts (for the "unsaved entries" warning before leaving the page). */
   draftsRefresh();
+  if (mode!=="loading") noticePinStart(); /* round 2d W2: this person's pinned notices (not awaited) */
   if (!silent) toast(`Now viewing as ${u.name} (${ROLE_LABELS[u.role]}).`);
   return true;
 }
@@ -3054,6 +3060,16 @@ function drawTop(){
   /* Only switch the theme attribute — no re-render, so anything typed on the page stays. */
   $("#modeBtn").addEventListener("click", ()=>{ const d = isDark(); lsSet("sr_display", d?"light":"dark"); applyTheme(); $("#modeBtn").innerHTML = icon(d?"moon":"sun"); });
   $("#topBack")?.addEventListener("click", goBack);
+  homeNoteTile(unread);
+}
+/* Round 2d: the home "Notifications" tile shows the same count as the bell. Every bell redraw (poll, pinned read, markRead)
+   updates the tile's badge IN PLACE — the main view is not redrawn, so typing, scroll and focus are kept. */
+function homeNoteTile(n){
+  const t = document.querySelector('#main .hometiles .tile[data-go="notifications"]'); if (!t) return;
+  let c = t.querySelector(".count");
+  if (!n){ if (c) c.remove(); return; }
+  if (!c){ c = document.createElement("span"); c.className = "count"; t.appendChild(c); }
+  if (c.textContent!==String(n)) c.textContent = String(n);
 }
 function goBack(){
   if (S.view.jobId){ S.view.jobId = null; }
@@ -3369,8 +3385,8 @@ async function alertSilence(n){
   const uid = S.userId, at = new Date(Date.now()).toISOString();
   ALERT_SIL.set(n.id, Date.now()+ALERT_SILENCE_MS); ALERT_WANT = false;
   renderTop(); try{ if ($("#overlays .drawer")) $$(`#overlays [data-silence-n="${CSS.escape(String(n.id))}"]`).forEach(b=>{ b.disabled = true; b.textContent = ALERT_SIL_DONE; }); }catch(e){}
-  /* Round 2c: when the silence ends the banner's button is drawn again (also with no signal — no sync redraws then). */
-  setTimeout(()=>{ try{ renderImmBanner(); safetyAlertTick(); }catch(e){} }, ALERT_SILENCE_MS+1000);
+  /* Round 2d: no timer for the end of the silence — the 5 s check (renderImmBanner + safetyAlertTick, below) redraws the
+     banner's button and rings again then, also with no signal. */
   toast("Silenced: no sound or vibration for 15 minutes. The notice stays until it is opened.");
   const r = await noticeMergeWrite(n.id, cur=>({silencedBy:[...new Set(idList(cur.silencedBy).concat(uid))], silencedAt:Object.assign({}, cur.silencedAt && typeof cur.silencedAt==="object" ? cur.silencedAt : {}, {[uid]:at})}));
   if (r.ok && r.patch) Object.assign(n, r.patch);
@@ -3436,14 +3452,15 @@ async function noticeMergeWrite(id, mk){
         if (!snap || !snap.exists){ gone = true; return; } cur = (typeof snap.data==="function" ? snap.data() : null) || {}; patch = mk(cur); if (patch) t.update(ref, patch); }));
       writeNote(true, null, path);
       return gone ? {ok:false, gone} : {ok:true, patch, cur}; }
-    catch(e){ console.error("notice update failed", path, e); return {ok:false}; }
+    catch(e){ console.error("notice update failed", path, e); return {ok:false, kind:writeFailKind(e)}; }
   }
   const chk = await createCheck(path);
   if (chk.state==="no") return {ok:false, gone:true};
-  if (chk.state!=="yes") return {ok:false};
+  if (chk.state!=="yes") return {ok:false, kind:writeFailKind(chk.error)};
   const cur = chk.data||{}, patch = mk(cur); /* null = nothing to write */
   if (!patch) return {ok:true, patch:null, cur};
-  return (await writeDoc(path, patch, true, true)) ? {ok:true, patch, cur} : {ok:false};
+  const w = await writeDocR(path, patch, true, true); /* round 2d: kind = why it failed (read-mark backoff) */
+  return w.ok ? {ok:true, patch, cur} : {ok:false, kind:w.kind};
 }
 /* Round 2c W1 (owner, alarm details): opening stops the alarm on this phone AT ONCE (the opened set, kept on the phone —
    ids only), then the server's read mark is sent: now when there is signal, else later by openedRetry (every poll / sync /
@@ -3452,7 +3469,22 @@ async function noticeMergeWrite(id, mk){
 async function noticeReadSend(id, uid){
   const r = await noticeMergeWrite(id, cur=> idList(cur.readBy).includes(uid) ? null : {readBy:[...new Set(idList(cur.readBy).concat(uid))]});
   if ((r.ok || r.gone) && S.userId===uid){ const s = openedSet(); if (s.delete(id)) openedSave(); } /* same person still on the phone */
+  openedNote(uid, id, r);
   return r;
+}
+/* Round 2d W1: a read mark that failed waits before the next try — per person + notice id, like NOTE_RETRY (30 s, 2 min, then
+   every 10 min; an expired sign-in: 10 min). Refused by the server (permission): no more tries on this page — the id STAYS in
+   the opened set on the phone, so its alarm stays stopped. This page only (ids only). */
+const OPENED_RETRY = new Map();
+const openedDue = (uid, id)=>{ const st = OPENED_RETRY.get(uid+"|"+id); return !st || (!st.refused && Date.now() >= st.next); };
+function openedNote(uid, id, r){
+  const k = uid+"|"+id;
+  if (r.ok || r.gone){ OPENED_RETRY.delete(k); return; }
+  if (r.kind==="network" && isOffline()) return; /* no signal: not a try (it is sent when the signal is back) */
+  const st = OPENED_RETRY.get(k) || {n:0, next:0, refused:false};
+  st.n++; st.next = Date.now() + (r.kind==="auth" ? NOTE_BACKOFF[NOTE_BACKOFF.length-1] : NOTE_BACKOFF[Math.min(st.n, NOTE_BACKOFF.length)-1]);
+  if (r.kind==="refused") st.refused = true;
+  OPENED_RETRY.set(k, st);
 }
 async function markRead(items){
   const uid = S.userId; if (!uid) return;
@@ -3486,8 +3518,10 @@ async function openedRetry(){
     const held = new Map(objList(S.notifications).filter(n=>n && n.id).map(n=>[n.id, n]));
     const ids = [...s].filter(id=>{ const n = held.get(id); if (n && isReadSrv(n)){ s.delete(id); return false; } return true; });
     openedSave();
-    if (!ids.length || !(await freshMe(null, {quiet:true, noRender:true})) || S.userId!==uid) return;
-    await eachLimit(ids, 4, async id=>{ if (isOffline() || S.userId!==uid) return; const r = await noticeReadSend(id, uid); const n = held.get(id);
+    /* Round 2d W1: only the ones due now (backoff; refused ones never) — and no freshMe read when none is due. */
+    const due = ids.filter(id=> openedDue(uid, id));
+    if (!due.length || !(await freshMe(null, {quiet:true, noRender:true})) || S.userId!==uid) return;
+    await eachLimit(due, 4, async id=>{ if (isOffline() || S.userId!==uid) return; const r = await noticeReadSend(id, uid); const n = held.get(id);
       if (n && (r.ok || r.gone)) n.readBy = [...new Set(idList(n.readBy).concat(r.ok ? idList(r.patch?.readBy || r.cur?.readBy) : [uid]))]; });
   }catch(e){ console.error("read marks", e); }
   finally{ OPENED_RUN = false; }
@@ -9436,9 +9470,18 @@ function noticePinNote(){
 }
 let NOTE_PIN_Q = 0; /* last filtered query (ms): at load, then at most every 5 minutes — the polls stay one read */
 const NOTE_PIN_QLIM = 200;
-let NOTE_PIN_LOAD = null, NOTE_LOAD_GEN = 0; /* the run started by loadAll (tests / callers may wait for it) */
+let NOTE_PIN_LOAD = null, NOTE_LOAD_GEN = 0; /* the run started by loadAll / setUser (tests / callers may wait for it) */
+/* Round 2d W2: started by loadAll AND when the person is set (setUser — also restoreUser at boot, which runs after loadAll,
+   when S.userId was still empty and the first run stopped at once). A newer start (a newer load, "Reset example data", a
+   person switch) makes an older run stop: it adds nothing and does not redraw. */
+function noticePinStart(){
+  const gen = ++NOTE_LOAD_GEN;
+  NOTE_PIN_LOAD = new Promise(res=> setTimeout(res, 0)).then(()=> gen===NOTE_LOAD_GEN ? noticePinRead(S.notifications.slice(), true, gen) : false)
+    .then(ch=>{ if (ch && gen===NOTE_LOAD_GEN){ alertPrime(); noticeRedraw(); } return ch; }, e=>{ console.error(e); return false; });
+  return NOTE_PIN_LOAD;
+}
 /* true = the notices on this page changed. */
-async function noticePinRead(docs, load){
+async function noticePinRead(docs, load, gen){
   let changed = false;
   try{
     if (!S.userId) return false;
@@ -9446,8 +9489,17 @@ async function noticePinRead(docs, load){
     const inDocs = new Set(objList(docs).map(d=>d && d.id)), got = new Map(), fromQ = new Set();
     const q = db.collection("notifications");
     if (typeof q.where==="function" && (load || Date.now()-NOTE_PIN_Q >= 300000)){ NOTE_PIN_Q = Date.now();
-      try{ let qq = q.where("kind","==","pendwarn"); if (qq && typeof qq.limit==="function") qq = qq.limit(NOTE_PIN_QLIM);
-        const r = await withTimeout(qq.get(), 8000);
+      try{
+        /* Round 2d W3: newest first (orderBy at desc), so with more than the limit the OLDEST are the ones left out. A database
+           that can't order this query (no orderBy, or an error such as a missing index) gets the plain query, as before. */
+        const plain = ()=>{ let qq = q.where("kind","==","pendwarn"); if (qq && typeof qq.limit==="function") qq = qq.limit(NOTE_PIN_QLIM); return qq; };
+        let r = null;
+        try{ let qo = q.where("kind","==","pendwarn");
+          if (qo && typeof qo.orderBy==="function"){ qo = qo.orderBy("at","desc"); if (qo && typeof qo.limit==="function") qo = qo.limit(NOTE_PIN_QLIM); r = await withTimeout(qo.get(), 8000); } }
+        catch(e){ console.warn("pinned notices query: ordered query not possible, the plain one is used", e); r = null; }
+        if (!r) r = await withTimeout(plain().get(), 8000);
+        /* Full page: some may be left out. Quiet note only — ones this person already holds are pinned and read by id. */
+        if ((r.docs||[]).length >= NOTE_PIN_QLIM) console.warn("pinned notices query: "+NOTE_PIN_QLIM+" came back — older ones may be missing");
         (r.docs||[]).filter(d=>SAFE_ID.test(String(d.id))).forEach(d=>{ got.set(d.id, Object.assign({id:d.id}, d.data())); fromQ.add(d.id); }); }
       catch(e){ console.error("pinned notices query", e); }
     }
@@ -9460,6 +9512,7 @@ async function noticePinRead(docs, load){
       else if (c.state==="no"){ NOTE_PIN.delete(id); pinCh = true; }
     });
     if (pinCh) notePinSave();
+    if (gen!==undefined && gen!==NOTE_LOAD_GEN) return false; /* round 2d: a newer load / person started meanwhile — add nothing */
     let add = false;
     got.forEach(x=>{
       if (inDocs.has(x.id)) return; /* W3: the poll's own read has it (refreshed / added there) */
@@ -10739,7 +10792,7 @@ async function resetExampleData(){
   PEND_GEN++; HZ_IMMLOG.clear(); HZ_LATELOG.clear(); PEND_MOVED = ""; IMM_NID.clear(); IMM_LEGACY.clear();
   /* Round 2c: the notice state of the old example data goes too — the D12 queue, the "sent once" lists (memory and the
      overdue list on the phone), the pinned and opened notice ids (preview keys only; ids only). */
-  [NOTE_OK, NOTE_MINE, NOTE_AT, NOTE_TRIED, NOTE_RETRY, NOTE_LOGGED, D12_REFUSED, ALERT_SIL].forEach(m=>m.clear());
+  [NOTE_OK, NOTE_MINE, NOTE_AT, NOTE_TRIED, NOTE_RETRY, NOTE_LOGGED, D12_REFUSED, ALERT_SIL, OPENED_RETRY].forEach(m=>m.clear());
   lsRemove(D12_KEY()); lsRemove(D12_OD_KEY()); lsRemove("sr_d12q_preview"); lsRemove("sr_d12od_preview"); lsRemove("sr_pinned_pendwarn_preview");
   try{ const ks = []; for (let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if (k && /^sr_(pinned|opened)_preview_/.test(k)) ks.push(k); } ks.forEach(lsRemove); }catch(e){}
   NOTE_PIN.clear(); NOTE_PIN_FOR = ""; OPENED = new Set(); OPENED_FOR = "";
