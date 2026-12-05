@@ -1593,12 +1593,14 @@ async function createDocR(path, data, quiet, retry){
   }
   const r = await writeDocR(path, data, false, true);
   if (r.ok) return r;
-  /* Round 1j S1: "already exists" is not a refusal — an earlier try may have arrived. Read it again (as on a retry). */
+  /* Round 1j S1: "already exists" is not a refusal — an earlier try may have arrived. Read it again (as on a retry).
+     Firestore set() never answers "already-exists" (it overwrites); this branch is for other database hosts. */
   if (fsCode(r.error)==="already-exists"){
     const chk = await createCheck(path);
     if (chk.state==="unknown") return createUnknown(path, chk, quiet);
     if (chk.state==="yes"){ writeNote(true, null, path); return {ok:true, kind:null, timedOut:false, existed:true, data:chk.data || data}; }
     r.kind = "network"; /* said "exists" but not found: try again later, never "refused" */
+    writeNote(false, r.kind, path, r.timedOut); /* round 1k: LAST_WRITE and the toast use the same final kind */
   }
   if (!quiet) toast(writeFailMsg(r.error, r), "bad");
   return r;
@@ -1856,8 +1858,9 @@ async function draftsRefresh1(){
     const api = await idb(); const ks = await api.keys("drafts", p);
     if (draftPrefix(draftScope())!==p) return;
     const gone = [];
+    /* Round 1k W2: a pending timeline entry (pendLogNid) goes only when the job is done — not when it is reassigned. */
     ks.forEach(k=>{ const jid = draftJobOf(p, k); if (jid==="-") return; const j = jobById(jid);
-      if (j && (isClosed(j) || (isField() && (j.technicianId||null)!==S.userId))) gone.push(k); });
+      if (j && (isClosed(j) || (!pendLogNid(p, k) && isField() && (j.technicianId||null)!==S.userId))) gone.push(k); });
     if (DRAFT_MAX_AGE_DAYS && !DRAFT_AGED){
       DRAFT_AGED = true; const lim = Date.now()-DRAFT_MAX_AGE_DAYS*DAY;
       for (const k of ks){ if (gone.includes(k)) continue; try{ const d = await api.get("drafts", k); if (d && Number.isFinite(ts(d.at)) && ts(d.at) < lim) gone.push(k); }catch(e){ console.error(e); } }
@@ -1865,7 +1868,10 @@ async function draftsRefresh1(){
     /* D8 (owner): no day limit. Pending ids (|~ids — ids only, no typed or customer data) are kept until the record is
        confirmed (draftDone), or deleted above with the job's drafts when the job is done. */
     const open = new Set([...AUTO_DRAFTS].filter(h=>h.root.isConnected).flatMap(h=>[h.key, h.key+DRAFT_PREV]));
-    for (const k of gone){ if (open.has(k)) continue; try{ await api.del("drafts", k); }catch(e){ console.error("draft delete", e); } }
+    for (const k of gone){ if (open.has(k)) continue; try{ await api.del("drafts", k); }catch(e){ console.error("draft delete", e); }
+      const pn = pendLogNid(p, k); if (pn){ const m = pendLogMap(pn); if (m.get(pn)?.skey===k || (m.has(pn) && !m.get(pn).skey)) m.delete(pn); } }
+    /* Round 1k W2: pending timeline entries kept on this phone (after a reload) go back on their retry lists. */
+    try{ await pendLogLoad(api, p, ks.filter(k=> !gone.includes(k))); }catch(e){ console.error("pending entries", e); }
     const next = new Set(ks.filter(k=>!gone.includes(k) || open.has(k)));
     DRAFT_DIRTY.forEach(k=>{ if (DRAFT_KEYS.has(k)) next.add(k); else next.delete(k); });
     [...DRAFT_KEYS].forEach(k=>{ if (k.startsWith(p)) DRAFT_KEYS.delete(k); });
@@ -2116,12 +2122,13 @@ async function logEventOnce(jobId, eid, type, extra, quiet){
   const path = "jobs/"+jobId+"/events/"+eid;
   const r = typeof db.runTransaction==="function" ? await noteCreateTx(path, rec) : await createDocR(path, rec, true, true);
   if (!r.ok){
-    /* Round 1j S4: the server refused the entry (or the sign-in expired): no "tried again later" — it is not retried on this
-       page (noteFail marks the id), and ONE toast says so (also for a background retry). Network: as before. */
+    /* Round 1j S4: the server refused the entry: it is not retried on this page (noteFail marks the id), and ONE toast says
+       so (also for a background retry). Round 1k W1: an expired sign-in is retried every 10 minutes (one toast too).
+       Network: as before. Every caller writes the entry of a managers' notice that is already confirmed. */
     if (r.kind==="refused" || r.kind==="auth"){
       noteFail(eid, r.kind, null, true); const st = NOTE_RETRY.get(eid);
-      if (!st.entryTold){ st.entryTold = true; const what = `The timeline entry${extra?.hzReportId?` for report ${extra.hzReportId}`:""} couldn't be recorded`;
-        toast(r.kind==="auth" ? `${what}. ${AUTH_MSG}.` : `${what} — the server refused it (permission or settings). It is not tried again from this page.`, "bad", 15000)._keep = true; }
+      if (!st.entryTold){ st.entryTold = true; const what = `The managers' notice${extra?.hzReportId?` about report ${extra.hzReportId}`:""} WAS sent, but its job timeline entry couldn't be recorded`;
+        toast(r.kind==="auth" ? `${what} yet — your sign-in has expired; sign in again (reload the page). It is tried again every 10 minutes.` : `${what} — the server refused it (permission or settings). Add a note to the job timeline by hand.`, "bad", 15000)._keep = true; }
     } else if (!quiet) toast("Saved, but the timeline entry couldn't be recorded yet — it is tried again later.", "bad");
     return false;
   }
@@ -2162,7 +2169,8 @@ async function noteCreateTx(path, rec){
     return {ok:true, existed:!created, data:created ? rec : got};
   }catch(e){
     console.error("notice transaction failed", path, e);
-    /* Round 1j S1: "already exists" is not a refusal either — read it again the same way (it may be ours). */
+    /* Round 1j S1: "already exists" is not a refusal either — read it again the same way (it may be ours). Firestore
+       transactions with set() never answer "already-exists"; this is for other database hosts. */
     const dup = fsCode(e)==="already-exists";
     if (e && (e.srTimeout || dup)){
       /* The step may still arrive: read it again from the server (cache / pending copy = unknown). Ours = same time and text. */
@@ -2182,13 +2190,18 @@ async function noteCreateTx(path, rec){
    A later notice that is confirmed (e.g. sent by hand) clears it. opts.bg: a background retry (it waits its turn). */
 const NOTE_RETRY = new Map(), NOTE_BACKOFF = [30*1000, 2*60*1000, 10*60*1000];
 const noteDue = nid=>{ const st = NOTE_RETRY.get(nid); return !st || (!st.refused && Date.now() >= st.next); };
-/* noToast: the caller shows its own message about a refusal (the hazard report form), so no toast here. */
+/* noToast: the caller shows its own message about a refusal / expired sign-in (the hazard report form, the chain close
+   summary), so no toast here — and none later for the same id (told: one message per notice). */
 function noteFail(nid, kind, rep, noToast){
   const st = NOTE_RETRY.get(nid) || {n:0, next:0, refused:false, told:false};
-  st.n++; st.next = Date.now() + NOTE_BACKOFF[Math.min(st.n, NOTE_BACKOFF.length)-1];
-  /* Round 1j S2: an expired sign-in ("auth") is handled like a refusal here: no more background tries on this page. */
-  if (kind==="refused" || kind==="auth"){ st.refused = true; if (kind==="auth") st.auth = true;
-    if (!st.told && !noToast){ st.told = true; toast(`Managers' notice for report ${rep||nid} could not be sent — ${kind==="auth"?"sign in again, and call them now":"call them now"}.`, "bad", 15000)._keep = true; } }
+  /* Round 1k W1: an expired sign-in ("auth") is NOT a refusal: it is tried again at the slowest pace (10 min), so it is sent
+     once the sign-in works again (fixed ids: a retry never doubles it). kind null (an entry still missing) keeps the state. */
+  if (kind) st.auth = kind==="auth";
+  st.n++; st.next = Date.now() + (st.auth ? NOTE_BACKOFF[NOTE_BACKOFF.length-1] : NOTE_BACKOFF[Math.min(st.n, NOTE_BACKOFF.length)-1]);
+  /* Only a real refusal stops the retries on this page. */
+  if (kind==="refused"){ st.refused = true; if (HZ_IMMLOG.has(nid) || HZ_LATELOG.has(nid)) pendLogDel(nid); }
+  if ((kind==="refused" || kind==="auth") && !st.told){ st.told = true;
+    if (!noToast) toast(`Managers' notice for report ${rep||nid} could not be sent — ${kind==="auth"?"your sign-in has expired; sign in again (it is tried again every 10 minutes), and call them now":"call them now"}.`, "bad", 15000)._keep = true; }
   NOTE_RETRY.set(nid, st);
 }
 async function notifyOnce(nid, message, target, opts){
@@ -2218,6 +2231,8 @@ async function noteFollow(nid, res, hasFlag, log, flag){
   const run = (async ()=>{
     if (!(await log())) return false;
     NOTE_LOGGED.add(nid); NOTE_RETRY.delete(nid);
+    /* Round 1k W2: a pending entry kept on this phone is removed once it is written. */
+    if (HZ_IMMLOG.has(nid) || HZ_LATELOG.has(nid)) await pendLogDel(nid);
     await flag();
     return true;
   })();
@@ -5306,9 +5321,10 @@ function hazardReportForm(j, draft){
     /* Round 1j: "the office" — with no valid supervisor the normal notice goes to the owner, not the managers. An expired
        sign-in (auth) says to sign in again. */
     const lst = NOTE_RETRY.get("lateupd_"+id);
-    if (!lateTold && rec.followUpOf && lst?.refused) toast(mgrFail
-      ? `Managers' notice for report ${id} could not be sent — ${lst.auth?"sign in again, and call them now":"call them now"}.`
-      : lst.auth ? `The office got the normal notice about this update, but the notice that it updates a report that was already handled couldn't be sent — your sign-in has expired; sign in again (reload the page). Tell them it needs review by a G2/G1.`
+    /* Round 1k W1: an expired sign-in is no longer a refusal (it is retried every 10 minutes) — still said here, once. */
+    if (!lateTold && rec.followUpOf && (lst?.refused || lst?.auth)) toast(mgrFail
+      ? `Managers' notice for report ${id} could not be sent — ${lst.auth?"your sign-in has expired; sign in again (it is tried again every 10 minutes), and call them now":"call them now"}.`
+      : lst.auth ? `The office got the normal notice about this update, but the notice that it updates a report that was already handled couldn't be sent yet — your sign-in has expired; sign in again (reload the page). It is tried again every 10 minutes. Tell them it needs review by a G2/G1.`
       : `The office got the normal notice about this update, but the server refused the notice that it updates a report that was already handled. Tell them it needs review by a G2/G1.`, "bad", 15000)._keep = true;
     if (newer.length){
       /* The newer version gets its own id; it is kept on this phone too, so closing the form never loses it. */
@@ -5435,14 +5451,15 @@ async function hzrCloseChain(r, p, jobId, opts){
   /* S3 (round 1h): a notice sent before (same report, fixed id) is not "told" now — say it was told earlier. */
   const toldNow = kept.filter(k=> !untold.includes(k) && !before.includes(k));
   /* Round 1i: a notice the server refused is not retried on this page — say so (never "it will be retried"). */
-  const stopIds = untold.filter(k=> NOTE_RETRY.get("immkept_"+k)?.refused), retryIds = untold.filter(k=> !stopIds.includes(k));
-  /* Round 1j S2: an expired sign-in is said as such (not "the server refused"). */
-  const authIds = stopIds.filter(k=> NOTE_RETRY.get("immkept_"+k)?.auth), refusedIds = stopIds.filter(k=> !authIds.includes(k));
+  /* Round 1j S2 / 1k W1: an expired sign-in is said as such (not "the server refused"); it is retried every 10 minutes. */
+  const refusedIds = untold.filter(k=> NOTE_RETRY.get("immkept_"+k)?.refused);
+  const authIds = untold.filter(k=> !refusedIds.includes(k) && NOTE_RETRY.get("immkept_"+k)?.auth);
+  const retryIds = untold.filter(k=> !refusedIds.includes(k) && !authIds.includes(k));
   const toldTxt = (toldNow.length ? (toldNow.length===kept.length ? " The managers were told." : ` The managers were told about ${toldNow.join(", ")}.`) : "")
     + (before.length ? ` The managers were already told about report ${before.join(", ")} earlier.` : "")
     + (retryIds.length ? ` The managers could NOT be told yet${retryIds.length<kept.length?` about ${retryIds.join(", ")}`:""} — it will be retried; call them now.` : "")
     + (refusedIds.length ? ` The server refused the managers' notice${refusedIds.length<kept.length?` about ${refusedIds.join(", ")}`:""} — it can't be sent from here; call them now.` : "")
-    + (authIds.length ? ` The managers' notice${authIds.length<kept.length?` about ${authIds.join(", ")}`:""} couldn't be sent — your sign-in has expired. Sign in again, and call them now.` : "");
+    + (authIds.length ? ` The managers' notice${authIds.length<kept.length?` about ${authIds.join(", ")}`:""} couldn't be sent yet — your sign-in has expired. Sign in again (it is tried again every 10 minutes), and call them now.` : "");
   if (!quiet && kept.length) toast(p.status==="closed"
     ? `Report ${kept.join(", ")} was marked IMMEDIATE — closing this report does not close it. It stays OPEN; a G2/G1 must check it on its own card.${toldTxt}`
     : `Report ${kept.join(", ")} was marked IMMEDIATE and the red tag isn't immediate — it was left open. Check it.${toldTxt}`, "bad");
@@ -5467,7 +5484,8 @@ async function hzrImmKeptTell(keptId, r, p, jobId, cur, bg){
   const msg = p.status==="closed"
     ? `IMMEDIATE hazard report ${keptId} on ${ref} is still OPEN — another report in its chain (${r.id}) was closed as not a hazard. A G2/G1 must review it on its own.`
     : `IMMEDIATE hazard report ${keptId} on ${ref} is still OPEN — a non-immediate red tag was written from report ${r.id}. A G2/G1 must review it.`;
-  const res = await notifyOnce(nid, msg, Object.assign({toRole:"managers"}, jid?{jobId:jid}:{}), {bg, rep:keptId});
+  /* Round 1k: in the foreground the chain close summary (hzrCloseChain) is the one "call them now" message — no second toast. */
+  const res = await notifyOnce(nid, msg, Object.assign({toRole:"managers"}, jid?{jobId:jid}:{}), {bg, rep:keptId, noToast:!bg});
   if (!res.ok) return false;
   /* Round 1j S4: an entry the server refused (or with an expired sign-in) is not tried again in the background on this page. */
   if (bg && NOTE_RETRY.get(nid)?.refused) return res.created ? "told" : "before";
@@ -5478,7 +5496,7 @@ async function hzrImmKeptTell(keptId, r, p, jobId, cur, bg){
     ()=> hzrToldFlag(keptId, "immKeptToldAt")))){
     noteFail(nid, null, keptId);
     /* Round 1j W1: notice confirmed, entry missing — kept on its own retry list, whatever happens to the report later. */
-    HZ_IMMLOG.set(nid, {jid, note, keptId});
+    await pendLogPut(nid, {jid, note, keptId});
   }
   return res.created ? "told" : "before";
 }
@@ -5504,8 +5522,12 @@ async function hzrLateUpdateTell(rep, cache, bg, form){
   const res = await notifyOnce(nid, `Update to an already handled hazard report on ${ref} — needs review (report ${rep.id}${cur.immediate?", IMMEDIATE HAZARD":""}, by ${cur.by||"?"}): ${cur.description||""}`, Object.assign({toRole:"managers"}, cur.jobId?{jobId:cur.jobId}:{}), {bg, rep:rep.id, noToast:form});
   if (!res.ok) return false;
   /* Timeline entry not written yet (fixed id, so a retry never doubles it): looked at again later (with the wait). */
-  if (!(await noteFollow(nid, res, !!cur.handledChainToldAt, ()=> !cur.jobId || logEventOnce(cur.jobId, nid, "hazard", {note:`Update to an already handled hazard report (report ${rep.id}) — left open, needs review by a G2/G1`, hzReportId:rep.id}, bg),
-    ()=> hzrToldFlag(rep.id, "handledChainToldAt")))){ noteFail(nid, null, rep.id); return "sent"; }
+  const note = `Update to an already handled hazard report (report ${rep.id}) — left open, needs review by a G2/G1`;
+  if (!(await noteFollow(nid, res, !!cur.handledChainToldAt, ()=> !cur.jobId || logEventOnce(cur.jobId, nid, "hazard", {note, hzReportId:rep.id}, bg),
+    ()=> hzrToldFlag(rep.id, "handledChainToldAt")))){ noteFail(nid, null, rep.id);
+    /* Round 1k W2: kept on its own retry list (and on this phone), even if the report is handled or the page reloaded. */
+    if (!NOTE_RETRY.get(nid)?.refused) await pendLogPut(nid, {jid:cur.jobId||null, note, repId:rep.id});
+    return "sent"; }
   return "done";
 }
 /* After a red tag is saved from a report: link the report (re-read first; a report already linked on another device is kept).
@@ -5538,8 +5560,52 @@ const HZ_RECHECK = new Map(), HZ_RECHECK_MS = 10*60*1000;
 const HZ_UNTOLD = new Map();
 /* Round 1j W1: immkept_ notice id → {jid, note, keptId}: the notice is confirmed on this page but its timeline entry is not
    written yet. Retried (entry + flag only, with the growing wait) even after the kept report is closed or the chain no longer
-   needs checking. Dropped only when the entry is written or the server refused it (or the sign-in expired). */
+   needs checking. Dropped only when the entry is written or the server refused it. Round 1k W2: also kept on this phone
+   (pendLogPut), so a reload does not lose it. */
 const HZ_IMMLOG = new Map();
+/* Round 1k W2: the same for lateupd_ notices: lateupd_ notice id → {jid, note, repId} (notice confirmed, entry missing). */
+const HZ_LATELOG = new Map();
+/* Round 1k W2: a pending timeline entry is also kept in the phone's store (idb(): the drafts store, with the drafts' mode /
+   workspace / user key), under the job: key name "~nlog:<notice id>". Stored: ids and the app's own entry text only.
+   Loaded again after a reload (pendLogLoad, from draftsRefresh). Removed when the entry is written (noteFollow) or really
+   refused (noteFail), with the job's drafts when the job is done (D8), and on "Reset example data". */
+const PEND_LOG = "~nlog:";
+const pendLogMap = nid=> String(nid).startsWith("lateupd_") ? HZ_LATELOG : HZ_IMMLOG;
+async function pendLogPut(nid, x){
+  /* D8: nothing is kept for a job that is done (the chain retry may still try the entry while this page is open). */
+  const j = x.jid ? jobById(x.jid) : null; if (j && isClosed(j)){ await pendLogDel(nid); return; }
+  pendLogMap(nid).set(nid, x);
+  if (!x.jid) return; /* no job: no entry to write */
+  try{
+    const sc = draftScope(); if (!sc.user || !SAFE_ID.test(String(x.jid))) return;
+    const key = draftKeyOf(sc, x.jid, PEND_LOG+nid); x.skey = key;
+    const api = await idb();
+    await api.put("drafts", key, Object.assign({}, sc, {at:now(), nid, jid:x.jid, note:String(x.note||"")}, x.keptId?{keptId:x.keptId}:{}, x.repId?{repId:x.repId}:{}));
+    draftKeyAdd(key);
+  }catch(e){ console.error("pending entry store", e); }
+}
+/* Forget a pending entry (memory and the phone's store). */
+async function pendLogDel(nid){
+  const m = pendLogMap(nid), x = m.get(nid); m.delete(nid);
+  if (!x?.skey) return;
+  try{ const api = await idb(); await api.del("drafts", x.skey); draftKeyDel(x.skey); }catch(e){ console.error("pending entry delete", e); }
+}
+/* The notice id of a stored pending entry key (p = the drafts prefix), or "" for an ordinary draft key. */
+const pendLogNid = (p, k)=>{ try{ const n = decodeURIComponent(k.slice(p.length).split("|")[1]||""); return n.startsWith(PEND_LOG) ? n.slice(PEND_LOG.length) : ""; }catch(e){ return ""; } };
+/* Load the stored pending entries of this person / mode (keys ks of the drafts store). An entry already written or refused
+   on this page is removed instead. loaded: the notice was confirmed before the reload (no NOTE_OK on this page). */
+async function pendLogLoad(api, p, ks){
+  for (const k of ks){
+    const nid = pendLogNid(p, k); if (!nid || !/^(immkept|lateupd)_/.test(nid)) continue;
+    try{
+      const d = await api.get("drafts", k);
+      if (!draftScopeOk(d) || d.nid!==nid || !SAFE_ID.test(String(d.jid||""))) continue;
+      if (NOTE_LOGGED.has(nid) || NOTE_RETRY.get(nid)?.refused){ await api.del("drafts", k); draftKeyDel(k); continue; }
+      const m = pendLogMap(nid); if (m.has(nid)){ m.get(nid).skey = m.get(nid).skey || k; continue; }
+      m.set(nid, Object.assign({jid:d.jid, note:String(d.note||""), skey:k, loaded:true}, nid.startsWith("lateupd_") ? {repId:d.repId} : {keptId:d.keptId}));
+    }catch(e){ console.error("pending entry load", e); }
+  }
+}
 async function hzRelinkPending(){
   if (HZ_RELINK || !me() || !can.redTag()) return 0;
   const cache = new Map(), reps = objList(S.hzreports);
@@ -5554,13 +5620,16 @@ async function hzRelinkPending(){
     const left = isHandled(reps.find(x=>x && x.id===k)) ? ids.filter(i=> !NOTE_LOGGED.has("immkept_"+i) && hzrOpen(reps.find(x=>x && x.id===i))) : [];
     if (left.length) HZ_UNTOLD.set(k, left); else HZ_UNTOLD.delete(k);
   }
-  for (const nid of [...HZ_IMMLOG.keys()]) if (NOTE_LOGGED.has(nid) || NOTE_RETRY.get(nid)?.refused) HZ_IMMLOG.delete(nid);
-  const immLogDue = ()=> [...HZ_IMMLOG].filter(([nid])=> NOTE_OK.has(nid) && !NOTE_LOGGED.has(nid) && noteDue(nid));
+  /* Round 1k W2: also dropped (with the phone's copy) when the job is done (D8). */
+  const jobDone = x=>{ const j = x.jid ? jobById(x.jid) : null; return !!j && isClosed(j); };
+  for (const m of [HZ_IMMLOG, HZ_LATELOG]) for (const [nid, x] of [...m]) if (NOTE_LOGGED.has(nid) || NOTE_RETRY.get(nid)?.refused || jobDone(x)) await pendLogDel(nid);
+  const immLogDue = ()=> [...HZ_IMMLOG].filter(([nid, x])=> (NOTE_OK.has(nid) || x.loaded) && !NOTE_LOGGED.has(nid) && noteDue(nid));
+  const lateLogDue = ()=> [...HZ_LATELOG].filter(([nid, x])=> (NOTE_OK.has(nid) || x.loaded) && !NOTE_LOGGED.has(nid) && noteDue(nid));
   const handled = reps.filter(r=> isHandled(r) && (closeDue(r) || noteDueIds(r).length));
   /* A late-update notice to send, or (round 1i) one confirmed on this page whose timeline entry is still missing. */
   const late = reps.filter(r=> r && !NOTE_LOGGED.has("lateupd_"+r.id) && noteDue("lateupd_"+r.id)
     && (NOTE_OK.has("lateupd_"+r.id) || (hzrOpen(r) && hzrChain(r, cache).some(x=> !hzrOpen(x) && hzrOlderEq(x, r)))));
-  if (!todo.length && !handled.length && !late.length && !immLogDue().length) return 0;
+  if (!todo.length && !handled.length && !late.length && !immLogDue().length && !lateLogDue().length) return 0;
   HZ_RELINK = true; let n = 0;
   try{
     for (const h of todo){ if (await hzReportLink(h.fromReportId, h, h.jobId||null, {later:true})) n++; }
@@ -5582,8 +5651,13 @@ async function hzRelinkPending(){
     for (const r of late){ if ((await hzrLateUpdateTell(r, cache, true))==="done") n++; }
     /* Round 1j W1: entries still missing for confirmed immkept_ notices (looked at after the chain retries above). */
     for (const [nid, x] of immLogDue()){
-      if (await noteFollow(nid, {created:true}, false, ()=> !x.jid || logEventOnce(x.jid, nid, "hazard", {note:x.note, hzReportId:x.keptId}, true), ()=> hzrToldFlag(x.keptId, "immKeptToldAt"))){ HZ_IMMLOG.delete(nid); n++; }
+      if (await noteFollow(nid, {created:true}, false, ()=> !x.jid || logEventOnce(x.jid, nid, "hazard", {note:x.note, hzReportId:x.keptId}, true), ()=> hzrToldFlag(x.keptId, "immKeptToldAt"))){ await pendLogDel(nid); n++; }
       else noteFail(nid, null, x.keptId);
+    }
+    /* Round 1k W2: the same for lateupd_ entries (the report may be handled since, or the page reloaded). */
+    for (const [nid, x] of lateLogDue()){
+      if (await noteFollow(nid, {created:true}, false, ()=> !x.jid || logEventOnce(x.jid, nid, "hazard", {note:x.note, hzReportId:x.repId}, true), ()=> hzrToldFlag(x.repId, "handledChainToldAt"))){ await pendLogDel(nid); n++; }
+      else noteFail(nid, null, x.repId);
     }
   }
   catch(e){ console.error("relink", e); }
@@ -9789,6 +9863,8 @@ async function resetExampleData(){
   /* Offline round 1: typing kept on this phone in preview mode (job form drafts, IndexedDB or its fallback) belongs to the old
      example data: removed too. Live-mode drafts are never touched. */
   await draftsClearMode("preview");
+  /* Round 1k W2: pending timeline entries of the old example data (their phone copies went with the preview drafts above). */
+  HZ_IMMLOG.clear(); HZ_LATELOG.clear();
   S.view = {tab:"dashboard", jobId:null, jobTab:"overview", equipmentId:null, customerId:null};
   if (keepUser && pickableUsers().some(u=>u.id===keepUser)) setUser(keepUser, true); else restoreUser();
   render(); scrollMainTop();
