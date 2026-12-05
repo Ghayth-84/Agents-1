@@ -1022,7 +1022,7 @@ const esc = s=>String(s??"").replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">"
 const now = ()=>new Date().toISOString();
 const uid = p=>p+"_"+Math.random().toString(36).slice(2,10);
 const DAY = 86400000;
-const ts = iso=> iso ? new Date(iso).getTime() : 0;
+const ts = iso=>{ if (!iso) return 0; const t = new Date(iso).getTime(); return Number.isFinite(t) ? t : 0; }; /* round 1p: an invalid date sorts as 0, never NaN */
 /* Any date that can't be read shows as "date can't be read" (never "Invalid Date"). */
 const BAD_DATE_TXT = "date can't be read";
 const isBadIso = iso=> isNaN(new Date(iso).getTime());
@@ -5502,7 +5502,7 @@ async function hzrImmKeptTell(keptId, r, p, jobId, cur, bg){
   cur = cur || {};
   /* Round 1n W1/W3: the actor is who CAUSED it — the red tag's author or the person who closed the report (from p), and
      the event time is when that happened; the person using the app now / now only when p has none. */
-  const ctx = p.status==="closed" ? pendCtx({by:p.closedBy, byId:p.closedById}, p.closedAt) : pendCtx({by:p.taggedBy, byId:p.taggedById}, p.taggedAt);
+  const ctx = p.status==="closed" ? pendCtx({by:p.closedBy, byId:p.closedById}, p.closedAt) : pendCtx({by:p.taggedBy, byId:p.taggedById}, p.linkedLaterAt || p.taggedAt); /* round 1p: later link → when the link was saved */
   const jid = cur.jobId || jobId || null, ref = jobById(jid)?.refNumber || "a job";
   const msg = p.status==="closed"
     ? `IMMEDIATE hazard report ${keptId} on ${ref} is still OPEN — another report in its chain (${r.id}) was closed as not a hazard. A G2/G1 must review it on its own.`
@@ -5553,7 +5553,7 @@ async function hzrLateUpdateTell(rep, cache, bg, form){
      is not known: the tell start (ctx.eventAt, set above). So the line never sorts above the red tag / close line. */
   { const start = ctx.eventAt;
     const hT = hzrChain(rep, cache).filter(x=> !hzrOpen(x) && hzrOlderEq(x, rep))
-      .map(x=> pendIso(x.status==="tagged" ? x.taggedAt : x.status==="closed" ? x.closedAt : "") || start);
+      .map(x=> pendIso(x.status==="tagged" ? (x.linkedLaterAt || x.taggedAt) : x.status==="closed" ? x.closedAt : "") || start); /* round 1p: a link saved later counts from when it was saved */
     const ev = [pendIso(cur.at), ...(hT.length ? hT : [start])].filter(Boolean).reduce((a, b)=> ts(b) > ts(a) ? b : a);
     ctx.eventAt = ev; }
   const ref = jobById(cur.jobId)?.refNumber || "a job";
@@ -5846,7 +5846,7 @@ function hzLinkForm(r, j){
     const p = {status:"tagged", hazardId:h.id, taggedBy:me()?.name||"", taggedById:S.userId||null, taggedAt:now(), linkedManually:true};
     if (!(await writeDoc("hzreports/"+r.id, p, true))) return;
     hzReportStore(r.id, cur, p);
-    if (r.jobId) await logEvent(r.jobId, "hazard", {note:`Hazard report by ${cur.by||"?"} linked by hand to the red tag of ${fmtDate(h.at)} — by ${p.taggedBy}`, hazardId:h.id, hzReportId:r.id});
+    if (r.jobId) await logEvent(r.jobId, "hazard", {note:`Hazard report by ${cur.by||"?"} linked by hand to the red tag of ${fmtDate(h.at)} — by ${p.taggedBy}`, hazardId:h.id, hzReportId:r.id, eventAt:p.taggedAt}); /* round 1p: same key as the late-update line */
     const cc = await hzrCloseChain(Object.assign({id:r.id}, cur), p, r.jobId||null, {skipUser:cur.byId||null});
     if (cur.byId) await notify(`Your hazard report on ${jobById(r.jobId)?.refNumber||"the job"} was checked: ${p.taggedBy} linked it to a red tag.${hzrSameTxt(cc)}`, Object.assign({toUser:cur.byId}, r.jobId?{jobId:r.jobId}:{}));
     closeOverlay(); toast("Report linked to the red tag."); render();
