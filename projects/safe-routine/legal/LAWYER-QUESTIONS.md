@@ -102,12 +102,17 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
 - Our plan now (owner decisions P2, P3, P7): technicians see customer initials only. Before a job is assigned they see
   the street and city, with no house number. While a job is active they see the full address, the map, access notes and
   a "Call customer" button. When the job is done, the address, access notes and phone number disappear.
+- Update (owner, Dec 2026): the full address and map show from 24 hours before the visit (to plan the route), and the
+  technician sees all their appointments for that day. Is that still "only what they need, when they need it"?
 - Note: a web app cannot hide the number from the phone's own call log.
 - Lawyer's answer:
 
-**B5. The red tag needs the customer's full name**
+**B5. The red tag needs the customer's full name** (updated Dec 2026)
 - Q: When a technician red-tags an appliance, the app asks the dispatcher for the customer's full name, or the
   technician types the name the customer gives on site (owner decision P4). Is that acceptable?
+- Update (owner, Dec 2026): the technician now fills the paper red tag by hand and uploads photos of it plus a note.
+  The customer's name is then in the photo, not typed. Who may see these photos, and for how long? Is a photo of the
+  tag good enough as the app's record of the written notice?
 - Lawyer's answer:
 
 **B6. Solo users see everything**
@@ -221,4 +226,5 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-05: B4 and B5 updated (address 24 h before the visit; red tag by photo).
 - 2026-12-05: document created from the privacy research, Terms draft, offline plan, roadmap and owner decisions so far.

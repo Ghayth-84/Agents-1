@@ -89,6 +89,17 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
 
 - Build after: privacy design, technician proof, real login/server (needs a server — cannot live only on phones).
 
+## Privacy build (next) — owner decisions, Dec 2026
+- **Address for technicians (changes P3/P7):** the full address and map show from **24 hours before** the visit, stay
+  during the job, and disappear when the job is done. Before that: street and city only. In that same window the
+  technician sees **all their appointments for that day** (times + addresses) so they can plan the route, when to
+  leave, and when to buy parts between visits.
+- **Red tag (changes P4):** the technician fills the **paper red tag by hand**, then shares it with the app as photos
+  (front/back) + an optional note + a few quick taps (which appliance, IMMEDIATE or not, gas off yes/no). The customer's
+  name is NOT typed into the app (it is on the paper tag in the photo). Normal taps, not "press and hold".
+- Remove customer addresses from notice texts (found in round 2c): 4498, rtIncompleteNotify, 7339–7362 (old lines).
+- Photos of a filled tag show the customer's name: they follow the same "who may see" rules as the address.
+
 ## Pause / Resume a job (owner idea, Dec 2026) — build after offline round 2 is closed
 Owner's answer: "If the current technician pushed Pause, that means he will continue next day. If not, the company can
 forward the job to another technician, or he can forward it to another technician if he knows his name, and that will
