@@ -63,5 +63,12 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
 - No-licence trades: building.
 - Electrical / Plumbing: research done (TRADE-RULES-RESEARCH.md); rules need owner approval before building.
 
+## Technician proof of own work (owner requirement P9/P10, Dec 2026)
+- Photos of work done and of tags left (red tag, "last technician" service tag) with time stamps, kept in the office record.
+- "My work" history: the technician opens their own finished jobs (photos, readings, leak tests, tags, statements).
+- Automatic personal proof copy (weekly / 2 weeks / monthly; file or link) with initials only + job number + appliance
+  serial; each record has a record number and fingerprint (hash). Needs the real server for scheduled sending; first
+  version: a "Download my work record" button for a chosen period. Lawyer to confirm.
+
 ## Before publishing
 See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms of Use + lawyer, real login/server).

@@ -258,3 +258,8 @@ Always (suggested, Not checked):
   The technician can always open their own finished jobs (incl. photos) in the app. A personal copy outside the app
   (weekly / every 2 weeks / monthly file or link) — content to be decided (customer data limits, P2/P3); lawyer to confirm
   employee copies and what happens when the technician leaves the company.
+- P10. Content of the technician's personal proof copy (owner accepted option A): job number, customer initials,
+  street + city (no house number), appliance model + serial number, and everything the technician did (readings, leak test,
+  photos of work and of tags left, red tag steps, statements, times). Each record carries a record number and a digital
+  fingerprint (hash) so it can be checked against the company record. Sent automatically weekly / every 2 weeks / monthly
+  (technician or company picks) as a file or link. Lawyer to confirm.
