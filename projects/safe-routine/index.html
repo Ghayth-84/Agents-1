@@ -1491,12 +1491,16 @@ const fsCode = e=>{ const c = typeof e?.code==="string" ? e.code.replace(/^[\w-]
 function writeFailKind(e){
   if (e && (e.srTimeout || e.srUnsure)) return "network";
   if (isOffline()) return "network";
-  const c = fsCode(e); if (c) return FS_REFUSED.has(c) ? "refused" : "network";
+  /* Round 1j S2: "unauthenticated" = the sign-in expired. Its own kind "auth": not a weak signal (no chip), and retrying the
+     same write will not help until the person signs in again. */
+  const c = fsCode(e); if (c) return c==="unauthenticated" ? "auth" : FS_REFUSED.has(c) ? "refused" : "network";
   return NET_RX.test(String(e?.message||e||"")) ? "network" : "refused";
 }
 /* A promise with the time limit (default WRITE_TIMEOUT); a timed-out error is marked (srTimeout) so it is never taken for a refusal. */
 function writeLimit(p, ms){ return withTimeout(Promise.resolve(p), ms || WRITE_TIMEOUT).catch(e=>{ if (e && e.message==="timed out"){ const t = new Error("timed out"); t.srTimeout = true; throw t; } throw e; }); }
 function writeNote(ok, kind, path, timedOut){ LAST_WRITE = {ok, kind:kind||null, timedOut:!!timedOut, at:Date.now(), path}; netNote(ok, kind); }
+/* Round 1j S2: the words for an expired sign-in (kind "auth"). */
+const AUTH_MSG = "Your sign-in has expired — sign in again (reload the page)";
 /* The toast for a failed write. A timed-out write may still arrive later: say so, so nobody saves it twice without checking. */
 function writeFailMsg(e, r){
   const big = /exceed|too large|too big|maximum.*size|size.*(limit|maximum)/i.test(String(e?.message||""));
@@ -1506,10 +1510,12 @@ function writeFailMsg(e, r){
   if (r.checkFailed) return r.timedOut
     ? `No answer from the server after ${sec} seconds — it couldn't be checked whether an earlier try already saved this. Nothing was sent again. Check the record before trying again.`
     : r.kind==="network" ? "Couldn't reach the server to check whether an earlier try already saved this. Nothing was sent again. Check the record before trying again."
+    : r.kind==="auth" ? `Couldn't check whether an earlier try already saved this. ${AUTH_MSG}. Nothing was sent again.`
     : "The server refused the check whether an earlier try already saved this (permission or settings). Nothing was sent again.";
   /* W4: the timed-out request is not cancelled — it may still arrive later. */
   if (r.timedOut && r.verified==="no") return `Not on the record yet — the server didn't answer in ${sec} seconds, and the change may still arrive. Check before trying again.`;
   if (r.timedOut) return `No answer from the server after ${sec} seconds — result unknown. Check the record before trying again.`;
+  if (r.kind==="auth") return "Couldn't save — your sign-in has expired. Sign in again (reload the page), then try again.";
   return "Couldn't save — check your connection and try again.";
 }
 /* Stable JSON (keys sorted, undefined left out), to compare what was sent with what is read back. */
@@ -1585,7 +1591,17 @@ async function createDocR(path, data, quiet, retry){
     if (chk.state==="unknown") return createUnknown(path, chk, quiet);
     if (chk.state==="yes"){ writeNote(true, null, path); return {ok:true, kind:null, timedOut:false, existed:true, data:chk.data || data}; }
   }
-  return writeDocR(path, data, false, quiet);
+  const r = await writeDocR(path, data, false, true);
+  if (r.ok) return r;
+  /* Round 1j S1: "already exists" is not a refusal — an earlier try may have arrived. Read it again (as on a retry). */
+  if (fsCode(r.error)==="already-exists"){
+    const chk = await createCheck(path);
+    if (chk.state==="unknown") return createUnknown(path, chk, quiet);
+    if (chk.state==="yes"){ writeNote(true, null, path); return {ok:true, kind:null, timedOut:false, existed:true, data:chk.data || data}; }
+    r.kind = "network"; /* said "exists" but not found: try again later, never "refused" */
+  }
+  if (!quiet) toast(writeFailMsg(r.error, r), "bad");
+  return r;
 }
 /* W1: stamps (who / when) are left out when a stored record is compared with what this try would have saved. */
 const STAMP_KEYS = new Set(["at","createdAt","by","byId","updatedAt"]);
@@ -1646,7 +1662,7 @@ async function addDocR(colPath, data, failMsg){
     const r = {ok:false, id:null, kind:writeFailKind(e), timedOut:!!e?.srTimeout, error:e};
     writeNote(false, r.kind, colPath, r.timedOut);
     /* A timed-out add may still arrive: that warning wins over the caller's own message. */
-    toast(r.timedOut ? writeFailMsg(e, r) : (failMsg || "Couldn't save — check your connection and try again."), "bad");
+    toast(r.timedOut || (r.kind==="auth" && !failMsg) ? writeFailMsg(e, r) : r.kind==="auth" ? `${failMsg} ${AUTH_MSG}.` : (failMsg || "Couldn't save — check your connection and try again."), "bad");
     return r;
   }
 }
@@ -2099,7 +2115,16 @@ async function logEventOnce(jobId, eid, type, extra, quiet){
   const rec = Object.assign({type, at:now(), by:me()?.name||ROLE_LABELS[S.role], byId:me()?.id||null}, extra||{});
   const path = "jobs/"+jobId+"/events/"+eid;
   const r = typeof db.runTransaction==="function" ? await noteCreateTx(path, rec) : await createDocR(path, rec, true, true);
-  if (!r.ok){ if (!quiet) toast("Saved, but the timeline entry couldn't be recorded yet — it is tried again later.", "bad"); return false; }
+  if (!r.ok){
+    /* Round 1j S4: the server refused the entry (or the sign-in expired): no "tried again later" — it is not retried on this
+       page (noteFail marks the id), and ONE toast says so (also for a background retry). Network: as before. */
+    if (r.kind==="refused" || r.kind==="auth"){
+      noteFail(eid, r.kind, null, true); const st = NOTE_RETRY.get(eid);
+      if (!st.entryTold){ st.entryTold = true; const what = `The timeline entry${extra?.hzReportId?` for report ${extra.hzReportId}`:""} couldn't be recorded`;
+        toast(r.kind==="auth" ? `${what}. ${AUTH_MSG}.` : `${what} — the server refused it (permission or settings). It is not tried again from this page.`, "bad", 15000)._keep = true; }
+    } else if (!quiet) toast("Saved, but the timeline entry couldn't be recorded yet — it is tried again later.", "bad");
+    return false;
+  }
   const evs = (S.jobSub[jobId] = S.jobSub[jobId]||emptySub()).events;
   if (!evs.some(e=>e && e.id===eid)) evs.push(Object.assign({}, r.existed ? (r.data||rec) : rec, {id:eid}));
   return true;
@@ -2137,10 +2162,13 @@ async function noteCreateTx(path, rec){
     return {ok:true, existed:!created, data:created ? rec : got};
   }catch(e){
     console.error("notice transaction failed", path, e);
-    if (e && e.srTimeout){
+    /* Round 1j S1: "already exists" is not a refusal either — read it again the same way (it may be ours). */
+    const dup = fsCode(e)==="already-exists";
+    if (e && (e.srTimeout || dup)){
       /* The step may still arrive: read it again from the server (cache / pending copy = unknown). Ours = same time and text. */
       const chk = await createCheck(path, Math.min(VERIFY_TIMEOUT, WRITE_TIMEOUT)); /* the shorter re-read limit (8 s) */
       if (chk.state==="yes"){ const d = chk.data||{}; writeNote(true, null, path); return {ok:true, existed:!(d.at===rec.at && d.message===rec.message && d.note===rec.note), data:d}; }
+      if (dup){ const k = chk.state==="unknown" ? writeFailKind(chk.error) : "network"; writeNote(false, k, path); return {ok:false, kind:k}; }
       writeNote(false, "network", path, true);
       return {ok:false, kind:"network", timedOut:true};
     }
@@ -2158,8 +2186,9 @@ const noteDue = nid=>{ const st = NOTE_RETRY.get(nid); return !st || (!st.refuse
 function noteFail(nid, kind, rep, noToast){
   const st = NOTE_RETRY.get(nid) || {n:0, next:0, refused:false, told:false};
   st.n++; st.next = Date.now() + NOTE_BACKOFF[Math.min(st.n, NOTE_BACKOFF.length)-1];
-  if (kind==="refused"){ st.refused = true;
-    if (!st.told && !noToast){ st.told = true; toast(`Managers' notice for report ${rep||nid} could not be sent — call them now.`, "bad", 15000)._keep = true; } }
+  /* Round 1j S2: an expired sign-in ("auth") is handled like a refusal here: no more background tries on this page. */
+  if (kind==="refused" || kind==="auth"){ st.refused = true; if (kind==="auth") st.auth = true;
+    if (!st.told && !noToast){ st.told = true; toast(`Managers' notice for report ${rep||nid} could not be sent — ${kind==="auth"?"sign in again, and call them now":"call them now"}.`, "bad", 15000)._keep = true; } }
   NOTE_RETRY.set(nid, st);
 }
 async function notifyOnce(nid, message, target, opts){
@@ -5274,9 +5303,13 @@ function hazardReportForm(j, draft){
     for (const r of tg.roles){ const mgr = r==="managers" || r==="owner"; if (lateTold && mgr){ sent++; continue; } if (await notify(msg, {toRole:r, jobId:j.id})) sent++; else { nf++; if (mgr) mgrFail = true; } }
     /* Round 1i: the server refused the "needs review" notice (not retried). Say what the managers really got: the normal
        notice above, or nothing (then: call them now). */
-    if (!lateTold && rec.followUpOf && NOTE_RETRY.get("lateupd_"+id)?.refused) toast(mgrFail
-      ? `Managers' notice for report ${id} could not be sent — call them now.`
-      : `The managers got the normal notice about this update, but the server refused the notice that it updates a report that was already handled. Tell them it needs review by a G2/G1.`, "bad", 15000)._keep = true;
+    /* Round 1j: "the office" — with no valid supervisor the normal notice goes to the owner, not the managers. An expired
+       sign-in (auth) says to sign in again. */
+    const lst = NOTE_RETRY.get("lateupd_"+id);
+    if (!lateTold && rec.followUpOf && lst?.refused) toast(mgrFail
+      ? `Managers' notice for report ${id} could not be sent — ${lst.auth?"sign in again, and call them now":"call them now"}.`
+      : lst.auth ? `The office got the normal notice about this update, but the notice that it updates a report that was already handled couldn't be sent — your sign-in has expired; sign in again (reload the page). Tell them it needs review by a G2/G1.`
+      : `The office got the normal notice about this update, but the server refused the notice that it updates a report that was already handled. Tell them it needs review by a G2/G1.`, "bad", 15000)._keep = true;
     if (newer.length){
       /* The newer version gets its own id; it is kept on this phone too, so closing the form never loses it. */
       followUpOf = id; hzr = {id:uid("hzr"), tried:false};
@@ -5402,11 +5435,14 @@ async function hzrCloseChain(r, p, jobId, opts){
   /* S3 (round 1h): a notice sent before (same report, fixed id) is not "told" now — say it was told earlier. */
   const toldNow = kept.filter(k=> !untold.includes(k) && !before.includes(k));
   /* Round 1i: a notice the server refused is not retried on this page — say so (never "it will be retried"). */
-  const refusedIds = untold.filter(k=> NOTE_RETRY.get("immkept_"+k)?.refused), retryIds = untold.filter(k=> !refusedIds.includes(k));
+  const stopIds = untold.filter(k=> NOTE_RETRY.get("immkept_"+k)?.refused), retryIds = untold.filter(k=> !stopIds.includes(k));
+  /* Round 1j S2: an expired sign-in is said as such (not "the server refused"). */
+  const authIds = stopIds.filter(k=> NOTE_RETRY.get("immkept_"+k)?.auth), refusedIds = stopIds.filter(k=> !authIds.includes(k));
   const toldTxt = (toldNow.length ? (toldNow.length===kept.length ? " The managers were told." : ` The managers were told about ${toldNow.join(", ")}.`) : "")
     + (before.length ? ` The managers were already told about report ${before.join(", ")} earlier.` : "")
     + (retryIds.length ? ` The managers could NOT be told yet${retryIds.length<kept.length?` about ${retryIds.join(", ")}`:""} — it will be retried; call them now.` : "")
-    + (refusedIds.length ? ` The server refused the managers' notice${refusedIds.length<kept.length?` about ${refusedIds.join(", ")}`:""} — it can't be sent from here; call them now.` : "");
+    + (refusedIds.length ? ` The server refused the managers' notice${refusedIds.length<kept.length?` about ${refusedIds.join(", ")}`:""} — it can't be sent from here; call them now.` : "")
+    + (authIds.length ? ` The managers' notice${authIds.length<kept.length?` about ${authIds.join(", ")}`:""} couldn't be sent — your sign-in has expired. Sign in again, and call them now.` : "");
   if (!quiet && kept.length) toast(p.status==="closed"
     ? `Report ${kept.join(", ")} was marked IMMEDIATE — closing this report does not close it. It stays OPEN; a G2/G1 must check it on its own card.${toldTxt}`
     : `Report ${kept.join(", ")} was marked IMMEDIATE and the red tag isn't immediate — it was left open. Check it.${toldTxt}`, "bad");
@@ -5433,10 +5469,17 @@ async function hzrImmKeptTell(keptId, r, p, jobId, cur, bg){
     : `IMMEDIATE hazard report ${keptId} on ${ref} is still OPEN — a non-immediate red tag was written from report ${r.id}. A G2/G1 must review it.`;
   const res = await notifyOnce(nid, msg, Object.assign({toRole:"managers"}, jid?{jobId:jid}:{}), {bg, rep:keptId});
   if (!res.ok) return false;
-  if (!(await noteFollow(nid, res, !!cur.immKeptToldAt, ()=> !jid || logEventOnce(jid, nid, "hazard", {note:p.status==="closed"
+  /* Round 1j S4: an entry the server refused (or with an expired sign-in) is not tried again in the background on this page. */
+  if (bg && NOTE_RETRY.get(nid)?.refused) return res.created ? "told" : "before";
+  const note = p.status==="closed"
       ? `IMMEDIATE hazard report ${keptId} left OPEN — report ${r.id} of the same chain was closed as not a hazard. Needs review by a G2/G1 on its own.`
-      : `IMMEDIATE hazard report ${keptId} left OPEN — the red tag written from report ${r.id} isn't immediate. Needs review by a G2/G1.`, hzReportId:keptId}, bg),
-    ()=> hzrToldFlag(keptId, "immKeptToldAt")))) noteFail(nid, null, keptId);
+      : `IMMEDIATE hazard report ${keptId} left OPEN — the red tag written from report ${r.id} isn't immediate. Needs review by a G2/G1.`;
+  if (!(await noteFollow(nid, res, !!cur.immKeptToldAt, ()=> !jid || logEventOnce(jid, nid, "hazard", {note, hzReportId:keptId}, bg),
+    ()=> hzrToldFlag(keptId, "immKeptToldAt")))){
+    noteFail(nid, null, keptId);
+    /* Round 1j W1: notice confirmed, entry missing — kept on its own retry list, whatever happens to the report later. */
+    HZ_IMMLOG.set(nid, {jid, note, keptId});
+  }
   return res.created ? "told" : "before";
 }
 /* The part of the reporter's notice for their own earlier reports closed with this one (one notice, not one per report). */
@@ -5493,6 +5536,10 @@ const HZ_RECHECK = new Map(), HZ_RECHECK_MS = 10*60*1000;
 /* W1 (round 1h): report id → kept IMMEDIATE report ids whose managers' notice is not confirmed yet. Only those notices are
    retried in between (with their own growing wait, see noteDue); the chain close itself keeps the 10-minute pace. */
 const HZ_UNTOLD = new Map();
+/* Round 1j W1: immkept_ notice id → {jid, note, keptId}: the notice is confirmed on this page but its timeline entry is not
+   written yet. Retried (entry + flag only, with the growing wait) even after the kept report is closed or the chain no longer
+   needs checking. Dropped only when the entry is written or the server refused it (or the sign-in expired). */
+const HZ_IMMLOG = new Map();
 async function hzRelinkPending(){
   if (HZ_RELINK || !me() || !can.redTag()) return 0;
   const cache = new Map(), reps = objList(S.hzreports);
@@ -5507,11 +5554,13 @@ async function hzRelinkPending(){
     const left = isHandled(reps.find(x=>x && x.id===k)) ? ids.filter(i=> !NOTE_LOGGED.has("immkept_"+i) && hzrOpen(reps.find(x=>x && x.id===i))) : [];
     if (left.length) HZ_UNTOLD.set(k, left); else HZ_UNTOLD.delete(k);
   }
+  for (const nid of [...HZ_IMMLOG.keys()]) if (NOTE_LOGGED.has(nid) || NOTE_RETRY.get(nid)?.refused) HZ_IMMLOG.delete(nid);
+  const immLogDue = ()=> [...HZ_IMMLOG].filter(([nid])=> NOTE_OK.has(nid) && !NOTE_LOGGED.has(nid) && noteDue(nid));
   const handled = reps.filter(r=> isHandled(r) && (closeDue(r) || noteDueIds(r).length));
   /* A late-update notice to send, or (round 1i) one confirmed on this page whose timeline entry is still missing. */
   const late = reps.filter(r=> r && !NOTE_LOGGED.has("lateupd_"+r.id) && noteDue("lateupd_"+r.id)
     && (NOTE_OK.has("lateupd_"+r.id) || (hzrOpen(r) && hzrChain(r, cache).some(x=> !hzrOpen(x) && hzrOlderEq(x, r)))));
-  if (!todo.length && !handled.length && !late.length) return 0;
+  if (!todo.length && !handled.length && !late.length && !immLogDue().length) return 0;
   HZ_RELINK = true; let n = 0;
   try{
     for (const h of todo){ if (await hzReportLink(h.fromReportId, h, h.jobId||null, {later:true})) n++; }
@@ -5531,6 +5580,11 @@ async function hzRelinkPending(){
     }
     /* Counted only when the notice AND its timeline entry are done (round 1i). */
     for (const r of late){ if ((await hzrLateUpdateTell(r, cache, true))==="done") n++; }
+    /* Round 1j W1: entries still missing for confirmed immkept_ notices (looked at after the chain retries above). */
+    for (const [nid, x] of immLogDue()){
+      if (await noteFollow(nid, {created:true}, false, ()=> !x.jid || logEventOnce(x.jid, nid, "hazard", {note:x.note, hzReportId:x.keptId}, true), ()=> hzrToldFlag(x.keptId, "immKeptToldAt"))){ HZ_IMMLOG.delete(nid); n++; }
+      else noteFail(nid, null, x.keptId);
+    }
   }
   catch(e){ console.error("relink", e); }
   finally{ HZ_RELINK = false; }
@@ -7233,10 +7287,13 @@ async function decideExpense(job, item, status, msg){
       if (v==="yes"){ res = null; cur = null; }
       else {
         const kind = writeFailKind(e);
+        /* Round 1j S3: offline first; "a lost race" by the error code — the message only when the error has no code at all. */
+        const busy = !isOffline() && (e && e.code ? ["aborted","failed-precondition"].includes(fsCode(e)) : txBusy(e));
         toast(v==="no" ? "No answer from the server — the decision is not on the record yet, but it may still arrive. Check this expense before trying again."
           : v==="unknown" ? "No answer from the server — result unknown. Check this expense before trying again."
-          : txBusy(e) ? "Someone else was changing this expense at the same moment — nothing was decided. Try again."
+          : busy ? "Someone else was changing this expense at the same moment — nothing was decided. Try again."
           : kind==="network" ? "Couldn't reach the server — the decision was probably not saved. Check this expense and your connection before trying again."
+          : kind==="auth" ? `Your sign-in has expired — nothing was decided. Sign in again (reload the page), then try again.`
           : "The server refused the decision (permission or settings). Nothing was decided.", "bad");
         return false;
       }
