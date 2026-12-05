@@ -2217,7 +2217,7 @@ async function logEventOnce(jobId, eid, type, extra, quiet, actor){
       const tk = r.kind==="refused" ? "entryRefusedTold" : "entryTold";
       if (!st[tk]){ st[tk] = true; const what = `The managers' notice${extra?.hzReportId?` about report ${extra.hzReportId}`:""} WAS sent, but its job timeline entry couldn't be recorded`;
         toast(r.kind==="auth" ? `${what} yet — your sign-in has expired; sign in again (reload the page). It is tried again every 10 minutes.`
-          : line ? `${what} — the server refused it (permission or settings). The office is told now and will add the line by hand. Your work is not blocked.`
+          : line ? `${what} — the server refused it (permission or settings). The office is being told and will add the line by hand. Your work is not blocked.`
           : `${what} — the server refused it (permission or settings). Add a note to the job timeline by hand.`, "bad", 15000)._keep = true; }
     } else if (!quiet) toast("Saved, but the timeline entry couldn't be recorded yet — it is tried again later.", "bad");
     return false;
@@ -5941,8 +5941,10 @@ async function hzrImmKeptTell(keptId, r, p, jobId, cur, bg){
     if (bg && !noteDue(nid)) return false;
     const lg = await immLegacyFor(keptId, cause, jid);
     /* Round 2f W2: a failed READ (old record check) is never a refusal of the notice or the line: hard=false, and when a kept
-       line already waits for this report (notice confirmed before) nothing is said and the state is kept (kind null). */
-    if (!lg.ok){ const held = HZ_IMMLOG.has(nid) || HZ_IMMLOG.has("immkept_"+keptId); noteFail(nid, held ? null : lg.kind, keptId, !bg || held, false); return false; }
+       line already waits for this report (notice confirmed before) nothing is said and the state is kept (kind null).
+       Round 2g S1: only a line of THIS cause counts — this id, or the old-format line when it is for this same cause (its own
+       record says so). The old-format line of the first cause never silences a NEW cause. */
+    if (!lg.ok){ const ox = HZ_IMMLOG.get("immkept_"+keptId), held = HZ_IMMLOG.has(nid) || (!!ox && ox.causeId===cause); noteFail(nid, held ? null : lg.kind, keptId, !bg || held, false); return false; }
     nid = lg.old ? "immkept_"+keptId : immNid(keptId, cause); IMM_NID.set(ikey, nid);
     if (NOTE_LOGGED.has(nid)) return "before";
   }
@@ -6127,6 +6129,19 @@ const PEND_FLAGS = ["warn1Told","warn2Told","officeTold","refused"]; /* round 2f
    It is cleaned up as soon as it is found on the server (added by hand, or by another device) — pendWarnCheck reads it. */
 const LINE_REFUSED = new Set(), PEND_RX = /^(immkept|lateupd)_/;
 const PEND_CHK = new Map(), PEND_CHK_MS = 5*60*1000; /* refused line id → next server read (ms) */
+/* Round 2g (plan, "Alarm details"), memory only, cleared on Reset:
+   PEND_OFFICE_FAIL — kept lines whose office notice (pendwarn_<id>) the server ALSO truly refused: the person was told once.
+   PEND_QUIET — refused lines where the office WAS told but this phone may read neither the line nor the office notice (both
+   reads refused with a real code): a quiet banner and a read once an hour (PEND_QUIET_MS). */
+const PEND_OFFICE_FAIL = new Set(), PEND_QUIET = new Set(), PEND_QUIET_MS = 60*60*1000;
+const pendOfficeRefused = nid=> !!NOTE_RETRY.get("pendwarn_"+nid)?.refused;
+/* W1: told ONCE, sticky. The line text is the app's own words (report ids only — no customer name or address). */
+function pendOfficeFailTell(nid, x){
+  if (!x || !pendOfficeRefused(nid) || PEND_OFFICE_FAIL.has(nid)) return;
+  PEND_OFFICE_FAIL.add(nid);
+  const ref = jobById(x.jid)?.refNumber || x.jid;
+  toast(`The office could NOT be told that a safety timeline line is missing (job ${ref}) — the server refused it. Call the office now and ask them to add this line by hand: “${String(x.note||"").slice(0,160)}”`, "bad", 15000)._keep = true;
+}
 async function pendLineRefused(nid){
   LINE_REFUSED.add(nid);
   const x = pendLogMap(nid).get(nid);
@@ -6140,6 +6155,7 @@ async function pendRefusedTell(nid, x){
   if (!x || !x.refused || x.officeTold || !x.jid || !pendCur(x) || pendLogMap(nid).get(nid)!==x) return;
   const r = await pendWarnNotify(nid, x);
   if (r.ok && pendLogMap(nid).get(nid)===x){ x.officeTold = true; await pendSave(nid, x); }
+  else if (!r.ok) pendOfficeFailTell(nid, x); /* round 2g W1 */
   pendWarnBanner();
 }
 const pendDoc = (nid, x)=> Object.assign({mode:x.mode, ws:x.ws, at:now(), nid, jid:x.jid, note:String(x.note||""), by:x.by||"", byId:x.byId||null},
@@ -6197,15 +6213,35 @@ async function pendWarnCheck(){
       if (g!==PEND_GEN) break;
       if (!x.officeTold) await pendRefusedTell(nid, x);
       if (isOffline() || Date.now() < (PEND_CHK.get(nid)||0) || pendLogMap(nid).get(nid)!==x) continue;
-      PEND_CHK.set(nid, Date.now()+PEND_CHK_MS);
+      PEND_CHK.set(nid, Date.now()+(PEND_QUIET.has(nid) ? PEND_QUIET_MS : PEND_CHK_MS));
       const flag = ()=> nid.startsWith("lateupd_") ? (x.repId ? hzrToldFlag(x.repId, "handledChainToldAt") : true) : (x.keptId ? hzrToldFlag(x.keptId, "immKeptToldAt") : true);
-      if (await noteFollow(nid, {created:true}, false, ()=> logEventOnce(x.jid, nid, "hazard", {note:x.note}, true, x), flag)) PEND_CHK.delete(nid);
+      /* Round 2g W2: cleaned up when (a) the line is found on the server, or (b) the office notice pendwarn_<id> can be read
+         and is solved (resolvedAt: added by hand or found saved). */
+      const lc = await createCheck("jobs/"+x.jid+"/events/"+nid);
+      if (g!==PEND_GEN || pendLogMap(nid).get(nid)!==x) continue;
+      if (lc.state==="yes"){
+        if (await noteFollow(nid, {created:true}, false, ()=>{ const evs = (S.jobSub[x.jid] = S.jobSub[x.jid]||emptySub()).events;
+          if (!evs.some(e=>e && e.id===nid)) evs.push(Object.assign({}, lc.data||{}, {id:nid})); return true; }, flag)){ PEND_CHK.delete(nid); PEND_QUIET.delete(nid); }
+        continue;
+      }
+      const nc = await createCheck("notifications/pendwarn_"+nid);
+      if (g!==PEND_GEN || pendLogMap(nid).get(nid)!==x) continue;
+      if (nc.state==="yes" && nc.data && nc.data.resolvedAt){
+        if (await noteFollow(nid, {created:true}, false, ()=> true, flag)){ PEND_CHK.delete(nid); PEND_QUIET.delete(nid); }
+        continue;
+      }
+      /* Both reads truly refused (a real code) after the office was told: nothing more this phone can do — quiet banner, a read
+         once an hour, the line kept. A read that works again ends the quiet state; a network failure keeps the state as it is. */
+      const hard = c=> c.state==="unknown" && hardRefused(writeFailKind(c.error), c.error);
+      if (x.officeTold && hard(lc) && hard(nc)) PEND_QUIET.add(nid);
+      else if (lc.state!=="unknown" || nc.state!=="unknown") PEND_QUIET.delete(nid);
+      PEND_CHK.set(nid, Date.now()+(PEND_QUIET.has(nid) ? PEND_QUIET_MS : PEND_CHK_MS));
     }
     const list = pendWaiting().filter(([, x])=> !x.refused);
     const w1 = list.filter(([, x])=> pendAge(x) >= PEND_WARN1), w2 = list.filter(([, x])=> pendAge(x) >= PEND_WARN2);
     const n1 = w1.filter(([, x])=> !x.warn1Told && !x.warn2Told), n2 = w2.filter(([, x])=> !x.warn2Told);
     if (n2.length){ n2.forEach(([, x])=>{ x.warn2Told = true; x.warn1Told = true; });
-      toast(`${w2.length} safety timeline line(s) still couldn't be saved after 7 days. The office is told and can add the line by hand. Check your signal or sign-in — your work is not blocked.`, "bad", 15000)._keep = true; }
+      toast(`${w2.length} safety timeline line(s) still couldn't be saved after 7 days. The office is being told and can add the line by hand. Check your signal or sign-in — your work is not blocked.`, "bad", 15000)._keep = true; }
     else if (n1.length){ n1.forEach(([, x])=>{ x.warn1Told = true; });
       toast(`${w1.length} safety timeline line(s) couldn't be saved for 3 days — check your signal or sign-in.`, "bad", 15000)._keep = true; }
     for (const [nid, x] of n1.concat(n2)) await pendSave(nid, x);
@@ -6214,6 +6250,7 @@ async function pendWarnCheck(){
       if (x.officeTold || pendLogMap(nid).get(nid)!==x) continue;
       const r = await pendWarnNotify(nid, x);
       if (r.ok){ x.officeTold = true; await pendSave(nid, x); }
+      else pendOfficeFailTell(nid, x); /* round 2g W1 */
     }
   }catch(e){ console.error("pending warnings", e); }
   finally{ PEND_WARN_RUN = false; pendWarnBanner(); }
@@ -6221,14 +6258,25 @@ async function pendWarnCheck(){
 /* The banner on this device: 3 days → first warning; 7 days → stays until the line is saved (or added by hand). */
 function pendWarnBanner(){
   const b = document.getElementById("pendWarn"); if (!b) return;
-  const all = pendWaiting(), rfl = all.filter(([, x])=> x.refused), rf = rfl.length, list = all.filter(([, x])=> !x.refused);
-  const w1 = list.filter(([, x])=> pendAge(x) >= PEND_WARN1).length, w2 = list.filter(([, x])=> pendAge(x) >= PEND_WARN2).length;
-  /* Round 2f W3: a line the server refused shows the 7-day banner at once (its own words). */
-  const rtxt = rf ? `<b>${rf} safety timeline line(s) were refused by the server.</b> ${rfl.every(([, x])=> x.officeTold) ? "The office was told" : "The office notice is being sent (tried again until it arrives)"} and they can add the line by hand. This stays until the line is added — your work is not blocked.` : "";
-  const txt2 = w2 ? `<b>${w2} safety timeline line(s) couldn't be saved for 7 days.</b> The office was told and can add the line by hand. Check your signal or sign-in. This stays until the line is saved — your work is not blocked.`
+  const all = pendWaiting(), rfAll = all.filter(([, x])=> x.refused), list = all.filter(([, x])=> !x.refused);
+  /* Round 2g W2: refused lines in the quiet state (office told, this phone can read nothing) are listed apart. W1 wins: a line
+     whose office notice was refused is never quiet. */
+  const rq = rfAll.filter(([nid, x])=> x.officeTold && PEND_QUIET.has(nid) && !pendOfficeRefused(nid)).length;
+  const rfl = rfAll.filter(([nid, x])=> !(x.officeTold && PEND_QUIET.has(nid) && !pendOfficeRefused(nid))), rf = rfl.length;
+  const w2l = list.filter(([, x])=> pendAge(x) >= PEND_WARN2);
+  const w1 = list.filter(([, x])=> pendAge(x) >= PEND_WARN1).length, w2 = w2l.length;
+  /* Round 2f W3: a line the server refused shows the 7-day banner at once (its own words). Round 2g W1: never "being sent" /
+     "was told" when the office notice was refused too. */
+  const CALL = "The office could not be told — call them now and ask them to add the line by hand.";
+  const rtxt = rf ? `<b>${rf} safety timeline line(s) were refused by the server.</b> ${rfl.some(([nid])=> pendOfficeRefused(nid)) ? CALL : rfl.every(([, x])=> x.officeTold) ? "The office was told and they can add the line by hand." : "The office notice is being sent (tried again until it arrives) and they can add the line by hand."} This stays until the line is added — your work is not blocked.` : "";
+  const qtxt = rq ? `${rq} refused safety timeline line(s): Office told — nothing more this phone can do. The line is kept and checked once an hour.` : "";
+  const txt2 = w2 ? `<b>${w2} safety timeline line(s) couldn't be saved for 7 days.</b> ${w2l.some(([nid])=> pendOfficeRefused(nid)) ? CALL : "The office was told and can add the line by hand."} Check your signal or sign-in. This stays until the line is saved — your work is not blocked.`
     : w1 ? `<b>${w1} safety timeline line(s) couldn't be saved for 3 days</b> — check your signal or sign-in. It is tried again automatically.` : "";
-  const txtAll = (rf && (w2 || w1) ? rtxt+" " : rtxt) + txt2;
-  b.hidden = !txtAll; b.dataset.stage = (w2 || rf) ? "2" : w1 ? "1" : "";
+  const txtAll = [rtxt, txt2, qtxt].filter(Boolean).join(" ");
+  const stage = (w2 || rf) ? "2" : w1 ? "1" : rq ? "q" : "";
+  b.hidden = !txtAll; b.dataset.stage = stage;
+  /* The quiet state: info colour, no alert role (nothing urgent left for this phone). */
+  b.classList.toggle("bad", stage!=="q"); b.setAttribute("role", stage==="q" ? "status" : "alert");
   /* Round 2c W8: compared with the last content written (b._h) — innerHTML reads back differently, so it was rebuilt each time. */
   if (txtAll){ const h = `${icon("alert","sm")}<div>${txtAll}</div>`; if (b._h!==h){ b.innerHTML = h; b._h = h; } }
 }
@@ -6279,17 +6327,23 @@ const D12_REFUSED = new Set();
    unsent is told once more, which is a useful reminder, and nothing more is kept on the phone. */
 const D12_TOLD = new Set(), D12_LATE_MS = 30*60*1000;
 const d12Base = nid=>{ const i = String(nid).lastIndexOf("__"); return i>0 ? String(nid).slice(0, i) : String(nid); };
-function d12TellUnsent(items){
+/* Round 2g S3: the queue belongs to this DEVICE (any person on it), so the words say "from this device".
+   S4: od = an overdue-notice alert (office devices): its own words. */
+function d12TellUnsent(items, od){
   for (const it of items){ const k = d12Base(it.nid); if (D12_TOLD.has(k) || NOTE_OK.has(it.nid)) continue; D12_TOLD.add(k);
-    toast(`Safety notice to the office not sent yet — it will be tried again. Call them now: ${String(it.msg).slice(0,160)}`, "bad", 15000)._keep = true; }
+    toast(od ? `Overdue-notice alert to the managers not sent yet — it will be tried again. The alert: ${String(it.msg).slice(0,160)}`
+      : `A safety notice from this device to the office was not sent yet — it will be tried again. Call them now: ${String(it.msg).slice(0,160)}`, "bad", 15000)._keep = true; }
 }
 const d12Late = at=>{ const t = ts(at); return Number.isFinite(t) && Date.now()-t >= D12_LATE_MS; };
 async function d12Flush(){
   if (D12_RUN) return D12_RUN;
   D12_RUN = (async ()=>{
     let sent = false;
-    /* (b) still unsent 30 minutes after it was made (also with no signal — long outages). */
-    d12TellUnsent(d12Load().filter(it=> d12Late(it.at) && !NOTE_RETRY.get(it.nid)?.refused));
+    /* (b) still unsent 30 minutes after it was made (also with no signal — long outages). Round 2g S2: online, the send loop
+       runs first and only the items STILL queued after it are told; offline, told first (nothing is sent). */
+    const tellLate = ()=> d12TellUnsent(d12Load().filter(it=> d12Late(it.at) && !NOTE_RETRY.get(it.nid)?.refused));
+    const off = isOffline();
+    if (off) tellLate();
     for (const it of d12Load()){
       if (isOffline()) break;
       const r = await notifyOnce(it.nid, it.msg, it.target, {bg:true, noToast:true});
@@ -6300,6 +6354,7 @@ async function d12Flush(){
       }
       else if (r.kind==="refused") d12TellUnsent([it]); /* (a) "refused" without a real code: kept and retried */
     }
+    if (!off) tellLate();
     if (sent) try{ renderTop(); }catch(e){}
   })();
   try{ return await D12_RUN; } finally{ D12_RUN = null; }
@@ -6325,13 +6380,16 @@ async function d12OverdueCheck(){
       for (const it of d12Items("overdue_"+h.id, msg, j, {hazardId:h.id})){
         if (done.has(it.nid) || NOTE_OK.has(it.nid)) continue;
         /* Round 2f (suggestion d): the same one-time "not sent yet" toast as W1 — 30 minutes after this page first tried it. */
-        if (!NOTE_RETRY.get(it.nid)?.refused && D12_OD_FIRST.has(it.nid) && d12Late(D12_OD_FIRST.get(it.nid))) d12TellUnsent([it]);
+        if (!NOTE_RETRY.get(it.nid)?.refused && D12_OD_FIRST.has(it.nid) && d12Late(D12_OD_FIRST.get(it.nid))) d12TellUnsent([it], true);
         if (!noteDue(it.nid)) continue;
         if (isOffline() || !D12_OD_ROLES.includes(S.role)) break;
         if (!D12_OD_FIRST.has(it.nid)) D12_OD_FIRST.set(it.nid, new Date(Date.now()).toISOString());
         const r = await notifyOnce(it.nid, it.msg, it.target, {bg:true, noToast:true});
         if (r.ok){ d12OdAdd(it.nid); done.add(it.nid); D12_OD_FIRST.delete(it.nid); if (r.created) sent = true; }
-        else if (r.kind==="refused" && !NOTE_RETRY.get(it.nid)?.refused) d12TellUnsent([it]);
+        else if (r.kind==="refused" && !NOTE_RETRY.get(it.nid)?.refused) d12TellUnsent([it], true);
+        /* Round 2g S4: truly refused (a real code): told ONCE per red tag (event id; D12_REFUSED, memory only). */
+        else if (NOTE_RETRY.get(it.nid)?.refused && !D12_REFUSED.has(d12Base(it.nid))){ D12_REFUSED.add(d12Base(it.nid));
+          toast(`Overdue-notice alert to the managers could not be sent — the server refused it — tell the managers directly. The alert: ${String(it.msg).slice(0,160)}`, "bad", 15000)._keep = true; }
       }
     }
     if (sent) try{ renderTop(); }catch(e){}
@@ -10912,7 +10970,7 @@ async function resetExampleData(){
   PEND_GEN++; HZ_IMMLOG.clear(); HZ_LATELOG.clear(); PEND_MOVED = ""; IMM_NID.clear(); IMM_LEGACY.clear();
   /* Round 2c: the notice state of the old example data goes too — the D12 queue, the "sent once" lists (memory and the
      overdue list on the phone), the pinned and opened notice ids (preview keys only; ids only). */
-  [NOTE_OK, NOTE_MINE, NOTE_AT, NOTE_TRIED, NOTE_RETRY, NOTE_LOGGED, D12_REFUSED, ALERT_SIL, OPENED_RETRY, D12_TOLD, D12_OD_FIRST, LINE_REFUSED, PEND_CHK].forEach(m=>m.clear());
+  [NOTE_OK, NOTE_MINE, NOTE_AT, NOTE_TRIED, NOTE_RETRY, NOTE_LOGGED, D12_REFUSED, ALERT_SIL, OPENED_RETRY, D12_TOLD, D12_OD_FIRST, LINE_REFUSED, PEND_CHK, PEND_OFFICE_FAIL, PEND_QUIET].forEach(m=>m.clear());
   NOTE_PIN_Q = 0; /* round 2f: the pinned-notice query runs again at once for the new example data */
   lsRemove(D12_KEY()); lsRemove(D12_OD_KEY()); lsRemove("sr_d12q_preview"); lsRemove("sr_d12od_preview"); lsRemove("sr_pinned_pendwarn_preview");
   try{ const ks = []; for (let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if (k && /^sr_(pinned|opened)_preview_/.test(k)) ks.push(k); } ks.forEach(lsRemove); }catch(e){}
