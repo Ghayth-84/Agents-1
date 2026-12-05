@@ -18,6 +18,17 @@ Open questions for later:
 - HST wording/rules on invoices: confirm with an accountant (not guessed).
 - Online card payments need a payment provider and a real server.
 
+## Ideas taken from ServiceBox research (owner: yes, Dec 2026) — build after trade paths
+1. Maintenance agreements: yearly service contracts that create visits automatically and remind before they end.
+2. Recurring jobs: repeat visits (e.g. every 6 months) that land on the calendar or the Unassigned tray.
+3. (Field money + accounting connection — see above.)
+4. Timesheets: check in / check out per job; hours for payroll (export).
+5. "On my way" message to the customer. Without a server: open the phone's SMS/email app with the message filled in. Automatic sending needs an SMS/email service + server later.
+6. More than one technician per job (e.g. G2 + G3 helper; fits R32 supervision).
+7. Custom checklists per appliance type, built by the owner (e.g. "boiler annual check").
+
+Not now: customer portal with online payments (needs server + payment provider), live GPS tracking (privacy), full warehouse inventory (van stock covers the field), automatic assignment / route optimization.
+
 ## Trade paths (R34)
 - Gas: built.
 - No-licence trades: building.
