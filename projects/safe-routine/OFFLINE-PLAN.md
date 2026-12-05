@@ -41,7 +41,7 @@ Owner decisions still open:
 - D1: keep a copy of company data on the phone so the app can start with no signal? (privacy: customer names/addresses
   on a lost phone — how long to keep, lock/wipe) — may need the lawyer (PIPEDA).
 - D7: add a company workspace id to existing live data (one-time write).
-- D8 (DECIDED by owner): form drafts on a phone are deleted when the job is done (closed/completed or cancelled), on save,
+- D8 (DECIDED by owner): form drafts on a phone are deleted when the job is done (completed — a cancelled job's drafts are deleted when the cancelled job is closed), on save,
   on Discard, when the job is reassigned away, and on "Reset example data". No extra day limit.
 
 ## Platform limits (state honestly)
