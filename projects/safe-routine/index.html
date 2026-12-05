@@ -727,6 +727,8 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 .notif.lv-safe{background:var(--safe-bg); border:2px solid var(--safe); border-left-width:7px; margin:4px 0 8px}
 .notif.lv-safe:hover{background:var(--safe-bg)}
 .notif.lv-safe.unread{animation:safepulse 3.2s ease-in-out infinite}
+.notif.lv-safe.own.unread{animation:none} /* round 2c (D13): the person's own level-2 notice does not pulse */
+.owntag{display:inline-flex; align-items:center; font-weight:700; font-size:12px; border-radius:6px; padding:1px 7px; margin-left:4px; border:1px solid var(--safe); color:var(--text); background:var(--surface)}
 .notif.lv-imm .faint,.notif.lv-safe .faint,#immBan .faint{color:var(--text-dim)} /* round 2b: readable on the red backgrounds */
 .lvtag{display:inline-flex; align-items:center; gap:5px; font-weight:800; font-size:12px; letter-spacing:.06em; border-radius:6px; padding:2px 8px; margin-bottom:4px}
 .lvtag svg{width:14px; height:14px; stroke-width:2.6}
@@ -742,6 +744,7 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 #immBan .bo{flex:1 1 240px; min-width:0; display:flex; align-items:center; gap:10px; background:none; border:0; padding:2px 0; color:inherit; font:inherit; font-weight:700; text-align:left; cursor:pointer}
 #immBan .bt{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600}
 #immBan .bs{flex:none; margin-left:auto}
+#immBan .bopen{flex:none; border:1px solid currentColor; border-radius:6px; padding:1px 8px; font-weight:800; font-size:12px; letter-spacing:.04em; white-space:nowrap}
 #immBan[hidden],#pendWarn[hidden]{display:none}
 .sr-only{position:absolute!important; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0}
 #pendWarn{flex:none; margin:10px calc(24px + env(safe-area-inset-right,0px)) 0 24px}
@@ -1393,7 +1396,12 @@ async function loadAll(){
     /* A failed read keeps what was already loaded instead of replacing it with an empty list. */
     names.forEach((n,i)=>{ if (snaps[i]) S[n] = keepSafe(snaps[i].docs).map(d=>Object.assign({id:d.id}, d.data())); });
     const ns = await tryGet("notifications", db.collection("notifications").orderBy("at","desc").limit(100).get());
-    if (ns){ S.notifications = keepSafe(ns.docs).map(d=>Object.assign({id:d.id}, d.data())); try{ await noticePinRead(S.notifications.slice(), true); }catch(e){ console.error(e); } alertPrime(); } /* D11: these don't ring (D13: unread level-1 ones do) */
+    if (ns){ S.notifications = keepSafe(ns.docs).map(d=>Object.assign({id:d.id}, d.data())); alertPrime(); /* D11: these don't ring (D13: unread level-1 ones do) */
+      /* Round 2c W2: the pinned notices are read AFTER the first screen (not awaited here — van stock, job details and the
+         screen don't wait for it), then the screen is redrawn. Ones it adds don't ring (except unread level-1, D13). */
+      const gen = ++NOTE_LOAD_GEN; /* a newer load (e.g. "Reset example data") makes this run stop */
+      NOTE_PIN_LOAD = new Promise(res=> setTimeout(res, 0)).then(()=> gen===NOTE_LOAD_GEN ? noticePinRead(S.notifications.slice(), true) : false)
+        .then(ch=>{ if (ch && gen===NOTE_LOAD_GEN){ alertPrime(); noticeRedraw(); } return ch; }, e=>{ console.error(e); return false; }); }
     /* Van stock: one record per person ({items:[…]}). A failed read keeps the lists already loaded. */
     const vs = await tryGet("van stock", db.collection("vanstock").get());
     if (vs){ const v = {}; keepSafe(vs.docs).forEach(d=>{ v[d.id] = objList((d.data()||{}).items); }); S.van = v; }
@@ -2218,7 +2226,8 @@ const noticeLevel = n=>{ if (!n) return "";
   return noticeLevelOf(n.message); /* old notice (no level field) */ };
 const withLevel = rec=>{ rec.level = NOTE_LEVELS.has(rec.level) ? rec.level : rec.kind==="pendwarn" ? "safety" : "none"; return rec; };
 async function notify(message, target){
-  const rec = withLevel(Object.assign({message, at:now(), readBy:[], fromId:me()?.id||null}, target||{}));
+  /* Round 2c: byId = the person who caused it (the person saving now, unless the caller says otherwise). */
+  const rec = withLevel(Object.assign({message, at:now(), readBy:[], fromId:me()?.id||null, byId:me()?.id||null}, target||{}));
   const id = await addDoc("notifications", rec, "Saved, but the notification couldn't be sent.");
   if (!id) return false;
   S.notifications.unshift(Object.assign({id}, rec));
@@ -2826,13 +2835,41 @@ function myNotifs(){
     /* D13 (owner, Dec 2026): a SAFETY / IMMEDIATE notice is shown to everyone it is addressed to, also the person who caused it. */
     if (n.fromId && n.fromId===S.userId && !noticeLevel(n)) return false;
     if (n.toUser) return n.toUser===S.userId;
+    /* Round 2c: a role notice that lists people who got their own copy of the same event (notTo) is not shown to them —
+       one person, one notice per event (e.g. the job's supervisor is also one of the managers). */
+    if (Array.isArray(n.notTo) && n.notTo.includes(S.userId)) return false;
     /* Team privacy (A-3): a role notice about a job outside this person's scope is not listed. */
     if (n.jobId){ const j = jobById(n.jobId); if (j && !jobInScope(j)) return false; }
     if (n.toRole) return n.toRole===S.role || n.toRole==="all" || (n.toRole==="managers" && ["owner","supervisor"].includes(S.role));
     return false;
   });
 }
-const isRead = n=> (n.readBy||[]).includes(S.userId) || (n.read===true && !n.readBy);
+/* Round 2c (alarm details, Dec 2026): a notice OPENED on this phone counts as read here at once — also with no signal — so
+   its alarm, banner and unread mark stop now; the "read" mark is sent to the server later (tried again until it works).
+   The opened ids (ids only — no text, no customer data) are kept on the phone per person and mode, so a reload with no
+   signal does not ring again for a notice already opened. An id is removed once the server has the read mark (or the
+   notice is gone). isReadSrv = read on the server copy only. */
+const OPENED_MAX = 300;
+const OPENED_KEY = ()=> "sr_opened_"+mode+"_"+(S.userId||"x");
+let OPENED = new Set(), OPENED_FOR = "";
+function openedSet(){
+  const k = OPENED_KEY();
+  if (OPENED_FOR!==k){ OPENED_FOR = k; OPENED = new Set();
+    try{ const a = JSON.parse(lsGet(k)||"[]"); if (Array.isArray(a)) a.forEach(id=>{ if (typeof id==="string" && SAFE_ID.test(id)) OPENED.add(id); }); }catch(e){} }
+  return OPENED;
+}
+function openedSave(){
+  if (!OPENED_FOR) return;
+  if (OPENED.size > OPENED_MAX) [...OPENED].slice(0, OPENED.size-OPENED_MAX).forEach(id=>OPENED.delete(id)); /* oldest first */
+  if (OPENED.size) lsSet(OPENED_FOR, JSON.stringify([...OPENED])); else lsRemove(OPENED_FOR);
+}
+const isReadSrv = n=> (n.readBy||[]).includes(S.userId) || (n.read===true && !n.readBy);
+const isRead = n=> isReadSrv(n) || (!!n && !!n.id && !!S.userId && openedSet().has(n.id));
+/* Round 2c (D13 alarm details): the person who caused a notice — byId (written by the code that makes the notice); an older
+   notice without it: the sender (fromId). Their own level-2 SAFETY notices are listed and marked as theirs, but do not ring,
+   vibrate or pulse (they just did it). Their own IMMEDIATE notices ring as decided (D13). */
+const noticeMine = n=> !!n && !!S.userId && (n.byId ? n.byId===S.userId : n.fromId===S.userId);
+const ownSafe = n=> noticeLevel(n)==="safety" && noticeMine(n);
 const unreadCount = ()=> myNotifs().filter(n=>!isRead(n)).length;
 </script>
 <script>
@@ -3001,7 +3038,8 @@ function isDark(){
 function drawTop(){
   const top = $("#top"); const unread = unreadCount();
   /* D11: the bell shows the safety style while a level-1 (or else level-2) notice is unread. */
-  const unr = myNotifs().filter(n=>!isRead(n)), bellLv = unr.some(n=>noticeLevel(n)==="immediate") ? "immediate" : unr.some(n=>noticeLevel(n)==="safety") ? "safety" : "";
+  /* Round 2c (D13): the person's own level-2 notices don't light / pulse the bell (they are still counted). */
+  const unr = myNotifs().filter(n=>!isRead(n)), bellLv = unr.some(n=>noticeLevel(n)==="immediate") ? "immediate" : unr.some(n=>noticeLevel(n)==="safety" && !noticeMine(n)) ? "safety" : "";
   const dark = isDark();
   top.innerHTML = `
     ${S.view.jobId||S.view.equipmentId||S.view.customerId ? `<button class="iconbtn" id="topBack" aria-label="Back">${icon("back")}</button>` : ""}
@@ -3232,8 +3270,9 @@ function openLightbox(m){
 /* D11: unread level-1 (IMMEDIATE) notices first, then unread level-2 (SAFETY), then the rest in their usual order. */
 const noticeRank = n=>{ if (isRead(n)) return 2; const l = noticeLevel(n); return l==="immediate" ? 0 : l==="safety" ? 1 : 2; };
 const noticeSorted = list=> list.map((n, i)=>[n, i]).sort((a, b)=> noticeRank(a[0])-noticeRank(b[0]) || a[1]-b[1]).map(x=>x[0]);
-const noticeTag = lv=> lv==="immediate" ? `<div class="lvtag">${icon("alert","sm")} IMMEDIATE HAZARD</div>` : lv==="safety" ? `<div class="lvtag">${icon("shield","sm")} SAFETY</div>` : "";
-/* Opening a notice = marked read for this person (as before), then its job. */
+const noticeTag = (lv, own)=> lv==="immediate" ? `<div class="lvtag">${icon("alert","sm")} IMMEDIATE HAZARD</div>` : lv==="safety" ? `<div class="lvtag">${icon("shield","sm")} SAFETY</div>${own?` <span class="owntag">Your action</span>`:""}` : "";
+/* Opening a notice = read for this person: at once on this phone (round 2c: the alarm stops even with no signal), the
+   server's read mark is sent now or later (markRead / openedRetry); then its job. */
 function openNotice(n){ markRead([n]); if (n.jobId && jobById(n.jobId)) openJob(n.jobId); else { closeOverlay(); render(); } }
 function openNotifications(){
   const list = noticeSorted(myNotifs());
@@ -3242,14 +3281,16 @@ function openNotifications(){
   const body = $(".db", d);
   if (!list.length) body.innerHTML = emptyState("bell","You're all caught up.");
   list.forEach(n=>{
-    const lv = noticeLevel(n), rd = isRead(n);
-    /* Round 2b (D11 a11y): every row is reachable by keyboard (Tab) and opens with Enter / Space. */
-    const r = el(`<div class="notif ${rd?"":"unread"} ${lv==="immediate"?"lv-imm":lv==="safety"?"lv-safe":""}" tabindex="0" data-lv="${lv||"normal"}" data-nid="${esc(String(n.id||""))}">${rd?'<span style="width:8px"></span>':'<span class="nd"></span>'}<div style="flex:1;min-width:0">${noticeTag(lv)}<div>${esc(n.message)}</div><div class="tiny faint">${esc(ago(n.at))}</div></div>${n.jobId?icon("chev","sm"):""}</div>`);
+    const lv = noticeLevel(n), rd = isRead(n), own = ownSafe(n);
+    /* Round 2b (D11 a11y): every row is reachable by keyboard (Tab) and opens with Enter / Space (round 2c: role=button).
+       Round 2c (D13): the person's own level-2 notice is marked "Your action" and does not pulse (class own). */
+    const r = el(`<div class="notif ${rd?"":"unread"} ${lv==="immediate"?"lv-imm":lv==="safety"?"lv-safe":""}${own?" own":""}" role="button" tabindex="0" data-lv="${lv||"normal"}" data-nid="${esc(String(n.id||""))}">${rd?'<span style="width:8px"></span>':'<span class="nd"></span>'}<div style="flex:1;min-width:0">${noticeTag(lv, own)}<div>${esc(n.message)}</div><div class="tiny faint">${esc(ago(n.at))}</div></div>${n.jobId?icon("chev","sm"):""}</div>`);
     r.addEventListener("click", ()=>openNotice(n));
     r.addEventListener("keydown", e=>{ if (e.target!==r) return; if (e.key==="Enter" || e.key===" "){ e.preventDefault(); openNotice(n); } });
-    /* D13: "Silence sound 15 min" on an unread IMMEDIATE notice (only the sound; it stays unread and pinned). */
+    /* D13 / round 2c: "Silence 15 min" on an unread IMMEDIATE notice — stops sound AND vibration for 15 minutes; it stays
+       unread, red, striped and pinned. */
     if (lv==="immediate" && !rd){ const sil = alertSilenced(n);
-      const sb = el(`<button type="button" class="btn sm mt" data-silence-n="${esc(String(n.id||""))}" ${sil?"disabled":""}>${sil?"Sound silenced":"Silence sound 15 min"}</button>`);
+      const sb = el(`<button type="button" class="btn sm mt" data-silence-n="${esc(String(n.id||""))}" title="${esc(ALERT_SIL_HINT)}" ${sil?"disabled":""}>${sil?ALERT_SIL_DONE:ALERT_SIL_LABEL}</button>`);
       sb.addEventListener("click", e=>{ e.stopPropagation(); alertSilence(n); });
       $("div[style]", r).appendChild(sb); }
     /* D9: the office can add a missing safety line from the notice. */
@@ -3280,18 +3321,21 @@ function safetySoundToggle(){
   return t;
 }
 /* D11: the pulsing top banner — unread IMMEDIATE-hazard notices addressed to this person, until each is opened.
-   Round 2b (D11 a11y): the open button's name is its own text ("IMMEDIATE HAZARD — open: …", no aria-label hiding the
-   message); a "Silence sound 15 min" button next to it (D13). A NEW level-1 notice is also announced (role=alert, #immLive). */
+   Round 2c: the "IMMEDIATE HAZARD" chip, then the message, then a separate "Open" label; the open button's accessible name
+   is "Open IMMEDIATE hazard: <message>". A "Silence 15 min" button next to it (D13: sound and vibration). A NEW level-1
+   notice is also announced (role=alert, #immLive). Round 2c W8: the banner is only rebuilt when its content changes (b._h),
+   so keyboard focus and taps are not lost on every redraw. */
+const ALERT_SIL_LABEL = "Silence 15 min", ALERT_SIL_DONE = "Silenced", ALERT_SIL_HINT = "Stops sound and vibration for 15 minutes. The notice stays until it is opened.";
 function renderImmBanner(){
   const b = document.getElementById("immBan"); if (!b) return;
   const imm = S.userId ? myNotifs().filter(n=> !isRead(n) && noticeLevel(n)==="immediate") : [];
   b.hidden = !imm.length;
-  if (!imm.length){ b.innerHTML = ""; b._n = null; return; }
+  if (!imm.length){ if (b._h!==""){ b.innerHTML = ""; b._h = ""; } b._n = null; return; }
   const n = imm[0]; b._n = n;
   b.removeAttribute("aria-label");
-  const sil = alertSilenced(n);
-  const h = `<button type="button" class="bo" data-open><span class="lvtag">${icon("alert","sm")} IMMEDIATE HAZARD</span><span class="bt">— open${imm.length>1?` (${imm.length})`:""}: ${esc(String(n.message||"").slice(0,160))}</span></button><button type="button" class="btn sm bs" data-silence ${sil?"disabled":""}>${sil?"Sound silenced":"Silence sound 15 min"}</button>`;
-  if (b.innerHTML!==h) b.innerHTML = h;
+  const sil = alertSilenced(n), msg = String(n.message||"").slice(0,160), more = imm.length>1 ? ` (1 of ${imm.length})` : "";
+  const h = `<button type="button" class="bo" data-open aria-label="${esc(`Open IMMEDIATE hazard: ${msg}${more}`)}"><span class="lvtag">${icon("alert","sm")} IMMEDIATE HAZARD</span><span class="bt">${esc(msg)}</span><span class="bopen" aria-hidden="true">Open${more}</span></button><button type="button" class="btn sm bs" data-silence title="${esc(ALERT_SIL_HINT)}" ${sil?"disabled":""}>${sil?ALERT_SIL_DONE:ALERT_SIL_LABEL}</button>`;
+  if (b._h!==h){ b.innerHTML = h; b._h = h; }
   if (!b._wired){ b._wired = true; b.addEventListener("click", e=>{ const n2 = b._n; if (!n2) return;
     if (e.target.closest && e.target.closest("[data-silence]")){ e.stopPropagation(); alertSilence(n2); return; }
     openNotice(n2); }); }
@@ -3299,9 +3343,12 @@ function renderImmBanner(){
 /* D11 / D13 (owner, Dec 2026): sound and vibration for safety notices addressed to this person — also when the person caused
    it themselves (D13: everyone is told). Gentle on purpose (people keep working; no embarrassment in a customer's house):
    Level 1: a short soft sine chime (peak gain 0.07, 0.5 s), repeated every 30 s until the notice is opened, with a short
-   vibration pattern (the main physical alert). Level 2: one even softer single sine chime and a short vibration, once.
-   "Silence sound 15 min" (banner / drawer) stops only the SOUND of that notice for this person (banner, pulse, pin and unread
-   stay); it is recorded on the notice (silencedBy / silencedAt, merged) and the sound returns after 15 min if still unopened.
+   vibration pattern (the main physical alert). Level 2: one even softer single sine chime and a short vibration, once —
+   not for the person who caused it (round 2c: their own level-2 notice is listed as theirs, quietly).
+   Opening a notice stops its alarm on this phone at once, even with no signal (round 2c, isRead / openedSet).
+   "Silence 15 min" (banner / drawer) stops the SOUND AND the VIBRATION of that notice for this person for 15 minutes (round
+   2c, owner: quiet in gas areas / in front of the home owner); the red colour, stripes, moving border, banner, pin and unread
+   stay. It is recorded on the notice (silencedBy / silencedAt, merged); sound and vibration return after 15 min if unopened.
    D13 option A: after a reload an unopened level-1 notice rings again (sound after the first tap / key — browser rule).
    Sound never when "Safety alert sound" is off; vibration only where the phone supports it (not iPhone). Never throws.
    Round 2b W5: nothing is scheduled on an audio context that is not running (it is resumed on the next tap / key, then ONE
@@ -3321,8 +3368,10 @@ async function alertSilence(n){
   if (!n || !n.id || !S.userId) return false;
   const uid = S.userId, at = new Date(Date.now()).toISOString();
   ALERT_SIL.set(n.id, Date.now()+ALERT_SILENCE_MS); ALERT_WANT = false;
-  renderTop(); try{ if ($("#overlays .drawer")) $$(`#overlays [data-silence-n="${CSS.escape(String(n.id))}"]`).forEach(b=>{ b.disabled = true; b.textContent = "Sound silenced"; }); }catch(e){}
-  toast("Sound silenced for 15 minutes. The notice stays until it is opened.");
+  renderTop(); try{ if ($("#overlays .drawer")) $$(`#overlays [data-silence-n="${CSS.escape(String(n.id))}"]`).forEach(b=>{ b.disabled = true; b.textContent = ALERT_SIL_DONE; }); }catch(e){}
+  /* Round 2c: when the silence ends the banner's button is drawn again (also with no signal — no sync redraws then). */
+  setTimeout(()=>{ try{ renderImmBanner(); safetyAlertTick(); }catch(e){} }, ALERT_SILENCE_MS+1000);
+  toast("Silenced: no sound or vibration for 15 minutes. The notice stays until it is opened.");
   const r = await noticeMergeWrite(n.id, cur=>({silencedBy:[...new Set(idList(cur.silencedBy).concat(uid))], silencedAt:Object.assign({}, cur.silencedAt && typeof cur.silencedAt==="object" ? cur.silencedAt : {}, {[uid]:at})}));
   if (r.ok && r.patch) Object.assign(n, r.patch);
   else { n.silencedBy = [...new Set(idList(n.silencedBy).concat(uid))]; n.silencedAt = Object.assign({}, n.silencedAt||{}, {[uid]:at}); }
@@ -3357,13 +3406,13 @@ function safetyAlertTick(){
     objList(S.notifications).forEach(n=>{ if (n && n.id && !mine.includes(n)) ALERT_KNOWN.add(n.id); }); /* not for this person: never rings later */
     fresh.forEach(n=> ALERT_KNOWN.add(n.id));
     const nw = fresh.filter(n=> !isRead(n));
-    const newImm = nw.filter(n=> noticeLevel(n)==="immediate"), newSafe = nw.filter(n=> noticeLevel(n)==="safety");
+    const newImm = nw.filter(n=> noticeLevel(n)==="immediate"), newSafe = nw.filter(n=> noticeLevel(n)==="safety" && !noticeMine(n));
     if (newImm.length) alertAnnounce(newImm[0]);
     const ringing = alertRinging(), t = Date.now();
     if (!ringing.length) ALERT_WANT = false;
     const newRing = newImm.some(n=> ringing.includes(n));
-    if (newImm.length && !newRing && !ringing.length){ safetyBuzz("immediate"); ALERT_LAST_RING = t; } /* silenced: vibration only */
-    else if (ringing.length && (newRing || t-ALERT_LAST_RING >= ALERT_RING_MS-500)){ ALERT_LAST_RING = t; ALERT_WANT = !safetyTone("immediate") && safetySoundOn(); safetyBuzz("immediate"); }
+    /* Round 2c: a silenced notice has no sound AND no vibration (nothing at all until the silence ends). */
+    if (ringing.length && (newRing || t-ALERT_LAST_RING >= ALERT_RING_MS-500)){ ALERT_LAST_RING = t; ALERT_WANT = !safetyTone("immediate") && safetySoundOn(); safetyBuzz("immediate"); }
     else if (newSafe.length){ safetyTone("safety"); safetyBuzz("safety"); }
   }catch(e){ console.error("safety alert", e); }
 }
@@ -3371,7 +3420,9 @@ function safetyAlertTick(){
 function alertGesture(){ if (!ALERT_WANT) return; ALERT_WANT = false; setTimeout(()=>{ try{ if (alertRinging().length){ ALERT_LAST_RING = Date.now(); safetyTone("immediate"); } }catch(e){} }, 60); }
 /* D11 a11y: a new level-1 notice is announced once to screen readers. */
 function alertAnnounce(n){ const a = document.getElementById("immLive"); if (!a) return; a.textContent = ""; setTimeout(()=>{ a.textContent = `IMMEDIATE HAZARD notice: ${String(n.message||"").slice(0,200)}`; }, 50); }
-setInterval(safetyAlertTick, 5000);
+/* Round 2c: the banner is checked too (a silence that ended while offline shows "Silence 15 min" again; no rebuild when the
+   content is the same). */
+setInterval(()=>{ try{ renderImmBanner(); }catch(e){} safetyAlertTick(); }, 5000);
 /* Round 2b W2: change a notice from its CURRENT server copy (mk(cur) → patch), so a list another person added to meanwhile
    (readBy, silencedBy…) is merged, never overwritten. A transaction when the database has them; else a fresh server read
    (a cached copy is refused), then the write (a ~1 s window remains — OFFLINE-PLAN, platform limits). {ok, patch} /
@@ -3394,20 +3445,57 @@ async function noticeMergeWrite(id, mk){
   if (!patch) return {ok:true, patch:null, cur};
   return (await writeDoc(path, patch, true, true)) ? {ok:true, patch, cur} : {ok:false};
 }
-/* One combined error message, not one per failed notification. */
+/* Round 2c W1 (owner, alarm details): opening stops the alarm on this phone AT ONCE (the opened set, kept on the phone —
+   ids only), then the server's read mark is sent: now when there is signal, else later by openedRetry (every poll / sync /
+   minute) until it works. One combined error message, not one per failed notification (only when online — it is tried
+   again automatically anyway). */
+async function noticeReadSend(id, uid){
+  const r = await noticeMergeWrite(id, cur=> idList(cur.readBy).includes(uid) ? null : {readBy:[...new Set(idList(cur.readBy).concat(uid))]});
+  if ((r.ok || r.gone) && S.userId===uid){ const s = openedSet(); if (s.delete(id)) openedSave(); } /* same person still on the phone */
+  return r;
+}
 async function markRead(items){
+  const uid = S.userId; if (!uid) return;
+  const todo = objList(items).filter(n=> n && n.id && !isReadSrv(n));
+  if (!todo.length) return;
+  const s = openedSet(); let ch = false;
+  todo.forEach(n=>{ if (SAFE_ID.test(String(n.id)) && !s.has(n.id)){ s.add(n.id); ch = true; } });
+  if (ch) openedSave();
+  try{ noticePinNote(); }catch(e){ console.error(e); } /* an opened IMMEDIATE notice is unpinned (S5) */
+  renderTop(); /* banner, bell and alarm stop now */
   /* A turned-off or deleted account must not write (quiet: no toast if offline; freshMe acts on a turned-off account). */
-  if (!items.some(n=>!isRead(n)) || !me() || !(await freshMe(null, {quiet:true}))) return;
-  let failed = 0; const uid = S.userId||"anon";
-  await Promise.all(items.filter(n=>!isRead(n)).map(async n=>{
+  if (!me() || isOffline() || !(await freshMe(null, {quiet:true}))) return;
+  let failed = 0;
+  await Promise.all(todo.map(async n=>{
     /* W2: added to the server's list (another person's read is never lost). */
-    const r = await noticeMergeWrite(n.id, cur=>({readBy:[...new Set(idList(cur.readBy).concat(uid))]}));
-    if (r.ok) n.readBy = [...new Set(idList(n.readBy).concat(idList(r.patch?.readBy)))];
+    const r = await noticeReadSend(n.id, uid);
+    if (r.ok) n.readBy = [...new Set(idList(n.readBy).concat(idList(r.patch?.readBy || r.cur?.readBy)))];
     else if (r.gone){ n.readBy = [...new Set(idList(n.readBy).concat(uid))]; } /* deleted meanwhile: nothing to mark */
     else failed++;
   }));
-  if (failed) toast(failed===1 ? "Couldn't mark a notification as read. Check your connection." : `Couldn't mark ${failed} notifications as read. Check your connection.`, "bad");
+  if (failed && !isOffline()) toast(failed===1 ? "Couldn't send the read mark of a notification — it stays opened on this phone and is sent again automatically." : `Couldn't send the read marks of ${failed} notifications — they stay opened on this phone and are sent again automatically.`);
   renderTop();
+}
+/* Round 2c W1: the read marks still waiting (opened on this phone, not yet on the server) — by id, a few at a time. Quiet. */
+let OPENED_RUN = false;
+async function openedRetry(){
+  if (OPENED_RUN || !S.userId || !me() || isOffline()) return;
+  const s = openedSet(), uid = S.userId; if (!s.size) return;
+  OPENED_RUN = true;
+  try{
+    const held = new Map(objList(S.notifications).filter(n=>n && n.id).map(n=>[n.id, n]));
+    const ids = [...s].filter(id=>{ const n = held.get(id); if (n && isReadSrv(n)){ s.delete(id); return false; } return true; });
+    openedSave();
+    if (!ids.length || !(await freshMe(null, {quiet:true, noRender:true})) || S.userId!==uid) return;
+    await eachLimit(ids, 4, async id=>{ if (isOffline() || S.userId!==uid) return; const r = await noticeReadSend(id, uid); const n = held.get(id);
+      if (n && (r.ok || r.gone)) n.readBy = [...new Set(idList(n.readBy).concat(r.ok ? idList(r.patch?.readBy || r.cur?.readBy) : [uid]))]; });
+  }catch(e){ console.error("read marks", e); }
+  finally{ OPENED_RUN = false; }
+}
+/* Runs fn on every item, at most `n` at the same time (reads by id in parallel, with a cap). */
+async function eachLimit(list, n, fn){
+  const a = [...list]; let i = 0;
+  await Promise.all(Array.from({length:Math.min(n, a.length)}, async ()=>{ while (i < a.length){ const x = a[i++]; try{ await fn(x); }catch(e){ console.error(e); } } }));
 }
 
 /* Command palette */
@@ -5557,10 +5645,11 @@ function hazardReportForm(j, draft){
     let lateTold = false;
     /* W4 (round 1g): the supervisor / G2/G1s are told first; only the managers / owner notice waits for the late-update check. */
     const lvl = rec.immediate ? "immediate" : "safety"; /* D11 */
-    for (const uid2 of tg.users) (await notify(msg, {toUser:uid2, jobId:j.id, level:lvl})) ? sent++ : nf++;
+    const told = []; /* round 2c: the people who got their own copy are left out of the role notice (one notice each) */
+    for (const uid2 of tg.users){ if (await notify(msg, {toUser:uid2, jobId:j.id, level:lvl})){ sent++; told.push(uid2); } else nf++; }
     if (rec.followUpOf){ const par = await hzReportRead(String(rec.followUpOf), true); if (par) hzReportStore(par.id, par, {}); lateTold = await hzrLateUpdateTell(objList(S.hzreports).find(x=>x.id===id), null, false, true); }
     let mgrFail = false;
-    for (const r of tg.roles){ const mgr = r==="managers" || r==="owner"; if (lateTold && mgr){ sent++; continue; } if (await notify(msg, {toRole:r, jobId:j.id, level:lvl})) sent++; else { nf++; if (mgr) mgrFail = true; } }
+    for (const r of tg.roles){ const mgr = r==="managers" || r==="owner"; if (lateTold && mgr){ sent++; continue; } if (await notify(msg, Object.assign({toRole:r, jobId:j.id, level:lvl}, told.length?{notTo:told}:{}))) sent++; else { nf++; if (mgr) mgrFail = true; } }
     /* Round 1i: the server refused the "needs review" notice (not retried). Say what the managers really got: the normal
        notice above, or nothing (then: call them now). */
     /* Round 1j: "the office" — with no valid supervisor the normal notice goes to the owner, not the managers. An expired
@@ -5832,7 +5921,7 @@ async function hzrLateUpdateTell(rep, cache, bg, form){
     const ev = [pendIso(cur.at), ...(hT.length ? hT : [start])].filter(Boolean).reduce((a, b)=> ts(b) > ts(a) ? b : a);
     ctx.eventAt = ev; }
   const ref = jobById(cur.jobId)?.refNumber || "a job";
-  const res = await notifyOnce(nid, `Update to an already handled hazard report on ${ref} — needs review (report ${rep.id}${cur.immediate?", IMMEDIATE HAZARD":""}, by ${cur.by||"?"}): ${cur.description||""}`, Object.assign({toRole:"managers", level:cur.immediate?"immediate":"safety"}, cur.jobId?{jobId:cur.jobId}:{}), {bg, rep:rep.id, noToast:form});
+  const res = await notifyOnce(nid, `Update to an already handled hazard report on ${ref} — needs review (report ${rep.id}${cur.immediate?", IMMEDIATE HAZARD":""}, by ${cur.by||"?"}): ${cur.description||""}`, Object.assign({toRole:"managers", level:cur.immediate?"immediate":"safety", byId:cur.byId||null}, cur.jobId?{jobId:cur.jobId}:{}), {bg, rep:rep.id, noToast:form});
   if (!res.ok) return false;
   /* Timeline entry not written yet (fixed id, so a retry never doubles it): looked at again later (with the wait). */
   const note = `Update to an already handled hazard report (report ${rep.id}) — left open, needs review by a G2/G1`;
@@ -6017,10 +6106,12 @@ function pendWarnBanner(){
   const txt = w2 ? `<b>${w2} safety timeline line(s) couldn't be saved for 7 days.</b> The office was told and can add the line by hand. Check your signal or sign-in. This stays until the line is saved — your work is not blocked.`
     : w1 ? `<b>${w1} safety timeline line(s) couldn't be saved for 3 days</b> — check your signal or sign-in. It is tried again automatically.` : "";
   b.hidden = !txt; b.dataset.stage = w2 ? "2" : w1 ? "1" : "";
-  if (txt){ const h = `${icon("alert","sm")}<div>${txt}</div>`; if (b.innerHTML!==h) b.innerHTML = h; }
+  /* Round 2c W8: compared with the last content written (b._h) — innerHTML reads back differently, so it was rebuilt each time. */
+  if (txt){ const h = `${icon("alert","sm")}<div>${txt}</div>`; if (b._h!==h){ b.innerHTML = h; b._h = h; } }
 }
-/* Checked every minute too, whatever the mode or signal (the sync stops while offline — exactly when lines fail to save). */
-setInterval(()=>{ pendWarnCheck().catch(e=>console.error("pending warnings", e)); d12Tick().catch(e=>console.error("safety notices", e)); }, 60000);
+/* Checked every minute too, whatever the mode or signal (the sync stops while offline — exactly when lines fail to save).
+   Round 2c: also the read marks of notices opened with no signal (openedRetry; it waits for signal itself). */
+setInterval(()=>{ pendWarnCheck().catch(e=>console.error("pending warnings", e)); d12Tick().catch(e=>console.error("safety notices", e)); openedRetry().catch(e=>console.error("read marks", e)); }, 60000);
 /* ---- D12 (owner, Dec 2026): more level-2 SAFETY notices to the supervisor + managers (the owner and the team's G2/G1s when
    the job has no valid supervisor — the same rule as hazard reports, hzReportTargets) for: (a) a high flue CO reading (the
    app's existing warning: HVAC job, air-free flue CO >= 400 ppm — no new limit), (b) a job recorded "Left unsafe" (cancel /
@@ -6029,7 +6120,11 @@ setInterval(()=>{ pendWarnCheck().catch(e=>console.error("pending warnings", e))
    leakskip_<job>_<time>, overdue_<red tag id>), so a retry can never send it twice. The text has the job ref only (no
    customer name or address). (a)–(c) are kept in a small queue on this device (local storage: ids + the app's own text)
    until sent — tried right away, on every sync and every minute, also after a reload. (d) is worked out from the red tags
-   on every sync and every minute (nothing to keep). Nothing here ever blocks work: callers don't wait for it. */
+   on every sync and every minute — round 2c (owner): ONLY on office devices (owner, supervisor, dispatcher — the app has no
+   separate "manager" role; "managers" = owner + supervisor), never offline, and each red tag sends it once: the confirmed
+   notice ids are kept on the phone (D12_OD_KEY, ids only) so they are not checked again after a reload.
+   Round 2c: one person, one notice per event — the role notice lists the people who got their own copy (notTo).
+   byId = the person who caused it (their own level-2 notice is listed quietly, D13). Nothing here ever blocks work. */
 const D12_KEY = ()=> "sr_d12q_"+mode;
 function d12Load(){ try{ const a = JSON.parse(lsGet(D12_KEY())||"[]"); return Array.isArray(a) ? a.filter(x=>x && typeof x.nid==="string" && SAFE_ID.test(x.nid) && typeof x.msg==="string" && x.target && typeof x.target==="object") : []; }catch(e){ return []; } }
 const d12Store = a=> lsSet(D12_KEY(), JSON.stringify(a));
@@ -6037,8 +6132,9 @@ const tsId = v=>{ const t = ts(v); return Number.isFinite(t) ? Math.floor(t).toS
 /* The recipients: [{suffix, target}] — users first, then the role. */
 function d12Targets(j){
   const t = j ? hzReportTargets(j) : {users:[], roles:["managers"]};
-  return idList(t.users).filter(id=>SAFE_ID.test(id)).map(id=>({sfx:id, target:{toUser:id}}))
-    .concat(t.roles.map(r=>({sfx:"r-"+r, target:{toRole:r}})));
+  const users = idList(t.users).filter(id=>SAFE_ID.test(id));
+  return users.map(id=>({sfx:id, target:{toUser:id}}))
+    .concat(t.roles.map(r=>({sfx:"r-"+r, target:Object.assign({toRole:r}, users.length?{notTo:users}:{})})));
 }
 const d12Items = (base, msg, j, extra)=> d12Targets(j).map(x=>({nid:base+"__"+x.sfx, msg, target:Object.assign({}, x.target, j?{jobId:j.id}:{}, extra||{}, {level:"safety", kind:"d12"})}));
 /* (a)–(c): queue, then try to send now (not awaited by the callers). */
@@ -6046,7 +6142,7 @@ function d12Send(base, msg, j, extra){
   try{
     if (!SAFE_ID.test(base)) return Promise.resolve();
     const q = d12Load(), have = new Set(q.map(x=>x.nid));
-    d12Items(base, msg, j, extra).forEach(it=>{ if (!have.has(it.nid) && !NOTE_OK.has(it.nid)) q.push(Object.assign(it, {at:now()})); });
+    d12Items(base, msg, j, Object.assign({byId:me()?.id||null}, extra||{})).forEach(it=>{ if (!have.has(it.nid) && !NOTE_OK.has(it.nid)) q.push(Object.assign(it, {at:now()})); });
     d12Store(q);
   }catch(e){ console.error("safety notice queue", e); }
   return d12Flush().catch(e=>console.error("safety notices", e));
@@ -6072,21 +6168,26 @@ async function d12Flush(){
 }
 /* (d) written notice overdue: every red tag whose written notice is overdue, once per recipient. */
 let D12_OD_RUN = false;
+const D12_OD_KEY = ()=> "sr_d12od_"+mode, D12_OD_MAX = 2000;
+const D12_OD_ROLES = ["owner","supervisor","dispatcher"]; /* office devices (round 2c, owner) */
+function d12OdLoad(){ try{ const a = JSON.parse(lsGet(D12_OD_KEY())||"[]"); return new Set(Array.isArray(a) ? a.filter(x=>typeof x==="string" && SAFE_ID.test(x)) : []); }catch(e){ return new Set(); } }
+function d12OdAdd(nid){ const s = d12OdLoad(); if (s.has(nid)) return; s.add(nid); lsSet(D12_OD_KEY(), JSON.stringify([...s].slice(-D12_OD_MAX))); }
 async function d12OverdueCheck(){
-  if (D12_OD_RUN || !me() || isOffline()) return;
+  if (D12_OD_RUN || !me() || isOffline() || !D12_OD_ROLES.includes(S.role)) return;
   D12_OD_RUN = true;
   try{
     let sent = false;
+    const done = d12OdLoad();
     for (const h of objList(S.hazards)){
       if (!h || !SAFE_ID.test(String(h.id)) || !noticeOverdue(h)) continue;
       const j = h.jobId ? jobById(h.jobId) : null, due = noticeDue(h);
-      const what = j ? `the red tag on ${j.refNumber}` : `the red tag on ${h.equipmentId ? equipmentLabel(equipmentById(h.equipmentId)) : "an appliance"} (no job linked)`;
+      const what = j ? `the red tag on ${j.refNumber}` : `the red tag on ${h.equipmentId ? equipmentLabel(equipmentById(h.equipmentId)) : "an appliance"} (${h.jobId ? "job not found" : "no job linked"})`;
       const msg = `SAFETY: the written notice for ${what} is OVERDUE (${badDate(due) ? "its due date can't be read" : "was due "+dueText(due)}). Send it and record it on the red tag.`;
       for (const it of d12Items("overdue_"+h.id, msg, j, {hazardId:h.id})){
-        if (NOTE_OK.has(it.nid) || !noteDue(it.nid)) continue;
-        if (isOffline()) break;
+        if (done.has(it.nid) || NOTE_OK.has(it.nid) || !noteDue(it.nid)) continue;
+        if (isOffline() || !D12_OD_ROLES.includes(S.role)) break;
         const r = await notifyOnce(it.nid, it.msg, it.target, {bg:true, noToast:true});
-        if (r.ok && r.created) sent = true;
+        if (r.ok){ d12OdAdd(it.nid); done.add(it.nid); if (r.created) sent = true; }
       }
     }
     if (sent) try{ renderTop(); }catch(e){}
@@ -8948,10 +9049,13 @@ function cancelJobForm(j, edit){
     if (offNow && (offKept || (may && b.lo.checked))) c.leftOff = offKept || stmtNew;
     /* When "left unsafe / OFF / safe" was recorded (unchanged state keeps its time): red tags on the appliance count from then. */
     if (kind==="partial") leave.at = (edit && lv0.kind==="partial" && lv0.state===leave.state) ? (lv0.at || c0.at || at) : at;
+    /* Round 2c (owner): "Left unsafe" sends ONE safety notice — the D12 one (afterSave, level 2); the cancel notice is then
+       an ordinary notice (level "none"). Otherwise the cancel notice keeps its level from the chosen fields (cancelLevel). */
+    const d12Unsafe = kind==="partial" && leave.state==="unsafe", cLevel = d12Unsafe ? "none" : cancelLevel(c);
     const sumNote = cancelSummary(c)+(kind==="partial"?" — done: "+leave.did:"")+(kind==="other"?" — "+leave.other:"")+" — "+details+(up.saved.length?` · ${up.saved.length} attachment(s)`:"");
     const afterSave = ()=>{
       /* D12 (b): "Left unsafe" recorded (same id while the state stays unsafe: an edit never sends it twice). Not awaited. */
-      if (kind==="partial" && leave.state==="unsafe") d12Send("leftunsafe_"+j.id+"_"+tsId(leave.at), `SAFETY: ${j.refNumber} was recorded "Left unsafe" by ${who?.name||"?"} (job canceled / left). An open red tag must be recorded for the appliance.`, j);
+      if (d12Unsafe) d12Send("leftunsafe_"+j.id+"_"+tsId(leave.at), `SAFETY: ${j.refNumber} was recorded "Left unsafe" by ${who?.name||"?"} (job canceled / left). An open red tag must be recorded for the appliance.`, j);
       if (gasRules(j) && kind==="partial" && leave.state==="unsafe" && !unsafeTagOk(j)){ toast(can.redTag() ? "Left unsafe: record the red tag now." : "Left unsafe: report the hazard to your supervisor now — a G2 or G1 records the red tag.", "bad"); if (can.redTag() || g3Reporter(j)) hazardForm(j); } };
     if (edit){
       const old = Object.assign({}, c0); delete old.history;
@@ -8959,7 +9063,7 @@ function cancelJobForm(j, edit){
       if (!(await writeDoc("jobs/"+j.id, {canceled:c}, true))) return;
       j.canceled = c;
       await logEvent(j.id, "edited", {note:"Cancel details changed: "+sumNote});
-      if (j.status==="completion_review") await notify(`${who?.name||"Someone"} changed the cancel details on ${j.refNumber}: ${cancelSummary(c)}.`, {toRole:"managers", jobId:j.id, level:cancelLevel(c)});
+      if (j.status==="completion_review") await notify(`${who?.name||"Someone"} changed the cancel details on ${j.refNumber}: ${cancelSummary(c)}.`, {toRole:"managers", jobId:j.id, level:cLevel});
       draftDone(b); closeOverlay(); toast("Saved. The earlier version is kept in the history."); render(); afterSave(); return;
     }
     /* Solo: no supervisor — the job stays open and is closed with "Finish & close" (self-approval, same checklist). */
@@ -8973,7 +9077,7 @@ function cancelJobForm(j, edit){
     if (!(await writeDoc("jobs/"+j.id, patch, true))) return;
     Object.assign(j, patch);
     await logEvent(j.id, "status", {status:"completion_review", note:"Job canceled (was "+(STATUS[c.status]?.label||c.status)+"): "+sumNote});
-    await notify(`${c.by} marked ${j.refNumber} as canceled: ${cancelSummary(c)}.`, {toRole:"managers", jobId:j.id, level:cancelLevel(c)});
+    await notify(`${c.by} marked ${j.refNumber} as canceled: ${cancelSummary(c)}.`, {toRole:"managers", jobId:j.id, level:cLevel});
     draftDone(b); closeOverlay(); playChime("alert"); toast("Sent to your supervisor as canceled."); render(); afterSave();
   }));
 }
@@ -9143,8 +9247,8 @@ let audioCtx = null;
 const audioGesture = ()=>{ try{ if (!audioCtx){ const C = window.AudioContext||window.webkitAudioContext; if (C) audioCtx = new C(); }
     [audioCtx, SAFETY_AC].forEach(ac=>{ if (ac && ac.state!=="running" && typeof ac.resume==="function"){ const pr = ac.resume(); if (pr && pr.then) pr.then(()=>alertGesture(), ()=>{}); } });
     if (audioCtx && audioCtx.state==="running") alertGesture(); }catch(e){} };
-document.addEventListener("pointerdown", audioGesture, {capture:true});
-document.addEventListener("keydown", audioGesture, {capture:true});
+/* Round 2c: iPhone Safari only unlocks audio on some events (touchend / click), so those are listened to as well. */
+["pointerdown","keydown","touchend","click"].forEach(t=> document.addEventListener(t, audioGesture, {capture:true}));
 const TONES = {
   message:[[659.25,0,.35],[987.77,.11,.5]],
   success:[[523.25,0,.3],[659.25,.09,.3],[783.99,.18,.55]],
@@ -9251,11 +9355,13 @@ async function pollNotifications(){
     /* Round 2b W1: the notices this page already has are refreshed from the same read (read marks, silences, solved…), and
        ones deleted on the server are dropped — so the tone, banner and bell stop when a notice is opened on another device. */
     const changed = noticeRefresh(docs, ns.docs.length, before);
+    const pinCh = await noticePinRead(docs);
+    /* Round 2c W3: "new" is worked out AFTER the pinned read (it may have added some), and the list is kept unique by id. */
     const known = new Set(S.notifications.map(n=>n.id));
     const fresh = docs.filter(n=>!known.has(n.id));
-    await noticePinRead(docs);
-    if (!fresh.length){ if (changed) noticeRedraw(); return; }
-    S.notifications = fresh.concat(S.notifications).sort((a,b)=>ts(b.at)-ts(a.at));
+    openedRetry().catch(e=>console.error("read marks", e)); /* round 2c W1: read marks of notices opened with no signal */
+    if (!fresh.length){ if (changed || pinCh) noticeRedraw(); return; }
+    S.notifications = uniqById(fresh.concat(S.notifications)).sort((a,b)=>ts(b.at)-ts(a.at));
     noticePinNote();
     const mine = new Set(myNotifs().map(n=>n.id));
     const forMe = fresh.filter(n=>mine.has(n.id) && !isRead(n));
@@ -9266,6 +9372,8 @@ async function pollNotifications(){
   finally{ POLLING = false; }
 }
 function noticeRedraw(){ renderTop(); renderSide(); renderTabbar(); }
+/* The first copy of each id (round 2c W3: never two rows for one notice). */
+const uniqById = list=>{ const seen = new Set(); return list.filter(n=>{ if (!n || !n.id) return true; if (seen.has(n.id)) return false; seen.add(n.id); return true; }); };
 /* W1: refresh the notices already on this page from a read of the newest `lim` (docs, server order). Fields from the server
    win; readBy / silencedBy are merged with this page's (a read just written here is never undone by an older read). A notice
    known before the read and missing from it is dropped when the read covers its time (fewer than `lim` came back, or it is
@@ -9296,38 +9404,77 @@ function noticeRefresh(docs, nAll, before){
 }
 /* D9 visibility (round 2b): an office notice about a missing safety line (pendwarn) that is not solved yet is PINNED on this
    device (its id kept in local storage — ids only) so it is not lost once 100 newer notices exist; pinned ones not in the
-   newest 100 are read by id (one read each) and unpinned when solved or deleted. Where the database can filter
-   (collection().where), the unsolved ones are also read with one query, so a device that never saw them still gets them. */
-const NOTE_PIN_KEY = ()=> "sr_pinned_pendwarn_"+mode;
-const NOTE_PIN = new Set();
-function noticePinLoad(){ try{ JSON.parse(lsGet(NOTE_PIN_KEY())||"[]").forEach(id=>{ if (typeof id==="string" && SAFE_ID.test(id)) NOTE_PIN.add(id); }); }catch(e){} }
+   newest 100 are read by id and unpinned when solved or deleted. Where the database can filter (collection().where), the
+   pendwarn notices are also read with one query (limited), so a device that never saw them still gets them.
+   Round 2c: only notices addressed to this person are pinned (myNotifs), per person; also an UNREAD IMMEDIATE notice
+   addressed to them (unpinned once opened — also opened on this phone with no signal — or deleted). By-id reads run a few
+   at a time; the where() results also update notices already held (a notice solved on another device is solved here and
+   unpinned); a notice the poll's own read brought is never added twice (W3). Run after the first screen (not awaited by
+   loadAll, W2), then the screen is redrawn. */
+const NOTE_PIN_OLD_KEY = ()=> "sr_pinned_pendwarn_"+mode; /* round 2b (one list for the device): moved into the person's list */
+const NOTE_PIN_KEY = ()=> "sr_pinned_"+mode+"_"+(S.userId||"x");
+const NOTE_PIN = new Set(); let NOTE_PIN_FOR = "";
+const notePinSave = ()=>{ if (NOTE_PIN_FOR) (NOTE_PIN.size ? lsSet(NOTE_PIN_FOR, JSON.stringify([...NOTE_PIN])) : lsRemove(NOTE_PIN_FOR)); };
+function noticePinLoad(){
+  const k = NOTE_PIN_KEY(); if (NOTE_PIN_FOR===k) return;
+  NOTE_PIN_FOR = k; NOTE_PIN.clear();
+  const rd = key=>{ try{ JSON.parse(lsGet(key)||"[]").forEach(id=>{ if (typeof id==="string" && SAFE_ID.test(id)) NOTE_PIN.add(id); }); }catch(e){} };
+  rd(k);
+  if (S.userId && lsGet(NOTE_PIN_OLD_KEY())!==null){ rd(NOTE_PIN_OLD_KEY()); lsRemove(NOTE_PIN_OLD_KEY()); notePinSave(); }
+}
+const notePinWant = n=> pendWarnOk(n) ? !n.resolvedAt : noticeLevel(n)==="immediate" && !isRead(n);
 function noticePinNote(){
+  if (!S.userId) return;
+  noticePinLoad();
+  const mine = new Set(myNotifs().map(n=>n.id));
   let ch = false;
-  S.notifications.forEach(n=>{ if (!pendWarnOk(n)) return; if (!n.resolvedAt && !NOTE_PIN.has(n.id)){ NOTE_PIN.add(n.id); ch = true; } else if (n.resolvedAt && NOTE_PIN.delete(n.id)) ch = true; });
-  if (ch) lsSet(NOTE_PIN_KEY(), JSON.stringify([...NOTE_PIN]));
+  S.notifications.forEach(n=>{ if (!n || !n.id) return;
+    const want = mine.has(n.id) && notePinWant(n);
+    if (want && !NOTE_PIN.has(n.id)){ NOTE_PIN.add(n.id); ch = true; }
+    else if (!want && NOTE_PIN.delete(n.id)) ch = true; });
+  if (ch) notePinSave();
 }
 let NOTE_PIN_Q = 0; /* last filtered query (ms): at load, then at most every 5 minutes — the polls stay one read */
+const NOTE_PIN_QLIM = 200;
+let NOTE_PIN_LOAD = null, NOTE_LOAD_GEN = 0; /* the run started by loadAll (tests / callers may wait for it) */
+/* true = the notices on this page changed. */
 async function noticePinRead(docs, load){
+  let changed = false;
   try{
+    if (!S.userId) return false;
     noticePinLoad();
-    const have = new Set(S.notifications.map(n=>n.id)), got = [];
+    const inDocs = new Set(objList(docs).map(d=>d && d.id)), got = new Map(), fromQ = new Set();
     const q = db.collection("notifications");
     if (typeof q.where==="function" && (load || Date.now()-NOTE_PIN_Q >= 300000)){ NOTE_PIN_Q = Date.now();
-      try{ const r = await withTimeout(q.where("kind","==","pendwarn").get(), 8000);
-        (r.docs||[]).filter(d=>SAFE_ID.test(String(d.id))).forEach(d=>{ const x = Object.assign({id:d.id}, d.data()); if (!x.resolvedAt) got.push(x); }); }
+      try{ let qq = q.where("kind","==","pendwarn"); if (qq && typeof qq.limit==="function") qq = qq.limit(NOTE_PIN_QLIM);
+        const r = await withTimeout(qq.get(), 8000);
+        (r.docs||[]).filter(d=>SAFE_ID.test(String(d.id))).forEach(d=>{ got.set(d.id, Object.assign({id:d.id}, d.data())); fromQ.add(d.id); }); }
       catch(e){ console.error("pinned notices query", e); }
     }
-    for (const id of NOTE_PIN){
-      if (have.has(id) || got.some(x=>x.id===id) || docs.some(d=>d.id===id)) continue;
+    const have = new Set(S.notifications.map(n=>n.id));
+    const ids = [...NOTE_PIN].filter(id=> !have.has(id) && !inDocs.has(id) && !got.has(id));
+    let pinCh = false;
+    await eachLimit(ids, 4, async id=>{
       const c = await createCheck("notifications/"+id, 8000);
-      if (c.state==="yes") got.push(Object.assign({id}, c.data||{}));
-      else if (c.state==="no"){ NOTE_PIN.delete(id); lsSet(NOTE_PIN_KEY(), JSON.stringify([...NOTE_PIN])); }
-    }
+      if (c.state==="yes") got.set(id, Object.assign({id}, c.data||{}));
+      else if (c.state==="no"){ NOTE_PIN.delete(id); pinCh = true; }
+    });
+    if (pinCh) notePinSave();
     let add = false;
-    got.forEach(x=>{ const o = S.notifications.find(n=>n.id===x.id); if (o){ Object.assign(o, x, {readBy:[...new Set(idList(o.readBy).concat(idList(x.readBy)))]}); } else { S.notifications.push(x); add = true; } });
-    if (add) S.notifications.sort((a,b)=>ts(b.at)-ts(a.at));
+    got.forEach(x=>{
+      if (inDocs.has(x.id)) return; /* W3: the poll's own read has it (refreshed / added there) */
+      const o = S.notifications.find(n=>n.id===x.id);
+      if (o){ /* W4: refreshed — also when it was solved meanwhile (then unpinned below) */
+        const m = Object.assign({}, x, {readBy:[...new Set(idList(o.readBy).concat(idList(x.readBy)))]}); delete m.id;
+        const cur = Object.assign({}, o); delete cur.id;
+        if (canonJ(cur)!==canonJ(Object.assign({}, cur, m))){ Object.assign(o, m); changed = true; }
+      }
+      else if (!fromQ.has(x.id) || !x.resolvedAt){ S.notifications.push(x); add = true; } /* a solved one nobody here held: not added */
+    });
+    if (add){ S.notifications = uniqById(S.notifications).sort((a,b)=>ts(b.at)-ts(a.at)); changed = true; }
     noticePinNote();
   }catch(e){ console.error("pinned notices", e); }
+  return changed;
 }
 setInterval(pollNotifications, 15000);
 /* ---------- live sync between phones (shared storage only) ----------
@@ -9416,6 +9563,7 @@ async function syncLive(force){
     /* D9: warnings for a safety timeline line that keeps failing (any person on this device; never blocks work). */
     pendWarnCheck().catch(e=>console.error("pending warnings", e));
     d12Tick().catch(e=>console.error("safety notices", e)); /* D12 */
+    openedRetry().catch(e=>console.error("read marks", e)); /* round 2c W1 */
   }catch(e){ console.error("sync", e); if (e && (e.message==="timed out" || NET_RX.test(String(e.message||e)))) netNote(false, "network"); }
   finally{ SYNCING = false; }
 }
@@ -10589,6 +10737,12 @@ async function resetExampleData(){
   /* Round 1l S3: pending timeline entries of the old example data go first (before any wait), and work already running
      (PEND_GEN) can't put them back. */
   PEND_GEN++; HZ_IMMLOG.clear(); HZ_LATELOG.clear(); PEND_MOVED = ""; IMM_NID.clear(); IMM_LEGACY.clear();
+  /* Round 2c: the notice state of the old example data goes too — the D12 queue, the "sent once" lists (memory and the
+     overdue list on the phone), the pinned and opened notice ids (preview keys only; ids only). */
+  [NOTE_OK, NOTE_MINE, NOTE_AT, NOTE_TRIED, NOTE_RETRY, NOTE_LOGGED, D12_REFUSED, ALERT_SIL].forEach(m=>m.clear());
+  lsRemove(D12_KEY()); lsRemove(D12_OD_KEY()); lsRemove("sr_d12q_preview"); lsRemove("sr_d12od_preview"); lsRemove("sr_pinned_pendwarn_preview");
+  try{ const ks = []; for (let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if (k && /^sr_(pinned|opened)_preview_/.test(k)) ks.push(k); } ks.forEach(lsRemove); }catch(e){}
+  NOTE_PIN.clear(); NOTE_PIN_FOR = ""; OPENED = new Set(); OPENED_FOR = "";
   const keepUser = S.userId;
   /* Only drafts made in preview for this example data are removed (never a real or older draft). */
   const pvJobs = new Set(S.jobs.map(x=>x.id)), pvHz = new Set(S.hazards.map(x=>x.id));
