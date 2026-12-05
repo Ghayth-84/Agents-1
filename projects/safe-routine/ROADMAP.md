@@ -79,6 +79,14 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
   government/TSSA/legal question about a job from years ago. Owner decision P1: the office may keep names long-term.
   Lawyer to confirm the retention period (PIPEDA says keep only as long as needed — a stated reason and period is
   required), plus a lock, access log, and export. Technicians still see only what they need (P3–P8).
+- Owner idea (Dec 2026) for after a job is done — NOT decided, lawyer to confirm periods:
+  - Technician: customer details become hidden/inactive when the job is done (matches P8).
+  - Office: done jobs move to a separate "Completed jobs" area; customer details kept there (owner said 1 year here,
+    "forever is no problem" earlier — conflict to settle with the lawyer; the legal-question use needs several years).
+  - App's own safety data (red tags, hazard reports, timeline, readings, serials) kept long-term. If it is linked to an
+    address or a person it is still personal information, so keep it by job number/serial and limit who can link it.
+  - Decided now (Dec 2026): a pending safety timeline line on a phone is kept until it is saved, even after the job is done.
+
 - Build after: privacy design, technician proof, real login/server (needs a server — cannot live only on phones).
 
 ## Before publishing
