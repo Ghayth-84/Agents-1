@@ -252,3 +252,9 @@ Always (suggested, Not checked):
   job done: address, access notes and phone disappear; tech keeps own job record with initials; drafts deleted.
 - P8. Solo: sees full customer details AND the customer phone number on all their own jobs at all times (no dispatcher —
   the Solo calls customers himself, e.g. "I can come earlier, are you available?").
+- P9. Technician's proof of own work (owner requirement, Dec 2026): a technician must be able to prove what they did
+  (leak tests, readings, photos of work done, tags left on the appliance incl. "last technician" service tags, red tags,
+  statements, times). Records are kept by the office with time stamps and visible history (no silent edits/deletes).
+  The technician can always open their own finished jobs (incl. photos) in the app. A personal copy outside the app
+  (weekly / every 2 weeks / monthly file or link) — content to be decided (customer data limits, P2/P3); lawyer to confirm
+  employee copies and what happens when the technician leaves the company.
