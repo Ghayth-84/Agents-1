@@ -2487,7 +2487,17 @@ function hzrRoot(r, cache){
 const hzrChain = (r, cache)=>{ const k = hzrRoot(r, cache); return objList(S.hzreports).filter(x=> x.id!==r.id && hzrRoot(x, cache)===k); };
 /* An OPEN report of r's chain that is newer than r (the newest one), or null. A newer update must be checked on its own: it is
    never closed with an older report, and the older report's actions wait for it. */
-const hzrNewerOpen = (r, cache)=> !r ? null : hzrChain(r, cache).filter(x=> hzrOpen(x) && ts(x.at) > ts(r.at)).sort((a,b)=>ts(b.at)-ts(a.at))[0] || null;
+/* Order inside a chain: by the followUpOf links (an update is newer than the report it updates, whatever the phones' clocks
+   say). Only two reports where neither is an update of the other (e.g. two updates of the same report) go by their times. */
+function hzrIsAnc(a, b){
+  if (!a || !b) return false;
+  let x = b; const seen = new Set(), all = objList(S.hzreports);
+  while (x && x.followUpOf && !seen.has(x.id)){ seen.add(x.id); if (String(x.followUpOf)===String(a.id)) return true; x = all.find(y=>y.id===x.followUpOf); }
+  return false;
+}
+const hzrNewer = (x, r)=> hzrIsAnc(r, x) || (!hzrIsAnc(x, r) && ts(x.at) > ts(r.at));
+const hzrOlderEq = (x, r)=> hzrIsAnc(x, r) || (!hzrIsAnc(r, x) && ts(x.at) <= ts(r.at));
+const hzrNewerOpen = (r, cache)=> !r ? null : hzrChain(r, cache).filter(x=> hzrOpen(x) && hzrNewer(x, r)).sort((a,b)=> hzrNewer(a, b) ? -1 : hzrNewer(b, a) ? 1 : 0)[0] || null;
 /* Show report x: its card on this page, or its job's Safety tab. */
 function hzrGoTo(x){
   const sel = `[data-hzr="${(window.CSS && CSS.escape) ? CSS.escape(String(x.id)) : String(x.id)}"]`;
@@ -4865,6 +4875,7 @@ function expLateChoice(b, j, mid, stored, rec){
         let why = null;
         try{
           await writeLimit(db.runTransaction(async t=>{
+            why = null; cur = null; patch = null;
             const ref = db.doc(path), snap = await t.get(ref);
             if (!snap || !snap.exists){ why = "gone"; return; }
             const d = snap.data()||{}; if (decided(d.status)){ why = "decided"; cur = d; return; }
@@ -5144,10 +5155,12 @@ function hazardReportForm(j, draft){
     await logEvent(j.id, "hazard", {note:`Hazard reported by ${rec.by} (${rec.byLic})${upd} — ${rec.immediate?"immediate":"not immediate"}: ${rec.description||""}${nAtt?` · ${nAtt} attachment(s)`:""}${rec.savedOnPhoneAt?` · saved on the phone ${fmtDate(rec.savedOnPhoneAt)}${rec.fromRedTagDraft?" (as a red tag draft)":""}, sent later`:""} · waiting for a G2/G1 to write the red tag`, hzReportId:id});
     const msg = `${rec.followUpOf?"HAZARD REPORT UPDATED":"HAZARD REPORTED"} on ${j.refNumber} by ${rec.by} (${rec.byLic})${rec.immediate?" — IMMEDIATE HAZARD":""}: ${rec.description||""}. A G2/G1 must check it and write the red tag.`;
     let sent = 0, nf = 0;
+    /* W5: an update of a report that was already handled stays open — the managers are told once that it needs review (that
+       notice replaces "HAZARD REPORT UPDATED" for the managers / owner; if it couldn't be sent, the normal notice is sent). */
+    let lateTold = false;
+    if (rec.followUpOf){ const par = await hzReportRead(String(rec.followUpOf), true); if (par) hzReportStore(par.id, par, {}); lateTold = await hzrLateUpdateTell(objList(S.hzreports).find(x=>x.id===id)); }
     for (const uid2 of tg.users) (await notify(msg, {toUser:uid2, jobId:j.id})) ? sent++ : nf++;
-    for (const r of tg.roles) (await notify(msg, {toRole:r, jobId:j.id})) ? sent++ : nf++;
-    /* W5: an update of a report that was already handled stays open — the managers are told once that it needs review. */
-    if (rec.followUpOf){ const par = await hzReportRead(String(rec.followUpOf), true); if (par) hzReportStore(par.id, par, {}); await hzrLateUpdateTell(objList(S.hzreports).find(x=>x.id===id)); }
+    for (const r of tg.roles){ if (lateTold && (r==="managers" || r==="owner")){ sent++; continue; } (await notify(msg, {toRole:r, jobId:j.id})) ? sent++ : nf++; }
     if (newer.length){
       /* The newer version gets its own id; it is kept on this phone too, so closing the form never loses it. */
       followUpOf = id; hzr = {id:uid("hzr"), tried:false};
@@ -5219,6 +5232,7 @@ function hzReportCard(r, j){
     const n = el(`<div class="callout warn mt" data-hzrnewer>${icon("alert","sm")}<div style="flex:1">There is a newer update — open report ${esc(nw.id)} (${esc(fmtDate(nw.at))}${nw.immediate?", immediate hazard":""}). Check that one; this report is handled with it.</div><button type="button" class="btn sm">Open report ${esc(nw.id)}</button></div>`);
     $("button", n).addEventListener("click", ()=>hzrGoTo(nw)); ab.before(n);
     if (hzrManageOk(jj)) [["tag","Write red tag from this report"],["tag","Mark linked to red tag…"],["x","Close report — not a hazard…"]].forEach(([ic,t])=> ab.appendChild(el(`<button type="button" class="btn sm" disabled title="There is a newer update — open report ${esc(nw.id)}">${icon(ic,"sm")} ${t}</button>`)));
+    if (!ab.children.length) ab.remove();
     return c;
   }
   if (open && rtFromReportOk(jj, r)){ const w = el(`<button type="button" class="btn sm danger solid">${icon("tag","sm")} Write red tag from this report</button>`); w.addEventListener("click", ()=>redTagPage(jj, null, null, r)); ab.appendChild(w); }
@@ -5238,40 +5252,92 @@ const hzReportStore = (repId, cur, p)=>{ const loc = objList(S.hzreports).find(x
 /* W5: a report of a chain was handled (red tag written / linked, or closed as not a hazard): the other OPEN reports of the
    same chain that are OLDER than it (or sent at the same time) get the same outcome, with the note "closed with update <id>"
    (each re-read first; one already handled is left). A NEWER report is never closed here: it is checked on its own.
-   A report marked immediate is never closed by a red tag that isn't immediate. The reporter of each closed report is told.
-   opts.quiet: no toasts (the retry on sync). Returns {failed, kept, closed}: ids not closed (failure / immediate kept open), count closed. */
+   A report marked immediate is never closed by a red tag that isn't immediate, nor by another report closed as not a hazard
+   (lead decision W2): it stays open and the managers are told once (W1). The reporters of the closed reports are told — one
+   notice per person; opts.skipUser: the caller tells that person itself (returned as `same`, the count to mention).
+   opts.quiet: no toasts (the retry on sync). Returns {failed, kept, closed, same}: ids not closed (failure / immediate kept open),
+   count closed, count closed for opts.skipUser. */
 async function hzrCloseChain(r, p, jobId, opts){
-  const quiet = !!opts?.quiet, failed = [], kept = []; let closed = 0;
+  const quiet = !!opts?.quiet, failed = [], kept = []; let closed = 0, same = 0;
   const hz = p.status==="tagged" && p.hazardId ? S.hazards.find(h=>h.id===p.hazardId) : null;
-  for (const x of hzrChain(r, opts?.cache).filter(x=> hzrOpen(x) && ts(x.at) <= ts(r.at))){
+  const tell = new Map();
+  for (const x of hzrChain(r, opts?.cache).filter(x=> hzrOpen(x) && hzrOlderEq(x, r))){
     const cur = await hzReportRead(x.id, true); if (!cur){ failed.push(x.id); continue; }
     if (!hzrOpen(cur)){ hzReportStore(x.id, cur, {}); continue; }
-    if (!(ts(cur.at) <= ts(r.at))){ hzReportStore(x.id, cur, {}); continue; }
-    if (p.status==="tagged" && cur.immediate && !(hz && isImmediate(hz))){ kept.push(x.id); continue; }
+    if (!hzrOlderEq(Object.assign({}, cur, {id:x.id}), r)){ hzReportStore(x.id, cur, {}); continue; }
+    if (cur.immediate && (p.status==="closed" || !(hz && isImmediate(hz)))){ hzReportStore(x.id, cur, {}); kept.push(x.id); await hzrImmKeptTell(x.id, r, p, jobId); continue; }
     const p2 = Object.assign({}, p, {chainNote:`closed with update ${r.id}`, chainOf:r.id});
     if (!(await writeDoc("hzreports/"+x.id, p2, true, true))){ failed.push(x.id); continue; }
     hzReportStore(x.id, cur, p2); closed++;
     const jid = x.jobId || jobId;
     if (jid) await logEvent(jid, "hazard", {note:`Hazard report by ${cur.by||"?"} (same report, sent again) — closed with update ${r.id}`, hzReportId:x.id});
-    if (cur.byId) await notify(`Your hazard report on ${jobById(jid)?.refNumber||"the job"} (${fmtDate(cur.at)}) was closed with update ${r.id}: ${p.status==="closed"?`not a hazard (${p.closedReason||""})`:"a red tag was written"}.`, Object.assign({toUser:cur.byId}, jid?{jobId:jid}:{}));
+    if (cur.byId && opts?.skipUser && cur.byId===opts.skipUser){ same++; continue; }
+    if (cur.byId){ const k = cur.byId+"|"+(jid||""); if (!tell.has(k)) tell.set(k, {to:cur.byId, jid, ats:[]}); tell.get(k).ats.push(cur.at); }
+  }
+  for (const t of tell.values()){
+    const n = t.ats.length, ref = jobById(t.jid)?.refNumber||"the job";
+    await notify(`${n>1?`Your ${n} hazard reports`:"Your hazard report"} on ${ref} (${t.ats.map(a=>fmtDate(a)).join(", ")}) ${n>1?"were":"was"} closed with update ${r.id}: ${p.status==="closed"?`not a hazard (${p.closedReason||""})`:"a red tag was written"}.`, Object.assign({toUser:t.to}, t.jid?{jobId:t.jid}:{}));
   }
   if (!quiet && failed.length) toast(`${failed.length} earlier report(s) of the same hazard couldn't be closed with this one (${failed.join(", ")}). It is tried again on each sync — check them on the Safety tab.`, "bad");
-  if (!quiet && kept.length) toast(`Report ${kept.join(", ")} was marked IMMEDIATE and the red tag isn't immediate — it was left open. Check it.`, "bad");
-  return {failed, kept, closed};
+  if (!quiet && kept.length) toast(p.status==="closed"
+    ? `Report ${kept.join(", ")} was marked IMMEDIATE — closing this report does not close it. It stays OPEN; a G2/G1 must check it on its own card. The managers were told.`
+    : `Report ${kept.join(", ")} was marked IMMEDIATE and the red tag isn't immediate — it was left open. Check it. The managers were told.`, "bad");
+  return {failed, kept, closed, same};
 }
+/* Set a "told" flag on an OPEN report once: fresh read, then write (in one step when the database has transactions).
+   Returns the fresh record when this call set the flag; null when it was already set, the report isn't open, or it failed. */
+async function hzrFlagOnce(repId, key){
+  const val = now(), ref = db.doc("hzreports/"+repId);
+  if (typeof db.runTransaction==="function"){
+    let cur = null, set = false;
+    try{
+      await writeLimit(db.runTransaction(async t=>{
+        cur = null; set = false;
+        const snap = await t.get(ref); if (!snap || !snap.exists) return;
+        cur = Object.assign({id:repId}, snap.data()||{});
+        if (!hzrOpen(cur) || cur[key]) return;
+        t.update(ref, {[key]:val}); set = true;
+      }));
+    }catch(e){
+      /* No answer: read again — the flag with this call's value means the write arrived. */
+      console.error(e); const c2 = await hzReportRead(repId, true);
+      if (!c2) return null; cur = c2; set = c2[key]===val;
+    }
+    if (cur) hzReportStore(repId, cur, set ? {[key]:val} : {});
+    return set ? cur : null;
+  }
+  const cur = await hzReportRead(repId, true); if (!cur) return null;
+  if (!hzrOpen(cur) || cur[key]){ hzReportStore(repId, cur, {}); return null; }
+  if (!(await writeDoc("hzreports/"+repId, {[key]:val}, true, true))) return null;
+  hzReportStore(repId, cur, {[key]:val});
+  return cur;
+}
+/* W1/W2: an IMMEDIATE report left open by a chain close (non-immediate red tag, or another report closed as not a hazard):
+   the G2/G1 managers are told once (flag immKeptToldAt on the kept report), with a timeline entry. Also on the retry. */
+async function hzrImmKeptTell(keptId, r, p, jobId){
+  const cur = await hzrFlagOnce(keptId, "immKeptToldAt"); if (!cur) return false;
+  const jid = cur.jobId || jobId || null, ref = jobById(jid)?.refNumber || "a job";
+  const msg = p.status==="closed"
+    ? `IMMEDIATE hazard report ${keptId} on ${ref} is still OPEN — another report in its chain (${r.id}) was closed as not a hazard. A G2/G1 must review it on its own.`
+    : `IMMEDIATE hazard report ${keptId} on ${ref} is still OPEN — a non-immediate red tag was written from report ${r.id}. A G2/G1 must review it.`;
+  const ok = await notify(msg, Object.assign({toRole:"managers"}, jid?{jobId:jid}:{}));
+  if (jid) await logEvent(jid, "hazard", {note:p.status==="closed"
+    ? `IMMEDIATE hazard report ${keptId} left OPEN — report ${r.id} of the same chain was closed as not a hazard. Needs review by a G2/G1 on its own.`
+    : `IMMEDIATE hazard report ${keptId} left OPEN — the red tag written from report ${r.id} isn't immediate. Needs review by a G2/G1.`, hzReportId:keptId});
+  return ok;
+}
+/* The part of the reporter's notice for their own earlier reports closed with this one (one notice, not one per report). */
+const hzrSameTxt = cc=> cc && cc.same ? ` Your ${cc.same} earlier report(s) of the same hazard were closed with it.` : "";
 /* A newer update of a report that was already handled stays open: the G2/G1 managers are told once (flag on the report). */
 async function hzrLateUpdateTell(rep, cache){
   if (!rep || !hzrOpen(rep) || rep.handledChainToldAt) return false;
-  const handled = hzrChain(rep, cache).filter(x=> !hzrOpen(x) && ts(x.at) <= ts(rep.at));
+  const handled = hzrChain(rep, cache).filter(x=> !hzrOpen(x) && hzrOlderEq(x, rep));
   if (!handled.length) return false;
-  const cur = await hzReportRead(rep.id, true); if (!cur || !hzrOpen(cur) || cur.handledChainToldAt){ if (cur) hzReportStore(rep.id, cur, {}); return false; }
-  const t = {handledChainToldAt:now()};
-  if (!(await writeDoc("hzreports/"+rep.id, t, true, true))) return false;
-  hzReportStore(rep.id, cur, t);
+  const cur = await hzrFlagOnce(rep.id, "handledChainToldAt"); if (!cur) return false;
   const ref = jobById(cur.jobId)?.refNumber || "a job";
-  await notify(`Update to an already handled hazard report on ${ref} — needs review (report ${rep.id}${cur.immediate?", IMMEDIATE HAZARD":""}, by ${cur.by||"?"}).`, Object.assign({toRole:"managers"}, cur.jobId?{jobId:cur.jobId}:{}));
+  const ok = await notify(`Update to an already handled hazard report on ${ref} — needs review (report ${rep.id}${cur.immediate?", IMMEDIATE HAZARD":""}, by ${cur.by||"?"}): ${cur.description||""}`, Object.assign({toRole:"managers"}, cur.jobId?{jobId:cur.jobId}:{}));
   if (cur.jobId) await logEvent(cur.jobId, "hazard", {note:`Update to an already handled hazard report (report ${rep.id}) — left open, needs review by a G2/G1`, hzReportId:rep.id});
-  return true;
+  return ok;
 }
 /* After a red tag is saved from a report: link the report (re-read first; a report already linked on another device is kept).
    opts.later: the retry on sync (W-4) — quiet, no timeline entry when the report can't be read or is already handled; the
@@ -5287,22 +5353,25 @@ async function hzReportLink(repId, hz, jobId, opts){
   if (!(await writeDoc("hzreports/"+repId, p, true, later))) return false;
   hzReportStore(repId, cur, p);
   if (jobId) await logEvent(jobId, "hazard", {note:`Red tag written from the hazard report by ${cur.by||"?"} — by ${p.taggedBy}${later?` (link saved later by ${p.linkedLaterBy})`:""}`, hazardId:hz.id, hzReportId:repId});
-  await hzrCloseChain(Object.assign({id:repId}, cur), p, jobId, {quiet:later});
-  if (cur.byId) await notify(`Your hazard report on ${jobById(jobId)?.refNumber||"the job"} was checked: ${p.taggedBy} wrote the red tag.`, Object.assign({toUser:cur.byId}, jobId?{jobId}:{}));
+  const cc = await hzrCloseChain(Object.assign({id:repId}, cur), p, jobId, {quiet:later, skipUser:cur.byId||null});
+  if (cur.byId) await notify(`Your hazard report on ${jobById(jobId)?.refNumber||"the job"} was checked: ${p.taggedBy} wrote the red tag.${hzrSameTxt(cc)}`, Object.assign({toUser:cur.byId}, jobId?{jobId}:{}));
   return true;
 }
 /* W-4: on each sync, a red tag written from a report whose link failed is linked again (G2/G1 devices only).
    W5: also handled reports (red tag / not a hazard) whose OLDER chain reports are still open (a failed chain close) are closed
    again, and a newer update of a handled report is reported to the managers once. One root cache per run. */
 let HZ_RELINK = false;
+/* A handled report whose chain close left reports open (failed, or IMMEDIATE kept open) is checked again at most every
+   10 minutes (this page only), not on every sync. */
+const HZ_RECHECK = new Map(), HZ_RECHECK_MS = 10*60*1000;
 async function hzRelinkPending(){
   if (HZ_RELINK || !me() || !can.redTag()) return 0;
   const cache = new Map(), reps = objList(S.hzreports);
   const repOf = h=> reps.find(r=>r.id===h.fromReportId);
   const todo = S.hazards.filter(h=>h.fromReportId && hzrOpen(repOf(h)));
-  const olderOpen = r=> hzrChain(r, cache).some(x=> hzrOpen(x) && ts(x.at) <= ts(r.at));
-  const handled = reps.filter(r=> r && !r.chainOf && (r.status==="tagged" || r.status==="closed") && olderOpen(r));
-  const late = reps.filter(r=> hzrOpen(r) && !r.handledChainToldAt && hzrChain(r, cache).some(x=> !hzrOpen(x) && ts(x.at) <= ts(r.at)));
+  const olderOpen = r=> hzrChain(r, cache).some(x=> hzrOpen(x) && hzrOlderEq(x, r));
+  const handled = reps.filter(r=> r && !r.chainOf && (r.status==="tagged" || r.status==="closed") && !(Date.now()-(HZ_RECHECK.get(r.id)||0) < HZ_RECHECK_MS) && olderOpen(r));
+  const late = reps.filter(r=> hzrOpen(r) && !r.handledChainToldAt && hzrChain(r, cache).some(x=> !hzrOpen(x) && hzrOlderEq(x, r)));
   if (!todo.length && !handled.length && !late.length) return 0;
   HZ_RELINK = true; let n = 0;
   try{
@@ -5312,7 +5381,9 @@ async function hzRelinkPending(){
         ? Object.assign({status:"tagged", hazardId:r.hazardId||null, taggedBy:r.taggedBy||"", taggedById:r.taggedById||null, taggedAt:r.taggedAt||now()}, r.linkedManually?{linkedManually:true}:{})
         : {status:"closed", closedReason:r.closedReason||"", closedBy:r.closedBy||"", closedById:r.closedById||null, closedAt:r.closedAt||now()};
       if (p.status==="tagged" && !p.hazardId) continue;
-      if ((await hzrCloseChain(r, p, r.jobId||null, {quiet:true, cache})).closed) n++;
+      const cc = await hzrCloseChain(r, p, r.jobId||null, {quiet:true, cache});
+      if (cc.failed.length || cc.kept.length) HZ_RECHECK.set(r.id, Date.now()); else HZ_RECHECK.delete(r.id);
+      if (cc.closed) n++;
     }
     for (const r of late){ if (hzrOpen(r) && await hzrLateUpdateTell(r, cache)) n++; }
   }
@@ -5339,8 +5410,8 @@ function hzLinkForm(r, j){
     if (!(await writeDoc("hzreports/"+r.id, p, true))) return;
     hzReportStore(r.id, cur, p);
     if (r.jobId) await logEvent(r.jobId, "hazard", {note:`Hazard report by ${cur.by||"?"} linked by hand to the red tag of ${fmtDate(h.at)} — by ${p.taggedBy}`, hazardId:h.id, hzReportId:r.id});
-    await hzrCloseChain(Object.assign({id:r.id}, cur), p, r.jobId||null);
-    if (cur.byId) await notify(`Your hazard report on ${jobById(r.jobId)?.refNumber||"the job"} was checked: ${p.taggedBy} linked it to a red tag.`, Object.assign({toUser:cur.byId}, r.jobId?{jobId:r.jobId}:{}));
+    const cc = await hzrCloseChain(Object.assign({id:r.id}, cur), p, r.jobId||null, {skipUser:cur.byId||null});
+    if (cur.byId) await notify(`Your hazard report on ${jobById(r.jobId)?.refNumber||"the job"} was checked: ${p.taggedBy} linked it to a red tag.${hzrSameTxt(cc)}`, Object.assign({toUser:cur.byId}, r.jobId?{jobId:r.jobId}:{}));
     closeOverlay(); toast("Report linked to the red tag."); render();
   }, {redTag:true});
 }
@@ -5348,6 +5419,7 @@ function hzLinkForm(r, j){
 function hzCloseForm(r, j){
   const b = el(`<form data-online>${modalHead("Close report — not a hazard", j?.refNumber||"")}
     <div class="callout warn">${icon("alert","sm")}<div>Only when a G2/G1 checked it and found no unsafe condition. The report and your reason stay in the history.</div></div>
+    ${(()=>{ const im = hzrChain(r).filter(x=> hzrOpen(x) && x.immediate && hzrOlderEq(x, r)); return im.length ? `<div class="callout bad mt" data-hzrimmwarn role="alert">${icon("alert","sm")}<div><b>Report ${esc(im.map(x=>x.id).join(", "))} in this chain is marked IMMEDIATE.</b> Closing this report does NOT close it — it stays OPEN and the managers are told. A G2/G1 must check it on its own card.</div></div>` : ""; })()}
     <div class="field mt"><label>Why is it not a hazard? *</label><textarea name="why" maxlength="500"></textarea></div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" data-online>Close report</button></div></form>`);
   showModal(b);
@@ -5362,8 +5434,8 @@ function hzCloseForm(r, j){
     hzReportStore(r.id, cur, p);
     if (r.jobId) await logEvent(r.jobId, "hazard", {note:`Hazard report by ${cur.by||"?"} closed — not a hazard. Reason: ${why} — by ${p.closedBy}`, hzReportId:r.id});
     await auditAdd({type:"hzreport_closed", jobId:r.jobId||null, what:`Hazard report by ${cur.by||"?"} on ${jobById(r.jobId)?.refNumber||"a job"} closed as not a hazard. Reason: ${why}`});
-    await hzrCloseChain(Object.assign({id:r.id}, cur), p, r.jobId||null);
-    if (cur.byId) await notify(`Your hazard report on ${jobById(r.jobId)?.refNumber||"the job"} was checked by ${p.closedBy}: not a hazard (${why}).`, Object.assign({toUser:cur.byId}, r.jobId?{jobId:r.jobId}:{}));
+    const cc = await hzrCloseChain(Object.assign({id:r.id}, cur), p, r.jobId||null, {skipUser:cur.byId||null});
+    if (cur.byId) await notify(`Your hazard report on ${jobById(r.jobId)?.refNumber||"the job"} was checked by ${p.closedBy}: not a hazard (${why}).${hzrSameTxt(cc)}`, Object.assign({toUser:cur.byId}, r.jobId?{jobId:r.jobId}:{}));
     closeOverlay(); toast("Report closed — not a hazard. It stays in the history."); render();
   }, {redTag:true});
 }
@@ -6065,6 +6137,7 @@ function redTagPage(j, h, draft, rep){
     const res = rtKeepDraft({at, by:who, byId:S.userId, jobId, hazardId, r:null, leave:null, items:di.list, itemsDropped:di.dropped});
     return res.ok ? ` ${di.list.length} file(s) kept on this phone — send them later with “Send saved red tag”.${di.dropped?` ${di.dropped} file(s) were too big to keep.`:""}` : ` ${items.length} file(s) couldn't be uploaded or kept on this phone.`;
   };
+  let upDone = false; /* this page wrote the R38 upgrade (late "Immediate hazard" message below) */
   const save = async (mode, leave)=>{
     const {r, err} = collect(mode==="leave" || mode==="autoup");
     if (err){ showEdit(); fieldErr(err.input, err.msg); return; }
@@ -6087,6 +6160,11 @@ function redTagPage(j, h, draft, rep){
     if (opened.id && opened.id!==S.userId){
       if (!(await confirmBox("Save as you?", `This page was started by ${opened.name||"someone else"}. Save it as you (${u.name||"?"})?`, "Save as me"))) return;
       startedBy = {name:opened.name||"", id:opened.id};
+    }
+    /* A newer update of the report arrived after this page was opened: it should be checked first (allowed after a confirm). */
+    if (!editing && fromRep && !newHz.tried){
+      const nw = hzrNewerOpen(objList(S.hzreports).find(x=>x.id===fromRep.id) || fromRep);
+      if (nw && !(await confirmBox("Newer update of this report", `There is a newer update to this report — open it first (report ${nw.id}, ${fmtDate(nw.at)}${nw.immediate?", IMMEDIATE HAZARD":""}). Save this red tag anyway?`, "Save anyway", true))){ toast(`Not saved — open report ${nw.id} first. Your entries are still here.`, "bad"); return; }
     }
     const at = now(), who = u.name||"";
     const leftSite = mode==="leave" ? {at, reason:leave.reason, note:leave.note, by:who, byId:S.userId}
@@ -6148,11 +6226,9 @@ function redTagPage(j, h, draft, rep){
       await logEvent(j.id, "hazard", {note:(rec.status==="no_tag"?"Checked — no red tag needed: ":imm?"Immediate hazard: ":"Unsafe condition: ")+(rec.description||"(no description yet)")+(rec.incomplete?" · saved INCOMPLETE":"")+(recStarted?` · page started by ${recStarted.name}, saved by ${saver}`:""), hazardId:id});
       if (closed || reassigned) await logEvent(j.id, "hazard", {note:"Red tag recorded after the job was reassigned/closed.", hazardId:id});
       if (recLeft) await logEvent(j.id, "hazard", {note:`Had to leave the site (${LEAVE_REASONS[recLeft.reason]||"Other"}${recLeft.note?": "+recLeft.note:""}) — red tag saved INCOMPLETE${keepItems.length?` · ${keepItems.length} file(s) not in the record (kept on the phone)`:""}`, hazardId:id});
-      /* Immediate hazard: an earlier "left in safe operating condition" tick on this (open) job no longer holds. */
-      if (imm && rec.status==="open" && !closed && j.readings?.leftSafe){
-        const rr = Object.assign({}, j.readings); delete rr.leftSafe;
-        if (await writeDoc("jobs/"+j.id, {readings:rr}, true)){ j.readings = rr; await logEvent(j.id, "readings", {note:"“Left in safe operating condition” cleared — immediate hazard red tag"}); }
-      }
+      /* Immediate hazard: an earlier "left in safe operating condition" tick no longer holds on this job and on every other open
+         job for the same appliance (W4). */
+      if (imm && rec.status==="open") await clearLeftSafeImm(j.id, rec.equipmentId||null, j, "immediate hazard red tag");
       if (rec.status!=="no_tag") await notify(`Red tag on ${j.refNumber}: ${rec.description||"(no description yet)"}${mainGasOff(rec)?" · MAIN GAS OFF":""}${closed||reassigned?" (recorded after the job was reassigned/closed)":""}`, {toRole:"managers", jobId:j.id});
       /* W2: a late "had to leave" try: the managers are told this person had to leave, and why (also when the stored record
          from the earlier try has no "had to leave"). */
@@ -6244,6 +6320,7 @@ function redTagPage(j, h, draft, rep){
     const miss = rtMissing(Object.assign({}, h, patch)); patch.incomplete = miss.length>0; patch.missingAtSave = miss.map(m=>m.t);
     if (!(await writeDoc("hazards/"+h.id, patch, true, mode==="leave"))){ if (mode==="leave") await keepDraft(r, leave); return; }
     Object.assign(h, patch);
+    if (upgrade) upDone = true;
     finishOk();
     const logId = (h.jobId && jobById(h.jobId)) ? h.jobId : (j?.id || null);
     const kept = await keepFiles(keepItems, h.id, logId, at, who);
@@ -6254,10 +6331,7 @@ function redTagPage(j, h, draft, rep){
       if (jj){ try{ const snap = await db.doc("jobs/"+jj.id).get(); if (snap && snap.exists){ const d = snap.data()||{}; Object.keys(jj).forEach(k=>{ if (k!=="id") delete jj[k]; }); Object.assign(jj, d); } }catch(e){ console.error(e); } }
       /* Now a real red tag: the job gets the gas records mark (a "no red tag needed" check on a non-gas job did not set it). */
       if (jj) await markGasRecords(jj);
-      if (jj && isImmediate(h) && !isClosed(jj) && jj.readings?.leftSafe){
-        const rr = Object.assign({}, jj.readings); delete rr.leftSafe;
-        if (await writeDoc("jobs/"+jj.id, {readings:rr}, true)){ jj.readings = rr; await logEvent(jj.id, "readings", {note:"“Left in safe operating condition” cleared — immediate hazard red tag"}); }
-      }
+      if (isImmediate(h)) await clearLeftSafeImm(h.jobId||j?.id||null, h.equipmentId||null, j, "immediate hazard red tag");
       if (logId) await logEvent(logId, "hazard", {note:`“No red tag needed” changed to a red tag by ${who}: ${h.description||"(no description yet)"}`, hazardId:h.id});
       await notify(`Red tag on ${jj?.refNumber || tagAddress(h) || "site"}: ${h.description||"(no description yet)"}${mainGasOff(h)?" · MAIN GAS OFF":""} (changed from “no red tag needed”)`, logId?{toRole:"managers", jobId:logId}:{toRole:"managers"});
     }
@@ -6266,18 +6340,7 @@ function redTagPage(j, h, draft, rep){
        for the same appliance (each job re-read first); the managers are told. */
     if (upgrade){
       const jj = h.jobId ? jobById(h.jobId) : null;
-      const eqId = h.equipmentId || null;
-      const jobIds = [...new Set([h.jobId, j && j.id!==h.jobId && eqId && j.equipmentId===eqId ? j.id : null,
-        ...(eqId ? S.jobs.filter(x=> x && x.equipmentId===eqId && !isClosed(x)).map(x=>x.id) : [])].filter(Boolean))];
-      for (const jid of jobIds){
-        const x = jobById(jid) || (j && j.id===jid ? j : null); if (!x) continue;
-        try{ const snap = await db.doc("jobs/"+x.id).get(); if (snap && snap.exists){ const d = snap.data()||{}; Object.keys(x).forEach(k=>{ if (k!=="id") delete x[k]; }); Object.assign(x, d); } }catch(e){ console.error(e); }
-        if (x.id!==h.jobId && x.equipmentId!==eqId) continue;
-        if (!isClosed(x) && x.readings?.leftSafe){
-          const rr = Object.assign({}, x.readings); delete rr.leftSafe;
-          if (await writeDoc("jobs/"+x.id, {readings:rr}, true)){ x.readings = rr; await logEvent(x.id, "readings", {note:`“Left in safe operating condition” cleared — red tag upgraded to immediate hazard${x.id!==h.jobId?" (same appliance, red tag on "+(jj?.refNumber||"another job")+")":""}`}); }
-        }
-      }
+      await clearLeftSafeImm(h.jobId||null, h.equipmentId||null, j, "red tag upgraded to immediate hazard");
       if (logId) await logEvent(logId, "hazard", {note:`Red tag UPGRADED TO IMMEDIATE HAZARD by ${who} (was: no immediate hazard): ${h.description||"(no description yet)"}`, hazardId:h.id});
       await auditAdd({type:"redtag_upgraded", jobId:logId||null, what:`Red tag on ${jj?.refNumber || tagAddress(h) || "site"} upgraded to immediate hazard by ${who}.`});
       await notify(`Red tag on ${jj?.refNumber || tagAddress(h) || "site"}: UPGRADED TO IMMEDIATE HAZARD by ${who} — ${h.description||"(no description yet)"}${mainGasOff(h)?" · MAIN GAS OFF":""}`, logId?{toRole:"managers", jobId:logId}:{toRole:"managers"});
@@ -6308,15 +6371,45 @@ function redTagPage(j, h, draft, rep){
     setTimeout(()=>{ withBusy([okB, incB, leaveB], async ()=>{
       const A = draft.autoUp, F = A.full;
       if (canUpLevel) await save("autoup");
-      const ok = isImmediate(h);
-      if (ok && !A.rest){ if (F.key) lsRemove(F.key); return; }
+      const ok = isImmediate(h), kp = F.kept ? "kept on this phone" : "NOT kept on this phone (storage full or blocked) — don't close this page";
+      const already = ok && !upDone ? `Already upgraded to IMMEDIATE by ${h.upgradedToImmediate?.by || "someone else"} — nothing was changed.` : "";
+      if (ok && !A.rest){ if (F.key) lsRemove(F.key); if (already) toast(already); return; }
       ov._keep = false; bar1.stop(); bar2.stop(); closeOverlay();
-      const m = ok ? "IMMEDIATE HAZARD recorded (upgrade) — the managers were told. Your other newer changes are below: check them and press Save."
-        : `IMMEDIATE not recorded yet — ${F.kept?"kept on this phone":"NOT kept on this phone (storage full or blocked) — don't close this page"}. Press Save to record it (upgrade to Immediate hazard), or call your supervisor.`;
+      const m = ok ? (already || "IMMEDIATE HAZARD recorded (upgrade) — the managers were told.")+" Your other newer changes are below: check them and press Save."
+        : !tagOpen(h) ? `This red tag was closed — the IMMEDIATE answer is ${kp}; ask a supervisor.`
+        : `IMMEDIATE not recorded yet — ${kp}. Press Save to record it (upgrade to Immediate hazard), or call your supervisor.`;
       redTagPage(jobById(h.jobId) || j, h, Object.assign({}, F, {lateMsg:m+" "+(F.lateMsg||"")}));
       toast(m, ok?undefined:"bad");
     }, {noUser:true})(); }, 0);
   }
+}
+/* W4: an immediate hazard red tag (new, "no red tag needed" changed to an immediate red tag, or R38 upgrade): an earlier
+   "left in safe operating condition" no longer holds on the tag's job, on extraJob (the job the page was opened from) and on
+   every other open (not completed) job for the same appliance. Each job is re-read from the server first; a job that can't be
+   re-read is skipped (never written from the copy on this phone) and named in a toast. Each cleared job gets a timeline entry. */
+async function clearLeftSafeImm(tagJobId, eqId, extraJob, why){
+  const tagRef = jobById(tagJobId)?.refNumber || "another job";
+  const ids = [...new Set([tagJobId, extraJob && extraJob.id!==tagJobId && eqId && extraJob.equipmentId===eqId ? extraJob.id : null,
+    ...(eqId ? S.jobs.filter(x=> x && x.equipmentId===eqId && !isClosed(x)).map(x=>x.id) : [])].filter(Boolean))];
+  const failed = []; let cleared = 0;
+  for (const jid of ids){
+    const x = jobById(jid) || (extraJob && extraJob.id===jid ? extraJob : null); if (!x) continue;
+    let d = null;
+    try{ const snap = await db.doc("jobs/"+jid).get();
+      if (snap && snap.metadata && snap.metadata.fromCache) d = null;
+      else if (snap && !snap.exists) continue;
+      else if (snap) d = snap.data()||{}; }
+    catch(e){ console.error(e); }
+    if (!d){ failed.push(x.refNumber||jid); continue; }
+    Object.keys(x).forEach(k=>{ if (k!=="id") delete x[k]; }); Object.assign(x, d);
+    if (x.id!==tagJobId && x.equipmentId!==eqId) continue;
+    if (isClosed(x) || !x.readings?.leftSafe) continue;
+    const rr = Object.assign({}, x.readings); delete rr.leftSafe;
+    if (await writeDoc("jobs/"+x.id, {readings:rr}, true, true)){ x.readings = rr; cleared++; await logEvent(x.id, "readings", {note:`“Left in safe operating condition” cleared — ${why}${x.id!==tagJobId?" (same appliance, red tag on "+tagRef+")":""}`}); }
+    else failed.push(x.refNumber||jid);
+  }
+  if (failed.length) toast(`“Left in safe operating condition” couldn't be checked or cleared on ${failed.join(", ")} (the appliance has an immediate hazard red tag). Open ${failed.length>1?"those jobs":"that job"}, check Readings and untick it.`, "bad");
+  return {cleared, failed};
 }
 /* "Correct a wrong shut-off entry" (like crossing it out on paper): a main gas shut-off entered by mistake is marked as
    entered in error, with a required reason. The old entry stays in the record (shutoffErrors) and in the history (grey). */
@@ -6959,17 +7052,35 @@ async function decideExpense(job, item, status, msg){
   if (!roleGate(can.expenses(), "Only an owner or accountant can decide expenses.")) return false;
   /* The expense may have been replaced by the technician (late save) since it was shown: re-read it and decide only on the
      values that were shown. */
-  { let cur;
-    try{ const snap = await db.doc("jobs/"+job.id+"/materials/"+item.id).get();
+  const path = "jobs/"+job.id+"/materials/"+item.id;
+  const patch = {status, decidedBy:me()?.name||"Accounting", decidedAt:now()}; if (msg) patch.clarifyMsg = msg;
+  /* Decided only while still pending and showing the same values (incl. receipt and attachments) as the screen. */
+  const sig = m=> canonJ([String(m.description??""), Number(m.qty ?? 1), Number(m.unitCost||0), lineTotal(m), String(m.source??""), String(m.receiptUrl??""), String(m.receiptAssetId??""), objList(m.attachments)]);
+  const why = cur=> !cur ? "gone" : (cur.status||"pending")!=="pending" ? "decided" : sig(cur)!==sig(item) ? "changed" : null;
+  let cur = null, res = null;
+  if (typeof db.runTransaction==="function"){
+    /* The database checks and writes in one step (no race with the technician or another accountant). */
+    try{
+      await writeLimit(db.runTransaction(async t=>{
+        cur = null; res = null;
+        const ref = db.doc(path), snap = await t.get(ref);
+        cur = snap && snap.exists ? (snap.data()||{}) : null;
+        res = why(cur); if (!res) t.update(ref, patch);
+      }));
+    }catch(e){ console.error(e); toast("Couldn't save the decision (no answer from the server). Check this expense before trying again.", "bad"); return false; }
+  } else {
+    /* No transactions: re-read, then write (a ~1 second window remains — OFFLINE-PLAN, platform limits). */
+    try{ const snap = await db.doc(path).get();
       if (snap && snap.metadata && snap.metadata.fromCache){ toast("Couldn't read this expense from the server. Try again — nothing was decided.", "bad"); return false; }
       cur = snap && snap.exists ? (snap.data()||{}) : null; }
     catch(e){ console.error(e); toast("Couldn't read the latest version of this expense. Try again — nothing was decided.", "bad"); return false; }
-    if (!cur){ toast("This expense no longer exists. Nothing was decided.", "bad"); return false; }
-    const sig = m=> [String(m.description??""), Number(m.qty ?? 1), Number(m.unitCost||0), lineTotal(m)].join("|");
-    if (sig(cur)!==sig(item)){ Object.assign(item, cur); toast("This expense changed — check the new values. Nothing was decided.", "bad"); closeOverlay(); render(); return false; }
+    res = why(cur);
   }
-  const patch = {status, decidedBy:me()?.name||"Accounting", decidedAt:now()}; if (msg) patch.clarifyMsg = msg;
-  if (!(await writeDoc("jobs/"+job.id+"/materials/"+item.id, patch, true))) return false;
+  if (res==="gone"){ toast("This expense no longer exists. Nothing was decided.", "bad"); return false; }
+  const reload = ()=>{ Object.keys(item).forEach(k=>{ if (k!=="id") delete item[k]; }); Object.assign(item, cur); };
+  if (res==="decided"){ reload(); toast(`Already ${EXP_DECIDED[cur.status]||cur.status} by ${cur.decidedBy||"someone else"}. Nothing was changed.`, "bad"); closeOverlay(); render(); return false; }
+  if (res==="changed"){ reload(); toast("This expense changed — check the new values. Nothing was decided.", "bad"); closeOverlay(); render(); return false; }
+  if (typeof db.runTransaction!=="function" && !(await writeDoc(path, patch, true))) return false;
   Object.assign(item, patch);
   const to = S.users.find(u=>u.id===item.byId || u.name===item.by);
   const text = status==="clarify" ? `Accounting has a question about “${item.description}” on ${job.refNumber}: ${msg}` : `Expense “${item.description}” on ${job.refNumber} was ${status}.`;
