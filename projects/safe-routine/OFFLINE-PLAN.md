@@ -41,8 +41,10 @@ Owner decisions still open:
 - D1: keep a copy of company data on the phone so the app can start with no signal? (privacy: customer names/addresses
   on a lost phone — how long to keep, lock/wipe) — may need the lawyer (PIPEDA).
 - D7: add a company workspace id to existing live data (one-time write).
-- D9: a safety timeline line that keeps failing to save stays on the phone with no limit. Should the app warn after X days
-  ("N timeline lines have waited more than X days — add them by hand")? Ask the owner for X (not urgent).
+- D9 (DECIDED by owner, Dec 2026): a safety timeline line that keeps failing to save gets two warnings on the phone:
+  first after 3 days, second 4 days later (7 days from the start). The line is never deleted (kept until saved).
+  Still open: what happens if both warnings are ignored (owner asked; Claude's recommendation: tell the office/managers,
+  keep a permanent banner, never block safety work, and let the office add the line by hand, which closes it).
 - D8 (DECIDED by owner): form drafts on a phone are deleted when the job is done (completed — a cancelled job's drafts are deleted when the cancelled job is closed), on save,
   on Discard, when the job is reassigned away, and on "Reset example data". No extra day limit.
   Ids (ids only — no typed or customer data) are kept after Discard until the record is confirmed, or deleted with the
