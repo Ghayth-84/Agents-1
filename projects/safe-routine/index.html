@@ -461,8 +461,19 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 .astrip .atx{flex:1; min-width:0; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:13.5px; line-height:1.3}
 .hometiles{flex:0 0 auto; min-height:0; align-content:start; grid-auto-rows:auto}
 .hometiles .tile{aspect-ratio:1/1}
-@media (min-width:861px){ .hometiles{grid-template-columns:repeat(auto-fill,minmax(130px,144px)); justify-content:start} }
-@media (max-width:860px){ .hometiles.n3{grid-template-columns:repeat(3,minmax(0,1fr))} }
+/* Desktop: square tiles up to 144px; fitHomeTiles() sets --ts smaller when the hero + "needs you" strip leave less height,
+   so the home fits one screen (.sm = compact tile content, like the phone). */
+@media (min-width:861px){
+  .hometiles{grid-template-columns:repeat(auto-fill,var(--ts,144px)); justify-content:start}
+  .hometiles.sm{gap:8px}
+  .hometiles.sm .tile{align-items:center; text-align:center; padding:6px; gap:5px; border-radius:14px}
+  .hometiles.sm .tile b{font-size:12.5px; line-height:1.2}
+  .hometiles.sm .tile .lic{width:34px; height:34px; border-radius:10px}
+  .hometiles.sm .tile .count{top:5px; right:5px}
+  .hometiles.xs .tile{padding:4px 2px; gap:3px}
+  .hometiles.xs .tile b{font-size:11px}
+  .hometiles.xs .tile .lic{width:26px; height:26px; border-radius:8px}
+}
 .hometiles .tile{min-height:0; overflow:hidden; justify-content:center; padding:12px 14px; gap:8px}
 /* Lists: search + chips on top, compact rows, "Show all" for the rest. */
 .lpage .pagehead{margin-bottom:10px}
@@ -1725,6 +1736,10 @@ const RT_LIC_MSG = "Only a G2 or G1 gas technician can record red tags, their st
 const paperworkRole = ()=> !!me() && ["owner","dispatcher"].includes(S.role);
 const supOnJob = j=>{ const u = me(); return !!u && !!j && j.supervisorId===S.userId && safetyLicOk(u) && S.role!=="accountant"; };
 /* A G3 who may send a hazard report on this job (never blocked by job status: it is a safety alert). */
+/* Owner decision D2: a G2/G1 (red tag role, field work on the job) may start a red tag from ANY job, also a job without gas
+   rules. The saved red tag gives the job gas records (markGasRecords), so from then on the gas rules apply (jobGasOwn).
+   A G3 keeps the hazard report path (g3Reporter) on gas-rule jobs only. */
+const rtStartAny = j=> !!j && can.redTag() && can.fieldWorkAny(j);
 const g3Reporter = j=>{ const u = me(); return !!u && !!j && gasRules(j) && licOf(u)==="G3" && S.role!=="accountant" && (isField() ? j.technicianId===S.userId : jobInScope(j)); };
 /* Round 18b (owner decision 3): on a job without gas rules (no-licence, electrical, plumbing) the job's named supervisor may
    approve without a gas licence (normal approval rules: not an accountant). Gas-rule jobs: G2/G1 named supervisor (R33). */
@@ -2532,6 +2547,25 @@ function homeTiles(){
   return [];
 }
 let UPNEXT_PULSED = null;
+/* Desktop home: the largest square tile size (72–144px) whose rows fit the height left under the hero / "needs you" strip.
+   Phone layout is not touched (its CSS ignores --ts). */
+const HOME_TS_MAX = 144, HOME_TS_MIN = 72, HOME_TS_SM = 118, HOME_TS_XS = 90;
+function fitHomeTiles(home){
+  const g = home && home.isConnected ? $(".hometiles", home) : null; if (!g) return;
+  if (window.matchMedia && matchMedia("(max-width:860px)").matches){ g.style.removeProperty("--ts"); g.classList.remove("sm", "xs"); return; }
+  const n = g.children.length; if (!n) return;
+  /* The gap is read with and without .sm (the compact tiles use a smaller gap). */
+  const gapOf = sm=>{ g.classList.toggle("sm", sm); return parseFloat(getComputedStyle(g).rowGap)||0; };
+  const gapSm = gapOf(true), gapLg = gapOf(false);
+  const W = g.clientWidth, H = Math.floor(home.getBoundingClientRect().bottom - g.getBoundingClientRect().top);
+  let ts = HOME_TS_MIN;
+  for (let x = HOME_TS_MAX; x >= HOME_TS_MIN; x--){
+    const gap = x < HOME_TS_SM ? gapSm : gapLg, cols = Math.max(1, Math.floor((W+gap)/(x+gap))), rows = Math.ceil(n/cols);
+    if (rows*x + (rows-1)*gap <= H){ ts = x; break; }
+  }
+  g.style.setProperty("--ts", ts+"px"); g.classList.toggle("sm", ts < HOME_TS_SM); g.classList.toggle("xs", ts < HOME_TS_XS);
+}
+const HOME_RO = window.ResizeObserver ? new ResizeObserver(es=> [...new Set(es.map(e=> e.target.closest(".home")))].forEach(fitHomeTiles)) : null;
 function renderHome(){
   const u = me(); const wrap = el(`<div class="home"></div>`);
   if (!u){ wrap.appendChild(el(`<div class="card">${emptyState("user","No team member has this role yet. Add one under Team.")}</div>`)); return wrap; }
@@ -2578,6 +2612,8 @@ function renderHome(){
     b.addEventListener("click", t.go); tiles.appendChild(b);
   });
   wrap.appendChild(tiles);
+  /* Refit when the screen size or the hero / strip height changes (e.g. after the web fonts load). */
+  if (HOME_RO){ HOME_RO.disconnect(); [wrap, hero, $("#needsYou", wrap)].forEach(x=>{ if (x) HOME_RO.observe(x); }); }
   return wrap;
 }
 /* ------------------------------ RED TAGS (list) ------------------------------ */
@@ -2829,7 +2865,7 @@ function renderJob(id){
       ${e?`<a class="pillbtn" href="#" id="eqLink">${icon("box","sm")} ${esc(equipmentLabel(e))}</a>`:`<span class="pillbtn static faint">${icon("box","sm")} No equipment linked</span>`}
       ${!isField()?`<span class="pillbtn static">${t?avatar(t,"sm")+" "+esc(t.name):`<span class="pill warn">Unassigned</span>`}</span>`:""}
       <span class="pillbtn static" data-trade>${pathBadge(j)} ${esc(THEMES[j.requiredTrade]?.label||j.requiredTrade||"—")}</span>
-      ${isGasJob(j)?`<span class="pillbtn static" data-need>${icon("shield","sm")} Needs ${esc(needOf(j))}${j.supervisorId?` · supervisor ${esc(firstName(userById(j.supervisorId)?.name||"?"))} (${supTypeOk(j.supervisionType)?supNorm(j.supervisionType):"type not set"})`:""}${j.firstActivation?" · first activation":""}${supMissing(j)?` · <b style="color:var(--bad)">supervision issue</b>`:""}</span>`:""}
+      ${gasLicRules(j)?`<span class="pillbtn static" data-need>${icon("shield","sm")} Needs ${esc(needOf(j))}${j.supervisorId?` · supervisor ${esc(firstName(userById(j.supervisorId)?.name||"?"))} (${supTypeOk(j.supervisionType)?supNorm(j.supervisionType):"type not set"})`:""}${j.firstActivation?" · first activation":""}${supMissing(j)?` · <b style="color:var(--bad)">supervision issue</b>`:""}</span>`:""}
     </div>
     <div class="steps" aria-label="Progress">${STATUSES.map((st,i)=>`<div class="s ${i<idx||closed?"done":i===idx?"cur":""}"><div class="bar"></div><div class="lb">${esc(STATUS[st].label)}</div></div>`).join("")}</div>
   </div>`);
@@ -2875,7 +2911,7 @@ function renderJob(id){
   const leakOn = leakTabOn(j); /* a failed result stays reachable for a re-test */
   const tabs = [["overview","Overview","home"],["tasks","To-do","list"],["readings",jobPath(j)==="nolicence"?"Checks":"Readings","gauge"],["notes","Notes","pencil","notes"],["media","Photos","image","media"]]
     .concat(leakOn?[["leak","Leak test","droplet"]]:[])
-    .concat([["materials","Materials","receipt","materials"]]).concat(gasR || jobGasDraft(j)?[["safety","Red tag / Safety","tag"]]:[]).concat([["completion","Checklist","clipboard"]])
+    .concat([["materials","Materials","receipt","materials"]]).concat(gasR || jobGasDraft(j) || rtStartAny(j)?[["safety","Red tag / Safety","tag"]]:[]).concat([["completion","Checklist","clipboard"]])
     .concat(s.help.length?[["help","Help","lifebuoy"]]:[])
     .concat([["timeline","Timeline","history"]]);
   if (!tabs.some(t=>t[0]===S.view.jobTab)) S.view.jobTab = "overview";
@@ -3226,6 +3262,13 @@ function openJobForm(j, pre){
   const SCHED_F = ["scheduledAt","technicianId","durationMin","requiredLicence","supervisorId","supervisionType","requiredTrade","equipmentId","firstActivation","g3Task"];
   const formVal = k=> k==="siteAddress" ? f.siteAddress.value.trim() : k==="firstActivation" ? f.firstActivation.checked : f[k].value;
   const open0 = {}; FIELDS.forEach(k=> open0[k] = formVal(k));
+  /* Owner decision D1: a job without gas rules can't be linked to an appliance with an open red tag. Checked on red tags just
+     re-read (freshHazards). m: the job as it would be saved. true = refused (message shown on the equipment field). */
+  const eqTagRefused = m=>{
+    if (!m.equipmentId || gasRules(m) || !openHazards(h=>h.equipmentId===m.equipmentId).length) return false;
+    fieldErr(f.equipmentId, `This appliance has an open red tag. A ${THEMES[m.requiredTrade]?.label||m.requiredTrade||"non-gas"} job (no gas rules) can't be linked to it. Choose “None”, or a gas trade, so the red tag rules apply. Nothing was saved.`);
+    return true;
+  };
   onSubmit(b, async ()=>{
     if (!roleGate(editing ? can.editJob(j) : can.createJob(), editing ? "Your role can't change jobs." : "Your role can't create jobs.")) return;
     /* R27 per job path (round 18b): a Solo user without R27 can't create (or change a job into) a gas-rule job. */
@@ -3290,7 +3333,7 @@ function openJobForm(j, pre){
         if (tagsN) why.push(`${tagsN} red tag record(s) (open or removed)`);
         if (repsN) why.push(`${repsN} hazard report(s) (open or dealt with)`);
         if (eqTagsN) why.push(`${eqTagsN} open red tag(s) on the appliance — a G2/G1 must deal with them`);
-        if (leakNotPassed(j)) why.push("a leak test that did not pass (fail / inconclusive)");
+        if (leakNotPassed(j)) why.push("a leak test that did not pass (fail, inconclusive or an unclear result)");
         if (j.canceled && typeof j.canceled==="object" && (j.canceled.noWork || j.canceled.leftOff)) why.push("a gas cancel statement (“did not work on” / “left OFF”)");
         if (j.gasRecords===true && !why.length) why.push("gas safety records written on it before");
         if (jobGasDraft(j)) why.push("a red tag or hazard report saved on this phone and not sent yet — send it first");
@@ -3335,6 +3378,7 @@ function openJobForm(j, pre){
         if (j.status==="completion_review"){ toast(`The ${what} can't be changed while the job is waiting for review. Send it back first.`,"bad"); return; }
         if (!(await freshHazards({noRender:true}))) return;
         if (tagLock(j)){ toast(`This job or its equipment has an open red tag. The ${what} can't be changed until the red tag is removed.`,"bad"); return; }
+        if (changed("equipmentId") && eqTagRefused(Object.assign({}, j, data))) return;
       }
       if (changes.some(k=>SCHED_F.includes(k))){
         const m = Object.assign({}, j, data);
@@ -3371,6 +3415,8 @@ function openJobForm(j, pre){
       closeOverlay(); toast("Job updated."+(gasCleared.length?` ${gasCleared.join(", ")} cleared — a G2/G1 must confirm it on a gas job.`:"")+(gi?` Supervision: ${gi}.`:""), gasCleared.length||gi?"bad":undefined); render(); return;
     }
     if (!THEMES[all.requiredTrade]?.gas){ delete all.requiredLicence; delete all.supervisorId; delete all.supervisionType; delete all.firstActivation; delete all.g3Task; }
+    /* D1: no link from a new non-gas job to a red-tagged appliance (red tags re-read first). */
+    if (all.equipmentId && !gasRules({requiredTrade:all.requiredTrade})){ if (!(await freshHazards({noRender:true}))) return; if (eqTagRefused(all)) return; }
     /* A-2: the job's team = the technician's team (kept later when unassigned). Times are the device's local time in Ontario. */
     if (!(await schedOk(checkInput(all, {jobId:null, fromTechId:null, teamId:null})))) return;
     /* Unassigned: the creator's team when they manage exactly one team (so it shows in that team's tray), else none. */
@@ -4169,11 +4215,12 @@ const hzDrafts = pred=> rtDrafts(pred, false, HZ_DRAFT);
 /* C1 (round 18c): a red tag or hazard report draft saved on THIS phone for the job. */
 const jobGasDraft = j=> !!j && !!j.id && (rtDrafts(d=>d.jobId===j.id).length>0 || hzDrafts(d=>d.jobId===j.id).length>0);
 /* C1: store j.gasRecords once the first red tag / hazard report / gas cancel statement is written for the job (keeps the gas
-   rules on — gasRules). A failed write is not fatal: the red tag / report itself also keeps them on. */
-async function markGasRecords(j){
+   rules on — gasRules). A failed write is not fatal: the red tag / report itself also keeps them on.
+   failMsg: the toast when the mark can't be written (each caller says what still protects the job). */
+async function markGasRecords(j, failMsg){
   if (!j || !j.id || j.gasRecords===true) return;
   if (await writeDoc("jobs/"+j.id, {gasRecords:true}, true, true)) j.gasRecords = true;
-  else toast("Saved, but the job's gas-records mark couldn't be written. The red tag / report still keeps the gas rules on.", "bad");
+  else toast(failMsg || "Saved, but the job's gas-records mark couldn't be written. The red tag / report still keeps the gas rules on.", "bad");
 }
 /* Re-read all hazard reports (before a trade change). false (with a toast) if they can't be read. */
 async function freshHzReports(){
@@ -4224,8 +4271,9 @@ function jobSafety(j){
   const wrap = el(`<div class="stack"></div>`);
   const list = S.hazards.filter(h=>h.jobId===j.id || (j.equipmentId && h.equipmentId===j.equipmentId)).sort((a,b)=>ts(b.at)-ts(a.at));
   /* R32 (round 17): a G2/G1 records the red tag; a G3 (helper) reports the hazard to the supervisor instead. */
-  /* Round 18c: the tab may be shown only for drafts saved on this phone (no gas rules on the job): no new red tag offered then. */
-  const canTag = gasRules(j) && can.fieldWorkAny(j) /* R27 never blocks red tags (owner rule) */, licOk = safetyLicOk(me()), g3 = !licOk && g3Reporter(j);
+  /* Round 18c: the tab may be shown only for drafts saved on this phone (no gas rules on the job): no new red tag offered then —
+     except to a G2/G1 (D2, rtStartAny), who may start a red tag on any job. */
+  const canTag = (gasRules(j) ? can.fieldWorkAny(j) : rtStartAny(j)) /* R27 never blocks red tags (owner rule) */, licOk = safetyLicOk(me()), g3 = !licOk && g3Reporter(j);
   const head = el(`<div class="card"><div class="card-h"><div><h3>Unsafe conditions (red tag)</h3><div class="hint">Record any unacceptable condition you find. The record follows the equipment, so the next technician sees it.</div></div>${g3?`<button class="btn danger solid" id="report">${icon("alert","sm")} Report hazard to my supervisor</button>`:canTag?`<button class="btn danger" id="add" ${licOk?"":"disabled"}>${icon("tag","sm")} Report unsafe condition</button>`:""}</div>
     ${g3?`<div class="callout warn" style="margin-bottom:8px">${icon("alert","sm")}<div>A G3 works as a helper: report the hazard to your supervisor — a G2 or G1 writes the red tag (R32).</div></div>`:canTag && !licOk?`<div class="callout warn" style="margin-bottom:8px">${icon("lock","sm")}<div>${esc(RT_LIC_MSG)}</div></div>`:""}
     <div class="hint">Based on a summary of Ontario O. Reg. 212/01 ss. 13–14 (immediate hazard vs. no immediate hazard). Always follow the regulation and CSA B149.1 themselves.</div></div>`);
@@ -6668,7 +6716,7 @@ function cancelInfoEl(j){
       const c2 = Object.assign({}, j.canceled, {[key]:{by:me()?.name||"", byId:S.userId, at:now()}});
       if (!(await writeDoc("jobs/"+j.id, {canceled:c2}, true))) return;
       j.canceled = c2;
-      if (gasRules(j)) await markGasRecords(j);
+      if (gasRules(j)) await markGasRecords(j, "Confirmed, but the job's gas-records mark couldn't be written. Tell your supervisor before this job's trade is changed.");
       await logEvent(j.id, "edited", {note:"Confirmed: “"+label+"” (job canceled)"});
       if (j.status==="completion_review") await notify(`${me()?.name||"The technician"} confirmed “${label}” on ${j.refNumber}.`, {toRole:"managers", jobId:j.id});
       toast("Confirmed."); renderMain();
@@ -6725,7 +6773,7 @@ function cancelJobForm(j, edit){
     b.nw.disabled = !nwOk || !may; $("[data-nwno]", b).hidden = nwOk;
     $("[data-stoff]", b).hidden = st!=="off"; b.lo.disabled = !may;
     $("[data-stun]", b).hidden = st!=="unsafe"; $("[data-stsafe]", b).hidden = st!=="safe";
-    $("[data-unsafe]", b).hidden = !gasR || b.r.value!=="Unsafe to work";
+    $("[data-unsafe]", b).hidden = !(gasR || rtStartAny(j)) || b.r.value!=="Unsafe to work";
   };
   b.addEventListener("change", sync); sync();
   onSubmit(b, ()=> once("status:"+j.id, async ()=>{
@@ -7436,7 +7484,7 @@ function calMoveSave(j, target, opts){
     const data = {};
     SCHED_KEYS.forEach(k=>{
       const a = before[k], b = tgt[k]??null;
-      const same = k==="scheduledAt" ? ts(a)===ts(b) : k==="requiredLicence" ? (isGasJob(j) ? needOf({requiredLicence:a})===needOf({requiredLicence:b}) : true)
+      const same = k==="scheduledAt" ? ts(a)===ts(b) : k==="requiredLicence" ? (gasLicRules(j) ? needOf({requiredLicence:a})===needOf({requiredLicence:b}) : true)
         : k==="supervisionType" ? String(supNorm(a)??"")===String(supNorm(b)??"") : k==="firstActivation" ? !!a===!!b : String(a??"")===String(b??"");
       if (!same) data[k] = k==="durationMin" ? Number(b) : k==="firstActivation" ? !!b : b;
     });
@@ -7649,7 +7697,7 @@ function calTrayEl(){
   const trl = $(".trl", t);
   if (!list.length) trl.appendChild(el(`<div class="hint" style="padding:4px">None.</div>`));
   list.forEach(j=>{ const v = calView(j);
-    trl.appendChild(el(`<div class="ctray${CAL_PENDING.has(j.id)?" pending":""}" tabindex="0" role="button" data-id="${esc(j.id)}" ${calCanDrag(j)?"data-drag":""} aria-label="${esc(`${j.refNumber}, unassigned, ${fmtDate(v.scheduledAt)}. Open to assign.`)}"><b>${esc(j.refNumber)}</b><span>${esc(fmtDate(v.scheduledAt))} · ${durOf(v)} min</span><span>${pathBadge(j)} ${esc(customerById(j.customerId)?.name||"")}${isGasJob(j)?" · needs "+esc(needOf(j)):""}</span></div>`)); });
+    trl.appendChild(el(`<div class="ctray${CAL_PENDING.has(j.id)?" pending":""}" tabindex="0" role="button" data-id="${esc(j.id)}" ${calCanDrag(j)?"data-drag":""} aria-label="${esc(`${j.refNumber}, unassigned, ${fmtDate(v.scheduledAt)}. Open to assign.`)}"><b>${esc(j.refNumber)}</b><span>${esc(fmtDate(v.scheduledAt))} · ${durOf(v)} min</span><span>${pathBadge(j)} ${esc(customerById(j.customerId)?.name||"")}${gasLicRules(j)?" · needs "+esc(needOf(j)):""}</span></div>`)); });
   return t;
 }
 function calEvEl(it, place){
@@ -7662,7 +7710,7 @@ function calEvEl(it, place){
   const label = `${j.refNumber}, ${pathLabel(jobPath(j))} path, ${fmtTime(v.scheduledAt)} to ${fmtTime(end)}, ${c?.name||"no customer"}, ${it.sup ? "you supervise "+(t?.name||"") : (t?.name||"unassigned")}${flagWhy?", "+flagWhy:""}`;
   const style = place ? `top:${place.top}px;height:${place.h}px;left:calc(${place.left}% + 2px);width:calc(${place.w}% - 4px);` : "";
   return el(`<div class="cev${it.sup?" sup":""}${isClosed(j)?" closed":""}${flagWhy?" flag":""}${CAL_PENDING.has(j.id)?" pending":""}" data-id="${esc(j.id)}" ${drag?"data-drag":""} ${it.sup?"data-sup":""} tabindex="0" role="button" aria-label="${esc(label)}" title="${esc(label)}" style="--c:var(--${st});${style}">
-    <b>${esc(j.refNumber)}${pathBadge(j)}</b><span>${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(end))}</span><span>${esc(c?.name||"")}</span>${it.sup?`<span>Supervising ${esc(t?.name||"")}</span>`:isGasJob(j)&&v.supervisorId?`<span>Sup.: ${esc(firstName(userById(v.supervisorId)?.name))}</span>`:""}
+    <b>${esc(j.refNumber)}${pathBadge(j)}</b><span>${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(end))}</span><span>${esc(c?.name||"")}</span>${it.sup?`<span>Supervising ${esc(t?.name||"")}</span>`:gasLicRules(j)&&v.supervisorId?`<span>Sup.: ${esc(firstName(userById(v.supervisorId)?.name))}</span>`:""}
     ${drag && place ? `<span class="crs" data-rs aria-hidden="true"></span>` : ""}</div>`);
 }
 /* Side-by-side layout for overlapping jobs in one column. */
@@ -7740,7 +7788,7 @@ function calListEl(c, lanes, phone){
     items.sort((a,b)=>ts(a.v.scheduledAt)-ts(b.v.scheduledAt)).forEach(it=>{
       const j = it.j, v = it.v, t = userById(v.technicianId);
       const r = el(`<div class="clrow"><span class="t">${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(endIso(v.scheduledAt, durOf(v))))}</span>
-        <span class="x"><b>${esc(j.refNumber)}</b> ${pathBadge(j)} · ${esc(customerById(j.customerId)?.name||"")}${isClosed(j)?` <span class="pill slate">Closed</span>`:""}${supMissing(v)?` <span class="pill bad">Supervisor needed</span>`:""}<span>${it.un?`<span class="pill warn">Unassigned</span>`:esc(t?.name||"")}${it.sup?" · you supervise":""}${isGasJob(j)?" · needs "+esc(needOf(v)):""}${v.supervisorId?" · supervisor "+esc(supText(v)):""}</span><span>${esc(j.siteAddress||"")}</span></span>
+        <span class="x"><b>${esc(j.refNumber)}</b> ${pathBadge(j)} · ${esc(customerById(j.customerId)?.name||"")}${isClosed(j)?` <span class="pill slate">Closed</span>`:""}${supMissing(v)?` <span class="pill bad">Supervisor needed</span>`:""}<span>${it.un?`<span class="pill warn">Unassigned</span>`:esc(t?.name||"")}${it.sup?" · you supervise":""}${gasLicRules(j)?" · needs "+esc(needOf(v)):""}${v.supervisorId?" · supervisor "+esc(supText(v)):""}</span><span>${esc(j.siteAddress||"")}</span></span>
         <button type="button" class="btn sm" data-open>Details</button>${!it.sup && calCanDrag(j)?`<button type="button" class="btn sm" data-move>Move / Reassign</button>`:""}</div>`);
       $("[data-open]", r).addEventListener("click", ()=>calJobSheet(j));
       $("[data-move]", r)?.addEventListener("click", ()=>calMoveForm(j));
@@ -7955,8 +8003,8 @@ function calJobSheet(j){
       <div class="row">${icon("user","sm")}<span>${t?esc(t.name)+(licOf(t)!=="none"?" · "+esc(licOf(t)):""):`<span class="pill warn">Unassigned</span>`}</span></div>
       <div class="row">${icon("pin","sm")}<span>${esc(j.siteAddress||"")}</span></div>
       <div class="row">${statusPill(j.status)} <span class="hint">${pathBadge(j)} ${esc(THEMES[j.requiredTrade]?.label||"")} · ${esc(cap(j.jobType))}</span></div>
-      ${isGasJob(j)?`<div class="row">${icon("shield","sm")}<span>Requires licence: <b>${esc(needOf(v))}</b>${v.supervisorId?" · Supervisor: "+esc(supText(v)):""}</span></div>`:""}
-      ${isGasJob(j) && v.firstActivation?`<div class="row">${icon("flame","sm")}<span>${esc(FIRST_ACT_TXT)}</span></div>`:""}
+      ${gasLicRules(j)?`<div class="row">${icon("shield","sm")}<span>Requires licence: <b>${esc(needOf(v))}</b>${v.supervisorId?" · Supervisor: "+esc(supText(v)):""}</span></div>`:""}
+      ${gasLicRules(j) && v.firstActivation?`<div class="row">${icon("flame","sm")}<span>${esc(FIRST_ACT_TXT)}</span></div>`:""}
       ${supMissing(v)?`<div class="callout bad">${icon("alert","sm")}<div>Supervision: ${esc(g3SupIssue(v))}.</div></div>`:""}
       ${!calCanDrag(j) && !isField() && !jobInTeamScope(j) && j.supervisorId===S.userId?`<div class="hint">You supervise this job; it is outside your teams, so you can't move or reassign it.</div>`:""}
       ${issues.map(x=>`<div class="callout warn calwarn">${icon("alert","sm")}<div>${esc(x)}</div></div>`).join("")}
