@@ -94,3 +94,10 @@ Owner decisions still open:
   - "Left unsafe" sends one SAFETY notice, not two.
   - "Written notice overdue" is checked only on office devices (owner, supervisor, dispatcher, manager); each red tag
     sends it once.
+  - (After round 2e review; Claude decided under the owner's "follow your recommendation"; owner may change it.)
+    If the server truly refuses a safety timeline line (it can never be saved from the phone), the office gets the
+    "missing line" notice AT ONCE (same notice as the 7-day one) and can add the line by hand. The phone keeps the
+    line's text until the office has added it.
+    If a safety notice to the office (D12: high CO, left unsafe, leak test skipped) cannot be sent — the server says no,
+    or it is still unsent after 30 minutes — the person is told once: "not sent yet — it is tried again; call them now".
+    It keeps being retried.
