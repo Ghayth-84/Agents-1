@@ -85,3 +85,12 @@ Owner decisions still open:
   After a reload, an unopened IMMEDIATE notice rings again.
   Colours (owner, Dec 2026): hazard = RED (like a red tag). SAFETY = red family; IMMEDIATE = deeper red + hazard stripes
   + a light sheen moving around the border (no movement with reduced motion). Alarm stays reasonable (gas areas).
+  Alarm details (Claude decided; owner said "do whatever you decide", Dec 2026):
+  - Opening a notice stops its alarm on that phone at once, even with no signal; the "read" mark is sent later.
+  - "Silence 15 min" stops the sound AND the vibration (quiet in gas areas / in front of the home owner). The red
+    colour, the stripes, the moving border and the banner stay. The silence is recorded.
+  - The person who caused a notice: IMMEDIATE notices show unread and ring (as decided). Their own level-2 SAFETY
+    notices show in their list, marked as their own, but do not ring (they just did the action).
+  - "Left unsafe" sends one SAFETY notice, not two.
+  - "Written notice overdue" is checked only on office devices (owner, supervisor, dispatcher, manager); each red tag
+    sends it once.
