@@ -79,3 +79,7 @@ Owner decisions still open:
 - D12 (DECIDED by owner, Dec 2026): NEW level-2 SAFETY notices to the supervisor + managers (owner when no supervisor,
   same rule as hazard reports) for: high flue CO warning, job "left unsafe", leak test skipped, written notice overdue.
   "Add the missing line by hand" (D9): owner, supervisor, dispatcher (not accountant, not technicians).
+- D13 (DECIDED by owner, Dec 2026): everyone addressed gets IMMEDIATE notices, including the person who caused it (no
+  "the app told me nothing"). The alarm must NOT be noisy (people keep working; no embarrassment in front of the house
+  owner): gentle chime, every 30 s until opened, vibration; "Silence sound 15 min" (sound only, recorded on the notice).
+  After a reload, an unopened IMMEDIATE notice rings again.
