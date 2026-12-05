@@ -244,3 +244,11 @@ Always (suggested, Not checked):
   details on all their own jobs (the Solo business's own records). Other privacy safeguards (phone storage, lost-phone plan,
   breach log) still apply.
 - P6. Drafts (unsent typing) on a phone are deleted when the job is done (owner decision D8).
+- P7. How a technician gets the info they need (owner approved the plan, Dec 2026):
+  before assigned: initials, street + city (no house number), job type, time, appliance type;
+  assigned and active (On the way / Arrived / Working): full address + map, access notes (active only), appliance history
+  (no customer names), customer still as initials, "Call customer" button (option A: only while the job is active;
+  the number shows in the phone's call screen/log — a web app cannot hide it), "Ask office" button (requests recorded);
+  job done: address, access notes and phone disappear; tech keeps own job record with initials; drafts deleted.
+- P8. Solo: sees full customer details AND the customer phone number on all their own jobs at all times (no dispatcher —
+  the Solo calls customers himself, e.g. "I can come earlier, are you available?").
