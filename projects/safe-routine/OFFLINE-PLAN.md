@@ -45,6 +45,8 @@ Owner decisions still open:
   on Discard, when the job is reassigned away, and on "Reset example data". No extra day limit.
   Ids (ids only — no typed or customer data) are kept after Discard until the record is confirmed, or deleted with the
   job's drafts when the job is done. No day limit for them either (a new-job form's ids stay until that job is confirmed).
+  Exception (owner, Dec 2026): a pending safety timeline line (app text + ids only, no customer data) is NOT deleted when
+  the job is done; it is kept and retried until it is saved or the server truly refuses it.
 
 ## Platform limits (state honestly)
 - Inside a claude.ai artifact there is no service worker: offline works only while the page is already open.
