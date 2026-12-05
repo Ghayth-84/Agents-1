@@ -2121,14 +2121,19 @@ async function logEvent(jobId, type, extra){
 /* Round 1i W1: a timeline entry with a FIXED id (jobs/<job>/events/<eid>), written at most once: with transactions "is it
    there? no → write it" is one step; without, the server is read first, then written (same id, so a late first try and a
    retry are the same entry — never two). Any device may write it when it is missing. quiet: no toast (background retry).
-   Round 1m W1: by / byId = the ACTOR (who caused the event): a stored pending entry's actor first (pendActor), else actor
-   (taken when the tell started), else the person using the app now. recordedBy / recordedById = whoever's device writes it.
+   Round 1m W1: by / byId = the ACTOR (who caused the event): a stored pending entry first (pendStored — round 1n W2: its
+   whole record, note included), else actor (taken when the tell started), else the person using the app now.
+   recordedBy / recordedById = whoever's device writes it. Round 1n W3: eventAt (when the event happened) kept from the same.
    true = the entry is on the server (written now or found). */
 async function logEventOnce(jobId, eid, type, extra, quiet, actor){
   if (!SAFE_ID.test(String(jobId||"")) || !SAFE_ID.test(String(eid||""))) return false;
   const who = {by:me()?.name||ROLE_LABELS[S.role], byId:me()?.id||null};
-  const act = (/^(immkept|lateupd)_/.test(eid) ? await pendActor(jobId, eid) : null) || (actor && actor.byId!==undefined ? {by:actor.by||"", byId:actor.byId||null} : who);
-  const rec = Object.assign({type, at:now(), by:act.by, byId:act.byId, recordedBy:who.by, recordedById:who.byId}, extra||{});
+  /* Round 1n W2: a stored pending entry wins as ONE whole record (note, report id, actor, event time). */
+  const sto = /^(immkept|lateupd)_/.test(eid) ? await pendStored(jobId, eid) : null;
+  const act = sto || (actor && actor.byId!==undefined ? {by:actor.by||"", byId:actor.byId||null, eventAt:pendIso(actor.eventAt)} : who);
+  const ext = sto ? Object.assign({}, extra||{}, {note:sto.note}, (sto.keptId||sto.repId) ? {hzReportId:sto.keptId||sto.repId} : {}) : (extra||{});
+  /* Round 1n W3: eventAt = when the event happened; at = when this entry is written. */
+  const rec = Object.assign({type, at:now(), by:act.by, byId:act.byId, recordedBy:who.by, recordedById:who.byId}, act.eventAt ? {eventAt:act.eventAt} : {}, ext);
   const path = "jobs/"+jobId+"/events/"+eid;
   const r = typeof db.runTransaction==="function" ? await noteCreateTx(path, rec) : await createDocR(path, rec, true, true);
   if (!r.ok){
@@ -5494,7 +5499,10 @@ const hzrToldFlag = async (repId, key)=>{ const v = now(); if (!(await writeDoc(
    wait (noteFail, not a refusal) and the caller (hzrCloseChain) lists it as unlogged, so it is retried (HZ_UNTOLD). */
 async function hzrImmKeptTell(keptId, r, p, jobId, cur, bg){
   const nid = "immkept_"+keptId; if (NOTE_LOGGED.has(nid)) return "before";
-  cur = cur || {}; const ctx = pendCtx(); /* round 1m W1: the actor (who caused the event), taken now */
+  cur = cur || {};
+  /* Round 1n W1/W3: the actor is who CAUSED it — the red tag's author or the person who closed the report (from p), and
+     the event time is when that happened; the person using the app now / now only when p has none. */
+  const ctx = p.status==="closed" ? pendCtx({by:p.closedBy, byId:p.closedById}, p.closedAt) : pendCtx({by:p.taggedBy, byId:p.taggedById}, p.taggedAt);
   const jid = cur.jobId || jobId || null, ref = jobById(jid)?.refNumber || "a job";
   const msg = p.status==="closed"
     ? `IMMEDIATE hazard report ${keptId} on ${ref} is still OPEN — another report in its chain (${r.id}) was closed as not a hazard. A G2/G1 must review it on its own.`
@@ -5529,7 +5537,7 @@ const hzrSameTxt = cc=> cc && cc.same ? ` Your ${cc.same} earlier report(s) of t
 async function hzrLateUpdateTell(rep, cache, bg, form){
   if (!rep) return false;
   const nid = "lateupd_"+rep.id; if (NOTE_LOGGED.has(nid)) return "done";
-  const ctx = pendCtx(); /* round 1m W1: the actor (who caused the event), taken now */
+  const ctx = pendCtx(); /* round 1m: mode / workspace / data taken now; round 1n W1/W3: actor + time set from the report below */
   const sent = NOTE_OK.has(nid); /* notice confirmed on this page: only the entry may be missing */
   if (!sent && !hzrOpen(rep)) return false;
   if (!sent && !hzrChain(rep, cache).some(x=> !hzrOpen(x) && hzrOlderEq(x, rep))) return false;
@@ -5537,6 +5545,10 @@ async function hzrLateUpdateTell(rep, cache, bg, form){
   const chk = await createCheck("hzreports/"+rep.id); if (chk.state!=="yes"){ if (sent) noteFail(nid, null, rep.id); else if (chk.state==="unknown") noteFail(nid, writeFailKind(chk.error), rep.id, form); return sent ? "sent" : false; }
   const cur = Object.assign({id:rep.id}, chk.data||{}); hzReportStore(rep.id, cur, {});
   if (!sent && !hzrOpen(cur)) return false;
+  /* Round 1n W1/W3: the actor is the person who sent the update report, the event time its creation time (else: the
+     person using the app / the tell start, as taken above). */
+  if (cur.by || cur.byId){ ctx.by = String(cur.by||""); ctx.byId = cur.byId||null; }
+  if (pendIso(cur.at)) ctx.eventAt = cur.at;
   const ref = jobById(cur.jobId)?.refNumber || "a job";
   const res = await notifyOnce(nid, `Update to an already handled hazard report on ${ref} — needs review (report ${rep.id}${cur.immediate?", IMMEDIATE HAZARD":""}, by ${cur.by||"?"}): ${cur.description||""}`, Object.assign({toRole:"managers"}, cur.jobId?{jobId:cur.jobId}:{}), {bg, rep:rep.id, noToast:form});
   if (!res.ok) return false;
@@ -5595,8 +5607,15 @@ const HZ_LATELOG = new Map();
 const PEND_LOG = "~nlog:", PEND_USER = "~pend";
 let PEND_GEN = 0;
 const pendLogMap = nid=> String(nid).startsWith("lateupd_") ? HZ_LATELOG : HZ_IMMLOG;
-/* Round 1m W1: taken when a tell starts — the mode / workspace / data it belongs to, and the ACTOR (who caused the event). */
-const pendCtx = ()=>{ const sc = draftScope(); return {mode:sc.mode, ws:sc.ws, gen:PEND_GEN, by:me()?.name||ROLE_LABELS[S.role]||"", byId:me()?.id||null}; };
+/* Round 1m W1: taken when a tell starts — the mode / workspace / data it belongs to, and the ACTOR (who caused the event).
+   Round 1n W1: act = {by, byId} of the person who CAUSED the event (red tag author / closer, or the update's author); the
+   person using the app now only when act has neither. W3: eventAt = when the event happened (at), else now (the tell start). */
+const pendIso = v=> typeof v==="string" && Number.isFinite(ts(v)) && !isBadIso(v) ? v : "";
+const pendCtx = (act, at)=>{ const sc = draftScope(); const a = act && (act.by || act.byId) ? act : {by:me()?.name||ROLE_LABELS[S.role]||"", byId:me()?.id||null};
+  return {mode:sc.mode, ws:sc.ws, gen:PEND_GEN, by:String(a.by||""), byId:a.byId||null, eventAt:pendIso(at)||now()}; };
+/* Round 1n S3: phone-store keys of pending entries that exist or existed on this page (PEND_HAS), and the prefixes already
+   listed (PEND_LISTED) — a key not in PEND_HAS under a listed prefix can't have a copy, so it is not read. */
+const PEND_HAS = new Set(), PEND_LISTED = new Set();
 /* The phone-store prefix / key of pending entries (mode + workspace only, never the person). */
 const pendPrefix = ()=>{ const sc = draftScope(); return draftPrefix({mode:sc.mode, ws:sc.ws, user:PEND_USER}); };
 const pendKey = (jid, nid)=> pendPrefix()+encodeURIComponent(jid||"-")+"|"+encodeURIComponent(PEND_LOG+nid);
@@ -5612,9 +5631,14 @@ async function pendLogPut(nid, x){
   if (NOTE_LOGGED.has(nid) || NOTE_RETRY.get(nid)?.refused) return;
   if (!pendCur(x)) return;
   const m = pendLogMap(nid), old = m.get(nid);
-  /* W1: an entry already waiting keeps its first actor (a later retry by another person never takes it over). */
-  if (old && old.byId!==undefined){ x.by = old.by; x.byId = old.byId; }
+  /* Round 1n W2: an entry already waiting (in memory or on this phone) wins as ONE whole record: its note, report id, actor
+     and event time (never a new note with the old actor). */
+  const sto = await pendStored(x.jid, nid);
+  if (x.gen!==undefined && x.gen!==PEND_GEN) return;
+  if (sto) Object.assign(x, {jid:sto.jid||x.jid, note:sto.note, by:sto.by, byId:sto.byId, eventAt:sto.eventAt||x.eventAt}, nid.startsWith("lateupd_") ? {repId:sto.repId||x.repId} : {keptId:sto.keptId||x.keptId});
+  if (NOTE_LOGGED.has(nid) || NOTE_RETRY.get(nid)?.refused) return;
   if (old?.skey && !x.skey) x.skey = old.skey;
+  if (old?.loaded) x.loaded = true;
   m.set(nid, x);
   pendLogNoteUpd();
   if (!x.jid) return; /* no job: no entry to write */
@@ -5623,7 +5647,8 @@ async function pendLogPut(nid, x){
     const key = pendKey(x.jid, nid);
     const api = await idb();
     if (x.gen!==undefined && x.gen!==PEND_GEN) return;
-    await api.put("drafts", key, {mode:x.mode, ws:x.ws, at:now(), nid, jid:x.jid, note:String(x.note||""), by:x.by||"", byId:x.byId||null, ...(x.keptId?{keptId:x.keptId}:{}), ...(x.repId?{repId:x.repId}:{})});
+    PEND_HAS.add(key);
+    await api.put("drafts", key, {mode:x.mode, ws:x.ws, at:now(), nid, jid:x.jid, note:String(x.note||""), by:x.by||"", byId:x.byId||null, ...(x.eventAt?{eventAt:x.eventAt}:{}), ...(x.keptId?{keptId:x.keptId}:{}), ...(x.repId?{repId:x.repId}:{})});
     /* S2/S3: written, refused or Reset while this was being stored: the copy is removed again (a delete never loses the race). */
     if (NOTE_LOGGED.has(nid) || NOTE_RETRY.get(nid)?.refused || (x.gen!==undefined && x.gen!==PEND_GEN)){ await api.del("drafts", key); draftKeyDel(key); }
     else { if (x.skey && x.skey!==key){ try{ await api.del("drafts", x.skey); draftKeyDel(x.skey); }catch(e){ console.error(e); } } x.skey = key; draftKeyAdd(key); }
@@ -5646,37 +5671,76 @@ async function pendLogDel(nid){
 }
 /* The notice id of a stored pending entry key (p = the key prefix), or "" for an ordinary draft key. */
 const pendLogNid = (p, k)=>{ try{ const n = decodeURIComponent(k.slice(p.length).split("|")[1]||""); return n.startsWith(PEND_LOG) ? n.slice(PEND_LOG.length) : ""; }catch(e){ return ""; } };
-/* The stored actor of a pending entry for this notice: in memory, else the phone copy (so a write that runs before the copy
-   is loaded still uses it). null = no stored entry. */
-async function pendActor(jid, nid){
+/* The stored pending entry for this notice, as ONE whole record {jid, note, keptId / repId, by, byId, eventAt}: in memory,
+   else the phone copy (so a write that runs before the copy is loaded still uses it). null = no stored entry.
+   Round 1n S3: the phone copy is only read when one can exist (PEND_HAS / PEND_LISTED). */
+const pendRec = (d, nid)=> Object.assign({jid:d.jid||null, note:String(d.note||""), by:String(d.by||""), byId:d.byId||null, eventAt:pendIso(d.eventAt)},
+  nid.startsWith("lateupd_") ? {repId:d.repId||null} : {keptId:d.keptId||null});
+async function pendStored(jid, nid){
   const x = pendLogMap(nid).get(nid);
-  if (x && pendCur(x) && x.byId!==undefined) return {by:x.by||"", byId:x.byId||null};
-  try{ const d = await (await idb()).get("drafts", pendKey(jid, nid));
-    if (pendScopeOk(d) && d.nid===nid && d.byId!==undefined) return {by:String(d.by||""), byId:d.byId||null}; }
+  if (x && pendCur(x) && x.byId!==undefined && x.note) return pendRec(x, nid);
+  if (!jid || !SAFE_ID.test(String(jid))) return null;
+  const key = pendKey(jid, nid);
+  if (PEND_LISTED.has(pendPrefix()) && !PEND_HAS.has(key)) return null;
+  try{ const d = await (await idb()).get("drafts", key);
+    if (pendScopeOk(d) && d.nid===nid && d.byId!==undefined && d.note) return pendRec(d, nid); }
   catch(e){ console.error("pending entry read", e); }
   return null;
 }
-/* Load the stored pending entries of this mode / workspace (any person). p, ks: the current person's draft keys — copies
-   kept per person before round 1m are loaded too (their person is the actor). An entry already written or refused on this
-   page is removed instead. loaded: the notice was confirmed before the reload (no NOTE_OK on this page).
-   Round 1m S3: a "Reset example data" during the load stops it (nothing put back). */
+/* Round 1n S1: one-time move of the copies kept per person before round 1m ("<mode>|<workspace>|<user>|<job>|~nlog:<id>")
+   of this mode / workspace — ANY person — to the new keys (their stored person is the actor; "Unknown user (<id>)" when
+   that person isn't found, S2). A copy already under the new key is kept (first one wins); the old key is removed. */
+async function pendLegacyMove(api){
+  const sc = draftScope(), base = [sc.mode, sc.ws].map(encodeURIComponent).join("|")+"|", g = PEND_GEN;
+  let ks = [];
+  try{ ks = await api.keys("drafts", base); }catch(e){ console.error("old pending entries list", e); return; }
+  for (const k of ks){
+    if (g!==PEND_GEN) return;
+    const parts = k.slice(base.length).split("|"); if (parts.length!==3) continue;
+    let user, jidK, name; try{ user = decodeURIComponent(parts[0]); jidK = decodeURIComponent(parts[1]); name = decodeURIComponent(parts[2]); }catch(e){ continue; }
+    if (user===PEND_USER || !name.startsWith(PEND_LOG)) continue;
+    const nid = name.slice(PEND_LOG.length); if (!/^(immkept|lateupd)_/.test(nid)) continue;
+    try{
+      const d = await api.get("drafts", k);
+      if (g!==PEND_GEN) return;
+      const ok = !!d && typeof d==="object" && draftModeOk(d) && d.ws==="legacy" && typeof d.user==="string" && !!d.user && d.user===user
+        && d.nid===nid && d.jid===jidK && SAFE_ID.test(String(d.jid||"")) && !!d.note;
+      if (ok && !NOTE_LOGGED.has(nid) && !NOTE_RETRY.get(nid)?.refused){
+        const nk = pendKey(d.jid, nid);
+        if ((await api.get("drafts", nk))===undefined){
+          if (g!==PEND_GEN) return;
+          PEND_HAS.add(nk);
+          await api.put("drafts", nk, Object.assign({mode:d.mode, ws:d.ws, at:now(), nid, jid:d.jid, note:String(d.note), by:userById(d.user)?.name || `Unknown user (${d.user})`, byId:d.user},
+            pendIso(d.eventAt||d.at) ? {eventAt:pendIso(d.eventAt||d.at)} : {}, d.keptId?{keptId:d.keptId}:{}, d.repId?{repId:d.repId}:{}));
+        }
+      }
+      if (ok){ await api.del("drafts", k); draftKeyDel(k); }
+    }catch(e){ console.error("old pending entry move", e); }
+  }
+}
+/* Load the stored pending entries of this mode / workspace (any person). Copies kept per person before round 1m are first
+   moved to the new keys (pendLegacyMove, round 1n S1 — any person, their person is the actor). p, ks: not used since 1n
+   (kept for the callers). An entry already written or refused on this page is removed instead. loaded: the notice was
+   confirmed before the reload (no NOTE_OK on this page). Round 1m S3: a "Reset example data" during the load stops it
+   (nothing put back). Round 1n W3: the stored event time (eventAt) is loaded too. */
 async function pendLogLoad(api, p, ks){
   const g = PEND_GEN, pp = pendPrefix();
-  let ks2 = [];
-  try{ ks2 = await api.keys("drafts", pp); }catch(e){ console.error("pending entries list", e); }
-  const all = ks2.map(k=> [pp, k]).concat((ks||[]).map(k=> [p, k]));
-  for (const [pre, k] of all){
+  if (typeof api.put==="function") await pendLegacyMove(api);
+  if (g!==PEND_GEN) return;
+  let ks2 = [], listed = false;
+  try{ ks2 = await api.keys("drafts", pp); listed = true; }catch(e){ console.error("pending entries list", e); }
+  ks2.forEach(k=> PEND_HAS.add(k)); if (listed) PEND_LISTED.add(pp);
+  for (const k of ks2){
     if (g!==PEND_GEN) break;
-    const nid = pendLogNid(pre, k); if (!nid || !/^(immkept|lateupd)_/.test(nid)) continue;
+    const nid = pendLogNid(pp, k); if (!nid || !/^(immkept|lateupd)_/.test(nid)) continue;
     try{
       const d = await api.get("drafts", k);
       if (g!==PEND_GEN) break;
-      const legacy = pre!==pp;
-      if (!(legacy ? draftScopeOk(d) : pendScopeOk(d)) || d.nid!==nid || !SAFE_ID.test(String(d.jid||""))) continue;
+      if (!pendScopeOk(d) || d.nid!==nid || !SAFE_ID.test(String(d.jid||""))) continue;
       if (NOTE_LOGGED.has(nid) || NOTE_RETRY.get(nid)?.refused){ await api.del("drafts", k); draftKeyDel(k); continue; }
       const m = pendLogMap(nid); if (m.has(nid)){ m.get(nid).skey = m.get(nid).skey || k; continue; }
-      const act = legacy ? {by:userById(d.user)?.name||"", byId:d.user||null} : {by:String(d.by||""), byId:d.byId||null};
-      m.set(nid, Object.assign({jid:d.jid, note:String(d.note||""), skey:k, loaded:true, mode:d.mode, ws:d.ws, gen:g}, act, nid.startsWith("lateupd_") ? {repId:d.repId} : {keptId:d.keptId}));
+      const act = {by:String(d.by||""), byId:d.byId||null};
+      m.set(nid, Object.assign({jid:d.jid, note:String(d.note||""), skey:k, loaded:true, mode:d.mode, ws:d.ws, gen:g, eventAt:pendIso(d.eventAt)||pendIso(d.at)||now()}, act, nid.startsWith("lateupd_") ? {repId:d.repId} : {keptId:d.keptId}));
     }catch(e){ console.error("pending entry load", e); }
   }
   pendLogNoteUpd();
@@ -6965,6 +7029,15 @@ function jobChecklist(j){
 }
 
 /* ---- timeline ---- */
+/* Round 1n W3 (D6: show both times): an entry with eventAt is shown (and sorted) at the time the event happened; the time it
+   was saved is added when it differs by more than a minute. */
+const tlAt = f=> (f && f.eventAt && !isBadIso(f.eventAt)) ? f.eventAt : f?.at;
+const tlGap = ms=>{ const m = Math.round(ms/60000); return m < 60 ? m+" min" : m < 48*60 ? Math.round(m/60)+" h" : Math.round(m/1440)+" days"; };
+function tlSaved(f){
+  if (!f || !f.eventAt || isBadIso(f.eventAt) || !f.at || isBadIso(f.at)) return "";
+  const d = ts(f.at) - ts(f.eventAt);
+  return d > 60000 ? ` · saved ${tlGap(d)} later` : d < -60000 ? ` · saved ${fmtDate(f.at)}` : "";
+}
 function timelineItem(f){
   const map = {status:["chev","info"], created:["plus","info"], edited:["pencil","slate"], sent_back:["undo","bad"], readings:["gauge","violet"], leak:["droplet","info"], hazard:["tag","bad"], note:["pencil","slate"], media:["image","violet"], material:["receipt","warn"], help:["lifebuoy","warn"], answer:["lifebuoy","ok"], reading:["gauge","violet"], equipment:["box","warn"], task:["list","slate"], moved:["calendar","info"], supervision:["shield","violet"]};
   let kind = f.kind==="event" ? (f.type || (f.status?"status":"edited")) : f.kind;
@@ -6977,7 +7050,7 @@ function timelineItem(f){
     if (kind==="status" && f.note && f.status!=="completed") text += ` · ${f.note}`;
   }
   const [ic, c] = (typeof kind==="string" && Object.hasOwn(map, kind)) ? map[kind] : ["clock","slate"];
-  return el(`<div class="ev" style="--c:var(--${c})"><div class="dot">${icon(ic)}</div><div>${f.job?`<span class="mono small">${esc(f.job.refNumber)}</span> · `:""}${esc(text)}</div><div class="meta">${esc(f.by||"")}${f.recordedBy && (f.recordedById||null)!==(f.byId||null) ? ` (recorded by ${esc(f.recordedBy)}'s device)` : ""} · ${esc(fmtDate(f.at))}</div></div>`);
+  return el(`<div class="ev" style="--c:var(--${c})"><div class="dot">${icon(ic)}</div><div>${f.job?`<span class="mono small">${esc(f.job.refNumber)}</span> · `:""}${esc(text)}</div><div class="meta">${esc(f.by||"")}${f.recordedBy && (f.recordedById||null)!==(f.byId||null) ? ` (recorded by ${esc(f.recordedBy)}'s device)` : ""} · ${esc(fmtDate(tlAt(f)))}${esc(tlSaved(f))}</div></div>`);
 }
 function jobTimeline(j, s){
   const f = [];
@@ -6986,7 +7059,7 @@ function jobTimeline(j, s){
   s.media.forEach(m=>f.push({kind:"media", at:m.at, by:m.by, text:`${m.category||"Photo"} added${m.caption?" — "+m.caption:""}`}));
   s.materials.forEach(m=>f.push({kind:"material", at:m.at, by:m.by, text:`Expense: ${m.description} — ${money(lineTotal(m))}`}));
   s.help.forEach(h=>{ f.push({kind:"help", at:h.at, by:h.by, text:"Asked for help: "+h.message}); if (h.response) f.push({kind:"answer", at:h.resolvedAt||h.at, by:h.resolvedBy, text:"Answered: "+h.response}); });
-  f.sort((a,b)=>ts(a.at)-ts(b.at));
+  f.sort((a,b)=>ts(tlAt(a))-ts(tlAt(b)));
   const wrap = el(`<div class="card"><div class="card-h"><div><h3>Timeline</h3><div class="hint">Everything that happened on this job, oldest first.</div></div></div></div>`);
   if (!f.length){ wrap.insertAdjacentHTML("beforeend", `<div class="hint">Nothing recorded yet.</div>`); return wrap; }
   const tl = el(`<div class="tl"></div>`); f.forEach(x=>tl.appendChild(timelineItem(x))); wrap.appendChild(tl);
