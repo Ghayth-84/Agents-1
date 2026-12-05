@@ -70,5 +70,16 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
   serial; each record has a record number and fingerprint (hash). Needs the real server for scheduled sending; first
   version: a "Download my work record" button for a chosen period. Lawyer to confirm.
 
+## Learning folders + long-term records (owner idea, Dec 2026 — reminder, NOT now)
+- "Experience" folders: how each type of person (technician, G2/G1, dispatcher, office, Solo, by trade) really uses the
+  app — actions, steps, time taken, where they get stuck. Used later to improve the app step by step.
+  Privacy: store it without names where possible (role + trade, not the person). Tracking workers' actions may need a
+  written electronic-monitoring policy for employers (Ontario) — lawyer to confirm. Never mix customer data into it.
+- "People records" folder (office only): full customer and job history kept long-term so the company can answer a
+  government/TSSA/legal question about a job from years ago. Owner decision P1: the office may keep names long-term.
+  Lawyer to confirm the retention period (PIPEDA says keep only as long as needed — a stated reason and period is
+  required), plus a lock, access log, and export. Technicians still see only what they need (P3–P8).
+- Build after: privacy design, technician proof, real login/server (needs a server — cannot live only on phones).
+
 ## Before publishing
 See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms of Use + lawyer, real login/server).
