@@ -231,3 +231,12 @@ Always (suggested, Not checked):
 - Blocked (could not connect): laws-lois.justice.gc.ca, laws.justice.gc.ca, priv.gc.ca, canada.ca, ipc.on.ca, cyber.gc.ca, publications.gc.ca, servicetitan.com, jobber.com, and law-firm sites.
 - canlii.org: 403.
 - Worked: ontario.ca (e-Laws, headless browser), tssa.org (reachable but no red-tag form found), raw.githubusercontent.com (Justice Canada's official XML copy of federal laws), web search summaries.
+
+## Owner decisions (Dec 2026)
+- P1. Main office (server / office roles) keeps full customer records (names etc.) as business records, long term.
+  Owner wish: keep forever. **Lawyer to confirm**: PIPEDA Sch. 1, 4.5.2–4.5.3 expects the company to set a maximum
+  retention period and destroy data no longer needed; safety history (red tags, gas records) is a strong reason for a long period.
+- P2. Technicians and any other non-office people see only the information they need, when they need it, where they need it.
+- P3. Technicians see customer **initials** only (lists, calendar, and on jobs), and only while the job is available or in progress.
+- P4. Red tag: when the tech chooses "Red tag", the app asks the dispatcher for the full name. The red tag safety steps are
+  never blocked waiting for the name. (Open: may the tech also type the name the customer gives on site? — asked as A/B.)
