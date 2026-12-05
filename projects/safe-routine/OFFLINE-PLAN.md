@@ -23,7 +23,7 @@ Approve/close (incl. Solo finish), red tag removal, gas restore and shut-off cor
 job create/edit/assign/calendar moves/supervision/trade change, team/licence/company rules/settings, QR consent signature.
 
 ## Rounds
-1. Never lose typing: IndexedDB wrapper, auto-save + restore prompt on job forms, offline chip, write timeout,
+1. DONE (Dec 2026, rounds 1–1r, last review: no Critical/Warning; all browser suites pass). Never lose typing: IndexedDB wrapper, auto-save + restore prompt on job forms, offline chip, write timeout,
    online-only buttons disabled offline, warning before leaving with unsaved items.
 2. Outbox core + new records (notes, photos, materials, help), file upload queue with retry, "Waiting to send" screen.
 3. Changes to existing records (readings, leak test, tasks, status steps, submit, cancel) with conflict handling and refusal.
@@ -58,3 +58,10 @@ Owner decisions still open:
   A cold start with no signal needs the installable app (PWA, roadmap item 3).
 - iPhone Safari may delete site data after ~7 days unused. IndexedDB inside the artifact frame must be tested.
 - No server transactions: a ~1 second race window remains between the fresh read and the write (same as today's red tag edit).
+
+## Follow-ups from round 1
+- Add browser test fixtures with UNREADABLE dates (red tag at, writtenNoticeDueAt, scheduledAt, hazard report at,
+  rating change at, closedAt) — round 1p showed the suites would not catch a regression in those checks.
+- To test on the real server before republishing: fixed-id notices/timeline entries need read + set permission on
+  notifications/* and jobs/*/events/*; real error codes from window.claude.use("db") (the app falls back to message text).
+- Build D9 (warnings at 3 and 7 days, office notice, banner, add by hand).
