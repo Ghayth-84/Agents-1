@@ -29,6 +29,21 @@ Open questions for later:
 
 Not now: customer portal with online payments (needs server + payment provider), live GPS tracking (privacy), full warehouse inventory (van stock covers the field), automatic assignment / route optimization.
 
+## Privacy between businesses (owner requirement, Dec 2026) — MUST for the real login/server
+One person can belong to more than one business (e.g. employed G2 at Company A and also a registered
+Solo contractor with his own business B). The businesses must NEVER learn about each other.
+- Each business is a separate, sealed workspace (its own data: jobs, customers, calendar, red tags, files, audit log).
+- No data, search, notification, calendar entry or report crosses from one workspace to another.
+- The person's licence details are entered separately in each workspace (no shared profile visible to both).
+  Optional later: a private "personal profile" only the person sees, copied into a workspace only when they choose.
+- On the phone, the person switches between workspaces; each switch shows only that business.
+  Any combined "my day" view (both calendars) exists only on the person's own device, never on a server view
+  that either business can read.
+- Owners/admins of a business see only their own workspace's users — not whether a user also works elsewhere.
+- Server design must enforce this (server-side rules), not just hide it on screen.
+- Today's prototype: each published copy has its own database, so two companies are already separate;
+  the rule above is for the real login/server version.
+
 ## Gaps to beat ServiceBox (from 217 user reviews — see research_notes/.../servicebox_complaints.md)
 Priority (repeated complaints; SafeRoutine status):
 1. Full offline work — finish the whole job with no signal (ServiceBox 2026 offline is read-only). SafeRoutine: only red-tag/hazard drafts work offline today → build full offline queue.
