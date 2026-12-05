@@ -70,3 +70,9 @@ Owner decisions still open:
 - D11 (DECIDED by owner, Dec 2026): IMMEDIATE-hazard notices look unique and impossible to miss: their own colour,
   hazard stripe, pulsing, warning icon + words (not colour only), stay until opened. Pulsing stops for people whose
   phone asks for reduced motion (the colour and border stay).
+  Extended (owner, Dec 2026): ALL safety notices are clear and unique, in two levels so the most urgent still stands out:
+  level 1 IMMEDIATE (as above + repeating alert tone + vibration until opened, top banner); level 2 SAFETY (red tags,
+  hazard reports, gas off/restore, failed/skipped leak tests, CO warnings, left unsafe, overdue notices, D9 warnings):
+  own colour, icon + word, slower pulse, one softer tone + short vibration. "Safety alert sound" on/off per device
+  (default on). NEVER block anyone's work. Limits: no sound/vibration with the screen off or the app closed until push
+  notifications exist (needs the installable app/server); iPhone browsers do not vibrate.
