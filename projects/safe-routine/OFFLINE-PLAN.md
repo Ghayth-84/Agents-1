@@ -1,0 +1,49 @@
+# SafeRoutine — Full offline work plan (Dec 2026)
+
+Goal (ROADMAP gaps 1, 2, 6): a technician can finish a whole job with no signal; nothing typed is lost;
+photos upload from a queue with retry. Safety rules are **never weakened**: anything made offline is
+**not recorded until it is sent**, and on send it goes through the same fresh checks as an online save.
+
+## Rules of the design
+- Outbox (send queue) in IndexedDB (`sr_offline`: ops, files, drafts); localStorage fallback (no photos).
+- Every queued item is tagged `{mode, workspace, user}` and is only sent in the same mode/workspace/user
+  (privacy between businesses).
+- No duplicates on retry: fixed ids made from the queue item id; patches carry the item id; every write has a timeout.
+- Never silently overwrite someone else's change: field-by-field compare with the value shown when the form opened.
+  Safety fields (left safe, leak test, statements, red tag steps, status) never auto-merge — conflict shown "Theirs / Yours".
+- Records made offline get `madeOffline {at, sentAt, checkedOnSendAt}`; timeline shows "made offline — checked again on send".
+- If a check fails on send, the item is **refused but kept** on the phone with the reason; the supervisor is told.
+
+## Allowed offline (queued, checked again on send)
+Notes, photos/files, materials, help requests, readings (incl. "left safe" by G2+), leak test record/skip, task ticks,
+status steps up to "Working", submit for review, cancel/leave statements, G3 hazard report, G2+ red tag create/edit.
+
+## Online only ("Needs signal — your entries are kept")
+Approve/close (incl. Solo finish), red tag removal, gas restore and shut-off correction, send back, undo,
+job create/edit/assign/calendar moves/supervision/trade change, team/licence/company rules/settings, QR consent signature.
+
+## Rounds
+1. Never lose typing: IndexedDB wrapper, auto-save + restore prompt on job forms, offline chip, write timeout,
+   online-only buttons disabled offline, warning before leaving with unsaved items.
+2. Outbox core + new records (notes, photos, materials, help), file upload queue with retry, "Waiting to send" screen.
+3. Changes to existing records (readings, leak test, tasks, status steps, submit, cancel) with conflict handling and refusal.
+4. Red tags / hazard reports into the outbox; old drafts imported; (owner decision D1) start-up with last synced data.
+
+## Decisions
+Decided by Claude (safest choice — owner can change):
+- D2: red tag removal, gas restore and shut-off correction are **never** queued offline (online only).
+- D3: work sent for a job that was reassigned/closed meanwhile is refused, kept on the phone, supervisor told.
+- D4: a waiting safety record (red tag, hazard report, statement) can only be discarded after Export, with a typed confirm.
+- D5: "Submit for review" may be made offline; all checks run again on send.
+- D6: legal records show both the on-site device time and the time it was sent.
+
+Owner decisions still open:
+- D1: keep a copy of company data on the phone so the app can start with no signal? (privacy: customer names/addresses
+  on a lost phone — how long to keep, lock/wipe) — may need the lawyer (PIPEDA).
+- D7: add a company workspace id to existing live data (one-time write).
+
+## Platform limits (state honestly)
+- Inside a claude.ai artifact there is no service worker: offline works only while the page is already open.
+  A cold start with no signal needs the installable app (PWA, roadmap item 3).
+- iPhone Safari may delete site data after ~7 days unused. IndexedDB inside the artifact frame must be tested.
+- No server transactions: a ~1 second race window remains between the fresh read and the write (same as today's red tag edit).
