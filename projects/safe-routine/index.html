@@ -1482,13 +1482,20 @@ async function loadJobSub(jobId){
 const WRITE_TIMEOUT = 20000;
 let LAST_WRITE = null;
 const NET_RX = /network|fetch|offline|internet|connection|timed? ?out|unreachable|ECONN|ENOTFOUND|Load failed|socket|disconnect/i;
+/* Round 1i W2: the database error code decides first; the message is only looked at when there is no known code.
+   Refused = the server answered no and the same write will be refused again. Everything else = try again later. */
+const FS_REFUSED = new Set(["permission-denied","invalid-argument","not-found","already-exists","out-of-range","unimplemented"]);
+const FS_TEMP = new Set(["unavailable","deadline-exceeded","cancelled","internal","resource-exhausted","unauthenticated","aborted","unknown","failed-precondition","data-loss"]);
+/* The database error code ("permission-denied" …; a "firestore/" prefix is removed), or "" when there is no known code. */
+const fsCode = e=>{ const c = typeof e?.code==="string" ? e.code.replace(/^[\w-]+\//, "") : ""; return FS_REFUSED.has(c) || FS_TEMP.has(c) ? c : ""; };
 function writeFailKind(e){
   if (e && (e.srTimeout || e.srUnsure)) return "network";
   if (isOffline()) return "network";
+  const c = fsCode(e); if (c) return FS_REFUSED.has(c) ? "refused" : "network";
   return NET_RX.test(String(e?.message||e||"")) ? "network" : "refused";
 }
-/* A promise with the time limit; a timed-out error is marked (srTimeout) so it is never taken for a refusal. */
-function writeLimit(p){ return withTimeout(Promise.resolve(p), WRITE_TIMEOUT).catch(e=>{ if (e && e.message==="timed out"){ const t = new Error("timed out"); t.srTimeout = true; throw t; } throw e; }); }
+/* A promise with the time limit (default WRITE_TIMEOUT); a timed-out error is marked (srTimeout) so it is never taken for a refusal. */
+function writeLimit(p, ms){ return withTimeout(Promise.resolve(p), ms || WRITE_TIMEOUT).catch(e=>{ if (e && e.message==="timed out"){ const t = new Error("timed out"); t.srTimeout = true; throw t; } throw e; }); }
 function writeNote(ok, kind, path, timedOut){ LAST_WRITE = {ok, kind:kind||null, timedOut:!!timedOut, at:Date.now(), path}; netNote(ok, kind); }
 /* The toast for a failed write. A timed-out write may still arrive later: say so, so nobody saves it twice without checking. */
 function writeFailMsg(e, r){
@@ -1551,9 +1558,9 @@ async function writeDocR(path, data, merge, quiet){
    never write a second copy or replace a record someone changed since. */
 /* Is a record with this id already there? {state:"yes", data} / {state:"no"} / {state:"unknown", error} (couldn't read it
    from the server). */
-async function createCheck(path){
+async function createCheck(path, ms){
   try{
-    const snap = await writeLimit(db.doc(path).get());
+    const snap = await writeLimit(db.doc(path).get(), ms);
     /* S4: a copy from the phone's cache, or one with this phone's own writes not yet on the server, is not proof. */
     if (snap && snap.metadata && (snap.metadata.fromCache || snap.metadata.hasPendingWrites)){ const e = new Error(snap.metadata.fromCache ? "read from cache only" : "read has writes not yet on the server"); e.srUnsure = true; return {state:"unknown", error:e}; }
     if (snap && snap.exists) return {state:"yes", data:(typeof snap.data==="function" ? snap.data() : null) || null};
@@ -2083,6 +2090,20 @@ async function logEvent(jobId, type, extra){
   (S.jobSub[jobId] = S.jobSub[jobId]||emptySub()).events.push(Object.assign({id}, rec));
   return true;
 }
+/* Round 1i W1: a timeline entry with a FIXED id (jobs/<job>/events/<eid>), written at most once: with transactions "is it
+   there? no → write it" is one step; without, the server is read first, then written (same id, so a late first try and a
+   retry are the same entry — never two). Any device may write it when it is missing. quiet: no toast (background retry).
+   true = the entry is on the server (written now or found). */
+async function logEventOnce(jobId, eid, type, extra, quiet){
+  if (!SAFE_ID.test(String(jobId||"")) || !SAFE_ID.test(String(eid||""))) return false;
+  const rec = Object.assign({type, at:now(), by:me()?.name||ROLE_LABELS[S.role], byId:me()?.id||null}, extra||{});
+  const path = "jobs/"+jobId+"/events/"+eid;
+  const r = typeof db.runTransaction==="function" ? await noteCreateTx(path, rec) : await createDocR(path, rec, true, true);
+  if (!r.ok){ if (!quiet) toast("Saved, but the timeline entry couldn't be recorded yet — it is tried again later.", "bad"); return false; }
+  const evs = (S.jobSub[jobId] = S.jobSub[jobId]||emptySub()).events;
+  if (!evs.some(e=>e && e.id===eid)) evs.push(Object.assign({}, r.existed ? (r.data||rec) : rec, {id:eid}));
+  return true;
+}
 async function notify(message, target){
   const rec = Object.assign({message, at:now(), readBy:[], fromId:me()?.id||null}, target||{});
   const id = await addDoc("notifications", rec, "Saved, but the notification couldn't be sent.");
@@ -2100,7 +2121,10 @@ const NOTE_OK = new Set(), NOTE_MINE = new Set(), NOTE_AT = new Map();
 /* The times of the notices this page tried to write (per id): one found later with such a time is this page's own earlier try. */
 const NOTE_TRIED = new Map();
 /* Transactions that lost a race with another device ("aborted" / contention) are "try again", never "refused". */
-const txBusy = e=> !!e && (e.code==="aborted" || /aborted|contention/i.test(String(e.message||"")));
+/* Round 1i W2: by the error code first ("aborted", or "failed-precondition" = the data changed during the step); the
+   message only when there is no known code. */
+const txBusy = e=>{ if (!e) return false; const c = fsCode(e); if (c) return c==="aborted" || c==="failed-precondition";
+  return /aborted|contention|does not match/i.test(String(e.message||"")); };
 async function noteCreateTx(path, rec){
   const ref = db.doc(path); let got = null;
   try{
@@ -2115,8 +2139,8 @@ async function noteCreateTx(path, rec){
     console.error("notice transaction failed", path, e);
     if (e && e.srTimeout){
       /* The step may still arrive: read it again from the server (cache / pending copy = unknown). Ours = same time and text. */
-      const chk = await createCheck(path);
-      if (chk.state==="yes"){ const d = chk.data||{}; writeNote(true, null, path); return {ok:true, existed:!(d.at===rec.at && d.message===rec.message), data:d}; }
+      const chk = await createCheck(path, Math.min(VERIFY_TIMEOUT, WRITE_TIMEOUT)); /* the shorter re-read limit (8 s) */
+      if (chk.state==="yes"){ const d = chk.data||{}; writeNote(true, null, path); return {ok:true, existed:!(d.at===rec.at && d.message===rec.message && d.note===rec.note), data:d}; }
       writeNote(false, "network", path, true);
       return {ok:false, kind:"network", timedOut:true};
     }
@@ -2130,11 +2154,12 @@ async function noteCreateTx(path, rec){
    A later notice that is confirmed (e.g. sent by hand) clears it. opts.bg: a background retry (it waits its turn). */
 const NOTE_RETRY = new Map(), NOTE_BACKOFF = [30*1000, 2*60*1000, 10*60*1000];
 const noteDue = nid=>{ const st = NOTE_RETRY.get(nid); return !st || (!st.refused && Date.now() >= st.next); };
-function noteFail(nid, kind, rep){
+/* noToast: the caller shows its own message about a refusal (the hazard report form), so no toast here. */
+function noteFail(nid, kind, rep, noToast){
   const st = NOTE_RETRY.get(nid) || {n:0, next:0, refused:false, told:false};
   st.n++; st.next = Date.now() + NOTE_BACKOFF[Math.min(st.n, NOTE_BACKOFF.length)-1];
   if (kind==="refused"){ st.refused = true;
-    if (!st.told){ st.told = true; toast(`Managers' notice for report ${rep||nid} could not be sent — call them now.`, "bad", 15000)._keep = true; } }
+    if (!st.told && !noToast){ st.told = true; toast(`Managers' notice for report ${rep||nid} could not be sent — call them now.`, "bad", 15000)._keep = true; } }
   NOTE_RETRY.set(nid, st);
 }
 async function notifyOnce(nid, message, target, opts){
@@ -2144,26 +2169,31 @@ async function notifyOnce(nid, message, target, opts){
   const path = "notifications/"+nid;
   (NOTE_TRIED.get(nid) || NOTE_TRIED.set(nid, new Set()).get(nid)).add(rec.at);
   const r = typeof db.runTransaction==="function" ? await noteCreateTx(path, rec) : await createDocR(path, rec, true, true);
-  if (!r.ok){ noteFail(nid, r.kind, opts?.rep); return {ok:false, created:false, kind:r.kind}; }
+  if (!r.ok){ noteFail(nid, r.kind, opts?.rep, opts?.noToast); return {ok:false, created:false, kind:r.kind}; }
   NOTE_RETRY.delete(nid);
   NOTE_OK.add(nid); const at = (r.existed ? (r.data||{}).at : rec.at) || null; NOTE_AT.set(nid, at);
   if (r.existed && NOTE_TRIED.get(nid)?.has(at)) NOTE_MINE.add(nid);
   if (!r.existed){ NOTE_MINE.add(nid); if (!S.notifications.some(n=>n && n.id===nid)) S.notifications.unshift(Object.assign({id:nid}, rec)); }
   return {ok:true, created:!r.existed, at};
 }
-/* After a notice is confirmed: its timeline entry, then the told flag (S2: the flag only after the entry is saved, so a failed
-   entry is tried again). The device that created the notice writes them; another device only when the flag is still missing
-   and the notice is older than 2 minutes (its sender had time) — so two devices don't both add the entry. true = done. */
-const NOTE_LOGGED = new Set(), NOTE_GRACE_MS = 2*60*1000;
+/* After a notice is confirmed: its timeline entry, then the told flag (S2: the flag only after the entry is saved).
+   Round 1i W1: the entry has a FIXED id (logEventOnce), so any device may write it when it is missing and a retry can never
+   add a second one — no waiting for the sender. The flag is information only; it is used just to skip the server read when
+   the notice was not created now (an entry saved before round 1i has no fixed id: this also keeps it from being doubled).
+   One call per notice at a time on this page (a second call waits for the first). true = the entry is there. */
+const NOTE_LOGGED = new Set(), NOTE_FLW = new Map();
 async function noteFollow(nid, res, hasFlag, log, flag){
   if (NOTE_LOGGED.has(nid)) return true;
   if (!res.created && hasFlag){ NOTE_LOGGED.add(nid); return true; }
-  const mine = res.created || NOTE_MINE.has(nid);
-  if (!mine && !(res.at && Date.now()-ts(res.at) >= NOTE_GRACE_MS)) return false;
-  NOTE_LOGGED.add(nid); /* claimed before the write, so a second call on this page at the same time adds nothing */
-  if (!(await log())){ NOTE_LOGGED.delete(nid); return false; }
-  await flag();
-  return true;
+  if (NOTE_FLW.has(nid)) return NOTE_FLW.get(nid);
+  const run = (async ()=>{
+    if (!(await log())) return false;
+    NOTE_LOGGED.add(nid); NOTE_RETRY.delete(nid);
+    await flag();
+    return true;
+  })();
+  NOTE_FLW.set(nid, run);
+  try{ return await run; } finally{ NOTE_FLW.delete(nid); }
 }
 
 /* ------------------------------ LOOKUPS & PERMISSIONS ------------------------------ */
@@ -5239,8 +5269,14 @@ function hazardReportForm(j, draft){
     let lateTold = false;
     /* W4 (round 1g): the supervisor / G2/G1s are told first; only the managers / owner notice waits for the late-update check. */
     for (const uid2 of tg.users) (await notify(msg, {toUser:uid2, jobId:j.id})) ? sent++ : nf++;
-    if (rec.followUpOf){ const par = await hzReportRead(String(rec.followUpOf), true); if (par) hzReportStore(par.id, par, {}); lateTold = await hzrLateUpdateTell(objList(S.hzreports).find(x=>x.id===id)); }
-    for (const r of tg.roles){ if (lateTold && (r==="managers" || r==="owner")){ sent++; continue; } (await notify(msg, {toRole:r, jobId:j.id})) ? sent++ : nf++; }
+    if (rec.followUpOf){ const par = await hzReportRead(String(rec.followUpOf), true); if (par) hzReportStore(par.id, par, {}); lateTold = await hzrLateUpdateTell(objList(S.hzreports).find(x=>x.id===id), null, false, true); }
+    let mgrFail = false;
+    for (const r of tg.roles){ const mgr = r==="managers" || r==="owner"; if (lateTold && mgr){ sent++; continue; } if (await notify(msg, {toRole:r, jobId:j.id})) sent++; else { nf++; if (mgr) mgrFail = true; } }
+    /* Round 1i: the server refused the "needs review" notice (not retried). Say what the managers really got: the normal
+       notice above, or nothing (then: call them now). */
+    if (!lateTold && rec.followUpOf && NOTE_RETRY.get("lateupd_"+id)?.refused) toast(mgrFail
+      ? `Managers' notice for report ${id} could not be sent — call them now.`
+      : `The managers got the normal notice about this update, but the server refused the notice that it updates a report that was already handled. Tell them it needs review by a G2/G1.`, "bad", 15000)._keep = true;
     if (newer.length){
       /* The newer version gets its own id; it is kept on this phone too, so closing the form never loses it. */
       followUpOf = id; hzr = {id:uid("hzr"), tried:false};
@@ -5335,10 +5371,12 @@ const hzReportStore = (repId, cur, p)=>{ const loc = objList(S.hzreports).find(x
    A report marked immediate is never closed by a red tag that isn't immediate, nor by another report closed as not a hazard
    (lead decision W2): it stays open and the managers are told once (W1). The reporters of the closed reports are told — one
    notice per person; opts.skipUser: the caller tells that person itself (returned as `same`, the count to mention).
-   opts.quiet: no toasts (the retry on sync). Returns {failed, kept, closed, same, untold, before}: ids not closed (failure / immediate kept open),
-   count closed, count closed for opts.skipUser. */
+   opts.quiet: no toasts (the retry on sync). Returns {failed, kept, closed, same, untold, before, unlogged}: ids not closed (failure / immediate kept open),
+   count closed, count closed for opts.skipUser. unlogged (round 1i): kept ids whose notice is confirmed but whose timeline entry
+   is not written yet. Untold / unlogged ids go into HZ_UNTOLD (retried with the growing wait), unless opts.relink (the sync
+   retry keeps HZ_UNTOLD itself). */
 async function hzrCloseChain(r, p, jobId, opts){
-  const quiet = !!opts?.quiet, failed = [], kept = [], untold = [], before = []; let closed = 0, same = 0;
+  const quiet = !!opts?.quiet, failed = [], kept = [], untold = [], before = [], unlogged = []; let closed = 0, same = 0;
   const hz = p.status==="tagged" && p.hazardId ? S.hazards.find(h=>h.id===p.hazardId) : null;
   const tell = new Map();
   /* opts.only (round 1h W1): a notice-only retry — just these report ids (the others wait for the 10-minute re-check). */
@@ -5346,7 +5384,7 @@ async function hzrCloseChain(r, p, jobId, opts){
     const cur = await hzReportRead(x.id, true); if (!cur){ failed.push(x.id); continue; }
     if (!hzrOpen(cur)){ hzReportStore(x.id, cur, {}); continue; }
     if (!hzrOlderEq(Object.assign({}, cur, {id:x.id}), r)){ hzReportStore(x.id, cur, {}); continue; }
-    if (cur.immediate && (p.status==="closed" || !(hz && isImmediate(hz)))){ hzReportStore(x.id, cur, {}); kept.push(x.id); const tk = await hzrImmKeptTell(x.id, r, p, jobId, cur, quiet); if (!tk) untold.push(x.id); else if (tk==="before") before.push(x.id); continue; }
+    if (cur.immediate && (p.status==="closed" || !(hz && isImmediate(hz)))){ hzReportStore(x.id, cur, {}); kept.push(x.id); const tk = await hzrImmKeptTell(x.id, r, p, jobId, cur, quiet); if (!tk) untold.push(x.id); else { if (tk==="before") before.push(x.id); if (!NOTE_LOGGED.has("immkept_"+x.id)) unlogged.push(x.id); } continue; }
     const p2 = Object.assign({}, p, {chainNote:`closed with update ${r.id}`, chainOf:r.id});
     if (!(await writeDoc("hzreports/"+x.id, p2, true, true))){ failed.push(x.id); continue; }
     hzReportStore(x.id, cur, p2); closed++;
@@ -5363,13 +5401,18 @@ async function hzrCloseChain(r, p, jobId, opts){
   /* W3: say what really happened to the managers' notice. */
   /* S3 (round 1h): a notice sent before (same report, fixed id) is not "told" now — say it was told earlier. */
   const toldNow = kept.filter(k=> !untold.includes(k) && !before.includes(k));
+  /* Round 1i: a notice the server refused is not retried on this page — say so (never "it will be retried"). */
+  const refusedIds = untold.filter(k=> NOTE_RETRY.get("immkept_"+k)?.refused), retryIds = untold.filter(k=> !refusedIds.includes(k));
   const toldTxt = (toldNow.length ? (toldNow.length===kept.length ? " The managers were told." : ` The managers were told about ${toldNow.join(", ")}.`) : "")
     + (before.length ? ` The managers were already told about report ${before.join(", ")} earlier.` : "")
-    + (untold.length ? ` The managers could NOT be told yet${untold.length<kept.length?` about ${untold.join(", ")}`:""} — it will be retried; call them now.` : "");
+    + (retryIds.length ? ` The managers could NOT be told yet${retryIds.length<kept.length?` about ${retryIds.join(", ")}`:""} — it will be retried; call them now.` : "")
+    + (refusedIds.length ? ` The server refused the managers' notice${refusedIds.length<kept.length?` about ${refusedIds.join(", ")}`:""} — it can't be sent from here; call them now.` : "");
   if (!quiet && kept.length) toast(p.status==="closed"
     ? `Report ${kept.join(", ")} was marked IMMEDIATE — closing this report does not close it. It stays OPEN; a G2/G1 must check it on its own card.${toldTxt}`
     : `Report ${kept.join(", ")} was marked IMMEDIATE and the red tag isn't immediate — it was left open. Check it.${toldTxt}`, "bad");
-  return {failed, kept, closed, same, untold, before};
+  const again = untold.concat(unlogged);
+  if (!opts?.relink && again.length) HZ_UNTOLD.set(r.id, [...new Set((HZ_UNTOLD.get(r.id)||[]).concat(again))]);
+  return {failed, kept, closed, same, untold, before, unlogged};
 }
 /* W1/W2 (round 1g): a "told once" notice to the managers is sent with a FIXED notification id (notifyOnce) — the notice
    record is the proof. The flags immKeptToldAt / handledChainToldAt on the report are information only (written after the
@@ -5378,7 +5421,9 @@ const hzrToldFlag = async (repId, key)=>{ const v = now(); if (!(await writeDoc(
 /* W1/W2: an IMMEDIATE report left open by a chain close (non-immediate red tag, or another report closed as not a hazard):
    the G2/G1 managers are told once (notice notifications/immkept_<report id>), with a timeline entry. Also on the retry.
    cur: the kept report as just re-read by the caller (open, immediate). bg: background retry (waits its turn — W1, round 1h).
-   Returns "told" (sent now), "before" (the notice was already there — sent earlier) or false (not confirmed). */
+   Returns "told" (sent now), "before" (the notice was already there — sent earlier) or false (not confirmed).
+   Round 1i: the timeline entry has the fixed id immkept_<report id>; if it is not written yet, the notice id gets the growing
+   wait (noteFail, not a refusal) and the caller (hzrCloseChain) lists it as unlogged, so it is retried (HZ_UNTOLD). */
 async function hzrImmKeptTell(keptId, r, p, jobId, cur, bg){
   const nid = "immkept_"+keptId; if (NOTE_LOGGED.has(nid)) return "before";
   cur = cur || {};
@@ -5388,32 +5433,37 @@ async function hzrImmKeptTell(keptId, r, p, jobId, cur, bg){
     : `IMMEDIATE hazard report ${keptId} on ${ref} is still OPEN — a non-immediate red tag was written from report ${r.id}. A G2/G1 must review it.`;
   const res = await notifyOnce(nid, msg, Object.assign({toRole:"managers"}, jid?{jobId:jid}:{}), {bg, rep:keptId});
   if (!res.ok) return false;
-  await noteFollow(nid, res, !!cur.immKeptToldAt, ()=> !jid || logEvent(jid, "hazard", {note:p.status==="closed"
+  if (!(await noteFollow(nid, res, !!cur.immKeptToldAt, ()=> !jid || logEventOnce(jid, nid, "hazard", {note:p.status==="closed"
       ? `IMMEDIATE hazard report ${keptId} left OPEN — report ${r.id} of the same chain was closed as not a hazard. Needs review by a G2/G1 on its own.`
-      : `IMMEDIATE hazard report ${keptId} left OPEN — the red tag written from report ${r.id} isn't immediate. Needs review by a G2/G1.`, hzReportId:keptId}),
-    ()=> hzrToldFlag(keptId, "immKeptToldAt"));
+      : `IMMEDIATE hazard report ${keptId} left OPEN — the red tag written from report ${r.id} isn't immediate. Needs review by a G2/G1.`, hzReportId:keptId}, bg),
+    ()=> hzrToldFlag(keptId, "immKeptToldAt")))) noteFail(nid, null, keptId);
   return res.created ? "told" : "before";
 }
 /* The part of the reporter's notice for their own earlier reports closed with this one (one notice, not one per report). */
 const hzrSameTxt = cc=> cc && cc.same ? ` Your ${cc.same} earlier report(s) of the same hazard were closed with it.` : "";
 /* A newer update of a report that was already handled stays open: the G2/G1 managers are told once (notice
    notifications/lateupd_<report id>). The report is re-read from the server first (a cached copy or a failed read: tried
-   again on the next sync). Returns true when the notice is confirmed on the server. */
-async function hzrLateUpdateTell(rep, cache, bg){
-  if (!rep || !hzrOpen(rep)) return false;
-  const nid = "lateupd_"+rep.id; if (NOTE_LOGGED.has(nid)) return true;
-  if (!hzrChain(rep, cache).some(x=> !hzrOpen(x) && hzrOlderEq(x, rep))) return false;
-  if (bg && !noteDue(nid)) return false;
-  const chk = await createCheck("hzreports/"+rep.id); if (chk.state!=="yes"){ if (chk.state==="unknown") noteFail(nid, writeFailKind(chk.error), rep.id); return false; }
+   again on the next sync). Returns "done" (notice confirmed and its timeline entry written), "sent" (notice confirmed, the
+   entry not written yet — retried with the growing wait) or false (notice not confirmed). Round 1i: a notice already confirmed
+   on this page still gets its missing entry when the report was handled since. form: called from the report form, which
+   tells about a refusal itself (no "call them now" toast here). */
+async function hzrLateUpdateTell(rep, cache, bg, form){
+  if (!rep) return false;
+  const nid = "lateupd_"+rep.id; if (NOTE_LOGGED.has(nid)) return "done";
+  const sent = NOTE_OK.has(nid); /* notice confirmed on this page: only the entry may be missing */
+  if (!sent && !hzrOpen(rep)) return false;
+  if (!sent && !hzrChain(rep, cache).some(x=> !hzrOpen(x) && hzrOlderEq(x, rep))) return false;
+  if (bg && !noteDue(nid)) return sent ? "sent" : false;
+  const chk = await createCheck("hzreports/"+rep.id); if (chk.state!=="yes"){ if (sent) noteFail(nid, null, rep.id); else if (chk.state==="unknown") noteFail(nid, writeFailKind(chk.error), rep.id, form); return sent ? "sent" : false; }
   const cur = Object.assign({id:rep.id}, chk.data||{}); hzReportStore(rep.id, cur, {});
-  if (!hzrOpen(cur)) return false;
+  if (!sent && !hzrOpen(cur)) return false;
   const ref = jobById(cur.jobId)?.refNumber || "a job";
-  const res = await notifyOnce(nid, `Update to an already handled hazard report on ${ref} — needs review (report ${rep.id}${cur.immediate?", IMMEDIATE HAZARD":""}, by ${cur.by||"?"}): ${cur.description||""}`, Object.assign({toRole:"managers"}, cur.jobId?{jobId:cur.jobId}:{}), {bg, rep:rep.id});
+  const res = await notifyOnce(nid, `Update to an already handled hazard report on ${ref} — needs review (report ${rep.id}${cur.immediate?", IMMEDIATE HAZARD":""}, by ${cur.by||"?"}): ${cur.description||""}`, Object.assign({toRole:"managers"}, cur.jobId?{jobId:cur.jobId}:{}), {bg, rep:rep.id, noToast:form});
   if (!res.ok) return false;
-  /* Timeline entry not written yet (failed, or another device may still be writing it): looked at again later (with the wait). */
-  if (!(await noteFollow(nid, res, !!cur.handledChainToldAt, ()=> !cur.jobId || logEvent(cur.jobId, "hazard", {note:`Update to an already handled hazard report (report ${rep.id}) — left open, needs review by a G2/G1`, hzReportId:rep.id}),
-    ()=> hzrToldFlag(rep.id, "handledChainToldAt")))) noteFail(nid, null, rep.id);
-  return true;
+  /* Timeline entry not written yet (fixed id, so a retry never doubles it): looked at again later (with the wait). */
+  if (!(await noteFollow(nid, res, !!cur.handledChainToldAt, ()=> !cur.jobId || logEventOnce(cur.jobId, nid, "hazard", {note:`Update to an already handled hazard report (report ${rep.id}) — left open, needs review by a G2/G1`, hzReportId:rep.id}, bg),
+    ()=> hzrToldFlag(rep.id, "handledChainToldAt")))){ noteFail(nid, null, rep.id); return "sent"; }
+  return "done";
 }
 /* After a red tag is saved from a report: link the report (re-read first; a report already linked on another device is kept).
    opts.later: the retry on sync (W-4) — quiet, no timeline entry when the report can't be read or is already handled; the
@@ -5451,8 +5501,16 @@ async function hzRelinkPending(){
   const olderOpen = r=> hzrChain(r, cache).some(x=> hzrOpen(x) && hzrOlderEq(x, r));
   const closeDue = r=> !(Date.now()-(HZ_RECHECK.get(r.id)||0) < HZ_RECHECK_MS);
   const noteDueIds = r=> (HZ_UNTOLD.get(r.id)||[]).filter(k=> noteDue("immkept_"+k));
-  const handled = reps.filter(r=> r && !r.chainOf && (r.status==="tagged" || r.status==="closed") && (closeDue(r) || noteDueIds(r).length) && olderOpen(r));
-  const late = reps.filter(r=> hzrOpen(r) && !NOTE_LOGGED.has("lateupd_"+r.id) && noteDue("lateupd_"+r.id) && hzrChain(r, cache).some(x=> !hzrOpen(x) && hzrOlderEq(x, r)));
+  const isHandled = r=> r && !r.chainOf && (r.status==="tagged" || r.status==="closed") && olderOpen(r);
+  /* Round 1i: entries no longer needed are dropped (report no longer handled with older open ones; notice and entry done). */
+  for (const [k, ids] of [...HZ_UNTOLD]){
+    const left = isHandled(reps.find(x=>x && x.id===k)) ? ids.filter(i=> !NOTE_LOGGED.has("immkept_"+i) && hzrOpen(reps.find(x=>x && x.id===i))) : [];
+    if (left.length) HZ_UNTOLD.set(k, left); else HZ_UNTOLD.delete(k);
+  }
+  const handled = reps.filter(r=> isHandled(r) && (closeDue(r) || noteDueIds(r).length));
+  /* A late-update notice to send, or (round 1i) one confirmed on this page whose timeline entry is still missing. */
+  const late = reps.filter(r=> r && !NOTE_LOGGED.has("lateupd_"+r.id) && noteDue("lateupd_"+r.id)
+    && (NOTE_OK.has("lateupd_"+r.id) || (hzrOpen(r) && hzrChain(r, cache).some(x=> !hzrOpen(x) && hzrOlderEq(x, r)))));
   if (!todo.length && !handled.length && !late.length) return 0;
   HZ_RELINK = true; let n = 0;
   try{
@@ -5464,13 +5522,15 @@ async function hzRelinkPending(){
       if (p.status==="tagged" && !p.hazardId) continue;
       /* Full re-check (every 10 minutes at most), or only the kept reports whose managers' notice is due again. */
       const full = closeDue(r), only = full ? null : new Set(noteDueIds(r));
-      const cc = await hzrCloseChain(r, p, r.jobId||null, {quiet:true, cache, only});
+      const cc = await hzrCloseChain(r, p, r.jobId||null, {quiet:true, cache, only, relink:true});
       if (full){ if (cc.failed.length || cc.kept.length) HZ_RECHECK.set(r.id, Date.now()); else HZ_RECHECK.delete(r.id); }
-      const left = full ? cc.untold : (HZ_UNTOLD.get(r.id)||[]).filter(k=> !only.has(k)).concat(cc.untold);
+      const again = cc.untold.concat(cc.unlogged); /* notice not confirmed, or (round 1i) its timeline entry not written */
+      const left = full ? again : (HZ_UNTOLD.get(r.id)||[]).filter(k=> !only.has(k)).concat(again);
       if (left.length) HZ_UNTOLD.set(r.id, [...new Set(left)]); else HZ_UNTOLD.delete(r.id);
       if (cc.closed) n++;
     }
-    for (const r of late){ if (hzrOpen(r) && await hzrLateUpdateTell(r, cache, true)) n++; }
+    /* Counted only when the notice AND its timeline entry are done (round 1i). */
+    for (const r of late){ if ((await hzrLateUpdateTell(r, cache, true))==="done") n++; }
   }
   catch(e){ console.error("relink", e); }
   finally{ HZ_RELINK = false; }
@@ -7175,8 +7235,8 @@ async function decideExpense(job, item, status, msg){
         const kind = writeFailKind(e);
         toast(v==="no" ? "No answer from the server — the decision is not on the record yet, but it may still arrive. Check this expense before trying again."
           : v==="unknown" ? "No answer from the server — result unknown. Check this expense before trying again."
-          : kind==="network" ? "Couldn't reach the server — the decision was probably not saved. Check this expense and your connection before trying again."
           : txBusy(e) ? "Someone else was changing this expense at the same moment — nothing was decided. Try again."
+          : kind==="network" ? "Couldn't reach the server — the decision was probably not saved. Check this expense and your connection before trying again."
           : "The server refused the decision (permission or settings). Nothing was decided.", "bad");
         return false;
       }
