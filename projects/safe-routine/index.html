@@ -1554,6 +1554,10 @@ function writeFailKind(e){
   const c = fsCode(e); if (c) return c==="unauthenticated" ? "auth" : FS_REFUSED.has(c) ? "refused" : "network";
   return NET_RX.test(String(e?.message||e||"")) ? "network" : "refused";
 }
+/* Round 2e W1: a refusal that stops the retries for good (read marks, managers' / safety notices, kept timeline lines) needs a
+   REAL database code (FS_REFUSED, e.g. permission-denied / not-found). "Refused" decided from the message text only (no known
+   code, e.g. "HTTP 503", "Too Many Requests" — the live database's codes are not known yet) is retried with the normal backoff. */
+const hardRefused = (kind, e)=> kind==="refused" && FS_REFUSED.has(fsCode(e));
 /* A promise with the time limit (default WRITE_TIMEOUT); a timed-out error is marked (srTimeout) so it is never taken for a refusal. */
 function writeLimit(p, ms){ return withTimeout(Promise.resolve(p), ms || WRITE_TIMEOUT).catch(e=>{ if (e && e.message==="timed out"){ const t = new Error("timed out"); t.srTimeout = true; throw t; } throw e; }); }
 function writeNote(ok, kind, path, timedOut){ LAST_WRITE = {ok, kind:kind||null, timedOut:!!timedOut, at:Date.now(), path}; netNote(ok, kind); }
@@ -1606,6 +1610,7 @@ async function writeDocR(path, data, merge, quiet){
   }catch(e){
     console.error("write failed", path, e);
     const r = {ok:false, kind:writeFailKind(e), timedOut:!!e?.srTimeout, error:e};
+    r.hard = hardRefused(r.kind, e); /* round 2e W1 */
     if (r.timedOut){
       r.verified = await verifyWrite(path, data);
       if (r.verified==="yes"){ writeNote(true, null, path); return {ok:true, kind:null, timedOut:true, late:true}; }
@@ -1636,6 +1641,7 @@ async function createCheck(path, ms){
 function createUnknown(path, chk, quiet){
   const tOut = !!chk.error?.srTimeout;
   const r = {ok:false, kind:writeFailKind(chk.error), timedOut:tOut, verified:"unknown", checkFailed:true, error:chk.error};
+  r.hard = hardRefused(r.kind, chk.error); /* round 2e W1 */
   writeNote(false, r.kind, path, tOut);
   if (!quiet) toast(writeFailMsg(chk.error, r), "bad");
   return r;
@@ -1657,7 +1663,7 @@ async function createDocR(path, data, quiet, retry){
     const chk = await createCheck(path);
     if (chk.state==="unknown") return createUnknown(path, chk, quiet);
     if (chk.state==="yes"){ writeNote(true, null, path); return {ok:true, kind:null, timedOut:false, existed:true, data:chk.data || data}; }
-    r.kind = "network"; /* said "exists" but not found: try again later, never "refused" */
+    r.kind = "network"; r.hard = false; /* said "exists" but not found: try again later, never "refused" */
     writeNote(false, r.kind, path, r.timedOut); /* round 1k: LAST_WRITE and the toast use the same final kind */
   }
   if (!quiet) toast(writeFailMsg(r.error, r), "bad");
@@ -2195,8 +2201,9 @@ async function logEventOnce(jobId, eid, type, extra, quiet, actor){
     /* Round 1j S4: the server refused the entry: it is not retried on this page (noteFail marks the id), and ONE toast says
        so (also for a background retry). Round 1k W1: an expired sign-in is retried every 10 minutes (one toast too).
        Network: as before. Every caller writes the entry of a managers' notice that is already confirmed. */
-    if (r.kind==="refused" || r.kind==="auth"){
-      noteFail(eid, r.kind, null, true); const st = NOTE_RETRY.get(eid);
+    /* Round 2e W1: "refused" only with a real database code; a refusal read from the message text goes the network way. */
+    if ((r.kind==="refused" && r.hard) || r.kind==="auth"){
+      noteFail(eid, r.kind, null, true, r.hard); const st = NOTE_RETRY.get(eid);
       /* Round 1l W3: own flag per kind — an expired sign-in told first never hides the later "refused" message (one each). */
       const tk = r.kind==="refused" ? "entryRefusedTold" : "entryTold";
       if (!st[tk]){ st[tk] = true; const what = `The managers' notice${extra?.hzReportId?` about report ${extra.hzReportId}`:""} WAS sent, but its job timeline entry couldn't be recorded`;
@@ -2264,13 +2271,13 @@ async function noteCreateTx(path, rec){
       /* The step may still arrive: read it again from the server (cache / pending copy = unknown). Ours = same time and text. */
       const chk = await createCheck(path, Math.min(VERIFY_TIMEOUT, WRITE_TIMEOUT)); /* the shorter re-read limit (8 s) */
       if (chk.state==="yes"){ const d = chk.data||{}; writeNote(true, null, path); return {ok:true, existed:!(d.at===rec.at && d.message===rec.message && d.note===rec.note), data:d}; }
-      if (dup){ const k = chk.state==="unknown" ? writeFailKind(chk.error) : "network"; writeNote(false, k, path); return {ok:false, kind:k}; }
+      if (dup){ const k = chk.state==="unknown" ? writeFailKind(chk.error) : "network"; writeNote(false, k, path); return {ok:false, kind:k, hard:chk.state==="unknown" && hardRefused(k, chk.error)}; }
       writeNote(false, "network", path, true);
       return {ok:false, kind:"network", timedOut:true};
     }
     const kind = txBusy(e) ? "busy" : writeFailKind(e);
     writeNote(false, kind==="busy" ? null : kind, path); /* a lost race is not a weak signal */
-    return {ok:false, kind};
+    return {ok:false, kind, hard:hardRefused(kind, e)};
   }
 }
 /* W1 (round 1h): a notice not confirmed is retried with a growing wait (30 s, 2 min, then every 10 min) — per notice id.
@@ -2280,7 +2287,10 @@ const NOTE_RETRY = new Map(), NOTE_BACKOFF = [30*1000, 2*60*1000, 10*60*1000];
 const noteDue = nid=>{ const st = NOTE_RETRY.get(nid); return !st || (!st.refused && Date.now() >= st.next); };
 /* noToast: the caller shows its own message about a refusal / expired sign-in (the hazard report form, the chain close
    summary), so no toast here — and none later for the same id (told: one message per notice). */
-function noteFail(nid, kind, rep, noToast){
+function noteFail(nid, kind, rep, noToast, hard){
+  /* Round 2e W1: only a refusal with a real database code (hard) stops the retries; one read from the message text only is
+     retried with the normal backoff (as a network failure), and the kept timeline line stays. */
+  if (kind==="refused" && !hard) kind = "network";
   const st = NOTE_RETRY.get(nid) || {n:0, next:0, refused:false, told:false};
   /* Round 1k W1: an expired sign-in ("auth") is NOT a refusal: it is tried again at the slowest pace (10 min), so it is sent
      once the sign-in works again (fixed ids: a retry never doubles it). kind null (an entry still missing) keeps the state. */
@@ -2301,7 +2311,7 @@ async function notifyOnce(nid, message, target, opts){
   const path = "notifications/"+nid;
   (NOTE_TRIED.get(nid) || NOTE_TRIED.set(nid, new Set()).get(nid)).add(rec.at);
   const r = typeof db.runTransaction==="function" ? await noteCreateTx(path, rec) : await createDocR(path, rec, true, true);
-  if (!r.ok){ noteFail(nid, r.kind, opts?.rep, opts?.noToast); return {ok:false, created:false, kind:r.kind}; }
+  if (!r.ok){ noteFail(nid, r.kind, opts?.rep, opts?.noToast, r.hard); return {ok:false, created:false, kind:r.kind}; }
   NOTE_RETRY.delete(nid);
   NOTE_OK.add(nid); const at = (r.existed ? (r.data||{}).at : rec.at) || null; NOTE_AT.set(nid, at);
   if (r.existed && NOTE_TRIED.get(nid)?.has(at)) NOTE_MINE.add(nid);
@@ -2834,8 +2844,13 @@ const jobUnseen = jobId=> TRACKED.reduce((n,s)=> n+sectionUnseen(jobId,s).length
 const D12_ROLE_RX = /__r-[\w-]+$/;
 function myNotifs(){
   let held = null;
-  const ownHeld = n=>{ if (n.kind!=="d12" || typeof n.id!=="string" || !D12_ROLE_RX.test(n.id)) return true;
-    held = held || new Set(S.notifications.map(x=>x && x.id)); return held.has(n.id.replace(D12_ROLE_RX, "__"+S.userId)); };
+  const ownHeld = n=>{ if (n.kind!=="d12" || typeof n.id!=="string") return true;
+    /* Round 2e: the id ends with "__r-"+toRole → cut exactly that ending (an event id holding "__r-" itself stays whole);
+       otherwise the old pattern (fallback). */
+    const suf = typeof n.toRole==="string" && n.toRole ? "__r-"+n.toRole : "";
+    const base = suf && n.id.endsWith(suf) ? n.id.slice(0, -suf.length) : D12_ROLE_RX.test(n.id) ? n.id.replace(D12_ROLE_RX, "") : null;
+    if (base===null) return true;
+    held = held || new Set(S.notifications.map(x=>x && x.id)); return held.has(base+"__"+S.userId); };
   return S.notifications.filter(n=>{
     /* D13 (owner, Dec 2026): a SAFETY / IMMEDIATE notice is shown to everyone it is addressed to, also the person who caused it. */
     if (n.fromId && n.fromId===S.userId && !noticeLevel(n)) return false;
@@ -2865,7 +2880,7 @@ function openedSet(){
 }
 function openedSave(){
   if (!OPENED_FOR) return;
-  if (OPENED.size > OPENED_MAX) [...OPENED].slice(0, OPENED.size-OPENED_MAX).forEach(id=>OPENED.delete(id)); /* oldest first */
+  if (OPENED.size > OPENED_MAX) [...OPENED].slice(0, OPENED.size-OPENED_MAX).forEach(id=>{ OPENED.delete(id); OPENED_RETRY.delete((S.userId||"x")+"|"+id); }); /* oldest first; round 2e: also its backoff entry (refused ones too) */
   if (OPENED.size) lsSet(OPENED_FOR, JSON.stringify([...OPENED])); else lsRemove(OPENED_FOR);
 }
 const isReadSrv = n=> (n.readBy||[]).includes(S.userId) || (n.read===true && !n.readBy);
@@ -2930,7 +2945,10 @@ function setUser(userId, silent){
   render();
   /* Offline round 1: this person's saved drafts (for the "unsaved entries" warning before leaving the page). */
   draftsRefresh();
-  if (mode!=="loading") noticePinStart(); /* round 2d W2: this person's pinned notices (not awaited) */
+  /* Round 2d W2: this person's pinned notices (not awaited). Round 2e W2: by-id reads always; the where() query only when the
+     last one is 5 minutes old (load=false). The old `mode!=="loading"` guard is gone: setUser only runs once the database is
+     set (mode is never "loading" here), so it never blocked anything. */
+  noticePinStart(false);
   if (!silent) toast(`Now viewing as ${u.name} (${ROLE_LABELS[u.role]}).`);
   return true;
 }
@@ -3452,15 +3470,15 @@ async function noticeMergeWrite(id, mk){
         if (!snap || !snap.exists){ gone = true; return; } cur = (typeof snap.data==="function" ? snap.data() : null) || {}; patch = mk(cur); if (patch) t.update(ref, patch); }));
       writeNote(true, null, path);
       return gone ? {ok:false, gone} : {ok:true, patch, cur}; }
-    catch(e){ console.error("notice update failed", path, e); return {ok:false, kind:writeFailKind(e)}; }
+    catch(e){ console.error("notice update failed", path, e); const k = writeFailKind(e); return {ok:false, kind:k, hard:hardRefused(k, e)}; }
   }
   const chk = await createCheck(path);
   if (chk.state==="no") return {ok:false, gone:true};
-  if (chk.state!=="yes") return {ok:false, kind:writeFailKind(chk.error)};
+  if (chk.state!=="yes"){ const k = writeFailKind(chk.error); return {ok:false, kind:k, hard:hardRefused(k, chk.error)}; }
   const cur = chk.data||{}, patch = mk(cur); /* null = nothing to write */
   if (!patch) return {ok:true, patch:null, cur};
   const w = await writeDocR(path, patch, true, true); /* round 2d: kind = why it failed (read-mark backoff) */
-  return w.ok ? {ok:true, patch, cur} : {ok:false, kind:w.kind};
+  return w.ok ? {ok:true, patch, cur} : {ok:false, kind:w.kind, hard:!!w.hard};
 }
 /* Round 2c W1 (owner, alarm details): opening stops the alarm on this phone AT ONCE (the opened set, kept on the phone —
    ids only), then the server's read mark is sent: now when there is signal, else later by openedRetry (every poll / sync /
@@ -3483,7 +3501,7 @@ function openedNote(uid, id, r){
   if (r.kind==="network" && isOffline()) return; /* no signal: not a try (it is sent when the signal is back) */
   const st = OPENED_RETRY.get(k) || {n:0, next:0, refused:false};
   st.n++; st.next = Date.now() + (r.kind==="auth" ? NOTE_BACKOFF[NOTE_BACKOFF.length-1] : NOTE_BACKOFF[Math.min(st.n, NOTE_BACKOFF.length)-1]);
-  if (r.kind==="refused") st.refused = true;
+  if (r.kind==="refused" && r.hard) st.refused = true; /* round 2e W1: only a real database code stops for good */
   OPENED_RETRY.set(k, st);
 }
 async function markRead(items){
@@ -3497,15 +3515,17 @@ async function markRead(items){
   renderTop(); /* banner, bell and alarm stop now */
   /* A turned-off or deleted account must not write (quiet: no toast if offline; freshMe acts on a turned-off account). */
   if (!me() || isOffline() || !(await freshMe(null, {quiet:true}))) return;
-  let failed = 0;
+  let failed = 0, refused = 0;
   await Promise.all(todo.map(async n=>{
     /* W2: added to the server's list (another person's read is never lost). */
     const r = await noticeReadSend(n.id, uid);
     if (r.ok) n.readBy = [...new Set(idList(n.readBy).concat(idList(r.patch?.readBy || r.cur?.readBy)))];
     else if (r.gone){ n.readBy = [...new Set(idList(n.readBy).concat(uid))]; } /* deleted meanwhile: nothing to mark */
+    else if (r.kind==="refused" && r.hard) refused++; /* round 2e W1: truly refused — not sent again */
     else failed++;
   }));
   if (failed && !isOffline()) toast(failed===1 ? "Couldn't send the read mark of a notification — it stays opened on this phone and is sent again automatically." : `Couldn't send the read marks of ${failed} notifications — they stay opened on this phone and are sent again automatically.`);
+  if (refused) toast(`The server refused to save the read mark of ${refused===1 ? "a notification" : refused+" notifications"}. The alarm is stopped on this phone, but the office does not see that you opened it — tell the office.`, "bad", 15000)._keep = true;
   renderTop();
 }
 /* Round 2c W1: the read marks still waiting (opened on this phone, not yet on the server) — by id, a few at a time. Quiet. */
@@ -3516,7 +3536,7 @@ async function openedRetry(){
   OPENED_RUN = true;
   try{
     const held = new Map(objList(S.notifications).filter(n=>n && n.id).map(n=>[n.id, n]));
-    const ids = [...s].filter(id=>{ const n = held.get(id); if (n && isReadSrv(n)){ s.delete(id); return false; } return true; });
+    const ids = [...s].filter(id=>{ const n = held.get(id); if (n && isReadSrv(n)){ s.delete(id); OPENED_RETRY.delete(uid+"|"+id); return false; } return true; }); /* round 2e: its backoff entry goes too */
     openedSave();
     /* Round 2d W1: only the ones due now (backoff; refused ones never) — and no freshMe read when none is due. */
     const due = ids.filter(id=> openedDue(uid, id));
@@ -5870,10 +5890,10 @@ async function immLegacyFor(keptId, causeId, jid){
   let L = IMM_LEGACY.get(keptId);
   if (!L){
     const n = await createCheck("notifications/immkept_"+keptId);
-    if (n.state==="unknown") return {ok:false, kind:writeFailKind(n.error)};
+    if (n.state==="unknown"){ const k = writeFailKind(n.error); return {ok:false, kind:k, hard:hardRefused(k, n.error)}; }
     let ev = null;
     if (jid && SAFE_ID.test(String(jid))){ const e = await createCheck("jobs/"+jid+"/events/immkept_"+keptId);
-      if (e.state==="unknown") return {ok:false, kind:writeFailKind(e.error)}; if (e.state==="yes") ev = e.data||{}; }
+      if (e.state==="unknown"){ const k = writeFailKind(e.error); return {ok:false, kind:k, hard:hardRefused(k, e.error)}; } if (e.state==="yes") ev = e.data||{}; }
     const nd = n.state==="yes" ? (n.data||{}) : null;
     L = {exists:!!(nd || ev), cause:immCauseOf(nd) || immCauseOf(ev), guessed:false};
     IMM_LEGACY.set(keptId, L);
@@ -5896,7 +5916,7 @@ async function hzrImmKeptTell(keptId, r, p, jobId, cur, bg){
   if (!IMM_NID.has(ikey)){
     if (bg && !noteDue(nid)) return false;
     const lg = await immLegacyFor(keptId, cause, jid);
-    if (!lg.ok){ noteFail(nid, lg.kind, keptId, !bg); return false; }
+    if (!lg.ok){ noteFail(nid, lg.kind, keptId, !bg, lg.hard); return false; }
     nid = lg.old ? "immkept_"+keptId : immNid(keptId, cause); IMM_NID.set(ikey, nid);
     if (NOTE_LOGGED.has(nid)) return "before";
   }
@@ -5940,7 +5960,7 @@ async function hzrLateUpdateTell(rep, cache, bg, form){
   if (!sent && !hzrOpen(rep)) return false;
   if (!sent && !hzrChain(rep, cache).some(x=> !hzrOpen(x) && hzrOlderEq(x, rep))) return false;
   if (bg && !noteDue(nid)) return sent ? "sent" : false;
-  const chk = await createCheck("hzreports/"+rep.id); if (chk.state!=="yes"){ if (sent) noteFail(nid, null, rep.id); else if (chk.state==="unknown") noteFail(nid, writeFailKind(chk.error), rep.id, form); return sent ? "sent" : false; }
+  const chk = await createCheck("hzreports/"+rep.id); if (chk.state!=="yes"){ if (sent) noteFail(nid, null, rep.id); else if (chk.state==="unknown"){ const k = writeFailKind(chk.error); noteFail(nid, k, rep.id, form, hardRefused(k, chk.error)); } return sent ? "sent" : false; }
   const cur = Object.assign({id:rep.id}, chk.data||{}); hzReportStore(rep.id, cur, {});
   if (!sent && !hzrOpen(cur)) return false;
   /* Round 1n W1/W3: the actor is the person who sent the update report, the event time its creation time (else: the
@@ -9474,9 +9494,10 @@ let NOTE_PIN_LOAD = null, NOTE_LOAD_GEN = 0; /* the run started by loadAll / set
 /* Round 2d W2: started by loadAll AND when the person is set (setUser — also restoreUser at boot, which runs after loadAll,
    when S.userId was still empty and the first run stopped at once). A newer start (a newer load, "Reset example data", a
    person switch) makes an older run stop: it adds nothing and does not redraw. */
-function noticePinStart(){
-  const gen = ++NOTE_LOAD_GEN;
-  NOTE_PIN_LOAD = new Promise(res=> setTimeout(res, 0)).then(()=> gen===NOTE_LOAD_GEN ? noticePinRead(S.notifications.slice(), true, gen) : false)
+/* load=false (setUser): the where() query keeps its 5-minute limit (round 2e W2); loadAll: load (default true). */
+function noticePinStart(load){
+  const gen = ++NOTE_LOAD_GEN, ld = load!==false;
+  NOTE_PIN_LOAD = new Promise(res=> setTimeout(res, 0)).then(()=> gen===NOTE_LOAD_GEN ? noticePinRead(S.notifications.slice(), ld, gen) : false)
     .then(ch=>{ if (ch && gen===NOTE_LOAD_GEN){ alertPrime(); noticeRedraw(); } return ch; }, e=>{ console.error(e); return false; });
   return NOTE_PIN_LOAD;
 }
@@ -9488,7 +9509,8 @@ async function noticePinRead(docs, load, gen){
     noticePinLoad();
     const inDocs = new Set(objList(docs).map(d=>d && d.id)), got = new Map(), fromQ = new Set();
     const q = db.collection("notifications");
-    if (typeof q.where==="function" && (load || Date.now()-NOTE_PIN_Q >= 300000)){ NOTE_PIN_Q = Date.now();
+    let qAt = 0; /* round 2e W2: the NOTE_PIN_Q time this run set (0 = it ran no query) */
+    if (typeof q.where==="function" && (load || Date.now()-NOTE_PIN_Q >= 300000)){ NOTE_PIN_Q = qAt = Date.now();
       try{
         /* Round 2d W3: newest first (orderBy at desc), so with more than the limit the OLDEST are the ones left out. A database
            that can't order this query (no orderBy, or an error such as a missing index) gets the plain query, as before. */
@@ -9496,7 +9518,10 @@ async function noticePinRead(docs, load, gen){
         let r = null;
         try{ let qo = q.where("kind","==","pendwarn");
           if (qo && typeof qo.orderBy==="function"){ qo = qo.orderBy("at","desc"); if (qo && typeof qo.limit==="function") qo = qo.limit(NOTE_PIN_QLIM); r = await withTimeout(qo.get(), 8000); } }
-        catch(e){ console.warn("pinned notices query: ordered query not possible, the plain one is used", e); r = null; }
+        catch(e){
+          /* Round 2e: no signal / no answer in time — the plain query would fail the same way: no query on this run. */
+          if (e && (e.srTimeout || NET_RX.test(String(e.message||e)))) throw e;
+          console.warn("pinned notices query: ordered query not possible, the plain one is used", e); r = null; }
         if (!r) r = await withTimeout(plain().get(), 8000);
         /* Full page: some may be left out. Quiet note only — ones this person already holds are pinned and read by id. */
         if ((r.docs||[]).length >= NOTE_PIN_QLIM) console.warn("pinned notices query: "+NOTE_PIN_QLIM+" came back — older ones may be missing");
@@ -9505,14 +9530,18 @@ async function noticePinRead(docs, load, gen){
     }
     const have = new Set(S.notifications.map(n=>n.id));
     const ids = [...NOTE_PIN].filter(id=> !have.has(id) && !inDocs.has(id) && !got.has(id));
-    let pinCh = false;
+    const goneIds = [];
     await eachLimit(ids, 4, async id=>{
       const c = await createCheck("notifications/"+id, 8000);
       if (c.state==="yes") got.set(id, Object.assign({id}, c.data||{}));
-      else if (c.state==="no"){ NOTE_PIN.delete(id); pinCh = true; }
+      else if (c.state==="no") goneIds.push(id);
     });
+    /* Round 2d: a newer load / person started meanwhile — add nothing. Round 2e: checked BEFORE the pin list is changed (it may
+       be the new person's list now), and this run's query time is given back so the newer run's query is not lost for 5 min. */
+    if (gen!==undefined && gen!==NOTE_LOAD_GEN){ if (qAt && NOTE_PIN_Q===qAt) NOTE_PIN_Q = 0; return false; }
+    let pinCh = false;
+    goneIds.forEach(id=>{ if (NOTE_PIN.delete(id)) pinCh = true; });
     if (pinCh) notePinSave();
-    if (gen!==undefined && gen!==NOTE_LOAD_GEN) return false; /* round 2d: a newer load / person started meanwhile — add nothing */
     let add = false;
     got.forEach(x=>{
       if (inDocs.has(x.id)) return; /* W3: the poll's own read has it (refreshed / added there) */
