@@ -5548,7 +5548,14 @@ async function hzrLateUpdateTell(rep, cache, bg, form){
   /* Round 1n W1/W3: the actor is the person who sent the update report, the event time its creation time (else: the
      person using the app / the tell start, as taken above). */
   if (cur.by || cur.byId){ ctx.by = String(cur.by||""); ctx.byId = cur.byId||null; }
-  if (pendIso(cur.at)) ctx.eventAt = cur.at;
+  /* Round 1o W1: the event time is the LATER of the update's creation time and the time the older report was handled
+     (red tag taggedAt / close closedAt) — the update only becomes "an update to a handled report" then. A handled time that
+     is not known: the tell start (ctx.eventAt, set above). So the line never sorts above the red tag / close line. */
+  { const start = ctx.eventAt;
+    const hT = hzrChain(rep, cache).filter(x=> !hzrOpen(x) && hzrOlderEq(x, rep))
+      .map(x=> pendIso(x.status==="tagged" ? x.taggedAt : x.status==="closed" ? x.closedAt : "") || start);
+    const ev = [pendIso(cur.at), ...(hT.length ? hT : [start])].filter(Boolean).reduce((a, b)=> ts(b) > ts(a) ? b : a);
+    ctx.eventAt = ev; }
   const ref = jobById(cur.jobId)?.refNumber || "a job";
   const res = await notifyOnce(nid, `Update to an already handled hazard report on ${ref} — needs review (report ${rep.id}${cur.immediate?", IMMEDIATE HAZARD":""}, by ${cur.by||"?"}): ${cur.description||""}`, Object.assign({toRole:"managers"}, cur.jobId?{jobId:cur.jobId}:{}), {bg, rep:rep.id, noToast:form});
   if (!res.ok) return false;
@@ -5574,7 +5581,9 @@ async function hzReportLink(repId, hz, jobId, opts){
     : {status:"tagged", hazardId:hz.id, taggedBy:me()?.name||"", taggedById:S.userId||null, taggedAt:now()};
   if (!(await writeDoc("hzreports/"+repId, p, true, later))) return false;
   hzReportStore(repId, cur, p);
-  if (jobId) await logEvent(jobId, "hazard", {note:`Red tag written from the hazard report by ${cur.by||"?"} — by ${p.taggedBy}${later?` (link saved later by ${p.linkedLaterBy})`:""}`, hazardId:hz.id, hzReportId:repId});
+  /* Round 1o W1: the line's event time = taggedAt (same key as a later "update to an already handled report" line, which
+     then sorts after it: same event time → saved first comes first). Not for the later link (its own line time stays). */
+  if (jobId) await logEvent(jobId, "hazard", Object.assign({note:`Red tag written from the hazard report by ${cur.by||"?"} — by ${p.taggedBy}${later?` (link saved later by ${p.linkedLaterBy})`:""}`, hazardId:hz.id, hzReportId:repId}, later ? {} : {eventAt:p.taggedAt}));
   const cc = await hzrCloseChain(Object.assign({id:repId}, cur), p, jobId, {quiet:later, skipUser:cur.byId||null});
   if (cur.byId) await notify(`Your hazard report on ${jobById(jobId)?.refNumber||"the job"} was checked: ${p.taggedBy} wrote the red tag.${hzrSameTxt(cc)}`, Object.assign({toUser:cur.byId}, jobId?{jobId}:{}));
   return true;
@@ -5633,9 +5642,12 @@ async function pendLogPut(nid, x){
   const m = pendLogMap(nid), old = m.get(nid);
   /* Round 1n W2: an entry already waiting (in memory or on this phone) wins as ONE whole record: its note, report id, actor
      and event time (never a new note with the old actor). */
-  const sto = await pendStored(x.jid, nid);
+  let sto = await pendStored(x.jid, nid);
   if (x.gen!==undefined && x.gen!==PEND_GEN) return;
-  if (sto) Object.assign(x, {jid:sto.jid||x.jid, note:sto.note, by:sto.by, byId:sto.byId, eventAt:sto.eventAt||x.eventAt}, nid.startsWith("lateupd_") ? {repId:sto.repId||x.repId} : {keptId:sto.keptId||x.keptId});
+  /* Round 1o S5: another put for this notice finished while this one waited: the record now in memory (the first one)
+     wins whole, and its phone key is kept. */
+  { const now2 = m.get(nid); if (now2 && now2!==old && now2!==x && pendCur(now2) && now2.byId!==undefined && now2.note){ sto = pendRec(now2, nid); if (now2.skey && !x.skey) x.skey = now2.skey; } }
+  if (sto) Object.assign(x, {jid:sto.jid||x.jid, note:sto.note, by:sto.by, byId:sto.byId, eventAt:sto.eventAt}, nid.startsWith("lateupd_") ? {repId:sto.repId||x.repId} : {keptId:sto.keptId||x.keptId});
   if (NOTE_LOGGED.has(nid) || NOTE_RETRY.get(nid)?.refused) return;
   if (old?.skey && !x.skey) x.skey = old.skey;
   if (old?.loaded) x.loaded = true;
@@ -5687,12 +5699,17 @@ async function pendStored(jid, nid){
   catch(e){ console.error("pending entry read", e); }
   return null;
 }
+/* Round 1o S2: a copy without a real event time (made before round 1n) gets NO eventAt (its line falls back to `at`).
+   Round 1o S6: runs once per page for this mode / workspace after a clean pass (PEND_MOVED; cleared on Reset; a mode
+   change gives another base, so it runs again). */
+let PEND_MOVED = "";
 /* Round 1n S1: one-time move of the copies kept per person before round 1m ("<mode>|<workspace>|<user>|<job>|~nlog:<id>")
    of this mode / workspace — ANY person — to the new keys (their stored person is the actor; "Unknown user (<id>)" when
    that person isn't found, S2). A copy already under the new key is kept (first one wins); the old key is removed. */
 async function pendLegacyMove(api){
   const sc = draftScope(), base = [sc.mode, sc.ws].map(encodeURIComponent).join("|")+"|", g = PEND_GEN;
-  let ks = [];
+  if (PEND_MOVED===base) return;
+  let ks = [], clean = true;
   try{ ks = await api.keys("drafts", base); }catch(e){ console.error("old pending entries list", e); return; }
   for (const k of ks){
     if (g!==PEND_GEN) return;
@@ -5711,12 +5728,13 @@ async function pendLegacyMove(api){
           if (g!==PEND_GEN) return;
           PEND_HAS.add(nk);
           await api.put("drafts", nk, Object.assign({mode:d.mode, ws:d.ws, at:now(), nid, jid:d.jid, note:String(d.note), by:userById(d.user)?.name || `Unknown user (${d.user})`, byId:d.user},
-            pendIso(d.eventAt||d.at) ? {eventAt:pendIso(d.eventAt||d.at)} : {}, d.keptId?{keptId:d.keptId}:{}, d.repId?{repId:d.repId}:{}));
+            pendIso(d.eventAt) ? {eventAt:pendIso(d.eventAt)} : {}, d.keptId?{keptId:d.keptId}:{}, d.repId?{repId:d.repId}:{}));
         }
       }
       if (ok){ await api.del("drafts", k); draftKeyDel(k); }
-    }catch(e){ console.error("old pending entry move", e); }
+    }catch(e){ clean = false; console.error("old pending entry move", e); }
   }
+  if (clean && g===PEND_GEN && draftScope().mode===sc.mode) PEND_MOVED = base;
 }
 /* Load the stored pending entries of this mode / workspace (any person). Copies kept per person before round 1m are first
    moved to the new keys (pendLegacyMove, round 1n S1 — any person, their person is the actor). p, ks: not used since 1n
@@ -5740,7 +5758,7 @@ async function pendLogLoad(api, p, ks){
       if (NOTE_LOGGED.has(nid) || NOTE_RETRY.get(nid)?.refused){ await api.del("drafts", k); draftKeyDel(k); continue; }
       const m = pendLogMap(nid); if (m.has(nid)){ m.get(nid).skey = m.get(nid).skey || k; continue; }
       const act = {by:String(d.by||""), byId:d.byId||null};
-      m.set(nid, Object.assign({jid:d.jid, note:String(d.note||""), skey:k, loaded:true, mode:d.mode, ws:d.ws, gen:g, eventAt:pendIso(d.eventAt)||pendIso(d.at)||now()}, act, nid.startsWith("lateupd_") ? {repId:d.repId} : {keptId:d.keptId}));
+      m.set(nid, Object.assign({jid:d.jid, note:String(d.note||""), skey:k, loaded:true, mode:d.mode, ws:d.ws, gen:g, eventAt:pendIso(d.eventAt)}, act, nid.startsWith("lateupd_") ? {repId:d.repId} : {keptId:d.keptId}));
     }catch(e){ console.error("pending entry load", e); }
   }
   pendLogNoteUpd();
@@ -5851,7 +5869,7 @@ function hzCloseForm(r, j){
     const p = {status:"closed", closedReason:why, closedBy:me()?.name||"", closedById:S.userId||null, closedAt:now()};
     if (!(await writeDoc("hzreports/"+r.id, p, true))) return;
     hzReportStore(r.id, cur, p);
-    if (r.jobId) await logEvent(r.jobId, "hazard", {note:`Hazard report by ${cur.by||"?"} closed — not a hazard. Reason: ${why} — by ${p.closedBy}`, hzReportId:r.id});
+    if (r.jobId) await logEvent(r.jobId, "hazard", {note:`Hazard report by ${cur.by||"?"} closed — not a hazard. Reason: ${why} — by ${p.closedBy}`, hzReportId:r.id, eventAt:p.closedAt}); /* round 1o W1 */
     await auditAdd({type:"hzreport_closed", jobId:r.jobId||null, what:`Hazard report by ${cur.by||"?"} on ${jobById(r.jobId)?.refNumber||"a job"} closed as not a hazard. Reason: ${why}`});
     const cc = await hzrCloseChain(Object.assign({id:r.id}, cur), p, r.jobId||null, {skipUser:cur.byId||null});
     if (cur.byId) await notify(`Your hazard report on ${jobById(r.jobId)?.refNumber||"the job"} was checked by ${p.closedBy}: not a hazard (${why}).${hzrSameTxt(cc)}`, Object.assign({toUser:cur.byId}, r.jobId?{jobId:r.jobId}:{}));
@@ -7032,6 +7050,14 @@ function jobChecklist(j){
 /* Round 1n W3 (D6: show both times): an entry with eventAt is shown (and sorted) at the time the event happened; the time it
    was saved is added when it differs by more than a minute. */
 const tlAt = f=> (f && f.eventAt && !isBadIso(f.eventAt)) ? f.eventAt : f?.at;
+/* Round 1o S3: the SORT time (timeline and audit list). eventAt only when it is not later than at and not more than 30 days
+   before it (a phone clock that is wrong would put the line far from where it belongs); otherwise at. Both times are
+   still shown (tlAt + tlSaved). */
+const TL_SKEW_MS = 30*24*3600*1000;
+const tlSortAt = f=>{ if (!f) return undefined; const a = f.at, e = f.eventAt;
+  if (!e || isBadIso(e)) return a;
+  if (!a || isBadIso(a)) return e;
+  const d = ts(a) - ts(e); return d >= 0 && d <= TL_SKEW_MS ? e : a; };
 const tlGap = ms=>{ const m = Math.round(ms/60000); return m < 60 ? m+" min" : m < 48*60 ? Math.round(m/60)+" h" : Math.round(m/1440)+" days"; };
 function tlSaved(f){
   if (!f || !f.eventAt || isBadIso(f.eventAt) || !f.at || isBadIso(f.at)) return "";
@@ -7059,7 +7085,7 @@ function jobTimeline(j, s){
   s.media.forEach(m=>f.push({kind:"media", at:m.at, by:m.by, text:`${m.category||"Photo"} added${m.caption?" — "+m.caption:""}`}));
   s.materials.forEach(m=>f.push({kind:"material", at:m.at, by:m.by, text:`Expense: ${m.description} — ${money(lineTotal(m))}`}));
   s.help.forEach(h=>{ f.push({kind:"help", at:h.at, by:h.by, text:"Asked for help: "+h.message}); if (h.response) f.push({kind:"answer", at:h.resolvedAt||h.at, by:h.resolvedBy, text:"Answered: "+h.response}); });
-  f.sort((a,b)=>ts(tlAt(a))-ts(tlAt(b)));
+  f.sort((a,b)=>ts(tlSortAt(a))-ts(tlSortAt(b)) || ts(a.at)-ts(b.at)); /* round 1o: same time → saved first comes first */
   const wrap = el(`<div class="card"><div class="card-h"><div><h3>Timeline</h3><div class="hint">Everything that happened on this job, oldest first.</div></div></div></div>`);
   if (!f.length){ wrap.insertAdjacentHTML("beforeend", `<div class="hint">Nothing recorded yet.</div>`); return wrap; }
   const tl = el(`<div class="tl"></div>`); f.forEach(x=>tl.appendChild(timelineItem(x))); wrap.appendChild(tl);
@@ -7790,10 +7816,14 @@ function renderSettings(){
 }
 
 /* ------------------------------ AUDIT ------------------------------ */
+/* Round 1o W2: a timeline entry's row shows the event time (eventAt, else at) AND the time it was saved (at), its actor
+   (by) and — when another person's device wrote it — "recorded by". Rows are sorted with the timeline's key (tlSortAt,
+   newest first). Other rows: event time = saved time. */
 function auditRows(){
   const rows = [];
   S.jobs.forEach(j=>{ const s = sub(j.id);
-    s.events.forEach(e=>{ const t = timelineItem(Object.assign({kind:"event"}, e)).children[1].textContent; rows.push({at:e.at, by:e.by, what:`${j.refNumber}: ${t}`}); });
+    s.events.forEach(e=>{ const t = timelineItem(Object.assign({kind:"event"}, e)).children[1].textContent;
+      rows.push({at:tlAt(e), saved:e.at, sk:tlSortAt(e), by:e.by, rec:e.recordedBy && (e.recordedById||null)!==(e.byId||null) ? String(e.recordedBy) : "", what:`${j.refNumber}: ${t}`}); });
     s.materials.filter(m=>m.decidedAt).forEach(m=>rows.push({at:m.decidedAt, by:m.decidedBy, what:`${j.refNumber}: expense “${m.description}” ${m.status}`}));
     s.help.filter(h=>h.resolvedAt).forEach(h=>rows.push({at:h.resolvedAt, by:h.resolvedBy, what:`${j.refNumber}: answered help request`}));
   });
@@ -7801,18 +7831,18 @@ function auditRows(){
   S.equipment.forEach(e=>{ if (Array.isArray(e.ratingChanges)) e.ratingChanges.filter(c=>c && typeof c==="object").forEach(c=>rows.push({at:c.at, by:c.by, what:`Input rating changed · ${equipmentLabel(e)}: ${c.from||"?"} → ${c.to||"?"}`})); });
   objList(S.auditlog).forEach(a=>rows.push({at:a.at, by:a.by, what:String(a.what||"")}));
   S.hazards.forEach(h=>{ rows.push({at:h.at, by:h.by, what:`Red tag opened · ${equipmentLabel(equipmentById(h.equipmentId))}: ${h.description}`}); if (h.resolvedAt) rows.push({at:h.resolvedAt, by:h.clearRecordedBy||h.resolvedBy, what:`Red tag removed by ${h.resolvedBy||"—"} · ${h.correctiveAction||h.resolution||""}`}); });
-  return rows.sort((a,b)=>ts(b.at)-ts(a.at));
+  return rows.sort((a,b)=>ts(b.sk||b.at)-ts(a.sk||a.at) || ts(b.saved||b.at)-ts(a.saved||a.at));
 }
 function renderAudit(){
-  const wrap = el(`<div><div class="pagehead"><div><h1>Audit log</h1><div class="sub">Who did what, and when.</div></div><button class="btn" id="csv">${icon("download","sm")} Export CSV</button></div>
+  const wrap = el(`<div><div class="pagehead"><div><h1>Audit log</h1><div class="sub">Who did what, and when. Event time = when it happened; Saved = when the entry was written.</div></div><button class="btn" id="csv">${icon("download","sm")} Export CSV</button></div>
     <div class="callout warn" style="margin-bottom:12px">${icon("lock","sm")}<div>In this prototype the log is built in the browser. The real app must write it on the server so it can't be edited.</div></div>
     <input class="in" id="q" placeholder="Filter…" value="${esc(S.ui.auditQ)}" style="max-width:360px;margin-bottom:12px"><div id="t"></div></div>`);
   let list = [];
-  const draw = ()=>{ const q = S.ui.auditQ.toLowerCase(); list = auditRows().filter(r=>!q || (r.what+" "+r.by).toLowerCase().includes(q));
+  const draw = ()=>{ const q = S.ui.auditQ.toLowerCase(); list = auditRows().filter(r=>!q || (r.what+" "+r.by+" "+(r.rec||"")).toLowerCase().includes(q));
     const t = $("#t", wrap); t.innerHTML = "";
-    t.appendChild(list.length ? el(`<div class="card pad0"><div class="tablewrap"><table><thead><tr><th>When</th><th>What</th><th>By</th></tr></thead><tbody>${list.map(r=>`<tr><td style="white-space:nowrap">${esc(fmtDate(r.at))}</td><td>${esc(r.what)}</td><td>${esc(r.by||"")}</td></tr>`).join("")}</tbody></table></div></div>`) : el(`<div class="card">${emptyState("file","Nothing logged yet.")}</div>`)); };
+    t.appendChild(list.length ? el(`<div class="card pad0"><div class="tablewrap"><table><thead><tr><th>Event time</th><th>Saved</th><th>What</th><th>By</th><th>Recorded by</th></tr></thead><tbody>${list.map(r=>`<tr><td style="white-space:nowrap">${esc(fmtDate(r.at))}</td><td style="white-space:nowrap">${esc(fmtDate(r.saved||r.at))}</td><td>${esc(r.what)}</td><td>${esc(r.by||"")}</td><td>${esc(r.rec||"")}</td></tr>`).join("")}</tbody></table></div></div>`) : el(`<div class="card">${emptyState("file","Nothing logged yet.")}</div>`)); };
   $("#q", wrap).addEventListener("input", e=>{ S.ui.auditQ = e.target.value; draw(); });
-  $("#csv", wrap).addEventListener("click", ()=>{ downloadFile("saferoutine-audit.csv", toCSV([["When","What","By"]].concat(list.map(r=>[r.at, r.what, r.by])))); });
+  $("#csv", wrap).addEventListener("click", ()=>{ downloadFile("saferoutine-audit.csv", toCSV([["Event time","Saved","What","By","Recorded by"]].concat(list.map(r=>[r.at, r.saved||r.at, r.what, r.by, r.rec||""])))); });
   draw(); return wrap;
 }
 
@@ -10004,7 +10034,7 @@ async function resetExampleData(){
   if (mode!=="preview" || PREVIEW_FALLBACK) return false;
   /* Round 1l S3: pending timeline entries of the old example data go first (before any wait), and work already running
      (PEND_GEN) can't put them back. */
-  PEND_GEN++; HZ_IMMLOG.clear(); HZ_LATELOG.clear();
+  PEND_GEN++; HZ_IMMLOG.clear(); HZ_LATELOG.clear(); PEND_MOVED = "";
   const keepUser = S.userId;
   /* Only drafts made in preview for this example data are removed (never a real or older draft). */
   const pvJobs = new Set(S.jobs.map(x=>x.id)), pvHz = new Set(S.hazards.map(x=>x.id));
