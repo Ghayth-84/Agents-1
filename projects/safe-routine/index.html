@@ -6270,7 +6270,7 @@ function pendWarnBanner(){
   const CALL = "The office could not be told — call them now and ask them to add the line by hand.";
   const rtxt = rf ? `<b>${rf} safety timeline line(s) were refused by the server.</b> ${rfl.some(([nid])=> pendOfficeRefused(nid)) ? CALL : rfl.every(([, x])=> x.officeTold) ? "The office was told and they can add the line by hand." : "The office notice is being sent (tried again until it arrives) and they can add the line by hand."} This stays until the line is added — your work is not blocked.` : "";
   const qtxt = rq ? `${rq} refused safety timeline line(s): Office told — nothing more this phone can do. The line is kept and checked once an hour.` : "";
-  const txt2 = w2 ? `<b>${w2} safety timeline line(s) couldn't be saved for 7 days.</b> ${w2l.some(([nid])=> pendOfficeRefused(nid)) ? CALL : "The office was told and can add the line by hand."} Check your signal or sign-in. This stays until the line is saved — your work is not blocked.`
+  const txt2 = w2 ? `<b>${w2} safety timeline line(s) couldn't be saved for 7 days.</b> ${w2l.some(([nid])=> pendOfficeRefused(nid)) ? CALL : w2l.every(([, x])=> x.officeTold) ? "The office was told and can add the line by hand." : "The office is being told (tried again until it arrives) and can add the line by hand."} Check your signal or sign-in. This stays until the line is saved — your work is not blocked.`
     : w1 ? `<b>${w1} safety timeline line(s) couldn't be saved for 3 days</b> — check your signal or sign-in. It is tried again automatically.` : "";
   const txtAll = [rtxt, txt2, qtxt].filter(Boolean).join(" ");
   const stage = (w2 || rf) ? "2" : w1 ? "1" : rq ? "q" : "";
