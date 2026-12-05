@@ -239,7 +239,8 @@ Always (suggested, Not checked):
 - P2. Technicians and any other non-office people see only the information they need, when they need it, where they need it.
 - P3. Technicians see customer **initials** only (lists, calendar, and on jobs), and only while the job is available or in progress.
 - P4. Red tag: when the tech chooses "Red tag", the app asks the dispatcher for the full name. The red tag safety steps are
-  never blocked waiting for the name. (Open: may the tech also type the name the customer gives on site? — asked as A/B.)
+  never blocked waiting for the name. Owner chose A: the dispatcher adds the full name, OR the tech types the name the customer gives on site.
 - P5. Solo users are exempt from P3/P4: a Solo is both the main office and the technician, so a Solo sees full customer
   details on all their own jobs (the Solo business's own records). Other privacy safeguards (phone storage, lost-phone plan,
   breach log) still apply.
+- P6. Drafts (unsent typing) on a phone are deleted when the job is done (owner decision D8).
