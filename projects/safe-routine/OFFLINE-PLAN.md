@@ -43,8 +43,9 @@ Owner decisions still open:
 - D7: add a company workspace id to existing live data (one-time write).
 - D9 (DECIDED by owner, Dec 2026): a safety timeline line that keeps failing to save gets two warnings on the phone:
   first after 3 days, second 4 days later (7 days from the start). The line is never deleted (kept until saved).
-  Still open: what happens if both warnings are ignored (owner asked; Claude's recommendation: tell the office/managers,
-  keep a permanent banner, never block safety work, and let the office add the line by hand, which closes it).
+  After 7 days (owner chose A): a notice goes to the office/managers ("job X's safety timeline is missing a line"), a
+  permanent banner stays on the phone until it is solved, the office can add the line by hand ("added by hand in place
+  of the missing line"), which closes it. Technician work is NEVER blocked by this.
 - D8 (DECIDED by owner): form drafts on a phone are deleted when the job is done (completed — a cancelled job's drafts are deleted when the cancelled job is closed), on save,
   on Discard, when the job is reassigned away, and on "Reset example data". No extra day limit.
   Ids (ids only — no typed or customer data) are kept after Discard until the record is confirmed, or deleted with the
