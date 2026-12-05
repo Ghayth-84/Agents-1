@@ -5193,7 +5193,7 @@ function redTagPage(j, h, draft, rep){
       const hz = Object.assign({id}, rec); S.hazards.push(hz);
       finishOk();
       /* A "no red tag needed" check on a job without gas rules does not mark it (lead decision, R37). */
-      if (rec.status!=="no_tag" || gasRules(j)) await markGasRecords(j);
+      if (rec.status!=="no_tag" || gasRules(j)) await markGasRecords(j, rec.status==="no_tag" ? "Check saved, but the job's gas-records mark couldn't be written. Tell your supervisor before this job's trade is changed." : undefined);
       if (fromRep) await hzReportLink(fromRep.id, hz, j.id);
       const kept = await keepFiles(keepItems, id, j.id, at, who);
       await logEvent(j.id, "hazard", {note:(rec.status==="no_tag"?"Checked — no red tag needed: ":imm?"Immediate hazard: ":"Unsafe condition: ")+(rec.description||"(no description yet)")+(rec.incomplete?" · saved INCOMPLETE":"")+(startedBy?` · page started by ${startedBy.name}, saved by ${who}`:""), hazardId:id});
