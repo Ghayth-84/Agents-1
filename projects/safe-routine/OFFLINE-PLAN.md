@@ -65,3 +65,8 @@ Owner decisions still open:
 - To test on the real server before republishing: fixed-id notices/timeline entries need read + set permission on
   notifications/* and jobs/*/events/*; real error codes from window.claude.use("db") (the app falls back to message text).
 - Build D9 (warnings at 3 and 7 days, office notice, banner, add by hand).
+- D10 (DECIDED by owner, Dec 2026, option A): an IMMEDIATE report kept open again for a NEW reason gets its own
+  managers' notice and its own timeline line each time (one per cause, never twice for the same cause).
+- D11 (DECIDED by owner, Dec 2026): IMMEDIATE-hazard notices look unique and impossible to miss: their own colour,
+  hazard stripe, pulsing, warning icon + words (not colour only), stay until opened. Pulsing stops for people whose
+  phone asks for reduced motion (the colour and border stay).
