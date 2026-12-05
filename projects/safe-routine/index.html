@@ -1022,7 +1022,8 @@ const esc = s=>String(s??"").replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">"
 const now = ()=>new Date().toISOString();
 const uid = p=>p+"_"+Math.random().toString(36).slice(2,10);
 const DAY = 86400000;
-const ts = iso=>{ if (!iso) return 0; const t = new Date(iso).getTime(); return Number.isFinite(t) ? t : 0; }; /* round 1p: an invalid date sorts as 0, never NaN */
+const ts = iso=> iso ? new Date(iso).getTime() : 0; /* NaN for an unreadable date — many checks rely on it (badDate etc.). Sorts use tsSort. */
+const tsSort = iso=>{ const t = ts(iso); return Number.isFinite(t) ? t : 0; }; /* round 1q: sort-only key, never NaN */
 /* Any date that can't be read shows as "date can't be read" (never "Invalid Date"). */
 const BAD_DATE_TXT = "date can't be read";
 const isBadIso = iso=> isNaN(new Date(iso).getTime());
@@ -5553,7 +5554,7 @@ async function hzrLateUpdateTell(rep, cache, bg, form){
      is not known: the tell start (ctx.eventAt, set above). So the line never sorts above the red tag / close line. */
   { const start = ctx.eventAt;
     const hT = hzrChain(rep, cache).filter(x=> !hzrOpen(x) && hzrOlderEq(x, rep))
-      .map(x=> pendIso(x.status==="tagged" ? (x.linkedLaterAt || x.taggedAt) : x.status==="closed" ? x.closedAt : "") || start); /* round 1p: a link saved later counts from when it was saved */
+      .map(x=> (x.status==="tagged" ? (pendIso(x.linkedLaterAt) || pendIso(x.taggedAt)) : x.status==="closed" ? pendIso(x.closedAt) : "") || start); /* round 1p: a link saved later counts from when it was saved */
     const ev = [pendIso(cur.at), ...(hT.length ? hT : [start])].filter(Boolean).reduce((a, b)=> ts(b) > ts(a) ? b : a);
     ctx.eventAt = ev; }
   const ref = jobById(cur.jobId)?.refNumber || "a job";
@@ -7085,7 +7086,7 @@ function jobTimeline(j, s){
   s.media.forEach(m=>f.push({kind:"media", at:m.at, by:m.by, text:`${m.category||"Photo"} added${m.caption?" — "+m.caption:""}`}));
   s.materials.forEach(m=>f.push({kind:"material", at:m.at, by:m.by, text:`Expense: ${m.description} — ${money(lineTotal(m))}`}));
   s.help.forEach(h=>{ f.push({kind:"help", at:h.at, by:h.by, text:"Asked for help: "+h.message}); if (h.response) f.push({kind:"answer", at:h.resolvedAt||h.at, by:h.resolvedBy, text:"Answered: "+h.response}); });
-  f.sort((a,b)=>ts(tlSortAt(a))-ts(tlSortAt(b)) || ts(a.at)-ts(b.at)); /* round 1o: same time → saved first comes first */
+  f.sort((a,b)=>tsSort(tlSortAt(a))-tsSort(tlSortAt(b)) || tsSort(a.at)-tsSort(b.at)); /* round 1o: same time → saved first comes first */
   const wrap = el(`<div class="card"><div class="card-h"><div><h3>Timeline</h3><div class="hint">Everything that happened on this job, oldest first.</div></div></div></div>`);
   if (!f.length){ wrap.insertAdjacentHTML("beforeend", `<div class="hint">Nothing recorded yet.</div>`); return wrap; }
   const tl = el(`<div class="tl"></div>`); f.forEach(x=>tl.appendChild(timelineItem(x))); wrap.appendChild(tl);
@@ -7831,7 +7832,7 @@ function auditRows(){
   S.equipment.forEach(e=>{ if (Array.isArray(e.ratingChanges)) e.ratingChanges.filter(c=>c && typeof c==="object").forEach(c=>rows.push({at:c.at, by:c.by, what:`Input rating changed · ${equipmentLabel(e)}: ${c.from||"?"} → ${c.to||"?"}`})); });
   objList(S.auditlog).forEach(a=>rows.push({at:a.at, by:a.by, what:String(a.what||"")}));
   S.hazards.forEach(h=>{ rows.push({at:h.at, by:h.by, what:`Red tag opened · ${equipmentLabel(equipmentById(h.equipmentId))}: ${h.description}`}); if (h.resolvedAt) rows.push({at:h.resolvedAt, by:h.clearRecordedBy||h.resolvedBy, what:`Red tag removed by ${h.resolvedBy||"—"} · ${h.correctiveAction||h.resolution||""}`}); });
-  return rows.sort((a,b)=>ts(b.sk||b.at)-ts(a.sk||a.at) || ts(b.saved||b.at)-ts(a.saved||a.at));
+  return rows.sort((a,b)=>tsSort(b.sk||b.at)-tsSort(a.sk||a.at) || tsSort(b.saved||b.at)-tsSort(a.saved||a.at));
 }
 function renderAudit(){
   const wrap = el(`<div><div class="pagehead"><div><h1>Audit log</h1><div class="sub">Who did what, and when. Event time = when it happened; Saved = when the entry was written.</div></div><button class="btn" id="csv">${icon("download","sm")} Export CSV</button></div>
