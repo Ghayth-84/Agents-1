@@ -83,3 +83,5 @@ Owner decisions still open:
   "the app told me nothing"). The alarm must NOT be noisy (people keep working; no embarrassment in front of the house
   owner): gentle chime, every 30 s until opened, vibration; "Silence sound 15 min" (sound only, recorded on the notice).
   After a reload, an unopened IMMEDIATE notice rings again.
+  Colours (owner, Dec 2026): hazard = RED (like a red tag). SAFETY = red family; IMMEDIATE = deeper red + hazard stripes
+  + a light sheen moving around the border (no movement with reduced motion). Alarm stays reasonable (gas areas).
