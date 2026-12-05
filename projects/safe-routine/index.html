@@ -708,6 +708,39 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 .notif:hover{background:var(--surface2)}
 .notif.unread{background:color-mix(in srgb, var(--brand-blue) 8%, transparent)}
 .notif .nd{width:8px; height:8px; border-radius:50%; background:var(--brand-blue); margin-top:6px; flex:none}
+/* D11 (owner, Dec 2026): two safety levels of notices. Level 1 IMMEDIATE: own magenta colour (used nowhere else), a yellow /
+   black hazard-stripe edge, a thick border, icon + "IMMEDIATE HAZARD", a pulsing glow while unread. Level 2 SAFETY: own teal
+   colour, shield icon + "SAFETY", a softer, slower pulse while unread. Reduced motion: no pulsing — colour, stripe and the
+   thick border stay. */
+:root{--imm:#a10069; --imm-bg:#fde6f3; --imm-ink:#ffffff; --safe:#006f78; --safe-bg:#e0f4f5; --safe-ink:#ffffff}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){--imm:#ff62c6; --imm-bg:#3b0b2c; --imm-ink:#1b0013; --safe:#3fd0da; --safe-bg:#0a2d33; --safe-ink:#00191c} }
+:root[data-theme="dark"]{--imm:#ff62c6; --imm-bg:#3b0b2c; --imm-ink:#1b0013; --safe:#3fd0da; --safe-bg:#0a2d33; --safe-ink:#00191c}
+.hzstripe{background:repeating-linear-gradient(45deg,#ffd400 0 7px,#111 7px 14px)}
+.notif.lv-imm{position:relative; background:var(--imm-bg); border:3px solid var(--imm); padding-left:24px; margin:4px 0 8px}
+.notif.lv-imm::before{content:""; position:absolute; left:0; top:0; bottom:0; width:13px; border-radius:6px 0 0 6px; background:repeating-linear-gradient(45deg,#ffd400 0 7px,#111 7px 14px)}
+.notif.lv-imm:hover{background:var(--imm-bg)}
+.notif.lv-imm.unread{animation:immpulse 1.1s ease-in-out infinite}
+.notif.lv-safe{background:var(--safe-bg); border:2px solid var(--safe); border-left-width:7px; margin:4px 0 8px}
+.notif.lv-safe:hover{background:var(--safe-bg)}
+.notif.lv-safe.unread{animation:safepulse 2.8s ease-in-out infinite}
+.lvtag{display:inline-flex; align-items:center; gap:5px; font-weight:800; font-size:12px; letter-spacing:.06em; border-radius:6px; padding:2px 8px; margin-bottom:4px}
+.lvtag svg{width:14px; height:14px; stroke-width:2.6}
+.lv-imm .lvtag{background:var(--imm); color:var(--imm-ink)}
+.lv-safe .lvtag{background:var(--safe); color:var(--safe-ink)}
+.notif.lv-imm .nd{background:var(--imm)} .notif.lv-safe .nd{background:var(--safe)}
+@keyframes immpulse{0%,100%{box-shadow:0 0 0 0 transparent}50%{box-shadow:0 0 0 5px color-mix(in srgb, var(--imm) 40%, transparent), 0 0 20px color-mix(in srgb, var(--imm) 60%, transparent)}}
+@keyframes safepulse{0%,100%{box-shadow:0 0 0 0 transparent}50%{box-shadow:0 0 0 3px color-mix(in srgb, var(--safe) 30%, transparent)}}
+#immBan{flex:none; position:relative; z-index:29; display:flex; align-items:center; gap:10px; width:calc(100% - 48px); margin:10px 24px 0; padding:10px 14px 10px 26px; border:3px solid var(--imm); border-radius:10px; background:var(--imm-bg); color:var(--text); font:inherit; font-weight:700; text-align:left; cursor:pointer; overflow:hidden; animation:immpulse 1.1s ease-in-out infinite}
+#immBan::before{content:""; position:absolute; left:0; top:0; bottom:0; width:14px; background:repeating-linear-gradient(45deg,#ffd400 0 7px,#111 7px 14px)}
+#immBan .lvtag{background:var(--imm); color:var(--imm-ink); margin:0; flex:none}
+#immBan .bt{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600}
+#immBan[hidden],#pendWarn[hidden]{display:none}
+#pendWarn{flex:none; margin:10px calc(24px + env(safe-area-inset-right,0px)) 0 24px}
+#bellBtn.bell-imm{border:2px solid var(--imm); animation:immpulse 1.1s ease-in-out infinite}
+#bellBtn.bell-imm .dot{background:var(--imm); color:var(--imm-ink)}
+#bellBtn.bell-safe{border:2px solid var(--safe); animation:safepulse 2.8s ease-in-out infinite}
+#bellBtn.bell-safe .dot{background:var(--safe); color:var(--safe-ink)}
+@media (prefers-reduced-motion: reduce){ .notif.lv-imm.unread,.notif.lv-safe.unread,#immBan,#bellBtn.bell-imm,#bellBtn.bell-safe{animation:none!important} }
 .palette{width:min(620px,100%); align-self:flex-start; margin-top:10vh; background:var(--surface); border:1px solid var(--border); border-radius:16px; box-shadow:var(--shadow-lg); overflow:hidden; animation:pop .15s ease}
 .palette .pin{display:flex; align-items:center; gap:10px; padding:14px 16px; border-bottom:1px solid var(--border)}
 .palette .pin input{border:0; background:transparent; flex:1; font-size:16px; outline:none}
@@ -743,6 +776,8 @@ body:has(#setup) #setup{padding-top:calc(var(--banner-h,0px) + 24px)}
   #banner{margin:8px calc(12px + env(safe-area-inset-right,0px)) 0 calc(12px + env(safe-area-inset-left,0px)); padding:6px 10px; font-size:12px; line-height:1.35; gap:4px}
   #banner .long{display:none} #banner .short{display:inline}
   #pendNote{margin:8px calc(12px + env(safe-area-inset-right,0px)) 0 calc(12px + env(safe-area-inset-left,0px))}
+  #pendWarn{margin:8px calc(12px + env(safe-area-inset-right,0px)) 0 calc(12px + env(safe-area-inset-left,0px))}
+  #immBan{width:calc(100% - 24px); margin:8px 12px 0; padding:8px 10px 8px 24px; font-size:13px}
   /* The tab bar is in the frame below #main, so #main needs no room for it. */
   #main{padding:16px calc(16px + env(safe-area-inset-right,0px)) 24px calc(16px + env(safe-area-inset-left,0px))}
   .g2,.g3{grid-template-columns:minmax(0,1fr)}
@@ -811,7 +846,9 @@ body:has(#setup) #setup{padding-top:calc(var(--banner-h,0px) + 24px)}
   <div id="mainwrap">
     <header id="top"></header>
     <div id="banner" hidden></div>
+    <button type="button" id="immBan" hidden></button>
     <div id="pendNote" class="callout warn" role="status" hidden></div>
+    <div id="pendWarn" class="callout bad" role="alert" hidden></div>
     <main id="main"></main>
     <nav id="tabbar" aria-label="Main navigation"></nav>
   </div>
@@ -1345,7 +1382,7 @@ async function loadAll(){
     /* A failed read keeps what was already loaded instead of replacing it with an empty list. */
     names.forEach((n,i)=>{ if (snaps[i]) S[n] = keepSafe(snaps[i].docs).map(d=>Object.assign({id:d.id}, d.data())); });
     const ns = await tryGet("notifications", db.collection("notifications").orderBy("at","desc").limit(100).get());
-    if (ns) S.notifications = keepSafe(ns.docs).map(d=>Object.assign({id:d.id}, d.data()));
+    if (ns){ S.notifications = keepSafe(ns.docs).map(d=>Object.assign({id:d.id}, d.data())); alertPrime(); } /* D11: these don't ring */
     /* Van stock: one record per person ({items:[…]}). A failed read keeps the lists already loaded. */
     const vs = await tryGet("van stock", db.collection("vanstock").get());
     if (vs){ const v = {}; keepSafe(vs.docs).forEach(d=>{ v[d.id] = objList((d.data()||{}).items); }); S.van = v; }
@@ -2132,7 +2169,7 @@ async function logEventOnce(jobId, eid, type, extra, quiet, actor){
   /* Round 1n W2: a stored pending entry wins as ONE whole record (note, report id, actor, event time). */
   const sto = /^(immkept|lateupd)_/.test(eid) ? await pendStored(jobId, eid) : null;
   const act = sto || (actor && actor.byId!==undefined ? {by:actor.by||"", byId:actor.byId||null, eventAt:pendIso(actor.eventAt)} : who);
-  const ext = sto ? Object.assign({}, extra||{}, {note:sto.note}, (sto.keptId||sto.repId) ? {hzReportId:sto.keptId||sto.repId} : {}) : (extra||{});
+  const ext = sto ? Object.assign({}, extra||{}, {note:sto.note}, (sto.keptId||sto.repId) ? {hzReportId:sto.keptId||sto.repId} : {}, sto.causeId ? {causeReportId:sto.causeId} : {}) : (extra||{});
   /* Round 1n W3: eventAt = when the event happened; at = when this entry is written. */
   const rec = Object.assign({type, at:now(), by:act.by, byId:act.byId, recordedBy:who.by, recordedById:who.byId}, act.eventAt ? {eventAt:act.eventAt} : {}, ext);
   const path = "jobs/"+jobId+"/events/"+eid;
@@ -2154,8 +2191,18 @@ async function logEventOnce(jobId, eid, type, extra, quiet, actor){
   if (!evs.some(e=>e && e.id===eid)) evs.push(Object.assign({}, r.existed ? (r.data||rec) : rec, {id:eid}));
   return true;
 }
+/* D11 (owner, Dec 2026): the safety level of a notice. "immediate" (level 1): IMMEDIATE-hazard notices; "safety" (level 2):
+   every other safety notice (red tags, hazard reports, gas off / restore, leak test failed / inconclusive, missing safety
+   timeline lines…). Set as `level` when a notice is created (by the caller, else from its text); old notices without the
+   field are read from their text. A notice whose text says IMMEDIATE HAZARD is always level 1. */
+const NOTE_IMM_RX = /IMMEDIATE HAZARD|IMMEDIATE hazard report|MAIN GAS OFF(?! cleared)/;
+const NOTE_SAFE_RX = /red[- ]tag|hazard|gas (?:is )?(?:off|shut|restor)|shut-off|leak test|carbon monoxide|unsafe|written notice|safety timeline/i;
+const noticeLevelOf = msg=>{ const m = String(msg||""); return NOTE_IMM_RX.test(m) ? "immediate" : (NOTE_SAFE_RX.test(m) || /\bCO\b/.test(m)) ? "safety" : ""; };
+const noticeLevel = n=>{ if (!n) return ""; if (n.kind==="pendwarn") return "safety"; /* D9: quotes the line's text — always level 2 */
+  const t = noticeLevelOf(n.message); return n.level==="immediate" || t==="immediate" ? "immediate" : n.level==="safety" || t==="safety" ? "safety" : ""; };
+const withLevel = (rec, message)=>{ const lv = rec.kind==="pendwarn" ? "safety" : noticeLevel(Object.assign({}, rec, {message})); if (lv) rec.level = lv; else delete rec.level; return rec; };
 async function notify(message, target){
-  const rec = Object.assign({message, at:now(), readBy:[], fromId:me()?.id||null}, target||{});
+  const rec = withLevel(Object.assign({message, at:now(), readBy:[], fromId:me()?.id||null}, target||{}), message);
   const id = await addDoc("notifications", rec, "Saved, but the notification couldn't be sent.");
   if (!id) return false;
   S.notifications.unshift(Object.assign({id}, rec));
@@ -2227,7 +2274,7 @@ function noteFail(nid, kind, rep, noToast){
 async function notifyOnce(nid, message, target, opts){
   if (NOTE_OK.has(nid)) return {ok:true, created:false, at:NOTE_AT.get(nid)||null};
   if (opts?.bg && !noteDue(nid)) return {ok:false, created:false, skipped:true};
-  const rec = Object.assign({message, at:now(), readBy:[], fromId:null}, target||{});
+  const rec = withLevel(Object.assign({message, at:now(), readBy:[], fromId:null}, target||{}), message);
   const path = "notifications/"+nid;
   (NOTE_TRIED.get(nid) || NOTE_TRIED.set(nid, new Set()).get(nid)).add(rec.at);
   const r = typeof db.runTransaction==="function" ? await noteCreateTx(path, rec) : await createDocR(path, rec, true, true);
@@ -2896,7 +2943,7 @@ function applyTheme(){
 let RENDER_HELD = 0, RENDER_WANTED = false, SCROLL_WANTED = false;
 function render(){
   if (RENDER_HELD){ RENDER_WANTED = true; return; }
-  applyTheme(); renderSide(); renderTop(); renderBanner(); renderTabbar(); renderMain(); try{ pendLogNoteUpd(); }catch(e){ console.error(e); }
+  applyTheme(); renderSide(); renderTop(); renderBanner(); renderTabbar(); renderMain(); try{ pendLogNoteUpd(); pendWarnBanner(); }catch(e){ console.error(e); }
 }
 /* Same protection as renderMain: an error in one record shows a short message instead of stopping the app. */
 function safeDraw(sel, fn, what){
@@ -2904,7 +2951,8 @@ function safeDraw(sel, fn, what){
   catch(e){ console.error(e); const n = $(sel); if (n) n.innerHTML = `<div class="hint" style="padding:8px">Something went wrong showing ${esc(what)}. ${esc(e.message)}</div>`; }
 }
 function renderSide(){ safeDraw("#side", drawSide, "the menu"); }
-function renderTop(){ safeDraw("#top", drawTop, "the top bar"); try{ renderLive(); }catch(e){ console.error(e); } }
+function renderTop(){ safeDraw("#top", drawTop, "the top bar"); try{ renderLive(); }catch(e){ console.error(e); }
+  try{ renderImmBanner(); safetyAlertTick(); }catch(e){ console.error(e); } }
 function renderTabbar(){ safeDraw("#tabbar", drawTabbar, "the menu"); }
 function pageTitle(){
   if (S.view.jobId){ const j = jobById(S.view.jobId); return j ? j.refNumber : "Job"; }
@@ -2935,6 +2983,8 @@ function isDark(){
 }
 function drawTop(){
   const top = $("#top"); const unread = unreadCount();
+  /* D11: the bell shows the safety style while a level-1 (or else level-2) notice is unread. */
+  const unr = myNotifs().filter(n=>!isRead(n)), bellLv = unr.some(n=>noticeLevel(n)==="immediate") ? "immediate" : unr.some(n=>noticeLevel(n)==="safety") ? "safety" : "";
   const dark = isDark();
   top.innerHTML = `
     ${S.view.jobId||S.view.equipmentId||S.view.customerId ? `<button class="iconbtn" id="topBack" aria-label="Back">${icon("back")}</button>` : ""}
@@ -2943,7 +2993,7 @@ function drawTop(){
     <div class="spacer"></div>
     <button class="searchbtn" id="openSearch" aria-label="Search">${icon("search","sm")}<span>Search jobs, customers, equipment</span><kbd>Ctrl K</kbd></button>
     <button class="iconbtn" id="modeBtn" aria-label="Toggle light or dark">${icon(dark?"sun":"moon")}</button>
-    <button class="iconbtn" id="bellBtn" aria-label="Notifications">${icon("bell")}${unread?`<span class="dot">${unread}</span>`:""}</button>`;
+    <button class="iconbtn ${bellLv==="immediate"?"bell-imm":bellLv==="safety"?"bell-safe":""}" id="bellBtn" aria-label="Notifications${bellLv==="immediate"?" — IMMEDIATE HAZARD unread":bellLv==="safety"?" — safety notice unread":""}">${icon("bell")}${unread?`<span class="dot">${unread}</span>`:""}</button>`;
   $("#openSearch").addEventListener("click", openPalette);
   $("#bellBtn").addEventListener("click", openNotifications);
   /* Only switch the theme attribute — no re-render, so anything typed on the page stays. */
@@ -3026,6 +3076,7 @@ function openMoreSheet(rest){
   $("input", snd).addEventListener("change", e=>lsSet("sr_sound", e.target.checked?"on":"off"));
   $("button", snd).addEventListener("click", ev=>{ ev.preventDefault(); playChime("message"); });
   body.appendChild(snd);
+  body.appendChild(safetySoundToggle()); /* D11 */
   if (mode==="preview" && !PREVIEW_FALLBACK){
     const rb = el(`<button type="button" class="btn danger block" id="rsb2" style="margin-top:12px">Reset to example data (preview only)</button>`);
     rb.addEventListener("click", withBusy(rb, ()=>resetExampleData(), {noUser:true}));
@@ -3161,22 +3212,102 @@ function openLightbox(m){
 }
 
 /* Notifications drawer */
+/* D11: unread level-1 (IMMEDIATE) notices first, then unread level-2 (SAFETY), then the rest in their usual order. */
+const noticeRank = n=>{ if (isRead(n)) return 2; const l = noticeLevel(n); return l==="immediate" ? 0 : l==="safety" ? 1 : 2; };
+const noticeSorted = list=> list.map((n, i)=>[n, i]).sort((a, b)=> noticeRank(a[0])-noticeRank(b[0]) || a[1]-b[1]).map(x=>x[0]);
+const noticeTag = lv=> lv==="immediate" ? `<div class="lvtag">${icon("alert","sm")} IMMEDIATE HAZARD</div>` : lv==="safety" ? `<div class="lvtag">${icon("shield","sm")} SAFETY</div>` : "";
+/* Opening a notice = marked read for this person (as before), then its job. */
+function openNotice(n){ markRead([n]); if (n.jobId && jobById(n.jobId)) openJob(n.jobId); else { closeOverlay(); render(); } }
 function openNotifications(){
-  const list = myNotifs();
+  const list = noticeSorted(myNotifs());
   const ov = el(`<div class="overlay" style="justify-content:flex-end;padding:0"></div>`);
   const d = el(`<aside class="drawer"><div class="dh"><h3>Notifications</h3><div class="row"><button class="btn sm" id="markAll">Mark all read</button><button class="btn ghost sm" data-close>${icon("x")}</button></div></div><div class="db"></div></aside>`);
   const body = $(".db", d);
   if (!list.length) body.innerHTML = emptyState("bell","You're all caught up.");
   list.forEach(n=>{
-    const r = el(`<div class="notif ${isRead(n)?"":"unread"}">${isRead(n)?'<span style="width:8px"></span>':'<span class="nd"></span>'}<div style="flex:1"><div>${esc(n.message)}</div><div class="tiny faint">${esc(ago(n.at))}</div></div>${n.jobId?icon("chev","sm"):""}</div>`);
-    r.addEventListener("click", ()=>{ markRead([n]); if (n.jobId && jobById(n.jobId)) openJob(n.jobId); else { closeOverlay(); render(); } });
+    const lv = noticeLevel(n), rd = isRead(n);
+    const r = el(`<div class="notif ${rd?"":"unread"} ${lv==="immediate"?"lv-imm":lv==="safety"?"lv-safe":""}" data-lv="${lv||"normal"}" data-nid="${esc(String(n.id||""))}">${rd?'<span style="width:8px"></span>':'<span class="nd"></span>'}<div style="flex:1;min-width:0">${noticeTag(lv)}<div>${esc(n.message)}</div><div class="tiny faint">${esc(ago(n.at))}</div></div>${n.jobId?icon("chev","sm"):""}</div>`);
+    r.addEventListener("click", ()=>openNotice(n));
+    /* D9: the office can add a missing safety line from the notice. */
+    if (pendWarnOk(n) && !n.resolvedAt && canAddByHand()){
+      const b = el(`<button type="button" class="btn sm danger solid mt" data-addhand>Add the missing line by hand</button>`);
+      b.addEventListener("click", e=>{ e.stopPropagation(); });
+      b.addEventListener("click", withBusy(b, async ()=>{ if (await pendAddByHand(n)){ closeOverlay(); render(); } }));
+      $("div[style]", r).appendChild(b);
+    } else if (pendWarnOk(n) && n.resolvedAt) $("div[style]", r).appendChild(el(`<div class="tiny faint">Line ${n.resolvedHow==="found"?"found saved":"added by hand"} by ${esc(n.resolvedBy||"?")} · ${esc(fmtDate(n.resolvedAt))}</div>`));
     body.appendChild(r);
   });
+  /* D11: the safety alert sound — a setting on this device only (default on). */
+  body.appendChild(safetySoundToggle());
   ov.appendChild(d); ov.addEventListener("click", e=>{ if (e.target===ov) closeOverlay(); });
   $$("[data-close]", d).forEach(b=>b.addEventListener("click", closeOverlay));
-  $("#markAll", d).addEventListener("click", ()=>{ markRead(list.filter(n=>!isRead(n))); closeOverlay(); render(); });
+  /* D11: an IMMEDIATE-hazard notice stays until it is opened — "Mark all read" leaves it. */
+  $("#markAll", d).addEventListener("click", ()=>{ markRead(list.filter(n=>!isRead(n) && noticeLevel(n)!=="immediate")); closeOverlay(); render(); });
   clearOverlays(); $("#overlays").appendChild(ov);
 }
+/* D11: "Safety alert sound" on / off (this device; default ON). Vibration is not affected. */
+const safetySoundOn = ()=> lsGet("sr_safety_sound")!=="off";
+function safetySoundToggle(){
+  const t = el(`<label class="check" data-safetysound style="margin-top:12px;align-items:center"><input type="checkbox" ${safetySoundOn()?"checked":""}><span style="flex:1">Safety alert sound (this device)</span><button type="button" class="btn sm">Test</button></label>`);
+  $("input", t).addEventListener("change", e=>lsSet("sr_safety_sound", e.target.checked?"on":"off"));
+  $("button", t).addEventListener("click", ev=>{ ev.preventDefault(); safetyTone("immediate", true); });
+  return t;
+}
+/* D11: the pulsing top banner — unread IMMEDIATE-hazard notices addressed to this person, until each is opened. */
+function renderImmBanner(){
+  const b = document.getElementById("immBan"); if (!b) return;
+  const imm = S.userId ? myNotifs().filter(n=> !isRead(n) && noticeLevel(n)==="immediate") : [];
+  b.hidden = !imm.length;
+  if (!imm.length){ b.innerHTML = ""; b._n = null; return; }
+  const n = imm[0]; b._n = n;
+  b.setAttribute("aria-label", "IMMEDIATE HAZARD — tap to open");
+  b.innerHTML = `<span class="lvtag">${icon("alert","sm")} IMMEDIATE HAZARD</span><span class="bt">— tap to open${imm.length>1?` (${imm.length})`:""}: ${esc(String(n.message||"").slice(0,160))}</span>`;
+  if (!b._wired){ b._wired = true; b.addEventListener("click", ()=>{ if (b._n) openNotice(b._n); }); }
+}
+/* D11: sound and vibration when a NEW unread safety notice arrives while the page is open (notices already there when the
+   data was loaded don't ring). Level 1: a distinct short tone, repeated about every 10 s until it is opened, and a vibration
+   pattern. Level 2: one softer tone and a short vibration, once. Sound only after the first tap (browser rule) and never when
+   "Safety alert sound" is off; vibration only where the phone supports it (not iPhone). Never throws. */
+const ALERT_KNOWN = new Set(); let ALERT_LAST_RING = 0;
+const ALERT_RING_MS = 10000;
+function alertPrime(){ objList(S.notifications).forEach(n=>{ if (n && n.id) ALERT_KNOWN.add(n.id); }); }
+let SAFETY_AC = null;
+function safetyAc(){
+  try{ const C = window.AudioContext || window.webkitAudioContext; if (!C) return null;
+    if (typeof audioCtx!=="undefined" && audioCtx) return audioCtx;
+    SAFETY_AC = SAFETY_AC || new C(); return SAFETY_AC; }catch(e){ return null; }
+}
+const SAFETY_TONES = {immediate:{type:"square", gain:0.16, notes:[[988,0,.14],[740,.16,.14],[988,.32,.14],[740,.48,.22]]}, safety:{type:"sine", gain:0.1, notes:[[660,0,.35]]}};
+function safetyTone(lv, test){
+  try{
+    if (!safetySoundOn() && !test) return false;
+    const ac = safetyAc(); if (!ac) return false;
+    if (ac.state==="suspended" && typeof ac.resume==="function"){ const pr = ac.resume(); if (pr && pr.catch) pr.catch(()=>{}); }
+    const T = SAFETY_TONES[lv]||SAFETY_TONES.safety, t0 = ac.currentTime||0;
+    const out = ac.createGain(); out.gain.value = T.gain; out.connect(ac.destination);
+    T.notes.forEach(([f, d, len])=>{ const o = ac.createOscillator(); o.type = T.type; o.frequency.value = f; o.connect(out); o.start(t0+d); o.stop(t0+d+len); });
+    return true;
+  }catch(e){ return false; }
+}
+function safetyBuzz(lv){ try{ if (typeof navigator.vibrate==="function") navigator.vibrate(lv==="immediate" ? [300,120,300,120,600] : 150); }catch(e){} }
+function safetyAlertTick(){
+  try{
+    if (!S.userId) return;
+    const mine = myNotifs(), fresh = mine.filter(n=> n && n.id && !ALERT_KNOWN.has(n.id));
+    objList(S.notifications).forEach(n=>{ if (n && n.id && !mine.includes(n)) ALERT_KNOWN.add(n.id); }); /* not for this person: never rings later */
+    fresh.forEach(n=> ALERT_KNOWN.add(n.id));
+    const nw = fresh.filter(n=> !isRead(n));
+    const newImm = nw.filter(n=> noticeLevel(n)==="immediate"), newSafe = nw.filter(n=> noticeLevel(n)==="safety");
+    nw.filter(n=> noticeLevel(n)==="immediate").forEach(n=> ALERT_RINGING.add(n.id));
+    const ringing = mine.filter(n=> ALERT_RINGING.has(n.id) && !isRead(n));
+    [...ALERT_RINGING].forEach(id=>{ if (!ringing.some(n=>n.id===id)) ALERT_RINGING.delete(id); });
+    const t = Date.now();
+    if (newImm.length || (ringing.length && t-ALERT_LAST_RING >= ALERT_RING_MS-500)){ ALERT_LAST_RING = t; safetyTone("immediate"); safetyBuzz("immediate"); }
+    else if (newSafe.length){ safetyTone("safety"); safetyBuzz("safety"); }
+  }catch(e){ console.error("safety alert", e); }
+}
+const ALERT_RINGING = new Set();
+setInterval(safetyAlertTick, ALERT_RING_MS);
 /* One combined error message, not one per failed notification. */
 async function markRead(items){
   /* A turned-off or deleted account must not write (quiet: no toast if offline; freshMe acts on a turned-off account). */
@@ -4881,8 +5012,8 @@ function leakForm(j){
     Object.assign(j, patch);
     await logEvent(j.id, "leak", {note:lt.result});
     const k = leakResultKind(lt);
-    if (k==="fail") await notify(`Leak test FAILED on ${j.refNumber}.`, {toRole:"managers", jobId:j.id});
-    else if (k==="inconclusive") await notify(`Leak test INCONCLUSIVE on ${j.refNumber} — re-check needed.`, {toRole:"managers", jobId:j.id});
+    if (k==="fail") await notify(`Leak test FAILED on ${j.refNumber}.`, {toRole:"managers", jobId:j.id, level:"safety"});
+    else if (k==="inconclusive") await notify(`Leak test INCONCLUSIVE on ${j.refNumber} — re-check needed.`, {toRole:"managers", jobId:j.id, level:"safety"});
     draftDone(b); closeOverlay(); toast("Leak test recorded."); renderMain();
   });
 }
@@ -5333,10 +5464,11 @@ function hazardReportForm(j, draft){
        notice replaces "HAZARD REPORT UPDATED" for the managers / owner; if it couldn't be sent, the normal notice is sent). */
     let lateTold = false;
     /* W4 (round 1g): the supervisor / G2/G1s are told first; only the managers / owner notice waits for the late-update check. */
-    for (const uid2 of tg.users) (await notify(msg, {toUser:uid2, jobId:j.id})) ? sent++ : nf++;
+    const lvl = rec.immediate ? "immediate" : "safety"; /* D11 */
+    for (const uid2 of tg.users) (await notify(msg, {toUser:uid2, jobId:j.id, level:lvl})) ? sent++ : nf++;
     if (rec.followUpOf){ const par = await hzReportRead(String(rec.followUpOf), true); if (par) hzReportStore(par.id, par, {}); lateTold = await hzrLateUpdateTell(objList(S.hzreports).find(x=>x.id===id), null, false, true); }
     let mgrFail = false;
-    for (const r of tg.roles){ const mgr = r==="managers" || r==="owner"; if (lateTold && mgr){ sent++; continue; } if (await notify(msg, {toRole:r, jobId:j.id})) sent++; else { nf++; if (mgr) mgrFail = true; } }
+    for (const r of tg.roles){ const mgr = r==="managers" || r==="owner"; if (lateTold && mgr){ sent++; continue; } if (await notify(msg, {toRole:r, jobId:j.id, level:lvl})) sent++; else { nf++; if (mgr) mgrFail = true; } }
     /* Round 1i: the server refused the "needs review" notice (not retried). Say what the managers really got: the normal
        notice above, or nothing (then: call them now). */
     /* Round 1j: "the office" — with no valid supervisor the normal notice goes to the owner, not the managers. An expired
@@ -5454,7 +5586,7 @@ async function hzrCloseChain(r, p, jobId, opts){
     const cur = await hzReportRead(x.id, true); if (!cur){ failed.push(x.id); continue; }
     if (!hzrOpen(cur)){ hzReportStore(x.id, cur, {}); continue; }
     if (!hzrOlderEq(Object.assign({}, cur, {id:x.id}), r)){ hzReportStore(x.id, cur, {}); continue; }
-    if (cur.immediate && (p.status==="closed" || !(hz && isImmediate(hz)))){ hzReportStore(x.id, cur, {}); kept.push(x.id); const tk = await hzrImmKeptTell(x.id, r, p, jobId, cur, quiet); if (!tk) untold.push(x.id); else { if (tk==="before") before.push(x.id); if (!NOTE_LOGGED.has("immkept_"+x.id)) unlogged.push(x.id); } continue; }
+    if (cur.immediate && (p.status==="closed" || !(hz && isImmediate(hz)))){ hzReportStore(x.id, cur, {}); kept.push(x.id); const tk = await hzrImmKeptTell(x.id, r, p, jobId, cur, quiet); if (!tk) untold.push(x.id); else { if (tk==="before") before.push(x.id); if (!NOTE_LOGGED.has(immNidOf(x.id, r.id))) unlogged.push(x.id); } continue; }
     const p2 = Object.assign({}, p, {chainNote:`closed with update ${r.id}`, chainOf:r.id});
     if (!(await writeDoc("hzreports/"+x.id, p2, true, true))){ failed.push(x.id); continue; }
     hzReportStore(x.id, cur, p2); closed++;
@@ -5473,8 +5605,8 @@ async function hzrCloseChain(r, p, jobId, opts){
   const toldNow = kept.filter(k=> !untold.includes(k) && !before.includes(k));
   /* Round 1i: a notice the server refused is not retried on this page — say so (never "it will be retried"). */
   /* Round 1j S2 / 1k W1: an expired sign-in is said as such (not "the server refused"); it is retried every 10 minutes. */
-  const refusedIds = untold.filter(k=> NOTE_RETRY.get("immkept_"+k)?.refused);
-  const authIds = untold.filter(k=> !refusedIds.includes(k) && NOTE_RETRY.get("immkept_"+k)?.auth);
+  const refusedIds = untold.filter(k=> NOTE_RETRY.get(immNidOf(k, r.id))?.refused);
+  const authIds = untold.filter(k=> !refusedIds.includes(k) && NOTE_RETRY.get(immNidOf(k, r.id))?.auth);
   const retryIds = untold.filter(k=> !refusedIds.includes(k) && !authIds.includes(k));
   const toldTxt = (toldNow.length ? (toldNow.length===kept.length ? " The managers were told." : ` The managers were told about ${toldNow.join(", ")}.`) : "")
     + (before.length ? ` The managers were already told about report ${before.join(", ")} earlier.` : "")
@@ -5498,18 +5630,65 @@ const hzrToldFlag = async (repId, key)=>{ const v = now(); if (!(await writeDoc(
    Returns "told" (sent now), "before" (the notice was already there — sent earlier) or false (not confirmed).
    Round 1i: the timeline entry has the fixed id immkept_<report id>; if it is not written yet, the notice id gets the growing
    wait (noteFail, not a refusal) and the caller (hzrCloseChain) lists it as unlogged, so it is retried (HZ_UNTOLD). */
+/* D10 (owner, Dec 2026): one managers' notice and one timeline line PER CAUSE. Id: immkept_<kept report>_<cause report>
+   (the cause = the report closed as not a hazard, or the report a non-immediate red tag was written from). The same cause
+   always gets the same id (never sent twice); a new cause gets its own notice and line.
+   Old records (before D10) have the id immkept_<kept report>: they count as sent for the cause they name (causeReportId /
+   rep field, else read from the notice / line text). If the cause can't be read, the old record covers the FIRST cause only
+   (the earliest handled report of the chain that could keep it; if that isn't known, the first cause tried on this page).
+   When an old record covers this cause, the old id is used for this cause (notice, line, pending copy), so it is one record. */
+const immNid = (keptId, causeId)=> "immkept_"+keptId+"_"+causeId;
+const IMM_NID = new Map(); /* "<kept>|<cause>" → the id in use (new or old) once known on this page */
+const immNidOf = (keptId, causeId)=> IMM_NID.get(keptId+"|"+causeId) || immNid(keptId, causeId);
+const IMM_LEGACY = new Map(); /* kept id → {exists, cause} read from the server (this page) */
+const immCauseOf = d=>{ if (!d || typeof d!=="object") return null;
+  for (const k of ["causeReportId","rep","cause"]) if (typeof d[k]==="string" && SAFE_ID.test(d[k])) return d[k];
+  const t = String(d.message||"")+" "+String(d.note||"");
+  const m = t.match(/another report in its chain \(([\w-]+)\)/) || t.match(/written from report ([\w-]+)/) || t.match(/report ([\w-]+) of the same chain/);
+  return m ? m[1] : null; };
+const immFirstCause = keptId=>{ const all = objList(S.hzreports), k = all.find(x=>x && x.id===keptId); if (!k) return null;
+  const hT = x=>{ const v = ts(x.status==="tagged" ? (pendIso(x.linkedLaterAt) || pendIso(x.taggedAt)) : pendIso(x.closedAt)); return Number.isFinite(v) ? v : Infinity; };
+  const c = hzrChain(k).filter(x=> x && !hzrOpen(x) && !x.chainOf && hzrOlderEq(k, x)).sort((a,b)=> (hT(a)-hT(b)) || String(a.id).localeCompare(String(b.id)));
+  return c.length ? c[0].id : null; };
+/* {ok:true, old:bool} — old: an old-format record covers this cause; {ok:false, kind} — couldn't read (tried again later). */
+async function immLegacyFor(keptId, causeId, jid){
+  let L = IMM_LEGACY.get(keptId);
+  if (!L){
+    const n = await createCheck("notifications/immkept_"+keptId);
+    if (n.state==="unknown") return {ok:false, kind:writeFailKind(n.error)};
+    let ev = null;
+    if (jid && SAFE_ID.test(String(jid))){ const e = await createCheck("jobs/"+jid+"/events/immkept_"+keptId);
+      if (e.state==="unknown") return {ok:false, kind:writeFailKind(e.error)}; if (e.state==="yes") ev = e.data||{}; }
+    const nd = n.state==="yes" ? (n.data||{}) : null;
+    L = {exists:!!(nd || ev), cause:immCauseOf(nd) || immCauseOf(ev), guessed:false};
+    IMM_LEGACY.set(keptId, L);
+  }
+  if (!L.exists) return {ok:true, old:false};
+  if (!L.cause){ L.cause = immFirstCause(keptId) || causeId; L.guessed = true; } /* cause not readable: the first cause only */
+  return {ok:true, old:L.cause===causeId};
+}
 async function hzrImmKeptTell(keptId, r, p, jobId, cur, bg){
-  const nid = "immkept_"+keptId; if (NOTE_LOGGED.has(nid)) return "before";
+  const cause = String(r.id), ikey = keptId+"|"+cause;
+  let nid = immNidOf(keptId, cause); if (NOTE_LOGGED.has(nid)) return "before";
   cur = cur || {};
   /* Round 1n W1/W3: the actor is who CAUSED it — the red tag's author or the person who closed the report (from p), and
      the event time is when that happened; the person using the app now / now only when p has none. */
   const ctx = p.status==="closed" ? pendCtx({by:p.closedBy, byId:p.closedById}, p.closedAt) : pendCtx({by:p.taggedBy, byId:p.taggedById}, pendIso(p.linkedLaterAt) || p.taggedAt); /* round 1p: later link → when the link was saved */
   const jid = cur.jobId || jobId || null, ref = jobById(jid)?.refNumber || "a job";
+  /* D10: is there an old-format record for this kept report, and does it cover this cause? (read once per page) */
+  if (!IMM_NID.has(ikey)){
+    if (bg && !noteDue(nid)) return false;
+    const lg = await immLegacyFor(keptId, cause, jid);
+    if (!lg.ok){ noteFail(nid, lg.kind, keptId, !bg); return false; }
+    nid = lg.old ? "immkept_"+keptId : immNid(keptId, cause); IMM_NID.set(ikey, nid);
+    if (NOTE_LOGGED.has(nid)) return "before";
+  }
+  const isOld = nid==="immkept_"+keptId;
   const msg = p.status==="closed"
     ? `IMMEDIATE hazard report ${keptId} on ${ref} is still OPEN — another report in its chain (${r.id}) was closed as not a hazard. A G2/G1 must review it on its own.`
     : `IMMEDIATE hazard report ${keptId} on ${ref} is still OPEN — a non-immediate red tag was written from report ${r.id}. A G2/G1 must review it.`;
   /* Round 1k: in the foreground the chain close summary (hzrCloseChain) is the one "call them now" message — no second toast. */
-  const res = await notifyOnce(nid, msg, Object.assign({toRole:"managers"}, jid?{jobId:jid}:{}), {bg, rep:keptId, noToast:!bg});
+  const res = await notifyOnce(nid, msg, Object.assign({toRole:"managers", level:"immediate", hzReportId:keptId, causeReportId:cause}, jid?{jobId:jid}:{}), {bg, rep:keptId, noToast:!bg});
   if (!res.ok) return false;
   /* Round 1j S4: an entry the server refused (or with an expired sign-in) is not tried again in the background on this page. */
   if (bg && NOTE_RETRY.get(nid)?.refused) return res.created ? "told" : "before";
@@ -5518,12 +5697,13 @@ async function hzrImmKeptTell(keptId, r, p, jobId, cur, bg){
       : `IMMEDIATE hazard report ${keptId} left OPEN — the red tag written from report ${r.id} isn't immediate. Needs review by a G2/G1.`;
   /* Round 1m W1: written with the actor taken at the start (or a stored pending entry's actor), even if the person changed
      meanwhile; recordedBy says whose device wrote it. A Reset meanwhile (pendCur): not written. */
-  if (!(await noteFollow(nid, res, !!cur.immKeptToldAt, ()=> !jid || (pendCur(ctx) && logEventOnce(jid, nid, "hazard", {note, hzReportId:keptId}, bg, ctx)),
+  /* D10: the report's told flag is per report, not per cause — only an old-format id may use it to skip the server read. */
+  if (!(await noteFollow(nid, res, isOld && !!cur.immKeptToldAt, ()=> !jid || (pendCur(ctx) && logEventOnce(jid, nid, "hazard", {note, hzReportId:keptId, causeReportId:cause}, bg, ctx)),
     ()=> hzrToldFlag(keptId, "immKeptToldAt")))){
     noteFail(nid, null, keptId);
     /* Round 1j W1: notice confirmed, entry missing — kept on its own retry list, whatever happens to the report later.
        Round 1l S2: not when the server refused it (pendLogPut checks that too). */
-    if (!NOTE_RETRY.get(nid)?.refused) await pendLogPut(nid, Object.assign({jid, note, keptId}, ctx));
+    if (!NOTE_RETRY.get(nid)?.refused) await pendLogPut(nid, Object.assign({jid, note, keptId, causeId:cause}, ctx));
   }
   return res.created ? "told" : "before";
 }
@@ -5558,7 +5738,7 @@ async function hzrLateUpdateTell(rep, cache, bg, form){
     const ev = [pendIso(cur.at), ...(hT.length ? hT : [start])].filter(Boolean).reduce((a, b)=> ts(b) > ts(a) ? b : a);
     ctx.eventAt = ev; }
   const ref = jobById(cur.jobId)?.refNumber || "a job";
-  const res = await notifyOnce(nid, `Update to an already handled hazard report on ${ref} — needs review (report ${rep.id}${cur.immediate?", IMMEDIATE HAZARD":""}, by ${cur.by||"?"}): ${cur.description||""}`, Object.assign({toRole:"managers"}, cur.jobId?{jobId:cur.jobId}:{}), {bg, rep:rep.id, noToast:form});
+  const res = await notifyOnce(nid, `Update to an already handled hazard report on ${ref} — needs review (report ${rep.id}${cur.immediate?", IMMEDIATE HAZARD":""}, by ${cur.by||"?"}): ${cur.description||""}`, Object.assign({toRole:"managers", level:cur.immediate?"immediate":"safety"}, cur.jobId?{jobId:cur.jobId}:{}), {bg, rep:rep.id, noToast:form});
   if (!res.ok) return false;
   /* Timeline entry not written yet (fixed id, so a retry never doubles it): looked at again later (with the wait). */
   const note = `Update to an already handled hazard report (report ${rep.id}) — left open, needs review by a G2/G1`;
@@ -5648,10 +5828,13 @@ async function pendLogPut(nid, x){
   /* Round 1o S5: another put for this notice finished while this one waited: the record now in memory (the first one)
      wins whole, and its phone key is kept. */
   { const now2 = m.get(nid); if (now2 && now2!==old && now2!==x && pendCur(now2) && now2.byId!==undefined && now2.note){ sto = pendRec(now2, nid); if (now2.skey && !x.skey) x.skey = now2.skey; } }
-  if (sto) Object.assign(x, {jid:sto.jid||x.jid, note:sto.note, by:sto.by, byId:sto.byId, eventAt:sto.eventAt}, nid.startsWith("lateupd_") ? {repId:sto.repId||x.repId} : {keptId:sto.keptId||x.keptId});
+  if (sto) Object.assign(x, {jid:sto.jid||x.jid, note:sto.note, by:sto.by, byId:sto.byId, eventAt:sto.eventAt}, nid.startsWith("lateupd_") ? {repId:sto.repId||x.repId} : {keptId:sto.keptId||x.keptId, causeId:sto.causeId||x.causeId||null});
   if (NOTE_LOGGED.has(nid) || NOTE_RETRY.get(nid)?.refused) return;
   if (old?.skey && !x.skey) x.skey = old.skey;
   if (old?.loaded) x.loaded = true;
+  /* D9: the first failed save is kept (never reset by a retry); the warnings already given are kept too. */
+  x.firstFailAt = pendIso(old?.firstFailAt) || pendIso(sto?.firstFailAt) || pendIso(x.firstFailAt) || new Date(Date.now()).toISOString();
+  PEND_FLAGS.forEach(f=>{ if (old?.[f] || sto?.[f]) x[f] = true; });
   m.set(nid, x);
   pendLogNoteUpd();
   if (!x.jid) return; /* no job: no entry to write */
@@ -5661,13 +5844,18 @@ async function pendLogPut(nid, x){
     const api = await idb();
     if (x.gen!==undefined && x.gen!==PEND_GEN) return;
     PEND_HAS.add(key);
-    await api.put("drafts", key, {mode:x.mode, ws:x.ws, at:now(), nid, jid:x.jid, note:String(x.note||""), by:x.by||"", byId:x.byId||null, ...(x.eventAt?{eventAt:x.eventAt}:{}), ...(x.keptId?{keptId:x.keptId}:{}), ...(x.repId?{repId:x.repId}:{})});
+    await api.put("drafts", key, pendDoc(nid, x));
     /* S2/S3: written, refused or Reset while this was being stored: the copy is removed again (a delete never loses the race). */
     if (NOTE_LOGGED.has(nid) || NOTE_RETRY.get(nid)?.refused || (x.gen!==undefined && x.gen!==PEND_GEN)){ await api.del("drafts", key); draftKeyDel(key); }
     else { if (x.skey && x.skey!==key){ try{ await api.del("drafts", x.skey); draftKeyDel(x.skey); }catch(e){ console.error(e); } } x.skey = key; draftKeyAdd(key); }
   }catch(e){ console.error("pending entry store", e); }
   pendLogNoteUpd();
 }
+/* D9: the stored copy of a pending entry (ids, the app's own entry text, actor, times, warnings given — no customer data). */
+const PEND_FLAGS = ["warn1Told","warn2Told","officeTold"];
+const pendDoc = (nid, x)=> Object.assign({mode:x.mode, ws:x.ws, at:now(), nid, jid:x.jid, note:String(x.note||""), by:x.by||"", byId:x.byId||null},
+  x.eventAt?{eventAt:x.eventAt}:{}, x.keptId?{keptId:x.keptId}:{}, x.causeId?{causeId:x.causeId}:{}, x.repId?{repId:x.repId}:{},
+  pendIso(x.firstFailAt)?{firstFailAt:x.firstFailAt}:{}, ...PEND_FLAGS.map(f=> x[f] ? {[f]:true} : {}));
 /* S1 (round 1l): the phone's store is memory only (lost on reload) and a timeline entry is waiting: a short note on the page.
    Round 1m S2: an entry of ANY person on this device counts. */
 function pendLogNoteUpd(){
@@ -5675,6 +5863,7 @@ function pendLogNoteUpd(){
   const show = OFF_KIND==="memory" && pendAny();
   if (show && n.hidden) n.innerHTML = `${icon("alert","sm")}<div>A safety timeline entry is waiting to be saved — don't close this page.</div>`;
   n.hidden = !show;
+  try{ pendWarnBanner(); }catch(e){ console.error(e); } /* D9 */
 }
 /* Forget a pending entry (memory and the phone's store). */
 async function pendLogDel(nid){
@@ -5682,13 +5871,94 @@ async function pendLogDel(nid){
   if (!x?.skey) return;
   try{ const api = await idb(); await api.del("drafts", x.skey); draftKeyDel(x.skey); }catch(e){ console.error("pending entry delete", e); }
 }
+/* ---- D9 (owner, Dec 2026): a safety timeline line that keeps failing to save ----
+   Age = from its first failed save (firstFailAt; never reset by a retry). 3 days: first warning on this device (a banner + a
+   toast once). 7 days: second warning (toast once), a notice to the office (fixed id pendwarn_<entry id>; managers, or the
+   owner when the job has no valid supervisor — as hzReportTargets) saying which job's timeline is missing a line, and a
+   banner that stays until the line is saved. The office can add the line by hand (pendAddByHand). The pending line is never
+   deleted here, and nothing here blocks any work. */
+const PEND_WARN1 = 3*DAY, PEND_WARN2 = 7*DAY;
+let PEND_WARN_RUN = false;
+const pendWaiting = ()=> [...HZ_IMMLOG, ...HZ_LATELOG].filter(([nid, x])=> x && x.jid && pendCur(x) && !NOTE_LOGGED.has(nid) && !NOTE_RETRY.get(nid)?.refused);
+const pendAge = x=>{ const v = ts(x.firstFailAt); return Number.isFinite(v) ? Date.now()-v : 0; };
+async function pendSave(nid, x){
+  if (!x.skey) return;
+  try{ const api = await idb(); if (pendLogMap(nid).get(nid)===x && !NOTE_LOGGED.has(nid)) await api.put("drafts", x.skey, pendDoc(nid, x)); }catch(e){ console.error("pending entry store", e); }
+}
+/* The office notice for one entry (pendwarn_<entry id>): what is needed to add the line by hand travels with it. */
+async function pendWarnNotify(nid, x){
+  const j = jobById(x.jid), ref = j?.refNumber || x.jid;
+  const role = j && hzReportTargets(j).roles.includes("owner") ? "owner" : "managers";
+  const days = Math.max(7, Math.floor(pendAge(x)/DAY));
+  const msg = `SAFETY: the safety timeline of job ${ref} is missing a line — a device couldn't save it for ${days} days. The line: “${String(x.note||"").slice(0,300)}”. Open the job's timeline (or this notice) to add the missing line by hand.`;
+  const pend = Object.assign({jid:x.jid, eid:nid, note:String(x.note||""), by:String(x.by||""), byId:x.byId||null, type:"hazard", firstFailAt:x.firstFailAt},
+    pendIso(x.eventAt)?{eventAt:x.eventAt}:{}, (x.keptId||x.repId)?{hzReportId:x.keptId||x.repId}:{}, x.causeId?{causeReportId:x.causeId}:{});
+  return notifyOnce("pendwarn_"+nid, msg, {toRole:role, jobId:x.jid, level:"safety", kind:"pendwarn", pend}, {bg:true, noToast:true});
+}
+async function pendWarnCheck(){
+  if (PEND_WARN_RUN) return; PEND_WARN_RUN = true;
+  try{
+    const list = pendWaiting(), g = PEND_GEN;
+    for (const [nid, x] of list) if (!pendIso(x.firstFailAt)){ x.firstFailAt = new Date(Date.now()).toISOString(); await pendSave(nid, x); }
+    const w1 = list.filter(([, x])=> pendAge(x) >= PEND_WARN1), w2 = list.filter(([, x])=> pendAge(x) >= PEND_WARN2);
+    const n1 = w1.filter(([, x])=> !x.warn1Told && !x.warn2Told), n2 = w2.filter(([, x])=> !x.warn2Told);
+    if (n2.length){ n2.forEach(([, x])=>{ x.warn2Told = true; x.warn1Told = true; });
+      toast(`${w2.length} safety timeline line(s) still couldn't be saved after 7 days. The office is told and can add the line by hand. Check your signal or sign-in — your work is not blocked.`, "bad", 15000)._keep = true; }
+    else if (n1.length){ n1.forEach(([, x])=>{ x.warn1Told = true; });
+      toast(`${w1.length} safety timeline line(s) couldn't be saved for 3 days — check your signal or sign-in.`, "bad", 15000)._keep = true; }
+    for (const [nid, x] of n1.concat(n2)) await pendSave(nid, x);
+    for (const [nid, x] of w2){
+      if (g!==PEND_GEN) break;
+      if (x.officeTold || pendLogMap(nid).get(nid)!==x) continue;
+      const r = await pendWarnNotify(nid, x);
+      if (r.ok){ x.officeTold = true; await pendSave(nid, x); }
+    }
+  }catch(e){ console.error("pending warnings", e); }
+  finally{ PEND_WARN_RUN = false; pendWarnBanner(); }
+}
+/* The banner on this device: 3 days → first warning; 7 days → stays until the line is saved (or added by hand). */
+function pendWarnBanner(){
+  const b = document.getElementById("pendWarn"); if (!b) return;
+  const list = pendWaiting(), w1 = list.filter(([, x])=> pendAge(x) >= PEND_WARN1).length, w2 = list.filter(([, x])=> pendAge(x) >= PEND_WARN2).length;
+  const txt = w2 ? `<b>${w2} safety timeline line(s) couldn't be saved for 7 days.</b> The office was told and can add the line by hand. Check your signal or sign-in. This stays until the line is saved — your work is not blocked.`
+    : w1 ? `<b>${w1} safety timeline line(s) couldn't be saved for 3 days</b> — check your signal or sign-in. It is tried again automatically.` : "";
+  b.hidden = !txt; b.dataset.stage = w2 ? "2" : w1 ? "1" : "";
+  if (txt){ const h = `${icon("alert","sm")}<div>${txt}</div>`; if (b.innerHTML!==h) b.innerHTML = h; }
+}
+/* Checked every minute too, whatever the mode or signal (the sync stops while offline — exactly when lines fail to save). */
+setInterval(()=>{ pendWarnCheck().catch(e=>console.error("pending warnings", e)); }, 60000);
+/* Who may add a missing line by hand: the office (owner, supervisor = the managers, dispatcher). */
+const canAddByHand = ()=> !!me() && ["owner","supervisor","dispatcher"].includes(S.role);
+const pendWarnOk = n=> !!n && n.kind==="pendwarn" && n.pend && typeof n.pend==="object" && SAFE_ID.test(String(n.pend.jid||"")) && /^(immkept|lateupd)_[\w-]+$/.test(String(n.pend.eid||""));
+/* The office notices of a job whose line is still missing (not added by hand yet and not in the loaded timeline). */
+const pendWarnsOf = (jid, evs)=> objList(S.notifications).filter(n=> pendWarnOk(n) && n.pend.jid===jid && !n.resolvedAt && !objList(evs).some(e=>e && e.id===n.pend.eid));
+/* "Add the missing line by hand": the entry is written at the SAME fixed id with the stored note / actor / event time, plus
+   addedByHand / addedBy / addedById (written once — the device's own copy then finds it and clears itself). */
+async function pendAddByHand(n){
+  if (!pendWarnOk(n)) return false;
+  if (!canAddByHand()){ toast("Only the office (owner, supervisor or dispatcher) can add a missing line by hand.", "bad"); return false; }
+  if (!(await freshMe(null, {quiet:true}))) return false;
+  const u = me(), pd = n.pend, path = "jobs/"+pd.jid+"/events/"+pd.eid;
+  const rec = Object.assign({type:"hazard", at:now(), by:String(pd.by||""), byId:pd.byId||null, recordedBy:u.name, recordedById:u.id, note:String(pd.note||""),
+    addedByHand:true, addedBy:u.name, addedById:u.id}, pendIso(pd.eventAt)?{eventAt:pd.eventAt}:{}, typeof pd.hzReportId==="string"?{hzReportId:pd.hzReportId}:{}, typeof pd.causeReportId==="string"?{causeReportId:pd.causeReportId}:{});
+  const r = typeof db.runTransaction==="function" ? await noteCreateTx(path, rec) : await createDocR(path, rec, true, true);
+  if (!r.ok){ toast("Couldn't add the missing line — check your connection and try again.", "bad"); return false; }
+  const evs = (S.jobSub[pd.jid] = S.jobSub[pd.jid]||emptySub()).events;
+  if (!evs.some(e=>e && e.id===pd.eid)) evs.push(Object.assign({}, r.existed ? (r.data||rec) : rec, {id:pd.eid}));
+  const fix = {resolvedAt:now(), resolvedBy:u.name, resolvedById:u.id, resolvedHow:r.existed ? "found" : "byHand"};
+  if (await writeDoc("notifications/"+n.id, fix, true, true)) Object.assign(n, fix);
+  toast(r.existed ? "The line was already saved (the device sent it meanwhile) — nothing was added twice." : "The missing line was added by hand to the job's timeline.");
+  await markRead([n]);
+  return true;
+}
 /* The notice id of a stored pending entry key (p = the key prefix), or "" for an ordinary draft key. */
 const pendLogNid = (p, k)=>{ try{ const n = decodeURIComponent(k.slice(p.length).split("|")[1]||""); return n.startsWith(PEND_LOG) ? n.slice(PEND_LOG.length) : ""; }catch(e){ return ""; } };
 /* The stored pending entry for this notice, as ONE whole record {jid, note, keptId / repId, by, byId, eventAt}: in memory,
    else the phone copy (so a write that runs before the copy is loaded still uses it). null = no stored entry.
    Round 1n S3: the phone copy is only read when one can exist (PEND_HAS / PEND_LISTED). */
-const pendRec = (d, nid)=> Object.assign({jid:d.jid||null, note:String(d.note||""), by:String(d.by||""), byId:d.byId||null, eventAt:pendIso(d.eventAt)},
-  nid.startsWith("lateupd_") ? {repId:d.repId||null} : {keptId:d.keptId||null});
+const pendRec = (d, nid)=> Object.assign({jid:d.jid||null, note:String(d.note||""), by:String(d.by||""), byId:d.byId||null, eventAt:pendIso(d.eventAt), firstFailAt:pendIso(d.firstFailAt)},
+  ...PEND_FLAGS.map(f=> d[f] ? {[f]:true} : {}),
+  nid.startsWith("lateupd_") ? {repId:d.repId||null} : {keptId:d.keptId||null, causeId:d.causeId||null});
 async function pendStored(jid, nid){
   const x = pendLogMap(nid).get(nid);
   if (x && pendCur(x) && x.byId!==undefined && x.note) return pendRec(x, nid);
@@ -5729,7 +5999,7 @@ async function pendLegacyMove(api){
           if (g!==PEND_GEN) return;
           PEND_HAS.add(nk);
           await api.put("drafts", nk, Object.assign({mode:d.mode, ws:d.ws, at:now(), nid, jid:d.jid, note:String(d.note), by:userById(d.user)?.name || `Unknown user (${d.user})`, byId:d.user},
-            pendIso(d.eventAt) ? {eventAt:pendIso(d.eventAt)} : {}, d.keptId?{keptId:d.keptId}:{}, d.repId?{repId:d.repId}:{}));
+            pendIso(d.eventAt) ? {eventAt:pendIso(d.eventAt)} : {}, d.keptId?{keptId:d.keptId}:{}, d.causeId?{causeId:d.causeId}:{}, d.repId?{repId:d.repId}:{}, pendIso(d.firstFailAt)?{firstFailAt:d.firstFailAt}:{}));
         }
       }
       if (ok){ await api.del("drafts", k); draftKeyDel(k); }
@@ -5759,10 +6029,15 @@ async function pendLogLoad(api, p, ks){
       if (NOTE_LOGGED.has(nid) || NOTE_RETRY.get(nid)?.refused){ await api.del("drafts", k); draftKeyDel(k); continue; }
       const m = pendLogMap(nid); if (m.has(nid)){ m.get(nid).skey = m.get(nid).skey || k; continue; }
       const act = {by:String(d.by||""), byId:d.byId||null};
-      m.set(nid, Object.assign({jid:d.jid, note:String(d.note||""), skey:k, loaded:true, mode:d.mode, ws:d.ws, gen:g, eventAt:pendIso(d.eventAt)}, act, nid.startsWith("lateupd_") ? {repId:d.repId} : {keptId:d.keptId}));
+      const x = Object.assign({jid:d.jid, note:String(d.note||""), skey:k, loaded:true, mode:d.mode, ws:d.ws, gen:g, eventAt:pendIso(d.eventAt)}, act, nid.startsWith("lateupd_") ? {repId:d.repId} : {keptId:d.keptId, causeId:d.causeId||null},
+        ...PEND_FLAGS.map(f=> d[f] ? {[f]:true} : {}));
+      /* D9: a copy made before this version has no first-fail time: counted from now (when this version first sees it). */
+      x.firstFailAt = pendIso(d.firstFailAt) || new Date(Date.now()).toISOString();
+      m.set(nid, x);
+      if (!pendIso(d.firstFailAt) && typeof api.put==="function"){ try{ await api.put("drafts", k, pendDoc(nid, x)); }catch(e){ console.error("pending entry store", e); } }
     }catch(e){ console.error("pending entry load", e); }
   }
-  pendLogNoteUpd();
+  pendLogNoteUpd(); pendWarnBanner();
 }
 async function hzRelinkPending(){
   if (HZ_RELINK || !me() || !can.redTag()) return 0;
@@ -5771,11 +6046,11 @@ async function hzRelinkPending(){
   const todo = S.hazards.filter(h=>h.fromReportId && hzrOpen(repOf(h)));
   const olderOpen = r=> hzrChain(r, cache).some(x=> hzrOpen(x) && hzrOlderEq(x, r));
   const closeDue = r=> !(Date.now()-(HZ_RECHECK.get(r.id)||0) < HZ_RECHECK_MS);
-  const noteDueIds = r=> (HZ_UNTOLD.get(r.id)||[]).filter(k=> noteDue("immkept_"+k));
+  const noteDueIds = r=> (HZ_UNTOLD.get(r.id)||[]).filter(k=> noteDue(immNidOf(k, r.id)));
   const isHandled = r=> r && !r.chainOf && (r.status==="tagged" || r.status==="closed") && olderOpen(r);
   /* Round 1i: entries no longer needed are dropped (report no longer handled with older open ones; notice and entry done). */
   for (const [k, ids] of [...HZ_UNTOLD]){
-    const left = isHandled(reps.find(x=>x && x.id===k)) ? ids.filter(i=> !NOTE_LOGGED.has("immkept_"+i) && hzrOpen(reps.find(x=>x && x.id===i))) : [];
+    const left = isHandled(reps.find(x=>x && x.id===k)) ? ids.filter(i=> !NOTE_LOGGED.has(immNidOf(i, k)) && hzrOpen(reps.find(x=>x && x.id===i))) : [];
     if (left.length) HZ_UNTOLD.set(k, left); else HZ_UNTOLD.delete(k);
   }
   /* Round 1l W1 (owner): a pending entry is NOT dropped when its job is done — only when written or really refused. */
@@ -5815,7 +6090,7 @@ async function hzRelinkPending(){
     /* Round 1j W1: entries still missing for confirmed immkept_ notices (looked at after the chain retries above). */
     for (const [nid, x] of immLogDue()){
       if (gen!==PEND_GEN) break; if (!still(nid, x)) continue;
-      if (await noteFollow(nid, {created:true}, false, ()=> !x.jid || (still(nid, x) && logEventOnce(x.jid, nid, "hazard", {note:x.note, hzReportId:x.keptId}, true, x)), ()=> hzrToldFlag(x.keptId, "immKeptToldAt"))){ await pendLogDel(nid); n++; }
+      if (await noteFollow(nid, {created:true}, false, ()=> !x.jid || (still(nid, x) && logEventOnce(x.jid, nid, "hazard", Object.assign({note:x.note, hzReportId:x.keptId}, x.causeId?{causeReportId:x.causeId}:{}), true, x)), ()=> hzrToldFlag(x.keptId, "immKeptToldAt"))){ await pendLogDel(nid); n++; }
       else noteFail(nid, null, x.keptId);
     }
     /* Round 1k W2: the same for lateupd_ entries (the report may be handled since, or the page reloaded). */
@@ -6239,7 +6514,7 @@ function leaveBox(){
 async function rtIncompleteNotify(h, jobId, leave){
   const where = `${h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"no appliance linked"} at ${tagAddress(h)||"site"}`;
   const msg = `${leave?`${leave.by||h.by||"The technician"} had to leave the site (${LEAVE_REASONS[leave.reason]||"Other"}${leave.note?": "+leave.note:""}). `:""}Red tag saved INCOMPLETE (${where}) — missing: ${missingText(h)}.`;
-  const t = jobId ? {jobId} : {};
+  const t = Object.assign(jobId ? {jobId} : {}, {level:isImmediate(h)||mainGasOff(h) ? "immediate" : "safety"}); /* D11 */
   await notify(msg, Object.assign({toRole:"managers"}, t));
   /* Also to the technician who recorded it (shown to them even though they sent it). */
   if (h.byId) await notify(msg+" Add the missing parts when you can.", Object.assign({toUser:h.byId, fromId:null}, t));
@@ -6675,7 +6950,7 @@ function redTagPage(j, h, draft, rep){
       /* Immediate hazard: an earlier "left in safe operating condition" tick no longer holds on this job and on every other open
          job for the same appliance (W4). */
       /* W5 (round 1g): the managers are told first; clearing "left safe" on other jobs (server reads) comes after. */
-      if (rec.status!=="no_tag") await notify(`Red tag on ${j.refNumber}: ${rec.description||"(no description yet)"}${mainGasOff(rec)?" · MAIN GAS OFF":""}${closed||reassigned?" (recorded after the job was reassigned/closed)":""}`, {toRole:"managers", jobId:j.id});
+      if (rec.status!=="no_tag") await notify(`Red tag on ${j.refNumber}: ${rec.description||"(no description yet)"}${mainGasOff(rec)?" · MAIN GAS OFF":""}${closed||reassigned?" (recorded after the job was reassigned/closed)":""}`, {toRole:"managers", jobId:j.id, level:isImmediate(rec)||mainGasOff(rec)?"immediate":"safety"});
       if (imm && rec.status==="open") await clearLeftSafeImm(j.id, rec.equipmentId||null, j, "immediate hazard red tag");
       /* W2: a late "had to leave" try: the managers are told this person had to leave, and why (also when the stored record
          from the earlier try has no "had to leave"). */
@@ -6778,7 +7053,7 @@ function redTagPage(j, h, draft, rep){
       if (jj){ try{ const snap = await db.doc("jobs/"+jj.id).get(); if (snap && snap.exists){ const d = snap.data()||{}; Object.keys(jj).forEach(k=>{ if (k!=="id") delete jj[k]; }); Object.assign(jj, d); } }catch(e){ console.error(e); } }
       /* Now a real red tag: the job gets the gas records mark (a "no red tag needed" check on a non-gas job did not set it). */
       if (jj) await markGasRecords(jj);
-      await notify(`Red tag on ${jj?.refNumber || tagAddress(h) || "site"}: ${h.description||"(no description yet)"}${mainGasOff(h)?" · MAIN GAS OFF":""} (changed from “no red tag needed”)`, logId?{toRole:"managers", jobId:logId}:{toRole:"managers"});
+      await notify(`Red tag on ${jj?.refNumber || tagAddress(h) || "site"}: ${h.description||"(no description yet)"}${mainGasOff(h)?" · MAIN GAS OFF":""} (changed from “no red tag needed”)`, Object.assign({toRole:"managers", level:isImmediate(h)||mainGasOff(h)?"immediate":"safety"}, logId?{jobId:logId}:{}));
       if (isImmediate(h)) await clearLeftSafeImm(h.jobId||j?.id||null, h.equipmentId||null, j, "immediate hazard red tag");
       if (logId) await logEvent(logId, "hazard", {note:`“No red tag needed” changed to a red tag by ${who}: ${h.description||"(no description yet)"}`, hazardId:h.id});
     }
@@ -6787,7 +7062,7 @@ function redTagPage(j, h, draft, rep){
        for the same appliance (each job re-read first); the managers are told. */
     if (upgrade){
       const jj = h.jobId ? jobById(h.jobId) : null;
-      await notify(`Red tag on ${jj?.refNumber || tagAddress(h) || "site"}: UPGRADED TO IMMEDIATE HAZARD by ${who} — ${h.description||"(no description yet)"}${mainGasOff(h)?" · MAIN GAS OFF":""}`, logId?{toRole:"managers", jobId:logId}:{toRole:"managers"});
+      await notify(`Red tag on ${jj?.refNumber || tagAddress(h) || "site"}: UPGRADED TO IMMEDIATE HAZARD by ${who} — ${h.description||"(no description yet)"}${mainGasOff(h)?" · MAIN GAS OFF":""}`, Object.assign({toRole:"managers", level:"immediate"}, logId?{jobId:logId}:{}));
       await clearLeftSafeImm(h.jobId||null, h.equipmentId||null, j, "red tag upgraded to immediate hazard");
       if (logId) await logEvent(logId, "hazard", {note:`Red tag UPGRADED TO IMMEDIATE HAZARD by ${who} (was: no immediate hazard): ${h.description||"(no description yet)"}`, hazardId:h.id});
       await auditAdd({type:"redtag_upgraded", jobId:logId||null, what:`Red tag on ${jj?.refNumber || tagAddress(h) || "site"} upgraded to immediate hazard by ${who}.`});
@@ -6795,7 +7070,7 @@ function redTagPage(j, h, draft, rep){
     /* W1: a main gas shut-off added after the red tag was recorded — the managers get the same MAIN GAS OFF notice as on create. */
     if (!mainOffBefore && mainGasOff(h) && !reopen && !upgrade){
       const jj = h.jobId ? jobById(h.jobId) : null;
-      await notify(`Red tag on ${jj?.refNumber || tagAddress(h) || "site"}: ${h.description||"(no description yet)"} · MAIN GAS OFF (shut-off added by ${who})`, logId?{toRole:"managers", jobId:logId}:{toRole:"managers"});
+      await notify(`Red tag on ${jj?.refNumber || tagAddress(h) || "site"}: ${h.description||"(no description yet)"} · MAIN GAS OFF (shut-off added by ${who})`, Object.assign({toRole:"managers", level:"immediate"}, logId?{jobId:logId}:{}));
     }
     /* Incomplete: tell the managers on the first incomplete save, on "had to leave", or when what is missing changed. */
     if (miss.length && (!wasInc || (leftSite && !draft?.leaveTold) || canonJ(missOld)!==canonJ(miss.map(missSig)))) await rtIncompleteNotify(h, logId, leave ? Object.assign({by:who}, leave) : null);
@@ -7075,6 +7350,8 @@ function timelineItem(f){
     else if (kind==="sent_back") text = "Sent back: "+(f.note||"");
     else text = f.note || cap(kind);
     if (kind==="status" && f.note && f.status!=="completed") text += ` · ${f.note}`;
+    /* D9: a line the office added by hand in place of one a device couldn't save. */
+    if (f.addedByHand===true) text += ` · added by hand in place of the missing line${f.addedBy?` (by ${f.addedBy})`:""}`;
   }
   const [ic, c] = (typeof kind==="string" && Object.hasOwn(map, kind)) ? map[kind] : ["clock","slate"];
   return el(`<div class="ev" style="--c:var(--${c})"><div class="dot">${icon(ic)}</div><div>${f.job?`<span class="mono small">${esc(f.job.refNumber)}</span> · `:""}${esc(text)}</div><div class="meta">${esc(f.by||"")}${f.recordedBy && (f.recordedById||null)!==(f.byId||null) ? ` (recorded by ${esc(f.recordedBy)}'s device)` : ""} · ${esc(fmtDate(tlAt(f)))}${esc(tlSaved(f))}</div></div>`);
@@ -7088,6 +7365,12 @@ function jobTimeline(j, s){
   s.help.forEach(h=>{ f.push({kind:"help", at:h.at, by:h.by, text:"Asked for help: "+h.message}); if (h.response) f.push({kind:"answer", at:h.resolvedAt||h.at, by:h.resolvedBy, text:"Answered: "+h.response}); });
   f.sort((a,b)=>tsSort(tlSortAt(a))-tsSort(tlSortAt(b)) || tsSort(a.at)-tsSort(b.at)); /* round 1o: same time → saved first comes first */
   const wrap = el(`<div class="card"><div class="card-h"><div><h3>Timeline</h3><div class="hint">Everything that happened on this job, oldest first.</div></div></div></div>`);
+  /* D9: a safety line a device couldn't save for 7 days — the office can add it by hand here. */
+  if (j) pendWarnsOf(j.id, s.events).forEach(n=>{
+    const c = el(`<div class="callout bad mt" data-pendmiss style="flex-wrap:wrap">${icon("alert","sm")}<div style="flex:1;min-width:min(220px,70%)"><b>A safety timeline line is missing</b> — a device couldn't save it for 7 days or more.<div class="hint">${esc(String(n.pend.note||"").slice(0,200))}${n.pend.by?` · ${esc(n.pend.by)}`:""}${pendIso(n.pend.eventAt)?` · ${esc(fmtDate(n.pend.eventAt))}`:""}</div></div>${canAddByHand()?`<button type="button" class="btn sm danger solid">Add the missing line by hand</button>`:""}</div>`);
+    $("button", c)?.addEventListener("click", withBusy($("button", c), async ()=>{ if (await pendAddByHand(n)) render(); }));
+    wrap.appendChild(c);
+  });
   if (!f.length){ wrap.insertAdjacentHTML("beforeend", `<div class="hint">Nothing recorded yet.</div>`); return wrap; }
   const tl = el(`<div class="tl"></div>`); f.forEach(x=>tl.appendChild(timelineItem(x))); wrap.appendChild(tl);
   return wrap;
@@ -7785,6 +8068,8 @@ function renderSettings(){
       toast("Saved."); render();
     });
     box.appendChild(f);
+    /* D11: the safety alert sound (this device only, default on). */
+    { const sc = el(`<div class="card mt" style="max-width:640px" data-safetysoundcard><b>This device</b><div class="hint" style="margin-top:4px">A tone (and a vibration where the phone can) when a new IMMEDIATE-hazard or safety notice arrives while the app is open.</div></div>`); sc.appendChild(safetySoundToggle()); box.appendChild(sc); }
     if (mode==="preview" && !PREVIEW_FALLBACK){
       const rs = el(`<div class="card mt" style="max-width:640px" id="resetCard"><b>Preview / demo</b><div class="hint" style="margin-top:4px">Start again with the example jobs, team and equipment. Only this preview is reset — this button does not exist with real data.</div><div class="mf" style="margin-top:8px"><button type="button" class="btn danger" id="rsb">Reset to example data</button></div></div>`);
       const rb = $("#rsb", rs); rb.addEventListener("click", withBusy(rb, ()=>resetExampleData(), {noUser:true}));
@@ -8775,7 +9060,8 @@ async function pollNotifications(){
     const mine = new Set(myNotifs().map(n=>n.id));
     const forMe = fresh.filter(n=>mine.has(n.id) && !isRead(n));
     renderTop(); renderSide(); renderTabbar();
-    if (forMe.length){ const m = String(forMe[0].message||""); playChime(/red tag|FAILED|INCONCLUSIVE|sent .* back|MAIN GAS/i.test(m) ? "alert" : "message"); toast(m); }
+    /* D11: a safety notice has its own tone and vibration (safetyAlertTick, from renderTop above) — no second chime then. */
+    if (forMe.length){ const m = String(forMe[0].message||""); if (!forMe.some(n=>noticeLevel(n))) playChime(/red tag|FAILED|INCONCLUSIVE|sent .* back|MAIN GAS/i.test(m) ? "alert" : "message"); toast(m); }
   }catch(e){ console.error("poll", e); }
   finally{ POLLING = false; }
 }
@@ -8863,6 +9149,8 @@ async function syncLive(force){
     else { renderTop(); renderSide(); renderTabbar(); }
     /* W-4: retry linking red tags written from a hazard report whose link failed (after this sync, not awaited). */
     if (can.redTag()) hzRelinkPending().then(n=>{ if (n && quietPage()) render(); }).catch(e=>console.error("relink", e));
+    /* D9: warnings for a safety timeline line that keeps failing (any person on this device; never blocks work). */
+    pendWarnCheck().catch(e=>console.error("pending warnings", e));
   }catch(e){ console.error("sync", e); if (e && (e.message==="timed out" || NET_RX.test(String(e.message||e)))) netNote(false, "network"); }
   finally{ SYNCING = false; }
 }
@@ -10035,7 +10323,7 @@ async function resetExampleData(){
   if (mode!=="preview" || PREVIEW_FALLBACK) return false;
   /* Round 1l S3: pending timeline entries of the old example data go first (before any wait), and work already running
      (PEND_GEN) can't put them back. */
-  PEND_GEN++; HZ_IMMLOG.clear(); HZ_LATELOG.clear(); PEND_MOVED = "";
+  PEND_GEN++; HZ_IMMLOG.clear(); HZ_LATELOG.clear(); PEND_MOVED = ""; IMM_NID.clear(); IMM_LEGACY.clear();
   const keepUser = S.userId;
   /* Only drafts made in preview for this example data are removed (never a real or older draft). */
   const pvJobs = new Set(S.jobs.map(x=>x.id)), pvHz = new Set(S.hazards.map(x=>x.id));
