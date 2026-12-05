@@ -462,7 +462,7 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 .hometiles{flex:0 0 auto; min-height:0; align-content:start; grid-auto-rows:auto}
 .hometiles .tile{aspect-ratio:1/1}
 @media (min-width:861px){ .hometiles{grid-template-columns:repeat(auto-fill,minmax(130px,144px)); justify-content:start} }
-.hometiles.n3{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media (max-width:860px){ .hometiles.n3{grid-template-columns:repeat(3,minmax(0,1fr))} }
 .hometiles .tile{min-height:0; overflow:hidden; justify-content:center; padding:12px 14px; gap:8px}
 /* Lists: search + chips on top, compact rows, "Show all" for the rest. */
 .lpage .pagehead{margin-bottom:10px}
@@ -2917,7 +2917,7 @@ function jobOverview(j, s){
   if (gasRules(j)) F.push({k:"safety", t:"Red tag", v:hz.length?`${hz.length} open`:"None open", c:hz.length?"bad":"ok"});
   if (s.help.length) F.push({k:"help", t:"Help", v:openHelp?`${openHelp} waiting`:"Answered", c:openHelp?"warn":"ok"});
   /* R28: a supervisor is named, or a G3 is assigned above G3 scope. Opens the supervision details and contact log. */
-  if (isGasJob(j) && (j.supervisorId || aboveScope(j))) F.push({k:"supervision", t:"Supervision", v:(j.supervisorId?`${firstName(userById(j.supervisorId)?.name||"?")} · ${supTypeOk(j.supervisionType)?supNorm(j.supervisionType):"type not set"}`:"Supervisor needed")+(supMissing(j)?" — "+g3SupIssue(j):""), c:supMissing(j)?"bad":"ok"});
+  if (gasLicRules(j) && (j.supervisorId || aboveScope(j))) F.push({k:"supervision", t:"Supervision", v:(j.supervisorId?`${firstName(userById(j.supervisorId)?.name||"?")} · ${supTypeOk(j.supervisionType)?supNorm(j.supervisionType):"type not set"}`:"Supervisor needed")+(supMissing(j)?" — "+g3SupIssue(j):""), c:supMissing(j)?"bad":"ok"});
   /* No equipment linked: a tile to link it (the linked unit is the button in the header). */
   if (!e && can.editJob(j) && !isClosed(j)) F.push({k:"equipment", t:"Equipment", v:"Not linked", c:"slate"});
   const g = el(`<div class="ovgrid"></div>`);
@@ -3046,7 +3046,7 @@ async function approveJob(j, solo){
       if (!(await freshJob(j, solo ? OPEN_STATUSES : ["completion_review"]))) return null;
       if (solo && !soloFinishOk(j)){ toast(`${j.refNumber} was changed on another device (now ${STATUS[j.status]?.label||j.status}). The screen has been refreshed — nothing was saved.`, "bad"); render(); return null; }
       if (!(await loadJobSub(j.id))){ toast("Couldn't check the latest job details. Try again.", "bad"); return null; }
-      if (!(await freshHazards({noRender:true}))) return null;
+      if (!(await freshHazards({noRender:true})) || !(await freshHzReports())) return null;
       /* Re-read the approver: the licence may have been lowered (or the account turned off) on another device. */
       if (!(await freshMe(approver, {once:!reread}))) return null;
       if (approver.active===false){ toast(OFF_MSG, "bad"); render(); return null; }
@@ -3172,7 +3172,7 @@ function openJobForm(j, pre){
       <div class="field"><label>Priority *</label><select name="priority">${PRIORITIES.map(p=>`<option value="${p}" ${(j?.priority||"normal")===p?"selected":""}>${cap(p)}</option>`).join("")}</select></div>
       <div class="field"><label>Equipment</label><select name="equipmentId" ${eqLocked?"disabled":""}></select>${eqLocked?`<div class="hint">${esc(lockWhy)}</div>`:""}</div>
       <div class="field"><label>Length *</label><select name="durationMin">${durOptions(j ? durOf(j) : durOf(pv))}</select></div>
-      ${supFieldsHtml(j||{}, THEMES[j?.requiredTrade||defaultTrade()]?.gas, editing && supLocked(j))}
+      ${supFieldsHtml(j||{}, THEMES[j?.requiredTrade||defaultTrade()]?.gas || jobGasOwn(j), editing && supLocked(j))}
       <div style="grid-column:1/-1" data-pathslot></div>
     </div></div>
     ${editing?"":`<div class="fstep" data-title="Notes and to-do"><div class="field"><label>Notes for the technician</label><textarea name="notes" placeholder="Gate code, parking, what the customer reported…"></textarea></div>
@@ -3197,7 +3197,7 @@ function openJobForm(j, pre){
     trade:f.requiredTrade.value, need:f.requiredLicence.value, equipmentId:f.equipmentId.value||null, supervisorId:f.supervisorId.value||null, supervisionType:f.supervisionType.value||null, fromTechId:j ? (j.technicianId||null) : null,
     teamId:j ? (j.teamId||null) : null, firstActivation:f.firstActivation.checked, g3Task:f.g3Task.value||null});
   function warn(){
-    $$("[data-gasonly]", b).forEach(x=>{ x.hidden = !THEMES[f.requiredTrade.value]?.gas; });
+    $$("[data-gasonly]", b).forEach(x=>{ x.hidden = !(THEMES[f.requiredTrade.value]?.gas || jobGasOwn(j)); });
     /* R34: the path of the chosen trade, and its note (no-licence / rules not configured yet). */
     { const pj = {requiredTrade:f.requiredTrade.value, technicianId:isSolo() ? S.userId : (f.technicianId.value||null), scheduledAt:validDate(f.scheduledAt.value) ? new Date(f.scheduledAt.value).toISOString() : null};
       $("[data-pathhint]", b).textContent = "Path: "+pathLabel(jobPath(pj));
@@ -3285,16 +3285,19 @@ function openJobForm(j, pre){
       if (toNonGas){
         if (!(await freshHazards({noRender:true})) || !(await freshHzReports())) return;
         const why = [];
-        const tagsN = S.hazards.filter(h=>!!h && h.jobId===j.id).length, repsN = objList(S.hzreports).filter(r=>r.jobId===j.id && hzrOpen(r)).length;
+        const tagsN = S.hazards.filter(h=>!!h && h.jobId===j.id).length, repsN = objList(S.hzreports).filter(r=>!!r && r.jobId===j.id).length;
+        const eqIds = [j.equipmentId, data.equipmentId].filter(Boolean), eqTagsN = eqIds.length ? openHazards(h=>h.jobId!==j.id && eqIds.includes(h.equipmentId)).length : 0;
         if (tagsN) why.push(`${tagsN} red tag record(s) (open or removed)`);
-        if (repsN) why.push(`${repsN} open hazard report(s) — a G2/G1 must deal with them`);
+        if (repsN) why.push(`${repsN} hazard report(s) (open or dealt with)`);
+        if (eqTagsN) why.push(`${eqTagsN} open red tag(s) on the appliance — a G2/G1 must deal with them`);
+        if (leakNotPassed(j)) why.push("a leak test that did not pass (fail / inconclusive)");
         if (j.canceled && typeof j.canceled==="object" && (j.canceled.noWork || j.canceled.leftOff)) why.push("a gas cancel statement (“did not work on” / “left OFF”)");
         if (j.gasRecords===true && !why.length) why.push("gas safety records written on it before");
         if (jobGasDraft(j)) why.push("a red tag or hazard report saved on this phone and not sent yet — send it first");
         if (why.length){ fieldErr(f.requiredTrade, `The trade can't be changed to ${THEMES[data.requiredTrade]?.label||data.requiredTrade} (no gas rules): this job has ${why.join("; ")}. Gas safety records stay on the job with the gas rules. Keep the gas trade, or make a new job for the other work.`); return; }
       }
       /* W-1 (17b): leaving the HVAC / gas trade (also to refrigeration, which keeps the gas rules) clears the gas-only fields. */
-      const themeOff = tradeChg && isGasJob(j) && !THEMES[data.requiredTrade]?.gas, themeOn = tradeChg && !isGasJob(j) && !!THEMES[data.requiredTrade]?.gas;
+      const themeOff = tradeChg && isGasJob(j) && !THEMES[data.requiredTrade]?.gas && !jobGasOwn(j), themeOn = tradeChg && !isGasJob(j) && !!THEMES[data.requiredTrade]?.gas;
       if (toNonGas || themeOff){
         if (j.supervisorId) data.supervisorId = null; else delete data.supervisorId;
         if (j.supervisionType) data.supervisionType = null; else delete data.supervisionType;
@@ -3444,12 +3447,12 @@ function jobReadings(j, s){
   const tagged = k=> k==="leftSafe" && imm.length>0;
   /* R32 (round 17): on a gas job "left in safe operating condition" is an on-site safety statement — G2 or higher only.
      A G3 sees it but can't change it; saving keeps the stored value as it is. */
-  const safeLock = ()=> isGasJob(j) && !safetyLicOk(me());
+  const safeLock = ()=> gasLicRules(j) && !safetyLicOk(me());
   /* The removed-tag state this form was drawn with. A "left safe" tick only saves if it is still the same at save time. */
   let drawnRm = removalState(j);
   const sameRm = (a, b)=> (a.value??null)===(b.value??null) && a.ids===b.ids;
   /* R34: on the no-licence path the "work area left clean and safe" item is not a safety block (a reason can override it). */
-  const noLic = jobPath(j)==="nolicence";
+  const noLic = jobPath(j)==="nolicence" && !gasRules(j);
   const reqPill = noLic ? ` <span class="pill nodot warn" data-nolicreq>Needed to close (or give a reason)</span>` : ` <span class="pill nodot warn">Required to close</span>`;
   const checkRow = ([k,label,req])=> tagged(k)
     ? `<div class="check" style="align-items:center"><span class="pill bad">${icon("tag","sm")} Appliance is red-tagged — gas shut off</span>${imm.every(h=>stepOk(h.gasShutOffAt))?"":`<span class="hint">Record the gas shut-off time on the red tag (Safety tab).</span>`}</div>`
@@ -4170,6 +4173,7 @@ const jobGasDraft = j=> !!j && !!j.id && (rtDrafts(d=>d.jobId===j.id).length>0 |
 async function markGasRecords(j){
   if (!j || !j.id || j.gasRecords===true) return;
   if (await writeDoc("jobs/"+j.id, {gasRecords:true}, true, true)) j.gasRecords = true;
+  else toast("Saved, but the job's gas-records mark couldn't be written. The red tag / report still keeps the gas rules on.", "bad");
 }
 /* Re-read all hazard reports (before a trade change). false (with a toast) if they can't be read. */
 async function freshHzReports(){
@@ -5327,7 +5331,7 @@ function rtHistoryEl(h){
 const STMT_WHO = "Only a person who was on site for this job (the person who recorded the cancel, or someone with field work recorded on it), or the job's named G2/G1 supervisor, can confirm this. On a gas job it must be a G2 or G1 (R32). A supervisor can send the job back so that person confirms it.";
 /* W-9 (round 17b): on a gas job with a G3 technician, the G3 can never confirm it — say who must, and how to name one. */
 const STMT_G3 = "A G2/G1 must confirm this. Name a G2/G1 supervisor (owner, with a reason, once work has started).";
-const stmtWho = j=> isGasJob(j) && !!j.technicianId && licOf(userById(j.technicianId))==="G3" ? STMT_G3+" "+STMT_WHO : STMT_WHO;
+const stmtWho = j=> gasLicRules(j) && !!j.technicianId && licOf(userById(j.technicianId))==="G3" ? STMT_G3+" "+STMT_WHO : STMT_WHO;
 function cancelLeftSafeItem(j){
   const c = j.canceled, lv = c.leave||{};
   if (lv.kind==="partial" && lv.state==="off") return {label:"appliance left OFF (not operating) — technician's statement", ok:!!c.leftOff, safety:true, tab:"tasks", hint:"The technician confirms “I left the appliance OFF and not operating” on the To-do tab. "+stmtWho(j)};
@@ -5387,7 +5391,7 @@ function completionItems(j){
   const def = readingDef(j); const req = def.checks.filter(c=>c[2]);
   /* R34 (owner decision): on the no-licence path "work area left clean and safe" is NOT a safety item — it can be closed with a
      reason (the "Close anyway" reason). Electrical / plumbing keep it as a safety item (G5). */
-  const noLic = jobPath(j)==="nolicence";
+  const noLic = jobPath(j)==="nolicence" && !gasRules(j);
   req.forEach(([k,label])=>{
     if (noLic){
       const ci = k==="leftSafe" && j.canceled ? cancelLeftSafeItem(j) : null;
@@ -6621,7 +6625,7 @@ function onSiteOnJob(j, userId){
 }
 /* R32 (round 17): on a gas job the statements are safety statements — G2 or higher only. The job's named G2/G1 supervisor
    (who is responsible for the G3's work) may confirm them too. */
-const stmtLicOk = j=> !isGasJob(j) || safetyLicOk(me());
+const stmtLicOk = j=> !gasLicRules(j) || safetyLicOk(me());
 const canStateCancel = (j, c)=> !!S.userId && stmtLicOk(j) && ((!!c && S.userId===c.byId) || onSiteOnJob(j, S.userId) || supOnJob(j));
 const STMT_STATUSES = EDITABLE_READING_STATUSES.concat("completion_review");
 /* Who may change the cancel record later (like correcting paper): the person who recorded it, a supervisor or an owner. */
@@ -7206,6 +7210,9 @@ const hourLabel = h=> new Date(2000,0,1,h).toLocaleTimeString(undefined,{hour:"n
 /* ---- jobs ---- */
 const durOf = j=>{ const n = Number(j?.durationMin); return Number.isInteger(n) && n>=CAL_SNAP && n<=1440 ? n : 60; };
 const isGasJob = j=> !!THEMES[j?.requiredTrade]?.gas;
+/* Gas licence rules (R32 supervisor, G2+ "left safe" / cancel statements): the gas trade, or a job whose OWN gas records keep
+   the gas rules on (C1, jobGasOwn). Refrigeration (no path) without gas records keeps its current handling (owner decision). */
+const gasLicRules = j=> isGasJob(j) || jobGasOwn(j);
 /* Required licence on a gas job: set by the dispatcher (the app has no job-type → licence list), default G3. */
 const needOf = j=> LIC_NEED.includes(j?.requiredLicence) ? j.requiredLicence : "G3";
 const endIso = (iso, dur)=>{ const t = ts(iso); return iso && Number.isFinite(t) ? new Date(t+dur*60000).toISOString() : null; };
@@ -7214,13 +7221,13 @@ const supTypeLabel = t=> supTypeOk(t) ? SUP_TYPES[supNorm(t)] : "type not set";
 /* People who may be named as supervisor: active, G2 or G1, not Solo (works for themselves) or accountant. */
 const supCandidates = ()=> activeUsers().filter(u=>hasLic(u,"G2") && !["solo","accountant"].includes(u.role)).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
 /* R32 (round 17): a G3 is a helper — on EVERY gas job a G3 works under a named G2/G1 supervisor. (Name kept from R28.) */
-const aboveScope = j=> isGasJob(j) && !!j.technicianId && licOf(userById(j.technicianId))==="G3";
+const aboveScope = j=> gasLicRules(j) && !!j.technicianId && licOf(userById(j.technicianId))==="G3";
 const supValid = j=>{ const s = j.supervisorId ? userById(j.supervisorId) : null; return !!s && s.active!==false && hasLic(s,"G2") && s.id!==j.technicianId && supTypeOk(j.supervisionType); };
 /* What is wrong with a G3's supervision on this gas job ("" = nothing), the same checks as schedCheck:
    no valid named G2/G1 supervisor (R32), first activation not under direct supervision (s.22(2)), general supervision without
    the job's G3 task type, or without the G3's signed sign-off for that task type (s.22(1)). */
 function g3SupIssue(j){
-  if (!isGasJob(j) || !j.technicianId) return "";
+  if (!gasLicRules(j) || !j.technicianId) return "";
   const tech = userById(j.technicianId); if (!tech || licOf(tech)!=="G3") return "";
   const first = !!j.firstActivation;
   if (!supValid(j)) return first ? "G3 on a first activation without a named G2/G1 direct supervisor (215/01 s.22(2))" : "G3 on a gas job without a valid named G2/G1 supervisor (R32)";
@@ -7285,7 +7292,8 @@ function schedCheck(t, ctx){
   const blocks = [], warns = [];
   const s = ts(t.start), dur = Number(t.dur)||60, e = s + dur*60000;
   if (!t.start || !Number.isFinite(s)) blocks.push("Pick a valid date and time.");
-  const gas = !!THEMES[t.trade]?.gas, need = LIC_NEED.includes(t.need) ? t.need : "G3";
+  const jRec = t.jobId ? jobs.find(x=>x && x.id===t.jobId) : null, own = jobGasOwn({id:t.jobId||null, gasRecords:jRec?.gasRecords});
+  const gas = !!THEMES[t.trade]?.gas || own, need = LIC_NEED.includes(t.need) ? t.need : "G3";
   const tech = t.techId ? userById(t.techId) : null;
   const sup = t.supervisorId ? userById(t.supervisorId) : null;
   let needSup = false;
@@ -7295,7 +7303,7 @@ function schedCheck(t, ctx){
       /* R29 (owner decision, not configurable): no GAS field job for anyone without G3 or higher. R34 (round 18): gas-rule jobs
          only — no-licence-path jobs need no licence; electrical / plumbing check that trade's recorded licence (company rule). */
       const path = pathOfTrade(t.trade);
-      if ((path==="gas" || path===null) && !fieldLicOk(tech)) blocks.push(`No licence: ${tech.name} has no G3 or higher gas licence recorded — not allowed gas field work (R29).`);
+      if ((path==="gas" || path===null || own) && !fieldLicOk(tech)) blocks.push(`No licence: ${tech.name} has no G3 or higher gas licence recorded — not allowed gas field work (R29).`);
       if (tradeLicPath(path)){
         const iss = tradeLicIssue(tech, path, t.start);
         if (iss) (rules.tradeLicence==="block" ? blocks : warns).push(`Licence: ${tech.name} — ${iss} (R34; ${PATHS[path].label} rules not configured yet${rules.tradeLicence==="block"?" — company rule: block":" — company rule: warning only"}).`);
@@ -8005,7 +8013,7 @@ const checkHtml = chk=> chk.blocks.map(x=>`<div class="callout bad" data-block>$
 function calMoveForm(j, pre){
   if (!calCanDrag(j)){ toast(isClosed(j) ? "This job is closed — it can't be moved." : "Your role can't move this job.", "bad"); return; }
   const v = Object.assign({}, calView(j), pre||{});
-  const gas = isGasJob(j), inReview = j.status==="completion_review";
+  const gas = gasLicRules(j), inReview = j.status==="completion_review";
   const lanes = calTechs();
   const curT = v.technicianId && !lanes.some(u=>u.id===v.technicianId) ? userById(v.technicianId) : null;
   const techOpts = isSolo() ? `<option value="${esc(S.userId)}" selected>${esc(userLabel(me()))}</option>`
