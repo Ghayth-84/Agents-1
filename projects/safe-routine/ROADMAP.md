@@ -89,5 +89,25 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
 
 - Build after: privacy design, technician proof, real login/server (needs a server — cannot live only on phones).
 
+## Pause / Resume a job (owner idea, Dec 2026) — build after offline round 2 is closed
+Owner's answer: "If the current technician pushed Pause, that means he will continue next day. If not, the company can
+forward the job to another technician, or he can forward it to another technician if he knows his name, and that will
+show in the office so the management will know."
+- **Pause** (technician): the job stays assigned to the SAME technician. Asks: why (end of day / parts needed / customer
+  asked / other), a short handover note, and the state the site is left in (safe and running / appliance off / red tag /
+  left unsafe — uses the existing safety forms, so "left unsafe" still sends its SAFETY notice). Everything already
+  saved (readings, leak test, photos, checklist steps) stays on the job, not on the person.
+- **Resume** (the assigned technician, next visit): opens the job at the step where it stopped and shows the handover
+  note and the "left in this state" line first. The timeline records Pause and Resume with both times (D6).
+- **Forward to another technician:** the office (dispatcher/supervisor/owner) can reassign it as today. The technician
+  can also forward it to a named colleague in the same company. No approval needed, but it is recorded on the timeline
+  and the office gets a notice ("JOB-1002 forwarded by A to B"). The app checks the new technician's licence for the
+  job's work first (R32 etc.); if it is not valid, forwarding is refused with the reason.
+- **Privacy:** the new technician sees the customer details only once the job is theirs; the old one loses access as
+  with a reassign today (initials only etc., P2–P8).
+- **Solo:** just Pause / Resume (no forwarding).
+- **Office view:** a "Paused" list with the reason, the days paused and who has it.
+- Open points for later: a pause longer than N days warns the office? Time on site per visit (for billing)?
+
 ## Before publishing
 See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms of Use + lawyer, real login/server).
