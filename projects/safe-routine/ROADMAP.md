@@ -171,6 +171,10 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
   red IMMEDIATE alarm if it is an immediate hazard (the office is told about every red tag), (3) show MAIN GAS OFF to
   everyone who goes to this address when the main gas or the utility shut it off, (4) know if the tag is on the appliance
   or needs a follow-up. Your photo stays the official record."
+  History wording (Claude, Dec 2026): when a person deletes a typed description, the history names that person as
+  deleting it; if the app then adds "(see tag photo)", that is a second, separate "set automatically" note. The old test
+  wording "See photo of the paper tag." never reached real records (the app was never published), so it is not treated
+  as the fallback text.
   Claude's choices (Dec 2026): the job's appliance stays pre-selected (one tap to change); the tag-photo rule is unchanged
   (any Tag front / Tag back / Close-up photo); ticks and gas places fill the time "now" and SHOW it next to the item with
   "change"; "Gas utility called" defaults "how" to Phone; gas "Yes" with no place shows a warning that nothing is recorded.
@@ -203,7 +207,9 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
   maxlength 300 on address fields may block saving an old longer address. SERVER RULES (before the real server): removed
   note text and old note versions are still downloaded to the technician's phone — hiding is screen-only today.
   Also server cleanup: tag-photo uploads left with no record (a record write failed and the phone storage was full, so the
-  draft dropped the photos) hold the customer's name — the server must find and delete such orphan files.
+  draft dropped the photos) hold the customer's name — the server must find and delete such orphan files. Grace period
+  (Claude, Dec 2026): never delete a file younger than 90 days (a draft can wait offline); on resend the app checks the
+  saved link still works and uploads the phone copy if it does not.
 - Remove customer addresses from notice texts (found in round 2c): 4498, rtIncompleteNotify, 7339–7362 (old lines).
 - Photos of a filled tag show the customer's name: they follow the same "who may see" rules as the address.
 
