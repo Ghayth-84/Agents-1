@@ -332,6 +332,9 @@ show in the office so the management will know."
 - Existing gas technicians without a number (owner choice): can log in, see a banner "Add your TSSA number", cannot be
   assigned gas jobs (office assign, calendar, Forward) and cannot do gas safety records (red tag, hazard, removal,
   approval) until it is added. No format check (format not known — do not invent one).
+- Also in this round (Claude, after Pause review PZ4): give each credential a type (Gas certificate / Trade licence /
+  Other). The Forward check uses the type instead of guessing from the name ("credIsGas"). Old credentials: guess
+  once, then the owner can correct it in the team member form.
 
 ## Before publishing
 See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms of Use + lawyer, real login/server).
