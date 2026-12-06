@@ -13,6 +13,19 @@ Build inside the app ("field money"):
 Connect out:
 - Export (CSV) first; later a direct connection to QuickBooks Online, Sage 50 Canada or Xero.
 
+Payments section (owner, Dec 2026):
+- Company setting "who collects": technician on site / office only / both. Solo collects themselves.
+- Each company edits its own list of payment methods: cash, cheque, Interac e-Transfer, card on the company's own
+  terminal, financing, plus "add your own method".
+- When a technician takes a payment on site, it is recorded in the app on the job/invoice and goes straight to the
+  office (who, when, amount, method, reference/receipt photo). The office sees it at once and confirms it.
+- Step 1 (no server needed): RECORD payments only. The card is charged on the company's own terminal or app
+  (e.g. Square, Moneris, Stripe, Helcim, Clover — whatever they already use); the app never sees card numbers.
+- Step 2 (needs the real server): connect ONE payment provider so the app can send a "pay now" link or take card
+  payments. Which provider is decided later after research (fees, Canada support, Interac); a lawyer/accountant checks
+  the contract and card-data rules first.
+- Never store card numbers in the app.
+
 Open questions for later:
 - Which accounting software the first customers use.
 - HST wording/rules on invoices: confirm with an accountant (not guessed).

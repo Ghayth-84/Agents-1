@@ -221,6 +221,15 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
 
 ---
 
+**F2. Taking payments**
+- Q: Technicians may take payments on site (cash, cheque, e-Transfer, card on the company's own terminal) and record
+  them in the app; the office confirms them. Later the app may connect to one payment provider for "pay now" links.
+  What must the Terms say (the app only records; the business is responsible for money taken)? Any rules for
+  technicians holding cash, receipts, refunds, and card data (the app never stores card numbers)?
+- Lawyer's answer:
+
+---
+
 ## Not for the lawyer (owner and TSSA / code questions — listed so nothing is lost)
 
 These are decided by the owner against the codes, not by the lawyer:
@@ -231,5 +240,6 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-06: F2 added (taking payments).
 - 2026-12-05: B4 and B5 updated (address 24 h before the visit; red tag by photo).
 - 2026-12-05: document created from the privacy research, Terms draft, offline plan, roadmap and owner decisions so far.
