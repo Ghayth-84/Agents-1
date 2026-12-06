@@ -445,6 +445,11 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 .jobhead .steps .lb{display:none}
 .jobhead .steps .s.cur .lb{display:block}
 .jobbar{flex-wrap:nowrap}
+.pzbar .btn{min-height:44px; flex:1 1 140px}
+.pzform .check{min-height:44px; align-items:center}
+.pzform .mf .btn,.jobbar [data-resume]{min-height:44px}
+.pzform .check.off{opacity:.6}
+.pzform .check.off input{cursor:not-allowed}
 .jobbar .btn.primary,.jobbar .btn.go{flex:1}
 @media (max-width:600px){ .jobbar .helpbtn{flex:none!important; width:44px; min-width:44px!important; height:44px; padding:0!important; border-radius:50%!important} .jobbar .helpbtn span{display:none} .jobbar .btn.danger{flex:1} }
 .betatag{font-size:10px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; background:var(--brand-blue); color:#fff; padding:2px 6px; border-radius:6px; vertical-align:middle}
@@ -2582,15 +2587,40 @@ const custDone = j=> !!j && (j.status==="completed" || j.status==="completion_re
    clock. A cancel time more than 5 min ahead of this phone's clock (a second device, or the clock was corrected) is hidden only
    until it is less than 5 min ahead; then it opens until cancel time + 2 h like any other cancel. In review = hidden. Otherwise open
    from 24 h before the visit until the end of the day AFTER the visit (local time) — a job never started whose time passed then
-   hides until the office gives it a new time. No time: hidden. */
+   hides until the office gives it a new time. No time: hidden.
+   Pause build (Dec 2026): a PAUSED job is checked right after "closed" and before "active" (see isPaused / custWindowOpen). */
 const CUST_CLOCK_SKEW = 5*60000;
+/* ---- Pause / Resume / Forward (ROADMAP "Pause / Resume a job", build choices Dec 2026). A paused job KEEPS its status (the
+   step where it stopped: En route / On site / Working) and gets j.paused = {at, by, byId, reason, reasonNote, note, site, schedAt,
+   tab, handAt?}. A flag, not a new status: every status list, filter, step bar, review / close check (R12) and the offline
+   status lists stay as they are; only the places that must treat a paused job differently test isPaused(j). A canceled job, a job
+   in review or a closed job is never "paused" (a stale flag there is ignored). ---- */
+const PAUSE_REASONS = {end_of_day:"End of day", parts:"Parts needed", customer:"Customer asked", other:"Other"};
+const PAUSE_SITES = {safe:"Safe and running", off:"Appliance off", redtag:"Red tag", unsafe:"Left unsafe"};
+const isPaused = j=> !!j && !!j.paused && typeof j.paused==="object" && CUST_ACTIVE.includes(j.status) && !j.canceled;
+/* Paused window (build choice): open for the assigned technician until the end of the day AFTER the pause — counted from the
+   later of the pause and a hand-over (Forward / office reassign: the new technician gets the same rule). Phone times more than
+   5 min ahead of this phone's clock: hidden (fails closed, like a cancel time). A new visit time from the office (scheduledAt no
+   longer the one saved at the pause): the normal 24 h window of that visit. */
+const pauseSameVisit = j=>{ const a = ts(j.scheduledAt), b = ts(j.paused?.schedAt); return (!Number.isFinite(a) && !Number.isFinite(b)) || a===b; };
+const pauseBase = p=>{ const t = [p?.at, p?.handAt].map(x=> x && validDate(x) ? validDate(x).getTime() : NaN).filter(Number.isFinite); return t.length ? Math.max(...t) : NaN; };
+const dayAfterEnd = t=>{ const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()+2).getTime(); };
 function custWindowOpen(j){
   if (!j) return false;
   if (j.status==="completed") return false;
+  if (isPaused(j)){
+    if (!pauseSameVisit(j)) return custSchedWindow(j);
+    const t = pauseBase(j.paused);
+    return Number.isFinite(t) && t <= Date.now() + CUST_CLOCK_SKEW && Date.now() < dayAfterEnd(t);
+  }
   if (CUST_ACTIVE.includes(j.status)) return true;
   if (j.canceled){ const c = j.canceled.at ? validDate(j.canceled.at) : null, t = c ? c.getTime() : NaN;
     return !!c && t <= Date.now() + CUST_CLOCK_SKEW && Date.now() < t + CUST_CANCEL_KEEP; }
   if (custDone(j)) return false;
+  return custSchedWindow(j);
+}
+/* From 24 h before the visit until the end of the day after it (local time). No time: hidden. */
+function custSchedWindow(j){
   const d = j.scheduledAt ? validDate(j.scheduledAt) : null;
   if (!d) return false;
   const end = new Date(d.getFullYear(), d.getMonth(), d.getDate()+2).getTime();
@@ -2663,6 +2693,8 @@ function custView(j, c, addr){
     phone: full && S.role!=="accountant" ? phone : "", canCall: call, tel: call ? "tel:"+phone : "",
     accessNotes: open ? String(c?.accessNotes||"").trim() : "", photos: open,
     why: open ? "" : j?.canceled ? "Job canceled: the full address, map and call button are hidden." : custDone(j) ? "Job done: the full address, map and call button are hidden."
+      : isPaused(j) ? (pauseSameVisit(j) ? "Job paused: the full address, map and call button showed until the end of the day after the pause. They show again from 24 hours before a new visit time from the office, or when you tap “Resume”."
+        : "Job paused: the full address, map and call button show from 24 hours before the new visit time, or when you tap “Resume”.")
       : (j && !(j.scheduledAt && validDate(j.scheduledAt))) ? "No visit time: the full address shows when you tap “Start driving”."
       : past ? "The visit time has passed: the full address shows again when the office gives a new time, or when you tap “Start driving”."
       : "The full address, map and call button show from 24 hours before the visit."};
@@ -2740,7 +2772,7 @@ const can = {
   /* The same without the R27 Solo check (round 18b): used only for the red tag button — red tags are never blocked by Solo eligibility. */
   fieldWorkAny: j=> !isClosed(j) && fieldOk(me(), j) && ((["owner","supervisor"].includes(S.role) && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j)),
   note: j=> !isClosed(j) && S.role!=="accountant" && soloJobOk(j) && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j)),
-  advance: j=> !isClosed(j) && j.status!=="completion_review" && fieldOk(me(), j) && soloJobOk(j) && (((S.role==="owner" || S.role==="supervisor") && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j)),
+  advance: j=> !isClosed(j) && j.status!=="completion_review" && !isPaused(j) && fieldOk(me(), j) && soloJobOk(j) && (((S.role==="owner" || S.role==="supervisor") && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j)),
   /* R33: the job's named supervisor may approve / send back that job too (approveJob still refuses self-approval below G2 on gas-rule jobs). */
   approve: j=> j.status==="completion_review" && ((["owner","supervisor"].includes(S.role) && jobInScope(j)) || supOnJob(j) || (!gasRules(j) && namedSupApprover(me(), j))),
   qr: ()=> S.role!=="accountant",
@@ -2772,7 +2804,7 @@ function pathNoteEl(p, j){
   if (j && j.requiredTrade && Object.hasOwn(THEMES, j.requiredTrade)) return el(`<div class="callout mt" data-pathnote="none">${icon("alert","sm")}<div>${esc(THEMES[j.requiredTrade].label)} is not in any trade path yet (owner decision needed). This job keeps the handling it had before, including the gas rules.</div></div>`);
   return null;
 }
-function isLate(j){ return ["assigned","en_route"].includes(j.status) && ts(j.scheduledAt) < Date.now()-30*60000; }
+function isLate(j){ return ["assigned","en_route"].includes(j.status) && !isPaused(j) && ts(j.scheduledAt) < Date.now()-30*60000; }
 /* Open red tag: not removed, and not a "no red tag needed" record (status "no_tag"). Only open tags count for the safety rules. */
 const tagOpen = h=> !!h && h.status!=="resolved" && h.status!=="no_tag";
 function openHazards(filter){ return S.hazards.filter(h=>tagOpen(h) && (!filter || filter(h))); }
@@ -3070,7 +3102,8 @@ function myNotifs(){
     if (Array.isArray(n.notTo) && n.notTo.includes(S.userId) && ownHeld(n)) return false;
     /* Team privacy (A-3): a role notice about a job outside this person's scope is not listed. */
     if (n.jobId){ const j = jobById(n.jobId); if (j && !jobInScope(j)) return false; }
-    if (n.toRole) return n.toRole===S.role || n.toRole==="all" || (n.toRole==="managers" && ["owner","supervisor"].includes(S.role));
+    /* Pause build: "office" = owner, supervisor and dispatcher (one notice for the whole office). */
+    if (n.toRole) return n.toRole===S.role || n.toRole==="all" || (n.toRole==="managers" && ["owner","supervisor"].includes(S.role)) || (n.toRole==="office" && ["owner","supervisor","dispatcher"].includes(S.role));
     return false;
   });
 }
@@ -3106,9 +3139,9 @@ const unreadCount = ()=> myNotifs().filter(n=>!isRead(n)).length;
 /* ------------------------------ NAVIGATION ------------------------------ */
 function navFor(role){
   const N = {
-    owner:[["dashboard","Home","home"],["schedule","Dispatch","board"],["review","Review","checkcircle"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["customers","Customers","contact"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["users","Team","users"],["settings","Settings","settings"],["audit","Audit log","file"],["launch","Launch readiness","flag"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
-    dispatcher:[["dashboard","Home","home"],["schedule","Dispatch","board"],["customers","Customers","contact"],["equipment","Equipment","box"],["calendar","Calendar","calendar"],["archive","Archive","archive"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
-    supervisor:[["dashboard","Home","home"],["review","Review","checkcircle"],["help","Help requests","lifebuoy"],["schedule","Dispatch","board"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["customers","Customers","contact"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    owner:[["dashboard","Home","home"],["schedule","Dispatch","board"],["review","Review","checkcircle"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["paused","Paused","clock"],["customers","Customers","contact"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["users","Team","users"],["settings","Settings","settings"],["audit","Audit log","file"],["launch","Launch readiness","flag"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    dispatcher:[["dashboard","Home","home"],["schedule","Dispatch","board"],["customers","Customers","contact"],["equipment","Equipment","box"],["calendar","Calendar","calendar"],["paused","Paused","clock"],["archive","Archive","archive"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    supervisor:[["dashboard","Home","home"],["review","Review","checkcircle"],["help","Help requests","lifebuoy"],["schedule","Dispatch","board"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["paused","Paused","clock"],["customers","Customers","contact"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
     solo:[["dashboard","Home","home"],["jobs","My jobs","list"],["customers","Customers","contact"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["van","Van stock","box"],["equipment","Equipment","box"],["expenses","Expenses","receipt"],["archive","My archive","archive"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
     technician:[["dashboard","Today","home"],["jobs","My jobs","list"],["van","Van stock","box"],["archive","My archive","archive"],["calendar","My calendar","calendar"],["redtags","Red tags","tag"],["equipment","Equipment","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
     accountant:[["dashboard","Home","home"],["expenses","Expenses","receipt"],["archive","Archive","archive"],["reports","Reports","chart"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
@@ -3122,6 +3155,7 @@ function navCount0(key){
   if (key==="help") return visibleJobs().reduce((n,j)=> n+sub(j.id).help.filter(h=>h.status!=="resolved").length, 0);
   if (key==="expenses") return allExpenses().filter(x=>(x.item.status||"pending")==="pending").length;
   if (key==="schedule") return visibleJobs().filter(j=>!isClosed(j) && !j.technicianId).length;
+  if (key==="paused") return visibleJobs().filter(isPaused).length;
   if (key==="feedback" && S.role==="owner") return S.feedback.filter(f=>(f.status||"New")==="New").length;
   if (key==="dashboard" && isField()) return visibleJobs().filter(j=>!isClosed(j)).reduce((n,j)=>n+jobUnseen(j.id),0);
   if (key==="dashboard" && ["owner","supervisor"].includes(S.role)) return S.hazards.filter(noticeOverdue).length;
@@ -3398,7 +3432,7 @@ function renderMain(){
     else {
       const map = { dashboard:renderDashboard, schedule:renderDispatch, review:renderReview, help:renderHelp, customers:renderCustomers,
         equipment:renderEquipment, archive:renderArchive, reports:renderReports, users:renderTeam, settings:renderSettings,
-        audit:renderAudit, launch:renderLaunch, jobs:renderJobsList, redtags:renderRedTags, knowledge:renderKnowledge, van:renderVan, feedback:renderFeedback, expenses:renderExpenses, calendar:renderCalendar };
+        audit:renderAudit, launch:renderLaunch, jobs:renderJobsList, paused:renderPaused, redtags:renderRedTags, knowledge:renderKnowledge, van:renderVan, feedback:renderFeedback, expenses:renderExpenses, calendar:renderCalendar };
       const allowed = navFor(S.role).some(([k])=>k===S.view.tab);
       node = (allowed && map[S.view.tab] ? map[S.view.tab] : renderDashboard)();
     }
@@ -3781,7 +3815,7 @@ function openPalette(){
     navFor(S.role).forEach(([k,label,ic])=>{ if (match(label)) items.push({g:"Screens", ic, t:label, s:"", go:()=>go(k)}); });
     /* Privacy P1: match and show only what custView lets this person see (initials / street for a technician). */
     visibleJobs().filter(j=>{ const cv = custView(j); return match(j.refNumber, cv.name, cv.address, userById(j.technicianId)?.name, j.jobType); }).slice(0,8)
-      .forEach(j=> items.push({g:"Jobs", ic:isClosed(j)?"archive":"wrench", t:`${j.refNumber} · ${custView(j).name}`, s:`${STATUS[j.status]?.label||j.status} · ${fmtDay(j.scheduledAt)}`, go:()=>openJob(j.id)}));
+      .forEach(j=> items.push({g:"Jobs", ic:isClosed(j)?"archive":"wrench", t:`${j.refNumber} · ${custView(j).name}`, s:`${jobStatusText(j)} · ${fmtDay(j.scheduledAt)}`, go:()=>openJob(j.id)}));
     if ((!isField() || isSolo()) && S.role!=="accountant") S.customers.filter(c=>match(c.name, c.address, c.phone)).slice(0,6)
       .forEach(c=> items.push({g:"Customers", ic:"contact", t:c.name, s:c.address||"", go:()=>openCustomer(c.id)}));
     if (S.role!=="accountant") myEquipment().filter(e=>match(e.manufacturer, e.model, e.serial, e.type)).slice(0,6)
@@ -3807,13 +3841,17 @@ function openPalette(){
 
 /* ------------------------------ SHARED WIDGETS ------------------------------ */
 function statusPill(s){ const st = STATUS[s]||{label:s, c:"slate"}; return `<span class="pill ${st.c}">${esc(st.label)}</span>`; }
+/* Pause build: the job's status pill plus "Paused" (the status stays the step where it stopped). */
+const pausePill = j=> isPaused(j) ? `<span class="pill warn" data-paused>Paused</span>` : "";
+const jobPill = j=> statusPill(j.status)+pausePill(j);
+const jobStatusText = j=> (STATUS[j.status]?.label||j.status)+(isPaused(j)?" · Paused":"");
 function prioPill(p){ return `<span class="pill nodot ${PRIO_C[p]||"slate"}">${esc(cap(p))}</span>`; }
 function kpi(label, num, ic, foot, alert){ return `<div class="card kpi ${alert?"alert":""}"><div class="lbl">${icon(ic,"sm")} ${esc(label)}</div><div class="num">${esc(num)}</div>${foot?`<div class="foot">${esc(foot)}</div>`:""}</div>`; }
 function jobCard(j){
   const cv = custView(j), t = userById(j.technicianId), n = jobUnseen(j.id);
   const hz = openHazards(h=>h.jobId===j.id || (j.equipmentId && h.equipmentId===j.equipmentId)).length;
   const card = el(`<div class="jobcard prio-${esc(j.priority)}" tabindex="0" role="button">
-    <div class="t1"><span class="ref">${esc(j.refNumber)}</span><span class="row">${n?`<span class="count" title="New activity">${n} new</span>`:""}${statusPill(j.status)}</span></div>
+    <div class="t1"><span class="ref">${esc(j.refNumber)}</span><span class="row">${n?`<span class="count" title="New activity">${n} new</span>`:""}${jobPill(j)}</span></div>
     <div><div class="cust">${esc(cv.name||"No customer")}</div><div class="addr">${icon("pin","sm")}<span>${esc(cv.address)} · ${esc(cap(j.jobType))}</span></div></div>
     <div class="row wrap">${j.canceled?`<span class="pill bad">Canceled</span>`:""}${["high","emergency"].includes(j.priority)?prioPill(j.priority):""}${isLate(j)?`<span class="pill bad">Late</span>`:""}${hz?`<span class="pill bad">${icon("tag","sm")} Red tag</span>`:""}</div>
     <div class="t3"><span class="row small dim">${icon("clock","sm")} ${esc(fmtDate(j.scheduledAt))}</span><span class="row small">${t?avatar(t,"sm")+`<span class="dim">${esc(firstName(t.name))}</span>`:`<span class="pill warn">Unassigned</span>`}</span></div>
@@ -3830,7 +3868,7 @@ function jobTable(list, emptyMsg){
   if (!list.length) return el(`<div class="card">${emptyState("wrench", emptyMsg||"No jobs.")}</div>`);
   const t = el(`<div class="card pad0"><div class="tablewrap"><table><thead><tr><th>Ref</th><th>When</th><th>Customer</th><th>Technician</th><th>Type</th><th>Status</th></tr></thead><tbody></tbody></table></div></div>`);
   list.forEach(j=>{
-    const tr = el(`<tr class="click"><td class="mono">${esc(j.refNumber)}</td><td>${esc(fmtDate(j.scheduledAt))}</td><td>${esc(custView(j).name||"—")}</td><td>${esc(userById(j.technicianId)?.name||"Unassigned")}</td><td>${esc(cap(j.jobType))}</td><td>${statusPill(j.status)}</td></tr>`);
+    const tr = el(`<tr class="click"><td class="mono">${esc(j.refNumber)}</td><td>${esc(fmtDate(j.scheduledAt))}</td><td>${esc(custView(j).name||"—")}</td><td>${esc(userById(j.technicianId)?.name||"Unassigned")}</td><td>${esc(cap(j.jobType))}</td><td>${jobPill(j)}</td></tr>`);
     tr.addEventListener("click", ()=>openJob(j.id)); $("tbody", t).appendChild(tr);
   });
   return t;
@@ -3873,6 +3911,9 @@ function homeAlerts(){
     const q = allExpenses().filter(x=>x.item.status==="clarify").length;
     if (q) out.push({c:"warn", ic:"message", t:`${q} expense question(s) waiting on a technician`, s:"", go:()=>{ S.ui.expenseFilter="clarify"; go("expenses"); }});
   }
+  /* Pause build: office — jobs paused more than 3 days (also listed under Paused). Field — work still on this phone. */
+  if (["owner","supervisor","dispatcher"].includes(S.role)) pausedJobs().filter(j=>pauseLate(j.paused)).forEach(j=> out.push({c:"warn", ic:"clock", t:`${j.refNumber} paused ${pauseDays(j.paused)} days`, s:`${userById(j.technicianId)?.name||"unassigned"} · ${pauseReasonText(j.paused)}`, go:()=>openJob(j.id)}));
+  if (isField()) visibleJobs().filter(j=>!isClosed(j) && unsentMine(j.unsentOn)).forEach(j=> out.push({c:"warn", ic:"alert", t:`${j.refNumber}: work on this phone not sent yet`, s:pzUnsentText(pzUnsent(j)), go:()=>openJob(j.id)}));
   const rank = {bad:0, warn:1, info:2, ok:3};
   return out.sort((a,b)=>(rank[a.c]??2)-(rank[b.c]??2));
 }
@@ -3885,7 +3926,7 @@ function openAlertList(items){
 function homeTiles(){
   const u = me(), r = S.role, T = (k, label, ic, c, n, fn)=>({k, label, ic, c, n:n||0, go:fn||(()=>go(k))});
   const rtN = rtList("attention").length + (r==="accountant" ? 0 : hzReportsMine().length), unread = unreadCount();
-  const openToday = visibleJobs().filter(j=>!isClosed(j) && (todayJob(j) || isLate(j))).length;
+  const openToday = visibleJobs().filter(j=>!isClosed(j) && (todayJob(j) || isLate(j) || isPaused(j))).length;
   const newJob = T("newjob","New job","plus","primary",0, ()=>openJobForm());
   const cal = T("calendar", isField() && r!=="solo" ? "My calendar" : "Calendar", "calendar", "primary");
   if (r==="solo") return [newJob, T("jobs","Today's jobs","list","info",openToday), cal, T("redtags","Red tags","tag","bad",rtN), T("van","Van stock","box","warn",vanNeeds(u.id).length), T("customers","Customers","contact","violet")];
@@ -3931,7 +3972,7 @@ function renderHome(){
       const adv = soloCanFinish(next) ? "Finish & close" : can.advance(next) ? STATUS[next.status].next : "";
       const pulseKey = next.id+"|"+next.status, calm = UPNEXT_PULSED===pulseKey; UPNEXT_PULSED = pulseKey;
       const nj = el(`<div class="upnext compact${calm?" nopulse":""}">
-        <div class="row" style="gap:8px;min-width:0"><span class="upnext-tag">${icon("nav","sm")} Up next</span><span class="nxmeta">${esc(fmtDate(next.scheduledAt))} · ${esc(STATUS[next.status]?.label||next.status)}</span>${next.canceled?`<span class="pill bad">Canceled</span>`:""}</div>
+        <div class="row" style="gap:8px;min-width:0"><span class="upnext-tag">${icon("nav","sm")} Up next</span><span class="nxmeta">${esc(fmtDate(next.scheduledAt))} · ${esc(jobStatusText(next))}</span>${next.canceled?`<span class="pill bad">Canceled</span>`:""}</div>
         <div class="nxname">${esc(cv.name||next.refNumber||"")}</div>
         <div class="nxaddr">${esc(cv.address)}${next.jobType?" · "+esc(cap(next.jobType)):""}</div>${cv.why?`<div class="hint" data-custwhy>${esc(cv.why)}</div>`:""}
         <div class="nxact"><button class="btn primary lg" id="nxOpen">Open<span class="nxjob"> job</span> ${icon("chev","sm")}</button>${adv?`<button class="btn go lg" id="nxAdv" ${soloCanFinish(next)?"data-online":""}>${esc(adv)}</button>`:""}
@@ -3944,7 +3985,7 @@ function renderHome(){
   } else {
     const open = visibleJobs().filter(j=>!isClosed(j));
     const line = S.role==="accountant" ? `${navCount("expenses")} expense(s) pending · ${allExpenses().filter(x=>x.item.status==="clarify").length} question(s) open`
-      : `${open.length} open job(s) · ${open.filter(todayJob).length} today · ${open.filter(j=>j.status==="completion_review").length} in review · ${openHazards().length} open red tag(s)`;
+      : `${open.length} open job(s) · ${open.filter(todayJob).length} today · ${open.filter(j=>j.status==="completion_review").length} in review${open.some(isPaused)?` · ${open.filter(isPaused).length} paused`:""} · ${openHazards().length} open red tag(s)`;
     $("#nextJob", hero).appendChild(el(`<div class="nxaddr">${esc(line)}</div>`));
   }
   wrap.appendChild(hero);
@@ -4022,7 +4063,7 @@ function jobRow(j, withNav){
   const cv = custView(j); const n = jobUnseen(j.id); const hz = jobHazards(j).length;
   const r = el(`<button type="button" class="jrow"><span class="jt"><b class="mono">${esc(fmtTime(j.scheduledAt))}</b><span>${esc(fmtDay(j.scheduledAt))}</span></span>
     <span class="ltx"><b>${esc(cv.name||j.refNumber)}${j.priority==="emergency"?` <span class="pill bad">Emergency</span>`:""}${j.canceled?` <span class="pill bad">Canceled</span>`:""}${hz?` <span class="pill bad">Red tag</span>`:""}</b><span>${pathBadge(j)} ${esc(j.refNumber)} · ${esc(cv.address)}</span></span>
-    ${n?`<span class="count">${n}</span>`:""}${statusPill(j.status)}</button>`);
+    ${n?`<span class="count">${n}</span>`:""}${jobPill(j)}</button>`);
   r.addEventListener("click", ()=>openJob(j.id));
   if (!withNav || !cv.canNav) return r;
   const w = el(`<div class="jrowday"></div>`); w.appendChild(r);
@@ -4032,7 +4073,8 @@ function jobRow(j, withNav){
 function renderJobsList(){
   const f = ["today","open","closed","all"].includes(S.ui.jobsF) ? S.ui.jobsF : "today";
   const base = visibleJobs();
-  const pick = {today:j=>!isClosed(j) && (todayJob(j) || isLate(j)), open:j=>!isClosed(j), closed:isClosed, all:()=>true};
+  /* Pause build: a paused job stays in "Today" for its technician until it is resumed ("continue next day"). */
+  const pick = {today:j=>!isClosed(j) && (todayJob(j) || isLate(j) || isPaused(j)), open:j=>!isClosed(j), closed:isClosed, all:()=>true};
   const wrap = el(`<div class="lpage"><div class="pagehead"><div><h1>${isField()?"My jobs":"Jobs"}</h1><div class="sub">${isField() && f==="today" ? "My day: today's visits in time order. Go = navigate." : "Today and open jobs first."}</div></div>${can.createJob()?`<button class="btn primary" id="nj">${icon("plus","sm")} New job</button>`:""}</div>
     <input class="in lsearch" id="q" data-nodraft="1" placeholder="Search customer, address, ref…" value="${esc(S.ui.jobsQ||"")}" aria-label="Search jobs">
     <div class="seg lchips">${[["today","Today"],["open","Open"],["closed","Closed"],["all","All"]].map(([k,l])=>`<button data-f="${k}" class="${f===k?"active":""}">${l} <span class="faint">${base.filter(pick[k]).length}</span></button>`).join("")}</div>
@@ -4201,7 +4243,7 @@ function renderJob(id){
     <div class="row between top">
       <div style="min-width:0">
         <h1 class="jhname">${esc(cv.name||"No customer")}</h1>
-        <div class="jhsub row wrap">${statusPill(j.status)}${["high","emergency"].includes(j.priority)?prioPill(j.priority):""}${isLate(j)?`<span class="pill bad">Late</span>`:""}${j.canceled?`<span class="pill bad">Canceled</span>`:""}<span>${esc(fmtDate(j.scheduledAt))} · ${esc(cap(j.jobType))}</span></div>
+        <div class="jhsub row wrap">${jobPill(j)}${["high","emergency"].includes(j.priority)?prioPill(j.priority):""}${isLate(j)?`<span class="pill bad">Late</span>`:""}${j.canceled?`<span class="pill bad">Canceled</span>`:""}<span>${esc(fmtDate(j.scheduledAt))} · ${esc(cap(j.jobType))}</span></div>
       </div>
       <div class="row" id="headActions"></div>
     </div>
@@ -4225,6 +4267,8 @@ function renderJob(id){
 
   if (closed) wrap.appendChild(el(`<div class="lock">${icon("lock")}<span><b>Closed and read-only.</b> Approved by ${esc(j.review?.by||"supervisor")}${j.closedAt?" on "+esc(fmtDateOnly(j.closedAt)):""}. Nothing can be added or changed. Everything in this job stays private to the trade team.</span></div>`));
   if (!closed && j.review?.decision==="sent_back" && j.status==="working") wrap.appendChild(el(`<div class="callout bad mt">${icon("undo")}<div><b>Sent back by ${esc(j.review.by)} · ${esc(ago(j.review.at))}</b><div>${esc(j.review.reason||"")}</div></div></div>`));
+  /* Pause build: the handover note and "left in this state" first; who forwarded it; work still on a phone. */
+  if (!closed){ const pb = pauseBox(j); if (pb) wrap.appendChild(pb); const fb = forwardBox(j); if (fb) wrap.appendChild(fb); const ub = unsentBanner(j); if (ub) wrap.appendChild(ub); }
   const hz = jobHazards(j), gasR = gasRules(j);
   /* The live bar (another job is active) is shown above this page: on a phone the banners shrink to one line. */
   const liveShown = (()=>{ const a = activeJob(); return !!a && a.id!==j.id; })();
@@ -4254,8 +4298,16 @@ function renderJob(id){
     else { const a = el(`<button class="btn go lg" data-online>${icon("check")} Approve &amp; close</button>`); a.addEventListener("click", withBusy(a, ()=>approveJob(j))); bar.append(a, r); }
   }
   if (!closed && j.status==="completion_review" && !can.approve(j)) bar.appendChild(el(`<span class="pill info">Waiting for a supervisor to review</span>`));
+  if (canResume(j)){ const b = el(`<button class="btn primary lg" data-resume>${icon("chev")} Resume</button>`); b.addEventListener("click", withBusy(b, ()=>resumeJob(j))); bar.appendChild(b); }
   if (!closed && isField() && !isSolo() && j.technicianId===S.userId){ const h = el(`<button class="btn lg helpbtn" aria-label="Ask supervisor" title="Ask supervisor">${icon("lifebuoy")}<span>Ask supervisor</span></button>`); h.addEventListener("click", ()=>openHelpForm(j)); bar.appendChild(h); }
   if (bar.children.length) wrap.appendChild(bar);
+  /* Pause / Forward (the assigned technician; Forward not for Solo). Their own row, so the sticky bar keeps its size. */
+  if (canPause(j) || canForward(j)){
+    const pz = el(`<div class="actionbar mt pzbar"></div>`);
+    if (canPause(j)){ const b = el(`<button type="button" class="btn" data-pause>${icon("clock","sm")} Pause job</button>`); b.addEventListener("click", ()=>pauseJobForm(j)); pz.appendChild(b); }
+    if (canForward(j)){ const b = el(`<button type="button" class="btn" data-forward data-online>${icon("send","sm")} Forward</button>`); b.addEventListener("click", ()=>forwardJobForm(j)); pz.appendChild(b); }
+    wrap.appendChild(pz);
+  }
 
   const leakOn = leakTabOn(j); /* a failed result stays reachable for a re-test */
   const tabs = [["overview","Overview","home"],["tasks","To-do","list"],["readings",jobPath(j)==="nolicence"?"Checks":"Readings","gauge"],["notes","Notes","pencil","notes"],["media","Photos","image","media"]]
@@ -4355,7 +4407,8 @@ const EDITABLE_READING_STATUSES = STATUSES.filter(s=>s!=="completed" && s!=="com
    any open status — no fake status steps), or when it is waiting for review (it was submitted before the person became
    Solo, so there is no supervisor to approve it). */
 const soloFinishOk = j=> j.status==="working" || j.status==="completion_review" || (!!j.canceled && OPEN_STATUSES.includes(j.status));
-const soloCanFinish = j=> isSolo() && !!j && !isClosed(j) && j.technicianId===S.userId && soloFinishOk(j) && soloJobOk(j);
+/* A paused job is resumed first (Resume), then finished. */
+const soloCanFinish = j=> isSolo() && !!j && !isClosed(j) && j.technicianId===S.userId && soloFinishOk(j) && !isPaused(j) && soloJobOk(j);
 async function advanceJob(j){
   /* Solo "Finish & close" = self-approval: the same checks as approving (fresh job, fresh user, every safety item). */
   if (soloCanFinish(j)) return approveJob(j, true);
@@ -4365,6 +4418,7 @@ async function advanceJob(j){
     if (!roleGate(can.advance(j), isClosed(j) ? "This job is closed — nothing was changed."
       : (isField() && j.technicianId!==S.userId) ? "This job was reassigned to another technician — nothing was changed."
       : j.status==="completion_review" ? "This job is waiting for review — nothing was changed."
+      : isPaused(j) ? "This job is paused — tap “Resume” first. Nothing was changed."
       : "Your role can't move this job — nothing was changed.")) return;
     const idx = STATUSES.indexOf(j.status); const next = STATUSES[idx+1];
     if (!next || next==="completed") return;
@@ -4431,7 +4485,7 @@ async function approveJob(j, solo){
     /* reread: always read again (second check). The first check skips the read if the button press already did it (requireMe). */
     const check = async (reread)=>{
       if (!(await freshJob(j, solo ? OPEN_STATUSES : ["completion_review"]))) return null;
-      if (solo && !soloFinishOk(j)){ toast(`${j.refNumber} was changed on another device (now ${STATUS[j.status]?.label||j.status}). The screen has been refreshed — nothing was saved.`, "bad"); render(); return null; }
+      if (solo && (!soloFinishOk(j) || isPaused(j))){ toast(isPaused(j) ? `${j.refNumber} is paused — tap “Resume” first. Nothing was saved.` : `${j.refNumber} was changed on another device (now ${STATUS[j.status]?.label||j.status}). The screen has been refreshed — nothing was saved.`, "bad"); render(); return null; }
       if (!(await loadJobSub(j.id))){ toast("Couldn't check the latest job details. Try again.", "bad"); return null; }
       if (!(await freshHazards({noRender:true})) || !(await freshHzReports())) return null;
       /* Re-read the approver: the licence may have been lowered (or the account turned off) on another device. */
@@ -4754,6 +4808,8 @@ function openJobForm(j, pre){
       }
       /* A-2: the job's team follows the technician (kept when unassigned). Uses the teams just re-read. */
       if (changed("technicianId")){ const nt = jobTeamFor(j, data.technicianId); if (nt!==(j.teamId||null)) data.teamId = nt; }
+      /* Pause build: a paused job handed to another technician — their address window counts from now (custWindowOpen). */
+      if (changed("technicianId") && isPaused(j)) data.paused = Object.assign({}, j.paused, {handAt:now()});
       const prevTech = j.technicianId, supBefore = {supervisorId:j.supervisorId||null, supervisionType:j.supervisionType||null};
       const addrChanged = changed("siteAddress"), oldAddr = String(j.siteAddress??"").trim();
       /* Re-read red tags for the manager notice below (a failed read still lets the address be corrected). */
@@ -8316,7 +8372,7 @@ function tlSaved(f){
   return d > 60000 ? ` · saved ${tlGap(d)} later` : d < -60000 ? ` · saved ${fmtDate(f.at)}` : "";
 }
 function timelineItem(f){
-  const map = {status:["chev","info"], created:["plus","info"], edited:["pencil","slate"], sent_back:["undo","bad"], readings:["gauge","violet"], leak:["droplet","info"], hazard:["tag","bad"], note:["pencil","slate"], media:["image","violet"], material:["receipt","warn"], help:["lifebuoy","warn"], answer:["lifebuoy","ok"], reading:["gauge","violet"], equipment:["box","warn"], task:["list","slate"], moved:["calendar","info"], supervision:["shield","violet"]};
+  const map = {status:["chev","info"], created:["plus","info"], edited:["pencil","slate"], sent_back:["undo","bad"], readings:["gauge","violet"], leak:["droplet","info"], hazard:["tag","bad"], note:["pencil","slate"], media:["image","violet"], material:["receipt","warn"], help:["lifebuoy","warn"], answer:["lifebuoy","ok"], reading:["gauge","violet"], equipment:["box","warn"], task:["list","slate"], moved:["calendar","info"], supervision:["shield","violet"], paused:["clock","warn"], resumed:["chev","info"], forwarded:["send","violet"]};
   let kind = f.kind==="event" ? (f.type || (f.status?"status":"edited")) : f.kind;
   let text = f.text || "";
   if (f.kind==="event"){
@@ -8554,7 +8610,7 @@ function renderEquipmentDetail(id){
   const hist = el(`<div class="card"><div class="card-h"><h3>Service history</h3></div></div>`);
   const jobs = S.jobs.filter(j=>j.equipmentId===e.id && (!isField() || j.technicianId===S.userId)).sort(byTimeDesc);
   if (!jobs.length) hist.insertAdjacentHTML("beforeend", `<div class="hint">No jobs linked to this unit yet.</div>`);
-  else { const tl = el(`<div class="tl"></div>`); jobs.forEach(j=>{ const ev = el(`<div class="ev" style="--c:var(--${STATUS[j.status]?.c||"slate"});cursor:pointer"><div class="dot">${icon(isClosed(j)?"check":"wrench")}</div><div><span class="mono small">${esc(j.refNumber)}</span> · ${esc(cap(j.jobType))} ${statusPill(j.status)}</div><div class="meta">${esc(userById(j.technicianId)?.name||"")} · ${esc(fmtDate(j.scheduledAt))}</div></div>`); ev.addEventListener("click", ()=>openJob(j.id)); tl.appendChild(ev); }); hist.appendChild(tl); }
+  else { const tl = el(`<div class="tl"></div>`); jobs.forEach(j=>{ const ev = el(`<div class="ev" style="--c:var(--${STATUS[j.status]?.c||"slate"});cursor:pointer"><div class="dot">${icon(isClosed(j)?"check":"wrench")}</div><div><span class="mono small">${esc(j.refNumber)}</span> · ${esc(cap(j.jobType))} ${jobPill(j)}</div><div class="meta">${esc(userById(j.technicianId)?.name||"")} · ${esc(fmtDate(j.scheduledAt))}</div></div>`); ev.addEventListener("click", ()=>openJob(j.id)); tl.appendChild(ev); }); hist.appendChild(tl); }
   $("#l", g).appendChild(hist);
   const media = jobs.flatMap(j=>sub(j.id).media);
   const ph = el(`<div class="card"><div class="card-h"><h3>Photos</h3><span class="hint">${media.length}</span></div><div class="thumbs"></div></div>`);
@@ -9794,6 +9850,266 @@ function cancelJobForm(j, edit){
 }
 </script>
 <script>
+/* ------------------------------ PAUSE / RESUME / FORWARD (ROADMAP "Pause / Resume a job", Dec 2026) ------------------------------
+   Pause (the assigned technician, Solo too): why, a short handover note and the state the site is left in. The job stays assigned
+   to the same person; everything saved stays on the job (it is in the company's database, not on the phone). The status is NOT
+   changed (j.paused — see isPaused). "Red tag" and "Left unsafe" go through the EXISTING safety paths: the red tag page (or a G3's
+   hazard report — hazardForm) and the D12 "Left unsafe" SAFETY notice (d12Send, the same notice the cancel form sends). The
+   site state here is handover information only: it never counts as the "left safe" / "left OFF" statements of the closing
+   checklist (R32 / G5 unchanged). Resume (the assigned technician): opens the job at the tab where it was paused; the job's step
+   (status) never moved. Forward (a technician, never Solo): to a named colleague; the same schedule check as an office
+   reassign (schedCheck — licence R29 / R32 supervision, trade licence R34, cross-team company rule, overlaps); refused with the
+   reason. The office reassigns as today. Timeline: Pause, Resume (both times — D6), Forward. */
+const PZ_LATE_DAYS = 3;
+const radioVal = (form, name)=> String($(`input[name="${name}"]:checked`, form)?.value||"");
+const pauseOf = j=> isPaused(j) ? j.paused : null;
+const pauseDays = p=>{ const t = ts(p?.at); return Number.isFinite(t) ? Math.max(0, Math.floor((Date.now()-t)/DAY)) : 0; };
+const pauseLate = p=>{ const t = ts(p?.at); return Number.isFinite(t) && Date.now()-t > PZ_LATE_DAYS*DAY; };
+const pauseReasonText = p=> (PAUSE_REASONS[p?.reason]||"Other")+(p?.reasonNote?` — ${p.reasonNote}`:"");
+const canPause = j=> !!j && isField() && !!S.userId && j.technicianId===S.userId && !isClosed(j) && !j.canceled && CUST_ACTIVE.includes(j.status) && !isPaused(j) && fieldOk(me(), j) && soloJobOk(j);
+const canResume = j=> isPaused(j) && isField() && !!S.userId && j.technicianId===S.userId && fieldOk(me(), j) && soloJobOk(j);
+/* Solo: no Forward (works alone). Not while in review (the office sends it back first) or canceled. */
+const canForward = j=> !!j && S.role==="technician" && !!S.userId && j.technicianId===S.userId && !isClosed(j) && !j.canceled && j.status!=="completion_review";
+/* Site states offered: "Left unsafe" needs a red tag (gas record) — gas-rule jobs only, like the cancel form; "Red tag" on gas-rule
+   jobs and wherever this person may start a red tag (R37). */
+const pauseSites = j=> Object.entries(PAUSE_SITES).filter(([k])=> k==="unsafe" ? gasRules(j) : k==="redtag" ? (gasRules(j) || rtStartAny(j)) : true);
+/* An open red tag on this job or its appliance (removed tags and "no red tag needed" don't count). */
+const pauseTagOpen = j=> S.hazards.some(h=> tagOpen(h) && (h.jobId===j.id || (!!j.equipmentId && h.equipmentId===j.equipmentId)));
+
+/* ---- Work on THIS phone for a job that is not sent yet (existing stores only; nothing new is kept):
+   typing in job forms not saved (autoDraft drafts, also a save still waiting or failed), a red tag / hazard report kept on the
+   phone ("Send saved red tag"), a safety timeline line not saved yet (D9 pending lines), a D12 safety notice still queued. */
+function pzUnsent(j){
+  const out = []; if (!j || !j.id) return out;
+  const p = draftPrefix(draftScope());
+  const keys = new Set([...DRAFT_KEYS, ...DRAFT_PENDING.keys(), ...DRAFT_FAILED]);
+  const typing = [...keys].filter(k=> typeof k==="string" && k.startsWith(p) && !pendLogNid(p, k) && !k.endsWith(DRAFT_IDS) && draftJobOf(p, k)===j.id).length;
+  if (typing) out.push({k:"typing", n:typing, t:"typing in a job form that was not saved"});
+  const rt = rtDrafts(d=>d.jobId===j.id).length; if (rt) out.push({k:"redtag", n:rt, t:"red tag kept on the phone (“Send saved red tag”)"});
+  const hz = hzDrafts(d=>d.jobId===j.id).length; if (hz) out.push({k:"hzreport", n:hz, t:"hazard report kept on the phone"});
+  const lines = [...HZ_IMMLOG.values(), ...HZ_LATELOG.values()].filter(x=> x && x.jid===j.id && pendCur(x)).length;
+  if (lines) out.push({k:"line", n:lines, t:"safety timeline line not saved yet"});
+  const notes = new Set(d12Load().filter(x=> x.target?.jobId===j.id).map(x=> d12Base(x.nid))).size;
+  if (notes) out.push({k:"notice", n:notes, t:"safety notice to the office not sent yet"});
+  return out;
+}
+const pzUnsentText = list=> list.map(x=> x.n>1 ? `${x.n} × ${x.t}` : x.t).join("; ");
+/* Try to send first: typing is stored on the phone (draftFlushAll), then the existing retries run (D12 notices, pending safety
+   lines / report links). Never longer than ~8 s and never blocks: whatever is left is shown on the job. */
+async function pzTrySend(){
+  try{ draftFlushAll(); }catch(e){ console.error(e); }
+  if (isOffline()) return;
+  const run = (async ()=>{ await d12Flush().catch(e=>console.error("safety notices", e)); if (can.redTag()) await hzRelinkPending().catch(e=>console.error("relink", e)); })();
+  await withTimeout(run, 8000).catch(()=>{});
+}
+/* The job record keeps "work still on <name>'s phone" (j.unsentOn) for the office and the next technician. It is cleared by the
+   phone that has the work, once nothing is left there (sent, saved — or, after a Forward, the unsaved typing deleted (D8)). */
+/* This device (an id only, kept on the phone): only the device that holds the work clears the mark — another device of the same
+   person ("Viewing as", a second phone) has none of it. Storage blocked: a new id per page load (the mark then stays until the
+   office sees the work arrive). */
+let PZ_DEV0 = "";
+const pzDev = ()=>{ if (PZ_DEV0) return PZ_DEV0; let d = lsGet("sr_dev"); if (!d || !SAFE_ID.test(d)){ d = uid("dev"); lsSet("sr_dev", d); } return PZ_DEV0 = d; };
+const unsentMine = u=> !!u && typeof u==="object" && !!u.byId && u.byId===S.userId && (!u.dev || u.dev===pzDev());
+const unsentRec = (list, who)=> ({byId:who?.id||null, by:who?.name||"", dev:pzDev(), at:now(), what:list.map(x=>x.t).slice(0,6)});
+function unsentBanner(j){
+  const u = j?.unsentOn; if (!u || typeof u!=="object" || !u.by) return null;
+  const mine = unsentMine(u);
+  const what = Array.isArray(u.what) ? u.what.filter(x=>typeof x==="string").join("; ") : "";
+  return el(`<div class="callout warn mt" data-unsent>${icon("alert","sm")}<div><b>${mine ? "Some work for this job is still on this phone, not sent yet." : `Some work is still on ${esc(u.by)}'s phone, not sent yet.`}</b>
+    <div class="hint">${what?esc(what)+" · ":""}since ${esc(fmtDate(u.at))}. ${mine ? "Open the job's forms and save them, or send the saved red tag, when you have signal." : "It shows here until it arrives."}</div></div></div>`);
+}
+/* The pause / last pause box on the job page: shown FIRST (handover note and "left in this state"). */
+function pauseBox(j){
+  const p = pauseOf(j);
+  if (p) return el(`<div class="callout warn mt" data-pausebox>${icon("clock")}<div style="min-width:0;flex:1"><b>Paused · ${esc(pauseReasonText(p))}</b>
+    <div><b>Left in this state:</b> ${esc(PAUSE_SITES[p.site]||"not recorded")}</div>
+    <div style="white-space:pre-wrap"><b>Handover note:</b> ${esc(p.note||"—")}</div>
+    <div class="tiny faint">${esc(p.by||"")} · paused ${esc(fmtDate(p.at))} (${pauseDays(p)} day(s))${p.handAt?` · handed over ${esc(fmtDate(p.handAt))}`:""}${pauseLate(p)?" · paused more than 3 days — the office was told":""}</div></div></div>`);
+  const lp = j?.lastPause;
+  if (lp && typeof lp==="object" && !isClosed(j) && ts(lp.resumedAt) > Date.now()-DAY && S.view.jobTab==="overview")
+    return el(`<div class="callout mt" data-lastpause>${icon("history","sm")}<div style="min-width:0;flex:1"><b>Resumed ${esc(fmtDate(lp.resumedAt))}</b> — paused ${esc(fmtDate(lp.at))} · ${esc(pauseReasonText(lp))}
+      <div><b>Left in this state:</b> ${esc(PAUSE_SITES[lp.site]||"not recorded")}</div><div style="white-space:pre-wrap"><b>Handover note:</b> ${esc(lp.note||"—")}</div></div></div>`);
+  return null;
+}
+/* A job forwarded to the person viewing (or shown to the office): who forwarded it and the note. */
+function forwardBox(j){
+  const f = j?.forwarded; if (!f || typeof f!=="object" || !f.toId || f.toId!==j.technicianId || isClosed(j)) return null;
+  if (isField() && f.toId!==S.userId) return null;
+  return el(`<div class="callout mt" data-fwdbox>${icon("user","sm")}<div style="min-width:0;flex:1"><b>Forwarded by ${esc(f.by||"?")} to ${esc(f.to||"?")}</b> · ${esc(fmtDate(f.at))}${f.note?`<div style="white-space:pre-wrap">${esc(f.note)}</div>`:""}</div></div>`);
+}
+/* The unsent-work part of the Pause / Forward forms (what this phone still holds for the job). */
+function unsentFormPart(j){
+  const list = pzUnsent(j);
+  if (!list.length) return `<div class="hint mt" data-unsentform="0">${icon("check","sm")} Nothing for this job is waiting on this phone.</div>`;
+  return `<div class="callout warn mt" data-unsentform="1">${icon("alert","sm")}<div><b>Not sent yet from this phone:</b> ${esc(pzUnsentText(list))}.<div class="hint">The app tries to send it first. If it can't, this still goes ahead and the job shows “Some work is still on ${esc(me()?.name||"your")}'s phone, not sent yet” until it arrives.</div></div></div>`;
+}
+/* After the try: what is left → the record (or null when nothing is left and the record was this person's). */
+async function unsentPatch(j){
+  await pzTrySend();
+  const left = pzUnsent(j);
+  if (left.length) return {unsentOn:unsentRec(left, me()), left};
+  if (unsentMine(j.unsentOn)) return {unsentOn:null, left};
+  return {left};
+}
+
+function pauseJobForm(j){
+  if (!canPause(j)) return;
+  const sites = pauseSites(j);
+  const opt = (name, v, label)=> `<label class="check"><input type="radio" name="${name}" value="${esc(v)}"><span>${esc(label)}</span></label>`;
+  const b = el(`<form class="pzform">${modalHead("Pause job", j.refNumber+" · stays assigned to you")}
+    <div class="field"><label>Why? *</label>${Object.entries(PAUSE_REASONS).map(([k,l])=>opt("pr", k, l)).join("")}</div>
+    <div class="field mt" data-pother hidden><label>Other — what? *</label><input class="in" name="po" maxlength="200"></div>
+    <div class="field mt"><label>Handover note *</label><textarea name="pn" maxlength="600" placeholder="Where you stopped and what is next, e.g. Line set in, vacuum next. Parts: 25A breaker."></textarea>
+      <div class="hint">The office and whoever continues the job read this. No customer phone numbers or gate codes here (Access notes).</div></div>
+    <div class="field mt"><label>The site is left *</label>${sites.map(([k,l])=>opt("ps", k, l)).join("")}
+      <div class="hint">Handover information only — it is not the “left in safe operating condition” or “left OFF” statement of the closing checklist.</div></div>
+    <div class="callout bad mt" data-prt hidden>${icon("tag","sm")}<div>${can.redTag() ? "The red tag page opens after pausing (the usual red tag rules apply)." : g3Reporter(j) ? "Your hazard report to the supervisor opens after pausing — a G2 or G1 records the red tag." : "A G2 or G1 must record the red tag."}</div></div>
+    <div class="callout bad mt" data-pun hidden>${icon("alert","sm")}<div>Left unsafe: the office gets the SAFETY notice, and ${can.redTag() ? "the red tag page opens after pausing — an open red tag must be recorded." : "your hazard report opens after pausing — a G2 or G1 records the red tag."}</div></div>
+    ${unsentFormPart(j)}
+    <div class="mf"><button type="button" class="btn" data-close>Back</button><button class="btn primary" data-pzsave>${icon("clock","sm")} Pause job</button></div></form>`);
+  showModal(b);
+  const sync = ()=>{ $("[data-pother]", b).hidden = radioVal(b, "pr")!=="other"; $("[data-prt]", b).hidden = radioVal(b, "ps")!=="redtag"; $("[data-pun]", b).hidden = radioVal(b, "ps")!=="unsafe"; };
+  b.addEventListener("change", sync); sync();
+  onSubmit(b, ()=> once("status:"+j.id, async ()=>{
+    const reason = radioVal(b, "pr"); if (!Object.hasOwn(PAUSE_REASONS, reason)){ fieldErr($("input[name=pr]", b), "Choose why the job is paused."); return; }
+    const reasonNote = reason==="other" ? b.po.value.trim() : ""; if (reason==="other" && !reasonNote){ fieldErr(b.po, "Write why the job is paused."); return; }
+    const note = b.pn.value.trim(); if (!note){ fieldErr(b.pn, "Write a short handover note."); return; }
+    const site = radioVal(b, "ps"); if (!sites.some(([k])=>k===site)){ fieldErr($("input[name=ps]", b), "Choose the state the site is left in."); return; }
+    const tab = S.view.jobId===j.id && S.view.jobTab ? S.view.jobTab : "overview";
+    const up = await unsentPatch(j);
+    if (!(await freshJob(j, CUST_ACTIVE))){ closeOverlay(); return; }
+    if (isPaused(j)){ toast(`${j.refNumber} is already paused (by ${j.paused.by||"someone"}, ${fmtDate(j.paused.at)}). Nothing was changed.`, "bad"); closeOverlay(); render(); return; }
+    if (!jobGate(j, canPause)) return;
+    const who = me(), at = now();
+    const paused = {at, by:who?.name||"", byId:who?.id||null, reason, reasonNote, note, site, schedAt:j.scheduledAt||null, tab, handAt:null};
+    const patch = Object.assign({paused}, "unsentOn" in up ? {unsentOn:up.unsentOn} : {});
+    if (!(await writeDoc("jobs/"+j.id, patch, true))) return;
+    Object.assign(j, patch);
+    await logEvent(j.id, "paused", {eventAt:at, note:`Paused (${STATUS[j.status]?.label||j.status}) — ${pauseReasonText(paused)} · left: ${PAUSE_SITES[site]} · handover: ${note}`+(up.left.length?` · not sent yet from ${who?.name||"the"}'s phone: ${pzUnsentText(up.left)}`:""), reason, site});
+    closeOverlay();
+    /* "Left unsafe": the same D12 SAFETY notice as the cancel form (one notice per event, fixed id). Not awaited. */
+    if (site==="unsafe") d12Send("leftunsafe_"+j.id+"_"+tsId(at), `SAFETY: ${j.refNumber} was recorded "Left unsafe" by ${who?.name||"?"} (job paused). An open red tag must be recorded for the appliance.`, j);
+    toast(`Paused. ${j.refNumber} stays yours — tap “Resume” to continue.`+(up.left.length?` Not sent yet: ${pzUnsentText(up.left)} — it shows on the job until it arrives.`:""), up.left.length?"bad":undefined);
+    render();
+    /* Red tag / left unsafe: the existing red tag page (G2+) or hazard report (G3) — their own rules and notices. */
+    if ((site==="redtag" || site==="unsafe") && !pauseTagOpen(j) && (can.redTag() || g3Reporter(j)) && (gasRules(j) || rtStartAny(j))) hazardForm(j);
+    else if (site==="redtag" || site==="unsafe") toast(pauseTagOpen(j) ? "An open red tag on this job / appliance is already recorded." : "A G2 or G1 must record the red tag — tell your supervisor now.", pauseTagOpen(j)?undefined:"bad");
+  }));
+}
+async function resumeJob(j){
+  return once("status:"+j.id, async ()=>{
+    if (!(await freshJob(j, CUST_ACTIVE))) return;
+    if (!isPaused(j)){ toast(`${j.refNumber} is not paused any more — the screen has been refreshed. Nothing was changed.`, "bad"); render(); return; }
+    if (!jobGate(j, canResume)) return;
+    const p = j.paused, who = me(), at = now();
+    const lastPause = Object.assign({}, p, {resumedAt:at, resumedBy:who?.name||"", resumedById:who?.id||null});
+    if (!(await writeDoc("jobs/"+j.id, {paused:null, lastPause}, true))) return;
+    j.paused = null; j.lastPause = lastPause;
+    const gap = ts(at)-ts(p.at);
+    await logEvent(j.id, "resumed", {eventAt:at, pausedAt:p.at||null, note:`Resumed by ${who?.name||"?"} — paused ${fmtDate(p.at)}, resumed ${fmtDate(at)}${Number.isFinite(gap)&&gap>0?` (${tlGap(gap)})`:""} · ${STATUS[j.status]?.label||j.status}`});
+    const tabs = ["overview","tasks","readings","notes","media","leak","materials","safety","completion","help","timeline"];
+    playChime("tap"); toast(`Resumed — ${STATUS[j.status]?.label||j.status}. Handover: ${String(p.note||"").slice(0,120)}`);
+    openJob(j.id, tabs.includes(p.tab) ? p.tab : "overview");
+  });
+}
+/* The colleagues a technician may forward to: active technicians of the company, not this person. ok = the same check as an
+   office reassign passes (blocks: greyed, with the reason); warns are shown. ctx: fresh rules / jobs (calFresh) when given. */
+function forwardCands(j, ctx){
+  return fieldUsers().filter(u=>u.id!==S.userId).sort((a,b)=>String(a.name).localeCompare(String(b.name))).map(u=>{
+    const chk = schedCheck(checkInput(j, {techId:u.id}), Object.assign({}, ctx||{}, {forward:true}));
+    return {u, ok:!chk.blocks.length, why:chk.blocks[0]||"", warn:chk.warns[0]||""};
+  });
+}
+function forwardJobForm(j){
+  if (!canForward(j) || needSignal()) return;
+  const cands = forwardCands(j);
+  const b = el(`<form class="pzform" data-online>${modalHead("Forward job", j.refNumber+" · to a colleague")}
+    <div class="field"><label>Forward to *</label><div class="stack tight" data-fwdlist>${cands.length ? cands.map(c=>`<label class="check${c.ok?"":" off"}" data-fwd="${esc(c.u.id)}"${c.ok?"":` aria-disabled="true"`}><input type="radio" name="ft" value="${esc(c.u.id)}" ${c.ok?"":"disabled"}><span><b>${esc(c.u.name)}</b>${licOf(c.u)!=="none"?` · ${esc(licOf(c.u))}`:""}${c.ok?(c.warn?`<div class="hint">${esc(c.warn)}</div>`:""):`<div class="hint" data-why>Not possible: ${esc(c.why)}</div>`}</span></label>`).join("") : `<div class="hint">No colleague in the company to forward to.</div>`}</div>
+      <div class="hint">Only colleagues whose licence fits this job can be chosen (the same check as when the office assigns it). The job keeps its visit time${isPaused(j)?" and stays paused":""}; it becomes theirs at once and you lose access to it. The office and ${cands.length?"they":"the new technician"} are told.</div></div>
+    <div class="field mt"><label>Note for them (optional)</label><textarea name="fn" maxlength="600" placeholder="Why you are forwarding it, what is next."></textarea></div>
+    ${unsentFormPart(j)}
+    <div class="mf"><button type="button" class="btn" data-close>Back</button><button class="btn primary" data-fwdsave>${icon("send","sm")} Forward</button></div></form>`);
+  showModal(b);
+  onSubmit(b, ()=> once("status:"+j.id, async ()=>{
+    const to = radioVal(b, "ft"), tu = to ? userById(to) : null;
+    if (!tu){ fieldErr($("input[name=ft]", b), "Choose the colleague to forward the job to."); return; }
+    const fnote = b.fn.value.trim();
+    const up = await unsentPatch(j);
+    if (!(await freshJob(j, OPEN_STATUSES.filter(s=>s!=="completion_review")))){ closeOverlay(); return; }
+    if (!jobGate(j, canForward)) return;
+    /* The same fresh check as an office reassign (company rules, teams, the new technician's licence, every job for overlaps). */
+    const fr = await calFresh([to, j.supervisorId]); if (!fr) return;
+    if (!jobGate(j, canForward)) return;
+    const chk = schedCheck(checkInput(j, {techId:to}), Object.assign({}, fr, {forward:true}));
+    if (chk.blocks.length){ toast(`Not forwarded — ${chk.blocks[0]} Nothing was changed.`, "bad"); return; }
+    const who = me(), at = now(), from = j.technicianId;
+    const data = {technicianId:to, forwarded:{by:who?.name||"", byId:who?.id||null, toId:to, to:tu.name||"", at, note:fnote}};
+    const nt = jobTeamFor(j, to); if (nt!==(j.teamId||null)) data.teamId = nt;
+    if (isPaused(j)) data.paused = Object.assign({}, j.paused, {handAt:at});
+    if ("unsentOn" in up) data.unsentOn = up.unsentOn;
+    if (!(await writeDoc("jobs/"+j.id, data, true))) return;
+    Object.assign(j, data);
+    await logEvent(j.id, "forwarded", {note:`Forwarded by ${who?.name||"?"} to ${tu.name}${isPaused(j)?" (paused)":""}${fnote?` — ${fnote}`:""}`+(up.left.length?` · not sent yet from ${who?.name||"the"}'s phone: ${pzUnsentText(up.left)}`:""), fromTechId:from||null, toTechId:to});
+    /* Notices: job ref and names only — never a customer detail or the typed note. */
+    await notify(`${j.refNumber} forwarded by ${who?.name||"?"} to ${tu.name}.${up.left.length?` Some work is still on ${who?.name||"their"}'s phone, not sent yet.`:""}`, {toRole:"office", jobId:j.id});
+    await notify(`${who?.name||"A colleague"} forwarded ${j.refNumber} to you (${fmtDate(j.scheduledAt)})${isPaused(j)?" — it is paused: open it for the handover note":""}.`, {toUser:to, jobId:j.id});
+    if (j.supervisorId && j.supervisorId!==S.userId && j.supervisorId!==to) await notify(`${j.refNumber}, which you supervise, was forwarded by ${who?.name||"?"} to ${tu.name}.`, {toUser:j.supervisorId, jobId:j.id});
+    const warn = chk.warns.length ? ` Warning: ${chk.warns[0]}` : "";
+    closeOverlay(); draftsRefresh();
+    S.view.jobId = null; toast(`Forwarded ${j.refNumber} to ${tu.name}. The office was told.${warn}`); render(); scrollMainTop();
+  }));
+}
+
+/* ---- Office: the Paused list (owner, dispatcher, supervisor — their team scope) ---- */
+const pausedJobs = ()=> visibleJobs().filter(isPaused).sort((a,b)=> ts(a.paused.at)-ts(b.paused.at));
+function renderPaused(){
+  const list = pausedJobs();
+  const wrap = el(`<div class="lpage"><div class="pagehead"><div><h1>Paused jobs</h1><div class="sub">Jobs a technician paused, oldest first. The office is told once when a job has been paused more than ${PZ_LATE_DAYS} days.</div></div></div><div id="list"></div></div>`);
+  const box = $("#list", wrap);
+  if (!list.length){ box.appendChild(el(`<div class="card">${emptyState("clock","No paused jobs.")}</div>`)); return wrap; }
+  box.appendChild(listRows(list, j=>{
+    const p = j.paused, t = userById(j.technicianId), d = pauseDays(p);
+    const r = el(`<button type="button" class="jrow pzrow" data-pz="${esc(j.id)}"><span class="jt"><b class="mono">${d}</b><span>day${d===1?"":"s"}</span></span>
+      <span class="ltx"><b>${esc(j.refNumber)} · ${esc(t?.name||"Unassigned")}${pauseLate(p)?` <span class="pill bad" data-pzlate>Over ${PZ_LATE_DAYS} days</span>`:""}${j.unsentOn?.by?` <span class="pill warn" data-pzunsent>Work on ${esc(firstName(j.unsentOn.by))}'s phone</span>`:""}</b>
+      <span>${esc(pauseReasonText(p))} · left: ${esc(PAUSE_SITES[p.site]||"—")} · since ${esc(fmtDate(p.at))}</span><span>${esc(String(p.note||"").slice(0,140))}</span></span>${jobPill(j)}</button>`);
+    r.addEventListener("click", ()=>openJob(j.id)); return r;
+  }));
+  return wrap;
+}
+/* Background (every minute and after each sync):
+   (1) this phone clears "work still on <name>'s phone" on jobs it marked, once nothing is left here;
+   (2) office devices only (owner, supervisor, dispatcher), online: ONE notice to the office for each pause that passed 3 days
+       (fixed id pause3d_<job>_<pause time> — notifyOnce, never twice; confirmed ids kept on this phone, ids only). */
+const PZ_KEY = ()=> "sr_pz3d_"+mode;
+let PZ_RUN = false;
+const pzDone = ()=>{ try{ const a = JSON.parse(lsGet(PZ_KEY())||"[]"); return new Set(Array.isArray(a) ? a.filter(x=>typeof x==="string" && SAFE_ID.test(x)) : []); }catch(e){ return new Set(); } };
+async function pzTick(){
+  if (PZ_RUN || !me() || BUSY_N) return; PZ_RUN = true;
+  try{
+    /* The list of drafts on this phone must be read first (after a page load it is still empty) — else the mark could be
+       cleared while typing is still kept here. */
+    if (S.jobs.some(x=> x && unsentMine(x.unsentOn))) await draftsRefresh();
+    for (const j of S.jobs.filter(x=> x && unsentMine(x.unsentOn) && !pzUnsent(x).length)){
+      if (isOffline() || BUSY_N) break;
+      const by = j.unsentOn.by||"";
+      if (await writeDoc("jobs/"+j.id, {unsentOn:null}, true, true)){ j.unsentOn = null;
+        await logEvent(j.id, "edited", {note:`No unsent work is left on ${by}'s phone for this job (sent, saved or discarded).`}); }
+    }
+    if (["owner","supervisor","dispatcher"].includes(S.role) && !isOffline()){
+      const done = pzDone(); let add = false;
+      for (const j of pausedJobs().filter(x=>pauseLate(x.paused))){
+        const nid = "pause3d_"+j.id+"_"+tsId(j.paused.at); if (done.has(nid) || !SAFE_ID.test(nid)) continue;
+        const r = await notifyOnce(nid, `${j.refNumber} has been paused for more than ${PZ_LATE_DAYS} days (since ${fmtDate(j.paused.at)}) — ${userById(j.technicianId)?.name||"unassigned"}. Reason: ${PAUSE_REASONS[j.paused.reason]||"Other"}.`, {toRole:"office", jobId:j.id, kind:"pause3d"}, {bg:true, noToast:true});
+        if (r.ok){ done.add(nid); add = true; }
+      }
+      if (add){ lsSet(PZ_KEY(), JSON.stringify([...done].slice(-300))); try{ renderTop(); }catch(e){} }
+    }
+  }catch(e){ console.error("pause check", e); }
+  finally{ PZ_RUN = false; }
+}
+setInterval(()=>{ pzTick(); }, 60000);
+</script>
+<script>
 /* ------------------------------ VAN STOCK ------------------------------
    Each field person keeps a list of the supplies they carry: vanstock/{userId} = {items:[{id, name, status, note, at, removed…}]}.
    Tap & hold (or the ⋯ button) → In stock / Running low / Out — refill / Remove (kept, hidden). Low and Out items form the
@@ -10014,7 +10330,7 @@ if (!REDUCED && window.matchMedia && matchMedia("(hover:hover) and (pointer:fine
 /* ---------- Live activity bar: the field person's active job + running time, on every other screen ---------- */
 function activeJob(){
   if (!isField() || !me()) return null;
-  return visibleJobs().find(j=>["en_route","arrived","working"].includes(j.status)) || null;
+  return visibleJobs().find(j=>["en_route","arrived","working"].includes(j.status) && !isPaused(j)) || null;
 }
 function jobStartedAt(j){
   const ev = sub(j.id).events.filter(e=>e.type==="status" && e.status===j.status).slice(-1)[0];
@@ -10303,6 +10619,7 @@ async function syncLive(force){
     pendWarnCheck().catch(e=>console.error("pending warnings", e));
     d12Tick().catch(e=>console.error("safety notices", e)); /* D12 */
     openedRetry().catch(e=>console.error("read marks", e)); /* round 2c W1 */
+    pzTick(); /* pause build: unsent-work mark, paused > 3 days notice */
   }catch(e){ console.error("sync", e); if (e && (e.message==="timed out" || NET_RX.test(String(e.message||e)))) netNote(false, "network"); }
   finally{ SYNCING = false; }
 }
@@ -10474,7 +10791,9 @@ function schedCheck(t, ctx){
         if (iss) (rules.tradeLicence==="block" ? blocks : warns).push(`Licence: ${tech.name} — ${iss} (R34; ${PATHS[path].label} rules not configured yet${rules.tradeLicence==="block"?" — company rule: block":" — company rule: warning only"}).`);
       }
       /* Assigning to someone this person can't see on the calendar (not in a team they manage). */
-      if (t.techId!==t.fromTechId && !canSeeTech(t.techId)) blocks.push(`Off-team: ${tech.name} is not in a team you manage.`);
+      /* Pause build: a technician forwarding their own job (ctx.forward) picks a colleague, not someone on "their" calendar — the
+         company's cross-team rule below still applies. */
+      if (t.techId!==t.fromTechId && !ctx.forward && !canSeeTech(t.techId)) blocks.push(`Off-team: ${tech.name} is not in a team you manage.`);
       /* A-2: owner-only rule — the job's own team (kept while unassigned) is checked too, so a job can't leave its team
          through the Unassigned tray. */
       if (t.techId!==t.fromTechId && rules.crossTeam==="owner" && S.role!=="owner"){
@@ -10621,6 +10940,8 @@ function calMoveSave(j, target, opts){
     if (!Object.keys(data).length) return true;
     /* A-2: the job's team follows the technician (kept when unassigned). */
     if ("technicianId" in data){ const nt = jobTeamFor(j, data.technicianId); if (nt!==(j.teamId||null)) data.teamId = nt; }
+    /* Pause build: a paused job handed to another technician — their address window counts from now (custWindowOpen). */
+    if ("technicianId" in data && isPaused(j)) data.paused = Object.assign({}, j.paused, {handAt:now()});
     if (!(await writeDoc("jobs/"+j.id, data, true))){ toast(`${j.refNumber} was put back where it was.`, "bad"); return false; }
     Object.assign(j, data);
     const who = me()?.name||ROLE_LABELS[S.role], parts = [];
@@ -10826,10 +11147,10 @@ function calEvEl(it, place){
   const flagWhy = [miss?g3SupIssue(v):"", hz?"open red tag":""].filter(Boolean).join(", ");
   const st = isClosed(j) ? "slate" : (STATUS[j.status]?.c || "info");
   const end = endIso(v.scheduledAt, durOf(v));
-  const label = `${j.refNumber}, ${pathLabel(jobPath(j))} path, ${fmtTime(v.scheduledAt)} to ${fmtTime(end)}, ${cv.name||"no customer"}, ${it.sup ? "you supervise "+(t?.name||"") : (t?.name||"unassigned")}${flagWhy?", "+flagWhy:""}`;
+  const label = `${j.refNumber}, ${pathLabel(jobPath(j))} path, ${fmtTime(v.scheduledAt)} to ${fmtTime(end)}, ${cv.name||"no customer"}, ${it.sup ? "you supervise "+(t?.name||"") : (t?.name||"unassigned")}${isPaused(j)?", paused":""}${flagWhy?", "+flagWhy:""}`;
   const style = place ? `top:${place.top}px;height:${place.h}px;left:calc(${place.left}% + 2px);width:calc(${place.w}% - 4px);` : "";
   return el(`<div class="cev${it.sup?" sup":""}${isClosed(j)?" closed":""}${flagWhy?" flag":""}${CAL_PENDING.has(j.id)?" pending":""}" data-id="${esc(j.id)}" ${drag?"data-drag":""} ${it.sup?"data-sup":""} tabindex="0" role="button" aria-label="${esc(label)}" title="${esc(label)}" style="--c:var(--${st});${style}">
-    <b>${esc(j.refNumber)}${pathBadge(j)}</b><span>${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(end))}</span><span>${esc(cv.name)}</span>${it.sup?`<span>Supervising ${esc(t?.name||"")}</span>`:gasLicRules(j)&&v.supervisorId?`<span>Sup.: ${esc(firstName(userById(v.supervisorId)?.name))}</span>`:""}
+    <b>${esc(j.refNumber)}${pathBadge(j)}</b><span>${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(end))}${isPaused(j)?" · Paused":""}</span><span>${esc(cv.name)}</span>${it.sup?`<span>Supervising ${esc(t?.name||"")}</span>`:gasLicRules(j)&&v.supervisorId?`<span>Sup.: ${esc(firstName(userById(v.supervisorId)?.name))}</span>`:""}
     ${drag && place ? `<span class="crs" data-rs aria-hidden="true"></span>` : ""}</div>`);
 }
 /* Side-by-side layout for overlapping jobs in one column. */
@@ -11121,7 +11442,7 @@ function calJobSheet(j){
       <div class="row">${icon("clock","sm")}<span>${esc(fmtDate(v.scheduledAt))} – ${esc(fmtTime(endIso(v.scheduledAt, durOf(v))))} (${durOf(v)} min)</span></div>
       <div class="row">${icon("user","sm")}<span>${t?esc(t.name)+(licOf(t)!=="none"?" · "+esc(licOf(t)):""):`<span class="pill warn">Unassigned</span>`}</span></div>
       <div class="row">${icon("pin","sm")}<span>${esc(cv.address)}</span>${cv.canNav && isField()?` <a class="btn sm" href="${esc(cv.navUrl)}" target="_blank" rel="noopener noreferrer">${icon("nav","sm")} Navigate</a>`:""}</div>${cv.why?`<div class="hint" data-custwhy>${esc(cv.why)}</div>`:""}
-      <div class="row">${statusPill(j.status)} <span class="hint">${pathBadge(j)} ${esc(THEMES[j.requiredTrade]?.label||"")} · ${esc(cap(j.jobType))}</span></div>
+      <div class="row">${jobPill(j)} <span class="hint">${pathBadge(j)} ${esc(THEMES[j.requiredTrade]?.label||"")} · ${esc(cap(j.jobType))}</span></div>
       ${gasLicRules(j)?`<div class="row">${icon("shield","sm")}<span>Requires licence: <b>${esc(needOf(v))}</b>${v.supervisorId?" · Supervisor: "+esc(supText(v)):""}</span></div>`:""}
       ${gasLicRules(j) && v.firstActivation?`<div class="row">${icon("flame","sm")}<span>${esc(FIRST_ACT_TXT)}</span></div>`:""}
       ${supMissing(v)?`<div class="callout bad">${icon("alert","sm")}<div>Supervision: ${esc(g3SupIssue(v))}.</div></div>`:""}
