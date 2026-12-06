@@ -293,6 +293,15 @@ show in the office so the management will know."
     always sees all three. TO BUILD.
   - Cancel form: an older "Left unsafe" record is fully read-only for someone below G2.
   - Lost reason and team scope are hidden on screen only until the real server; add to the server-rules list.
+- Claude's choices after review PZ3:
+  - "Team" for the pause, 3-day and Forward notices = every team the technician belongs to (same as the Paused
+    list). After a Forward, both the old and the new team's office get the notice.
+  - A named supervisor acting for their G3 may Forward to colleagues in any team of that G3 (Off-team skipped there).
+  - Forward is blocked only by expired credentials that matter for the job (gas certificate on gas jobs, the trade
+    licence on trade jobs). Other expired cards (e.g. first aid) stay warnings. A person with several trades counts
+    as fitting if any of their trades fits (if the data has more than one trade).
+  - The accountant does not see the "Mark as lost" reason (office = owner, supervisor, dispatcher).
+  - Cancel lock on an old "Left unsafe" record applies to every job; "Change cancel details" is not offered then.
 - Open points for later: Time on site per visit (for billing)?
 
 ## TSSA number required for gas technicians (owner, Dec 2026) — build after the Pause fix rounds
