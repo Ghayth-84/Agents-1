@@ -279,6 +279,11 @@ show in the office so the management will know."
   - The cancel form's "Left unsafe" choice also needs G2 or higher.
   - Forward is also refused when: the colleague's trade licence does not fit, a credential has expired, or the named
     supervisor's licence is below the job's need. R9 (over 400,000 BTU/h needs G1) stays a warning while "Not checked".
+- Claude's choices after review PZ2:
+  - Forward to a G3 is refused unless the G3 has a valid named supervisor, whatever the company G3 setting.
+  - The "Mark as lost" reason is visible to office roles only (like removed/edited notes).
+  - G3 hint wording: "a G2 or higher (your supervisor, or a licensed office person) must decide this".
+  - The pause notice goes to the owner plus the dispatchers/supervisors of the job's team, not every office person.
 - Open points for later: Time on site per visit (for billing)?
 
 ## Before publishing
