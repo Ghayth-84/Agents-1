@@ -272,6 +272,13 @@ show in the office so the management will know."
   - Owner and supervisor can Resume or clear a pause (e.g. technician left the company).
   - Notes and photos are allowed while paused; status steps wait for Resume.
   - A technician whose licence no longer fits can still Pause (reason + note only); the site-state choice needs G2+.
+- Claude's choices after fix round PZ2 (following the owner's "G3 decides nothing"):
+  - The G3 rule applies to gas-rule jobs only (G3 is a gas licence; other trades use their own licence rules).
+  - A technician with no valid gas licence for the job is treated like a G3: cannot Pause/Resume/Forward or pick a
+    site state; the supervisor or office does it. (Replaces "can still Pause with reason + note" above.)
+  - The cancel form's "Left unsafe" choice also needs G2 or higher.
+  - Forward is also refused when: the colleague's trade licence does not fit, a credential has expired, or the named
+    supervisor's licence is below the job's need. R9 (over 400,000 BTU/h needs G1) stays a warning while "Not checked".
 - Open points for later: Time on site per visit (for billing)?
 
 ## Before publishing
