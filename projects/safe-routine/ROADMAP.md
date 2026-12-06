@@ -365,21 +365,24 @@ show in the office so the management will know."
     a person is re-activated. Other edits of an existing person without a number save (banner + red pill stay).
   - A guessed credential type is stored only after the owner has seen it (step 3) and saved. New credentials need a type.
   - Approving a gas-rule job needs G2 or higher AND a TSSA number for everyone, also office roles (follows the owner's
-    "anything is G2 and above"; an unlicensed office person can no longer approve gas work). Owner to confirm.
+    "anything is G2 and above"; an unlicensed office person can no longer approve gas work). Confirmed by the owner.
   - Solo eligibility for gas work includes the TSSA number.
   - The office "missing number" banner: the owner sees everyone; supervisors/dispatchers only their teams. On phones
     a short line ("TSSA number missing: N people").
 - Fix round R39b done (commit 4d9b903). Claude's choices after review R39b:
   - A G2/G1 without a number may send a hazard report on ANY job in their scope (same as a red tag), not only
-    gas-rule jobs. A G3 stays limited to gas-rule jobs (round 18c) until the owner decides otherwise.
+    gas-rule jobs. (Owner later: a G3 too, see below.)
   - Credential list on save: a credential changed or removed on another device is never written back; the owner is
     told to re-check it. Identical name+number credentials are matched one by one.
   - Old sign-offs whose signer has no number still count (flagged for the office), but only while the row is
     unchanged. A changed row is a new sign-off and needs a signer with a number.
   - The office sees a warning on open gas jobs assigned to a technician without a number ("reassign").
-  - Send back of a gas-rule job currently uses the same rule as Approve (G2+ and a number). Owner to decide.
-  - Waiting for the owner: (1) confirm the approval rule; (2) Send back rule; (3) may a G3 report a hazard on a
-    job without gas rules?
+- Owner answers after review R39b (Dec 2026):
+  - "The office is management, it needs no licence. A technician needs G3 minimum. Approving the work needs G2
+    minimum." Then: only a G2/G1 (with a TSSA number) approves a gas-rule job; office without a licence cannot.
+  - Send back of a gas-rule job: "Minimum of G3, office people can write notes, but cannot take safety decisions
+    because they are not licensed." So Send back needs G3+ and a TSSA number; unlicensed office people add notes only.
+  - A G3 may send a hazard report on any job in their scope (not only gas-rule jobs). Still no red tag, no decision.
 
 ## Before publishing
 See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms of Use + lawyer, real login/server).
