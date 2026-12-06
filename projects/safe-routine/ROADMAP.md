@@ -286,5 +286,13 @@ show in the office so the management will know."
   - The pause notice goes to the owner plus the dispatchers/supervisors of the job's team, not every office person.
 - Open points for later: Time on site per visit (for billing)?
 
+## TSSA number required for gas technicians (owner, Dec 2026) — build after the Pause fix rounds
+- Owner: "Gas technicians cannot work without TSSA number." See CODE-RULES R39.
+- Today: the number is "optional" at first setup (owner) and in the team member form; Solo and others the same.
+- Build: required when the gas licence is G3/G2/G1 (first setup, add/edit member, Solo). No gas licence = optional.
+- Existing gas technicians without a number (owner choice): can log in, see a banner "Add your TSSA number", cannot be
+  assigned gas jobs (office assign, calendar, Forward) and cannot do gas safety records (red tag, hazard, removal,
+  approval) until it is added. No format check (format not known — do not invent one).
+
 ## Before publishing
 See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms of Use + lawyer, real login/server).
