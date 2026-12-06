@@ -162,6 +162,15 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
   Description (owner, Dec 2026): a Tag front photo is enough; with no typed note the record and alerts say "(no
   description typed — see tag photo)". The text is added only when the record is built (never into drafts) and only if
   the Tag front photo is really in the record.
+  Old records (owner, Dec 2026: "the photo decides" / الصورة هي الحكم): on any save, new or old, the fallback text is
+  present exactly when a Tag front photo is in the record — added if a Tag front photo is there and nothing was typed,
+  removed if the Tag front photo is removed or relabelled. "No red tag needed" still needs the IMMEDIATE Yes/No (owner).
+  A red tag started from a G3 report keeps the report's level filled in (shown in the banner); old drafts keep their level.
+  Tip text (owner approved Claude's draft, Dec 2026; wording still to be checked, no code rule claimed): "Why these 4
+  questions? The app can't read handwriting. Your answers let it: (1) link the tag to the right appliance, (2) start the
+  red IMMEDIATE alarm if it is an immediate hazard (the office is told about every red tag), (3) show MAIN GAS OFF to
+  everyone who goes to this address when the main gas or the utility shut it off, (4) know if the tag is on the appliance
+  or needs a follow-up. Your photo stays the official record."
   Claude's choices (Dec 2026): the job's appliance stays pre-selected (one tap to change); the tag-photo rule is unchanged
   (any Tag front / Tag back / Close-up photo); ticks and gas places fill the time "now" and SHOW it next to the item with
   "change"; "Gas utility called" defaults "how" to Phone; gas "Yes" with no place shows a warning that nothing is recorded.
