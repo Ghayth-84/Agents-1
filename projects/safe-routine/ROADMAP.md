@@ -202,6 +202,8 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
   city even if it is a name; attachment label/note history is shown to everyone (owner to decide like edited notes);
   maxlength 300 on address fields may block saving an old longer address. SERVER RULES (before the real server): removed
   note text and old note versions are still downloaded to the technician's phone — hiding is screen-only today.
+  Also server cleanup: tag-photo uploads left with no record (a record write failed and the phone storage was full, so the
+  draft dropped the photos) hold the customer's name — the server must find and delete such orphan files.
 - Remove customer addresses from notice texts (found in round 2c): 4498, rtIncompleteNotify, 7339–7362 (old lines).
 - Photos of a filled tag show the customer's name: they follow the same "who may see" rules as the address.
 

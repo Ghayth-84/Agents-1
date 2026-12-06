@@ -2807,6 +2807,8 @@ const RT_TAG_DESC_OLD = "See photo of the paper tag.";
 const isTagDesc = v=> { const t = String(v||"").trim(); return t===RT_TAG_DESC || t===RT_TAG_DESC_OLD; };
 /* A Tag front photo in a record's (current) attachments — uploaded, not just waiting on the phone. */
 const hasFrontAtt = atts=> curAtts(atts).some(a=> a.kind==="photo" && a.label==="Tag front");
+/* History / timeline words for a description set or removed by the "photo decides" rule (not typed by the editor). */
+const rtAutoTxt = c=> c && c.to ? "description set automatically: see tag photo" : "description removed automatically: no Tag front photo in the record";
 const NO_TAG_REASONS = {customer_conflict:"Customer conflict", refused_entry:"Refused entry", no_tag:"No tag available", had_to_leave:"Had to leave", other:"Other"};
 const LEAVE_REASONS = {fight:"Fight", fire:"Fire", emergency:"Emergency", other:"Other"};
 const OUTCOMES = {attached:"I attached a physical red tag", not_attached:"Unsafe — I could not attach a physical tag", none_needed:"No red tag needed"};
@@ -5051,7 +5053,7 @@ function addBar(opts){
   $$("input[type=file]", node).forEach(inp=> inp.addEventListener("change", ()=>{ addFiles(Array.from(inp.files||[])); inp.value = ""; }));
   /* The Photo / Video / File "buttons" are labels around a hidden file input: reachable with Tab, Enter / Space opens it. */
   $$("label[data-k]", node).forEach(l=>{ const inp = $("input[type=file]", l); if (!inp) return; l.tabIndex = 0; l.setAttribute("role", "button");
-    l.addEventListener("keydown", e=>{ if (e.key==="Enter" || e.key===" "){ e.preventDefault(); inp.click(); } }); });
+    l.addEventListener("keydown", e=>{ if (e.key==="Enter" || e.key===" "){ e.preventDefault(); if (e.repeat) return; inp.click(); } }); });
   /* Audio: record with the microphone where the browser can; otherwise the button picks an audio file. */
   const aBtn = $("button[data-k=audio]", node); let recState = null;
   aBtn?.addEventListener("click", async ()=>{
@@ -5101,8 +5103,8 @@ function addBar(opts){
     pending: ()=> items.filter(it=> it.kind!=="text" || String(it.text||"").trim()),
     clear: ()=>{ items.forEach(it=>revokeLocalBlob(it.preview)); items.length = 0; draw(); },
     /* Put back items kept on this phone (red tag draft): files and Text items, with their label and note. */
-    /* W4: the attachment id (_att) and an earlier upload of the same file (_up) are kept, so a resend reuses the id (no second
-       upload, and a stored record is matched by id). */
+    /* W4: the attachment id (_att) and an earlier upload of the same file (_up) are kept, so a resend reuses the id (a stored
+       record is matched by id) and the upload (no second upload — draftItems / draftToItems keep it through a phone draft). */
     addItems: list=>{ const keep = (it, x)=>{ if (x._att) it._att = x._att; if (x._up) it._up = x._up; return it; };
       (list||[]).forEach(x=>{ if (x.kind==="text") items.push(keep({kind:"text", text:x.text||"", label:x.label||"", note:x.note||""}, x)); else if (x.file){ const kind = attKind(x.file.type); items.push(keep({kind, file:x.file, label:x.label||"", note:x.note||"", preview: kind==="photo" && /^image\/(jpeg|png|webp|gif)$/i.test(x.file.type) ? localBlobUrl(x.file) : null}, x)); } }); draw(); },
     stop: ()=>{ try{ recState?.stop(); }catch(e){} try{ dict?.stop(); }catch(e){} },
@@ -5118,8 +5120,9 @@ async function saveAttachments(items){
     const base = {id:a0.id, kind:it.kind, label:it.label||"", note:String(it.note||"").trim(), at:now(), by:me()?.name||"", byId:S.userId||null};
     if (it.kind==="text"){ const t = String(it.text||"").trim(); if (t) saved.push(Object.assign(base, {text:t})); continue; }
     const up = it._up && it._up.file===it.file ? it._up.up : await uploadFile(it.file); if (!up){ failed++; failedItems.push(it); continue; }
-    it._up = {file:it.file, up};
-    saved.push(Object.assign(base, {url:up.url, assetId:up.assetId, contentType:String(it.file.type||""), name:String(it.file.name||"")}));
+    /* type: the type of the file really uploaded (a draft keeps a smaller copy of a photo, possibly in another format). */
+    if (!(it._up && it._up.file===it.file)) it._up = {file:it.file, up, type:String(it.file.type||"")};
+    saved.push(Object.assign(base, {url:up.url, assetId:up.assetId, contentType:String(it._up.type ?? it.file.type ?? ""), name:String(it.file.name||"")}));
   }
   return {saved, failed, failedItems};
 }
@@ -5737,12 +5740,17 @@ async function draftItems(items){
   const list = []; let dropped = 0;
   /* W4: the attachment id given at the first upload try is kept, so a stored record can be matched to the item by id. */
   const aid = it=> SAFE_ID.test(String(it._att?.id||"")) ? {attId:String(it._att.id)} : {};
+  /* RT3 (W2): a file already uploaded to the file service keeps its upload result (the same URL / asset id a record stores),
+     so "Send saved red tag" links it instead of uploading it again (no orphan file with the customer's name on it). Only a
+     file-service URL is kept: a photo stored inline (data URL, no file service) has no server file to reuse. */
+  const upd = it=>{ const u = it._up && it.file && it._up.file===it.file ? it._up.up : null; const url = u ? assetUrl(u.url) : "";
+    return url ? {up:{url, assetId: typeof u.assetId==="string" && u.assetId ? u.assetId : null, type:String(it._up.type ?? it.file.type ?? "")}} : {}; };
   for (const it of items||[]){
     if (it.kind==="text"){ if (String(it.text||"").trim()) list.push(Object.assign({kind:"text", text:it.text, label:it.label||"", note:it.note||""}, aid(it))); continue; }
     let url = null;
     try{ url = await shrinkImage(it.file); }catch(e){ url = null; }
     if (!url && it.file && it.file.size <= RT_DRAFT_MAX){ try{ url = await new Promise((res, rej)=>{ const r = new FileReader(); r.onload=()=>res(r.result); r.onerror=()=>rej(r.error); r.readAsDataURL(it.file); }); }catch(e){ url = null; } }
-    if (typeof url==="string" && /^data:[^;,]*;base64,/.test(url) && url.length <= RT_DRAFT_MAX*1.4) list.push(Object.assign({kind:it.kind, url, type:url.slice(5, url.indexOf(";")), name:String(it.file?.name||"file"), label:it.label||"", note:it.note||""}, aid(it)));
+    if (typeof url==="string" && /^data:[^;,]*;base64,/.test(url) && url.length <= RT_DRAFT_MAX*1.4) list.push(Object.assign({kind:it.kind, url, type:url.slice(5, url.indexOf(";")), name:String(it.file?.name||"file"), label:it.label||"", note:it.note||""}, aid(it), upd(it)));
     else dropped++;
   }
   return {list, dropped};
@@ -5761,11 +5769,15 @@ function rtKeepDraft(d){
 function draftToItems(list){
   /* W4: the attachment id kept in the draft is put back (_att), so the upload reuses it and a stored record is matched by it. */
   const withId = (it, x)=> SAFE_ID.test(String(x.attId||"")) ? Object.assign(it, {_att:{id:String(x.attId)}}) : it;
+  /* RT3 (W2): the upload result kept in the draft is put back (_up, tied to the rebuilt file), so it is not uploaded again. */
+  const withUp = (it, x)=>{ const u = x.up && typeof x.up==="object" ? x.up : null, url = u ? assetUrl(u.url) : "";
+    if (url && it.file) it._up = {file:it.file, up:{url, assetId: typeof u.assetId==="string" && u.assetId ? u.assetId : null}, type:String(u.type||it.file.type||"")};
+    return it; };
   return (list||[]).map(x=>{
     if (x.kind==="text") return withId(Object.assign({}, x), x);
     if (x.file) return x; /* already a file (an edit opened right after a late create — rtLateEdit) */
     try{ const bin = atob(String(x.url).slice(String(x.url).indexOf(",")+1)); const a = new Uint8Array(bin.length); for (let i=0; i<bin.length; i++) a[i] = bin.charCodeAt(i);
-      return withId({kind:x.kind, label:x.label, note:x.note, file:new File([a], x.name||"file", {type:x.type||""})}, x); }catch(e){ console.error(e); return null; }
+      return withUp(withId({kind:x.kind, label:x.label, note:x.note, file:new File([a], x.name||"file", {type:x.type||""})}, x), x); }catch(e){ console.error(e); return null; }
   }).filter(Boolean);
 }
 const draftMsg = r=> r.ok ? `Saved on this phone — it will be sent when you're back online. Open the job and press “Send saved red tag”.${r.dropped?` ${r.dropped} file(s) were too big to keep on this phone.`:""}` : "Couldn't save on this phone either (storage full or blocked). Don't close this page — try again.";
@@ -7136,7 +7148,7 @@ const RT_FIELD_NAMES = {rtv:"record format", tagOutcome:"what happened", noTagRe
   tagAffixed:"tag attached", userNoticeGiven:"written notice to the user"};
 /* Form values for a record (new record: empty). Older records are read from their 4-step fields. */
 function rtFormState(h){
-  if (!h) return {tagOutcome:"", noTagReason:"", noTagNote:"", equipmentId:null, hazardLevel:"immediate", description:"", codeRef:"", tssaNotified:false, shutoff:{}, told:{utilityVerbal:{}, utilityWritten:{}, customerVerbal:{}, copyLeft:null}};
+  if (!h) return {tagOutcome:"", noTagReason:"", noTagNote:"", equipmentId:null, hazardLevel:"", description:"", codeRef:"", tssaNotified:false, shutoff:{}, told:{utilityVerbal:{}, utilityWritten:{}, customerVerbal:{}, copyLeft:null}};
   const so = Object.assign({}, h.shutoff||{});
   /* A shut-off time recorded with the "Record" button (or on an older record) is loaded into the form, so an edit never wipes it. */
   if (stepOk(h.gasShutOffAt) && !stepOk(so.at) && !(so.utility && stepOk(so.utilityAt))){ if (!so.meter) so.appliance = true; so.at = h.gasShutOffAt; so.none = false; }
@@ -7250,7 +7262,8 @@ async function rtLateEdit(j, hz, newer, o){
     +(eqLocked ? " The appliance can't be changed on a recorded red tag — record a new red tag for the other appliance." : "")
     +(newer.attLbl ? " Check the labels / notes of the attachments already sent." : "");
   const full = Object.assign({}, ed, {key:res.ok ? res.key : null, kept:!!res.ok, lateMsg:msg, autoLeave:auto ? {reason:o.leftSite.reason, note:o.leftSite.note} : null, leaveTold:!!o.leaveTold,
-    items:newer.newItems.map(it=> it.kind==="text" ? {kind:"text", text:it.text||"", label:it.label||"", note:it.note||""} : {kind:it.kind, file:it.file, label:it.label||"", note:it.note||""})});
+    items:newer.newItems.map(it=> Object.assign(it.kind==="text" ? {kind:"text", text:it.text||"", label:it.label||"", note:it.note||""} : {kind:it.kind, file:it.file, label:it.label||"", note:it.note||""},
+      it._att ? {_att:it._att} : {}, it.kind!=="text" && it._up && it._up.file===it.file ? {_up:it._up} : {}))});
   /* W5 (lead decision, safety-increasing): a newer "Immediate hazard" is written at once through the normal edit save (the
      stored values + the higher level only, lenient), so the managers are told even if this page is then closed. The other
      newer changes are opened after it for the person to check. The phone copy (full) is kept until that is saved. */
@@ -7298,7 +7311,7 @@ function redTagPage(j, h, draft, rep){
     <div class="field"><label>How</label><select name="t_${T.k}_m"><option value="">Choose…</option>${TOLD_METHODS.map(m=>`<option ${v.method===m?"selected":""}>${esc(m)}</option>`).join("")}</select></div></div>
     ${T.k==="utilityWritten"?`<div class="hint">${dueHint}</div>`:""}${T.k==="utilityVerbal"?`<div class="hint">Immediate hazard: promptly, saying the gas was shut off. No immediate hazard: right away (212/01 s.13(3)(b), s.14(3)(a)).</div>`:""}</div>`; };
   let so = st.shutoff;
-  /* Quick screen (new red tag only, owner plan Dec 2026): tag photos + note, the learning tip, 3 quick questions and a
+  /* Quick screen (new red tag only, owner plan Dec 2026): tag photos + note, the learning tip, 4 quick questions and a
      tick list. Every control here only sets the SAME fields as the form under "More details" (kept in sync both ways),
      so the stored record and every rule are unchanged. The tip is open the first 3 times this person opens a new red tag
      on this phone, then folded (counter in localStorage; if it can't be read or written, it shows open). Only a fresh open of
@@ -7313,10 +7326,10 @@ function redTagPage(j, h, draft, rep){
         <div class="field mt"><label for="rtq_note">Short note (optional)</label><textarea id="rtq_note" name="q_note" rows="2" style="min-height:56px" placeholder="Objective observations only."></textarea>
           <div class="hint" data-qnotehint>With a Tag front photo this can stay empty. Without a tag photo, write what you found.</div></div>
       </section>
-      <details class="rttip" data-tip ${tipOpen?"open":""}><summary>ⓘ Why these 3 questions?</summary>
-        <p style="margin:6px 0 4px">The app can't read handwriting. Your answers let it: (1) link the tag to the right appliance, (2) start the red IMMEDIATE alarm and tell the office if it is an immediate hazard, (3) show MAIN GAS OFF to everyone who goes to this address. Your photo stays the official record.</p></details>
+      <details class="rttip" data-tip ${tipOpen?"open":""}><summary>ⓘ Why these 4 questions?</summary>
+        <p style="margin:6px 0 4px">The app can't read handwriting. Your answers let it: (1) link the tag to the right appliance, (2) start the red IMMEDIATE alarm if it is an immediate hazard (the office is told about every red tag), (3) show MAIN GAS OFF to everyone who goes to this address when the main gas or the utility shut it off, (4) know if the tag is on the appliance or needs a follow-up. Your photo stays the official record.</p></details>
       <section class="rtq" data-qsec="eq"><h4>1. Which appliance?</h4><div class="qbtns" data-qeq role="group" aria-label="Appliance"></div></section>
-      <section class="rtq" data-qsec="lvl"><h4>2. IMMEDIATE hazard?</h4><div class="qbtns yesno" data-qlvl role="group" aria-label="Immediate hazard">${qb("data-v","immediate","Yes")}${qb("data-v","not_immediate","No")}</div>
+      <section class="rtq" data-qsec="lvl"><h4>2. IMMEDIATE hazard?</h4><div class="qbtns yesno" data-qlvl role="group" aria-label="Immediate hazard" tabindex="-1">${qb("data-v","immediate","Yes")}${qb("data-v","not_immediate","No")}</div>
         <div class="qwarn" data-qlvlwarn role="alert" hidden>Tap IMMEDIATE Yes or No to save.</div></section>
       <section class="rtq" data-qsec="gas"><h4>3. Gas shut off?</h4><div class="qbtns yesno" data-qgas role="group" aria-label="Gas shut off">${qb("data-v","yes","Yes")}${qb("data-v","no","No")}</div>
         <div data-qkinds hidden><div class="hint mt" style="margin-bottom:6px">Where? Choose one or more. The time is set to now — change it under More details if needed.</div>
@@ -7325,7 +7338,7 @@ function redTagPage(j, h, draft, rep){
           <div class="stack tight mt" data-qsotimes></div></div>
         <div class="field mt" data-qnone hidden><label for="rtq_none">Why was the gas not shut off? *</label><textarea id="rtq_none" name="q_noneReason" rows="2" style="min-height:56px"></textarea></div>
       </section>
-      <section class="rtq" data-qsec="att"><h4>4. Tag attached to the appliance?</h4><div class="qbtns yesno" data-qatt role="group" aria-label="Tag attached to the appliance">${qb("data-v","attached","Yes")}${qb("data-v","not_attached","No")}</div>
+      <section class="rtq" data-qsec="att"><h4>4. Tag attached to the appliance?</h4><div class="qbtns yesno" data-qatt role="group" aria-label="Tag attached to the appliance" tabindex="-1">${qb("data-v","attached","Yes")}${qb("data-v","not_attached","No")}</div>
         <div class="hint mt" data-qattnone hidden>“No red tag needed” is chosen under More details.</div>
         <div class="grid g2 mt" data-qnotag hidden>
           <div class="field"><label for="rtq_ntr">Why couldn't the tag be attached? *</label><select id="rtq_ntr" name="q_noTagReason"><option value="">Choose…</option>${Object.entries(NO_TAG_REASONS).map(([k,l])=>`<option value="${k}">${esc(l)}</option>`).join("")}</select></div>
@@ -7361,7 +7374,7 @@ function redTagPage(j, h, draft, rep){
         <div class="grid g2">
           <div class="field"><label>Appliance</label><select name="equipmentId" ${lockCore?"disabled":""}>${eqSel&&lockCore?"":`<option value="">Not linked</option>`}${eqList.map(e=>`<option value="${esc(e.id)}" ${eqSel===e.id?"selected":""}>${esc(equipmentLabel(e))}</option>`).join("")}${eqSel && !eqList.some(e=>e.id===eqSel)?`<option value="${esc(eqSel)}" selected>(unknown — ${esc(eqSel)})</option>`:""}</select></div>
           <div class="field"><label>Hazard level *</label><select name="level" ${lockCore&&!canUpLevel?"disabled":""}>${editing?"":`<option value="" selected>Choose…</option>`}<option value="immediate" ${editing&&st.hazardLevel==="immediate"?"selected":""}>Immediate hazard</option><option value="not_immediate" ${editing&&st.hazardLevel==="not_immediate"?"selected":""}>No immediate hazard</option></select></div>
-          <div class="field" style="grid-column:1/-1"><label>What did you find? <span data-descstar>*</span></label><textarea name="description" placeholder="Objective observations only."></textarea>${editing?"":`<div class="hint" data-descopt hidden>A Tag front photo is added, so this can stay empty — then “${esc(RT_TAG_DESC)}” is saved.</div>`}</div>
+          <div class="field" style="grid-column:1/-1"><label>What did you find? <span data-descstar>*</span></label><textarea name="description" placeholder="Objective observations only."></textarea>${editing?(isTagDesc(st.description)?`<div class="hint" data-desctag>Saved as “${esc(RT_TAG_DESC)}”. It stays while a Tag front photo is in the record — type here to replace it.</div>`:""):`<div class="hint" data-descopt hidden>A Tag front photo is added, so this can stay empty — then “${esc(RT_TAG_DESC)}” is saved.</div>`}</div>
           <div class="field"><label>Code clause (CSA B149.1 / regulation)</label><input name="codeRef" placeholder="e.g. B149.1 clause …" value="${esc(st.codeRef)}"></div>
           <label class="check" style="align-self:end"><input type="checkbox" name="tssa" ${st.tssaNotified?"checked":""}><span>TSSA notified (CO poisoning, asphyxiation, explosion or fire may be gas-related)</span></label>
         </div>
@@ -7399,7 +7412,9 @@ function redTagPage(j, h, draft, rep){
     <div class="mf" data-mfe><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn danger solid" data-review>${icon("check","sm")} Review and save</button></div>
     <div class="mf" data-mfc hidden><button type="button" class="btn" data-back>${icon("undo","sm")} Go back and fix</button><button type="button" class="btn danger" data-inc>Save as incomplete</button><button type="button" class="btn go" data-ok>${icon("check","sm")} I confirm — save</button></div>
   </form>`);
-  b.description.value = st.description; b.so_noneReason.value = so.noneReason||"";
+  /* "The photo decides" (owner, Dec 2026): a stored "see tag photo" text is loaded EMPTY, so the save adds it again only
+     while a Tag front photo is in the record (and removes it otherwise). */
+  b.description.value = isTagDesc(st.description) ? "" : st.description; b.so_noneReason.value = so.noneReason||"";
   b.noValidate = true; b.addEventListener("submit", e=>e.preventDefault());
   addNowBtns(b);
   /* barsChanged: set below (quick screen); a bar can change only after the page is built. */
@@ -7568,7 +7583,7 @@ function redTagPage(j, h, draft, rep){
     if (K.has("equipmentId") && !lockCore) b.equipmentId.value = s.equipmentId||"";
     /* A new red tag's draft may hold no level yet: it is put back empty (never as immediate). */
     if (K.has("hazardLevel") && (!lockCore || canUpLevel)) b.level.value = s.hazardLevel==="not_immediate" ? "not_immediate" : (editing || s.hazardLevel==="immediate") ? "immediate" : "";
-    if (K.has("description")) b.description.value = s.description||"";
+    if (K.has("description")) b.description.value = isTagDesc(s.description) ? "" : (s.description||"");
     if (K.has("codeRef")) b.codeRef.value = s.codeRef||"";
     if (K.has("tssaNotified")) b.tssa.checked = !!s.tssaNotified;
     if (has("shutoff","gasShutOff","gasShutOffAt")){
@@ -7649,7 +7664,8 @@ function redTagPage(j, h, draft, rep){
     const sec = $('[data-qsec="lvl"]', b), w = $("[data-qlvlwarn]", b);
     if (w) w.hidden = false; if (sec) sec.classList.add("miss");
     toast("Tap IMMEDIATE Yes or No to save.", "bad")._val = true; warnBeep();
-    const x = sec ? $("[data-qlvl] .btn", sec) : b.level;
+    /* The group (not its Yes button): an Enter on a hardware keyboard must never record IMMEDIATE by itself. */
+    const x = sec ? $("[data-qlvl]", sec) : b.level;
     try{ (sec||b.level).scrollIntoView({block:"center"}); }catch(e){}
     try{ x.focus({preventScroll:true}); }catch(e){}
   };
@@ -7687,8 +7703,12 @@ function redTagPage(j, h, draft, rep){
     let first = $(".rtsec.miss", b);
     /* New red tag: a missing photo of the tag is added on the quick screen's Tag front bar (labelled "Tag front"), not in
        section 3 (whose bar adds "Other"). */
-    const tq = $('[data-qsec="tag"]', b);
-    if (first && first.dataset.sec==="photos" && tq){ first = tq; try{ $("[data-barF] [data-k=photo]", b).focus({preventScroll:true}); }catch(e){} }
+    /* "What happened" (and its reason) goes to question 4; "hazard description" goes to the quick note (RT3). */
+    const tq = $('[data-qsec="tag"]', b), qa = $('[data-qsec="att"]', b); let foc = null;
+    if (first && first.dataset.sec==="photos" && tq){ first = tq; foc = $("[data-barF] [data-k=photo]", b); }
+    else if (first && first.dataset.sec==="outcome" && qa){ first = qa; foc = !$("[data-qnotag]", b).hidden ? b.q_noTagReason : $("[data-qatt]", b); }
+    else if (first && first.dataset.sec==="hazard" && tq){ first = tq; foc = b.q_note; }
+    if (foc){ try{ foc.focus({preventScroll:true}); }catch(e){} }
     openMore(first);
     if (first){ try{ first.scrollIntoView({block:"start"}); }catch(e){} }
   });
@@ -7882,7 +7902,11 @@ function redTagPage(j, h, draft, rep){
       const markEq = after0.equipmentId || jobById(h.jobId)?.equipmentId || null;
       if (markEq){ await freshEquipment(markEq, true); const e0 = equipmentById(markEq); patch.ratingMark = {equipmentId:markEq, n:Array.isArray(e0?.ratingChanges) ? e0.ratingChanges.length : 0}; }
     }
-    const up = await saveAttachments(pendingAll);
+    /* RT3 (W3): an item whose attachment id is already in the record (an earlier try arrived late) is not added again — two
+       attachments with one id would share the label / remove controls. */
+    const haveIds = new Set(objList(h.attachments).map(a=> a && a.id).filter(Boolean));
+    const pendingNew = pendingAll.filter(it=> !(it._att?.id && haveIds.has(it._att.id)));
+    const up = await saveAttachments(pendingNew);
     if (up.failed && mode!=="leave"){ toast(`${up.failed} file(s) couldn't be uploaded.${RT_KEEP} Remove them or try again.`, "bad"); return; }
     let keepItems = up.failedItems||[];
     const all = objList(h.attachments).map(a=>Object.assign({}, a)); let attChanged = 0;
@@ -7899,14 +7923,17 @@ function redTagPage(j, h, draft, rep){
     if (added.length || attChanged) patch.attachments = all.concat(added);
     if (added.length && rtTooBig(Object.assign({}, h, patch))){
       if (mode!=="leave"){ toast(RT_BIG+RT_KEEP, "bad"); return; }
-      added = []; keepItems = pendingAll; if (attChanged) patch.attachments = all; else delete patch.attachments;
+      added = []; keepItems = pendingNew; if (attChanged) patch.attachments = all; else delete patch.attachments;
     }
-    /* Owner, Dec 2026: the description is empty after this save and a Tag front photo is really in the record -> RT_TAG_DESC
-       (the same rule as on create). */
-    { const after = Object.assign({}, h, patch);
-      if (!String(after.description||"").trim() && hasFrontAtt(after.attachments)){
-        if (String(h.description||"").trim()===RT_TAG_DESC){ delete patch.description; delete changes.description; }
-        else { patch.description = RT_TAG_DESC; changes.description = {from:h.description??null, to:RT_TAG_DESC}; }
+    /* "The photo decides" (owner, Dec 2026), on every edit save of any record: with no real description typed, RT_TAG_DESC is
+       there exactly when a Tag front photo is in the record's current attachments after this save — added if there is one,
+       removed if it was removed or relabelled. A stored value that already follows the rule is not written again ("Nothing
+       was changed" stays). The change is marked as automatic in the history (auto), not as typed by this person. */
+    { const after = Object.assign({}, h, patch), typed = String(after.description||"").trim();
+      if (!typed || isTagDesc(typed)){
+        const want = hasFrontAtt(after.attachments) ? RT_TAG_DESC : "";
+        if (String(h.description||"").trim()===want){ delete patch.description; delete changes.description; }
+        else { patch.description = want; changes.description = {from:h.description??null, to:want, auto:true}; }
       } }
     if (leftSite) patch.leftSite = leftSite;
     /* R38: the same as recording an immediate hazard — written notice due 14 days after the red tag (kept if already set);
@@ -7931,7 +7958,7 @@ function redTagPage(j, h, draft, rep){
     finishOk();
     const logId = (h.jobId && jobById(h.jobId)) ? h.jobId : (j?.id || null);
     const kept = await keepFiles(keepItems, h.id, logId, at, who);
-    const what = Object.keys(changes).map(k=>RT_FIELD_NAMES[k]||k);
+    const what = Object.keys(changes).map(k=> changes[k]?.auto===true ? rtAutoTxt(changes[k]) : RT_FIELD_NAMES[k]||k);
     if (logId) await logEvent(logId, "hazard", {note:`Red tag details changed by ${who}${what.length?": "+what.join(", "):""}${added.length?` · ${added.length} attachment(s) added`:""}${attChanged?` · ${attChanged} attachment(s) edited/removed (kept in history)`:""}${leftSite?" · had to leave the site":""}${startedBy?` · page started by ${startedBy.name}`:""} · ${miss.length?"still INCOMPLETE":"complete"}`, hazardId:h.id});
     if (reopen){
       const jj = h.jobId ? jobById(h.jobId) : null;
@@ -8097,7 +8124,7 @@ function rtHistoryEl(h){
   const w = el(`<div class="stack tight"></div>`);
   objList(h.history).slice().reverse().forEach(e=>{
     const ch = e.changes && typeof e.changes==="object" ? Object.entries(e.changes) : [];
-    w.appendChild(el(`<div class="note old"><div class="meta">${esc(e.by||"")} · ${esc(fmtDate(e.at))}</div>${e.note?`<div>${esc(e.note)}</div>`:""}${ch.map(([k,v])=>`<div><b>${esc(RT_FIELD_NAMES[k]||k)}:</b> <span class="struck">${esc(shortVal(v?.from))}</span> → ${esc(shortVal(v?.to))}</div>`).join("")}${Number(e.attAdded)>0?`<div>${Number(e.attAdded)} attachment(s) added</div>`:""}${Number(e.attChanged)>0?`<div>${Number(e.attChanged)} attachment(s) edited or removed</div>`:""}${e.leftSite?`<div>Saved with “I had to leave the site”</div>`:""}${e.startedBy?`<div>Page started by ${esc(e.startedBy)}, saved by ${esc(e.by||"?")}</div>`:""}</div>`));
+    w.appendChild(el(`<div class="note old"><div class="meta">${esc(e.by||"")} · ${esc(fmtDate(e.at))}</div>${e.note?`<div>${esc(e.note)}</div>`:""}${ch.map(([k,v])=>`<div><b>${esc(RT_FIELD_NAMES[k]||k)}:</b> <span class="struck">${esc(shortVal(v?.from))}</span> → ${esc(shortVal(v?.to))}${v?.auto===true?` <i>(${esc(rtAutoTxt(v))})</i>`:""}</div>`).join("")}${Number(e.attAdded)>0?`<div>${Number(e.attAdded)} attachment(s) added</div>`:""}${Number(e.attChanged)>0?`<div>${Number(e.attChanged)} attachment(s) edited or removed</div>`:""}${e.leftSite?`<div>Saved with “I had to leave the site”</div>`:""}${e.startedBy?`<div>Page started by ${esc(e.startedBy)}, saved by ${esc(e.by||"?")}</div>`:""}</div>`));
   });
   const ah = tagView(h).photos ? attHistoryEl(h.attachments) : null; if (ah) w.appendChild(ah); /* privacy P1: tag photos */
   return w;
