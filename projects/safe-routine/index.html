@@ -2544,14 +2544,19 @@ function visibleJobs(){
 const CUST_WINDOW = 24*3600000, CUST_CANCEL_KEEP = 2*3600000;
 const CUST_ACTIVE = ["en_route","arrived","working"];
 const custDone = j=> !!j && (j.status==="completed" || j.status==="completion_review" || !!j.canceled);
-/* Window end (owner, Dec 2026): done (In review / Closed) = hidden. Canceled = open for 2 h after the cancel, then hidden. An active
-   job (En route / On site / Working) is always open. Otherwise open from 24 h before the visit until the end of the day AFTER the
-   visit (local time) — a job never started whose time passed then hides until the office gives it a new time. No time: hidden. */
+/* Window end (owner, Dec 2026). Order (ROADMAP "Order of the window rules"): Closed = hidden; active (En route / On site / Working —
+   also a canceled job the office sent back to Working) = always open; canceled = open for 2 h after the cancel, then hidden (a
+   cancel time more than 5 min in the future — a phone clock set ahead — is not trusted: hidden); In review = hidden. Otherwise open
+   from 24 h before the visit until the end of the day AFTER the visit (local time) — a job never started whose time passed then
+   hides until the office gives it a new time. No time: hidden. */
+const CUST_CLOCK_SKEW = 5*60000;
 function custWindowOpen(j){
   if (!j) return false;
-  if (j.canceled){ const c = j.canceled.at ? validDate(j.canceled.at) : null; return !!c && Date.now() < c.getTime() + CUST_CANCEL_KEEP; }
-  if (custDone(j)) return false;
+  if (j.status==="completed") return false;
   if (CUST_ACTIVE.includes(j.status)) return true;
+  if (j.canceled){ const c = j.canceled.at ? validDate(j.canceled.at) : null, t = c ? c.getTime() : NaN;
+    return !!c && t <= Date.now() + CUST_CLOCK_SKEW && Date.now() < Math.min(t, Date.now()) + CUST_CANCEL_KEEP; }
+  if (custDone(j)) return false;
   const d = j.scheduledAt ? validDate(j.scheduledAt) : null;
   if (!d) return false;
   const end = new Date(d.getFullYear(), d.getMonth(), d.getDate()+2).getTime();
@@ -2563,30 +2568,36 @@ const custFullRole = ()=> CUST_FULL_ROLES.includes(S.role);
 const NAME_TITLE = /^(dr|mr|mrs|ms|mx|miss|prof)\.?$/i;
 const nameInitials = n=>{ const w = String(n||"").trim().split(/\s+/).filter(x=>x && !NAME_TITLE.test(x)).slice(0,2); return w.length ? w.map(x=>x[0].toUpperCase()+".").join(" ") : "?"; };
 /* Street and city only. The street is the first part that starts with a number (unit / lot / R.R. prefixes removed); name or
-   unit parts before it are dropped. Postal codes, the province and every leftover number are removed (ordinals like "1st"
-   stay). When unsure (no part starts with a number): the city only, or nothing. */
+   unit parts before it are dropped, and words after the street suffix (St, Rd, Ave…) in that part are dropped (they may be a
+   name). The city is the LAST usable part after the street: parts starting with c/o or attn, unit words (Basement, Unit, Rear,
+   Upper…), the province, postal codes and "Canada" are skipped. Every leftover number is removed (ordinals like "1st" stay).
+   No commas: the street words up to the suffix only, no city (a name and a city can't be told apart); no suffix: nothing.
+   When unsure (no part starts with a number): the city only, or nothing. */
 const SC_UNIT = /^(?:(?:unit|apt|apartment|suite|ste|lot|r\.?\s?r\.?|rural route|po box|p\.?\s?o\.?\s?box|box)\.?\s*#?\s*[\w\/]*|#\s*[\w\/]+)\s*(?:[-–,]\s*)?/i;
 const SC_PROV = /(?:^|\s+)(?:on|ont\.?|ontario|qc|quebec|québec|bc|ab|alberta|mb|manitoba|sk|saskatchewan|ns|nb|nl|pe|pei|yt|nt|nu)$/i;
-const SC_SUFFIX = /^(.*?\b(?:st|street|rd|road|ave|avenue|blvd|boulevard|dr|drive|cres|crescent|crt|court|ct|way|lane|ln|pl|place|hwy|highway|line|sideroad|trail|trl|pkwy|parkway|cir|circle|terrace|terr|gate|sq|square|row|gdns|gardens)\.?(?:\s+(?:n|s|e|w|ne|nw|se|sw|north|south|east|west))?)\s+(\S.*)$/i;
+const SC_STREET = /^(\S+\s+(?:.*?\s)??(?:st|street|rd|road|ave|avenue|blvd|boulevard|dr|drive|cres|crescent|crt|court|ct|way|lane|ln|pl|place|hwy|highway|line|sideroad|trail|trl|pkwy|parkway|cir|circle|terrace|terr|gate|sq|square|row|gdns|gardens)\.?(?:\s+(?:n|s|e|w|ne|nw|se|sw|north|south|east|west)\b)?)(?:\s|$)/i;
+const SC_SKIP = /^(?:c\s*\/\s*o\b|c\.\s?o\.|care of\b|attn\b|attention\b|(?:basement|bsmt|unit|apt|apartment|suite|rear|upper|lower|main floor|ground floor|floor|fl|flr|bldg|building|room|rm|penthouse|ph|coach house|canada)\b)/i;
 function streetCity(a){
   const clean = t=> String(t||"").replace(/\b[a-z]\d[a-z]\s?\d[a-z]\d\b/ig, " ").split(/\s+/).filter(w=> w && !/^[-–#\/]+$/.test(w) && (!/\d/.test(w) || /^\d+(st|nd|rd|th)$/i.test(w))).join(" ").replace(SC_PROV, "").trim();
   const unit = t=>{ let x = String(t||"").trim(); for (let k = 0; k < 3; k++){ const y = x.replace(SC_UNIT, "").trim(); if (y===x) break; x = y; } return x; };
   const parts = String(a||"").split(",").map(x=>x.trim()).filter(Boolean);
+  const usable = p=> !SC_SKIP.test(p) && !SC_SKIP.test(unit(p));
   let si = -1, st = "";
   for (let i = 0; i < parts.length && si < 0; i++){
     const lotFirst = /^lot\s*\d/i.test(parts[i]), u = unit(parts[i]);
     if (/^\d/.test(u)){ si = i; st = u.replace(/^\d[\w\/]*(?:\s*[-–]\s*\d[\w\/]*)?\s+/, ""); if (st===u) st = ""; }
     else if (lotFirst && /^[a-z]/i.test(u)){ si = i; st = u; }
   }
-  const cityOf = from=>{ for (let i = from; i < parts.length; i++){ const u = unit(parts[i]); if (!u || /^\d/.test(u)) continue; const c = clean(u); if (c) return c; } return ""; };
+  const cityOf = from=>{ for (let i = parts.length-1; i >= from; i--){ if (!usable(parts[i])) continue; const u = unit(parts[i]); if (!u || /^\d/.test(u)) continue; const c = clean(u); if (c) return c; } return ""; };
   if (si < 0){ /* fail closed: city only — the last part that is not a province / postal code (never the first part: it may be a name) */
-    for (let i = parts.length-1; i >= 1; i--){ const c = clean(unit(parts[i])); if (c && !/\d/.test(unit(parts[i]).replace(/\b[a-z]\d[a-z]\s?\d[a-z]\d\b/ig,""))) return c; }
+    for (let i = parts.length-1; i >= 1; i--){ if (!usable(parts[i])) continue; const c = clean(unit(parts[i])); if (c && !/\d/.test(unit(parts[i]).replace(/\b[a-z]\d[a-z]\s?\d[a-z]\d\b/ig,""))) return c; }
     return "";
   }
-  st = st.replace(/\s+(?:(?:unit|apt|apartment|suite|ste)\.?\s*|#\s*)\S+$/i, "");
-  let city = cityOf(si+1);
-  if (!city && parts.length===1){ const m = clean(st).match(SC_SUFFIX); if (m) return [clean(m[1]), m[2]].filter(Boolean).join(", "); }
-  return [clean(st), city].filter(Boolean).join(", ");
+  st = clean(st.replace(/\s+(?:(?:unit|apt|apartment|suite|ste)\.?\s*|#\s*)\S+$/i, ""));
+  const m = st.match(SC_STREET);
+  if (parts.length===1) return m ? m[1] : "";
+  if (m) st = m[1];
+  return [st, cityOf(si+1)].filter(Boolean).join(", ");
 }
 /* j: the job (or null). c: the customer (default: the job's). addr: another address to show (default: the job's site address,
    or the customer's when there is no job). */
@@ -2614,26 +2625,31 @@ function custOpenJobs(){
   if (!CUST_OPEN_C || CUST_OPEN_C.k!==k || CUST_OPEN_C.jobs!==S.jobs || CUST_OPEN_C.n!==S.jobs.length) CUST_OPEN_C = {k, jobs:S.jobs, n:S.jobs.length, list:visibleJobs().filter(custWindowOpen)};
   return CUST_OPEN_C.list;
 }
-/* A customer outside a job (equipment pages): an open job of this person for that customer (the same appliance first) decides,
-   and its SITE address is shown. Office / Solo: the customer's address, as before. */
+/* A customer outside a job (equipment pages): an open job of this person on the same appliance decides, and its SITE address is
+   shown. Without one, only an open job at the customer's own address (normAddr) opens it — a landlord's other building never
+   does (privacy P3); otherwise the customer's address is shown masked. Office / Solo: the customer's address, as before. */
 function custViewOf(c, addr, eqId){
   if (!c) return custView(null, null, addr!==undefined ? addr : "");
   if (custFullRole()) return custView(null, c, addr!==undefined ? addr : (c.address||""));
-  const mine = custOpenJobs().filter(x=>x.customerId===c.id), j = (eqId && mine.find(x=>x.equipmentId===eqId)) || mine[0] || null;
+  const mine = custOpenJobs().filter(x=>x.customerId===c.id), ca = normAddr(c.address);
+  const j = (eqId && mine.find(x=>x.equipmentId===eqId)) || (ca && mine.find(x=>normAddr(x.siteAddress)===ca)) || null;
   return custView(j, c, addr!==undefined ? addr : j ? (j.siteAddress||"") : (c.address||""));
 }
 /* Red tag records: the tag's job decides; also open while this person has an open job on the same appliance, or for the same
    customer at the same site address (a technician sent to fix / remove a tag recorded on an earlier job). */
 function tagView(h){
   const own = h?.jobId ? jobById(h.jobId)||null : null, c = customerById(tagCustomer(h||{}))||null, addr = tagAddress(h||{});
-  if (custFullRole() || !h || custWindowOpen(own)) return custView(own, c, addr);
+  if (custFullRole() || !h) return custView(own, c, addr);
+  /* The tag's own job counts only when it is this person's job (in custOpenJobs, or assigned to them, or they are its named
+     supervisor). Another technician's job at the same site never opens the tag (privacy P3). */
+  const mineOwn = !!own && (custOpenJobs().includes(own) || (!!S.userId && (own.technicianId===S.userId || own.supervisorId===S.userId)));
+  if (mineOwn && custWindowOpen(own)) return custView(own, c, addr);
   const ta = normAddr(addr), cid = tagCustomer(h);
   const other = custOpenJobs().find(x=> (h.equipmentId && x.equipmentId===h.equipmentId) || (cid && x.customerId===cid && !!ta && normAddr(x.siteAddress)===ta));
-  return custView(other || own, c, addr);
+  return custView(other || (mineOwn ? own : null), c, addr);
 }
-/* Job notes written by the office ("Notes for the technician" from the job form, and later office notes) may hold customer
-   details: a technician sees them only inside the window. Their own notes and other technicians' notes always show. */
-const custNoteShown = (j, n)=> custFullRole() || custWindowOpen(j) || (!!n?.byId && (n.byId===S.userId || userById(n.byId)?.role==="technician"));
+/* Job notes (owner, Dec 2026) describe the WORK, so the assigned technician sees them all as soon as the job is theirs (no window).
+   Customer details stay in the customer's own fields (24 h rule); the job form's notes box asks the office not to type them there. */
 const tagAddrShown = h=> tagView(h).address; /* the red tag's address as this person may see it (screens only, not matching) */
 const repAddrShown = r=> custView(r?.jobId ? jobById(r.jobId)||null : null, null, r?.siteAddress||"").address; /* hazard report */
 /* Notice texts never carry a customer name, address or phone: job ref, else the appliance + the customer's initials. */
@@ -4018,7 +4034,7 @@ function activityFeed(){
   S.jobs.forEach(j=>{
     const s = sub(j.id);
     s.events.forEach(e=> f.push(Object.assign({kind:"event", job:j}, e)));
-    liveNotes(s).filter(n=>custNoteShown(j, n)).forEach(n=> f.push({kind:"note", job:j, at:n.at, by:n.by, text:n.text}));
+    liveNotes(s).forEach(n=> f.push({kind:"note", job:j, at:n.at, by:n.by, text:n.text}));
     s.media.forEach(m=> f.push({kind:"media", job:j, at:m.at, by:m.by, text:m.category||"Photo"}));
   });
   return f.sort((a,b)=>ts(b.at)-ts(a.at));
@@ -4220,7 +4236,7 @@ function equipmentLabel(e){ return e ? `${e.manufacturer||""} ${e.model||""}`.tr
 function jobOverview(j, s){
   const items = completionItems(j); const done = items.filter(i=>i.ok).length;
   const todo = todoTasks(j), tdone = todo.filter(t=>t.done||t.skipped).length;
-  const notes = liveNotes(s).filter(n=>custNoteShown(j, n)), hz = jobHazards(j), e = equipmentById(j.equipmentId);
+  const notes = liveNotes(s), hz = jobHazards(j), e = equipmentById(j.equipmentId);
   const openHelp = s.help.filter(h=>h.status!=="resolved").length;
   const leakOn = leakTabOn(j);
   const lk = leakResultKind(effectiveLeak(j));
@@ -4496,7 +4512,7 @@ function openJobForm(j, pre){
       ${supFieldsHtml(j||{}, THEMES[j?.requiredTrade||defaultTrade()]?.gas || jobGasOwn(j), editing && supLocked(j))}
       <div style="grid-column:1/-1" data-pathslot></div>
     </div></div>
-    ${editing?"":`<div class="fstep" data-title="Notes and to-do"><div class="field"><label>Notes for the technician</label><textarea name="notes" placeholder="The work: what the customer reported, parts to bring…"></textarea><div class="hint">Gate codes, pets and parking go in the customer's Access notes.</div></div>
+    ${editing?"":`<div class="fstep" data-title="Notes and to-do"><div class="field"><label>Notes for the technician</label><textarea name="notes" placeholder="The work: what the customer reported, parts to bring…"></textarea><div class="hint">Describe the work. Don't type customer names, phone numbers or gate codes here — use the customer's fields.</div></div>
     <div class="grid g2 mt" style="align-items:end"><div class="field"><label>To-do template</label><select name="tpl"><option value="">None</option>${Object.keys(TASK_TEMPLATES).map(k=>`<option value="${esc(k)}">${esc(k)}</option>`).join("")}</select></div><div class="hint">Pick one to fill the list, then edit it.</div></div>
     <div class="field mt"><label>To-do for the technician (one per line)</label><textarea name="tasks" placeholder="Leave empty if there's nothing specific"></textarea></div></div>`}
     <div id="warn" class="stack tight mt"></div>
@@ -5191,11 +5207,9 @@ function jobNotes(j, s){
     ${editable?`<div class="stack" id="nbox"><textarea class="in" id="nt" name="note" placeholder="Type a note…"></textarea><div class="row between wrap"><span></span><button class="btn primary" id="add">${icon("plus","sm")} Add note</button></div></div><hr class="sep">`:""}
     <div class="stack tight" id="list"></div></div>`);
   const list = $("#list", wrap);
-  const live = liveNotes(s).filter(n=>custNoteShown(j, n)), removed = objList(s.notes).filter(n=>n.removed && custNoteShown(j, n));
-  const hidN = objList(s.notes).filter(n=>!custNoteShown(j, n)).length;
+  const live = liveNotes(s), removed = objList(s.notes).filter(n=>n.removed);
   if (!live.length) list.innerHTML = `<div class="hint">No notes yet.</div>`;
   live.forEach(n=> list.appendChild(noteEl(j, n, editable)));
-  if (hidN) list.appendChild(el(`<div class="hint" data-noteshidden>${icon("lock","sm")} ${hidN} note(s) from the office are hidden. They show from 24 hours before the visit until the job is done.</div>`));
   if (removed.length) wrap.appendChild(historyToggle(()=>{ const w = el(`<div class="stack tight"></div>`); removed.forEach(n=> w.appendChild(el(`<div class="note old struck"><div class="meta">${esc(n.by)} · ${esc(fmtDate(n.at))} · removed by ${esc(n.removedBy||"?")} ${esc(fmtDate(n.removedAt))}</div><div style="white-space:pre-wrap">${esc(n.text)}</div></div>`))); return w; }, removed.length));
   if (editable){
     const ta = $("#nt", wrap);
@@ -7983,7 +7997,7 @@ function timelineItem(f){
 function jobTimeline(j, s){
   const f = [];
   s.events.forEach(e=>f.push(Object.assign({kind:"event"}, e)));
-  s.notes.forEach(n=>f.push({kind:"note", at:n.at, by:n.by, text:!custNoteShown(j, n) ? "Note from the office (hidden: it shows from 24 hours before the visit)" : (n.removed?"Note (removed later, kept in history): ":"Note: ")+n.text}));
+  s.notes.forEach(n=>f.push({kind:"note", at:n.at, by:n.by, text:(n.removed?"Note (removed later, kept in history): ":"Note: ")+n.text}));
   s.media.forEach(m=>f.push({kind:"media", at:m.at, by:m.by, text:`${m.category||"Photo"} added${m.caption?" — "+m.caption:""}`}));
   s.materials.forEach(m=>f.push({kind:"material", at:m.at, by:m.by, text:`Expense: ${m.description} — ${money(lineTotal(m))}`}));
   s.help.forEach(h=>{ f.push({kind:"help", at:h.at, by:h.by, text:"Asked for help: "+h.message}); if (h.response) f.push({kind:"answer", at:h.resolvedAt||h.at, by:h.resolvedBy, text:"Answered: "+h.response}); });
@@ -8053,9 +8067,10 @@ function maintenanceDue(e){
   const due = ts(base)+365*DAY;
   return {due:new Date(due).toISOString(), overdue:due<Date.now(), basis:last?"last maintenance":"install date"};
 }
-/* A technician sees the equipment of the customers on their own jobs only (equipment list and search palette). */
+/* A technician sees the equipment of the customers on their own jobs only (equipment list and search palette). Whitelist: an
+   unknown role gets the technician's filter (fails closed, custFullRole). */
 function myEquipment(){
-  if (!isField() || isSolo()) return S.equipment;
+  if (custFullRole()) return S.equipment;
   const mineCust = new Set(visibleJobs().map(j=>j.customerId)); return S.equipment.filter(e=>mineCust.has(e.siteCustomerId));
 }
 function renderEquipment(){
@@ -11046,9 +11061,9 @@ async function seedPreview(){
   users.u_handy = {name:"Chris Doyle", role:"technician", trade:"carpentry", gasLicence:"none", tssaCertNumber:"", address:"92 Example Ave, London, ON", credentials:[]};
   for (const [id,u] of Object.entries(users)) await put("users", id, Object.assign({active:true}, u));
   const custs = {
-    c1:{name:"Nadia Ferreira", phone:"519-555-0134", email:"nadia.f@example.com", address:"142 Wharncliffe Rd, London, ON", notes:"Side door. Dog in backyard."},
+    c1:{name:"Nadia Ferreira", phone:"519-555-0134", email:"nadia.f@example.com", address:"142 Wharncliffe Rd, London, ON", accessNotes:"Side door. Dog in backyard."},
     c2:{name:"Colton Briar", phone:"519-555-0198", email:"colton.briar@example.com", address:"88 Adelaide St N, London, ON"},
-    c3:{name:"Whitmore Property Group", phone:"519-555-0221", email:"ops@whitmoreprop.example.com", address:"310 Richmond St, London, ON", notes:"Mechanical room key at front desk."},
+    c3:{name:"Whitmore Property Group", phone:"519-555-0221", email:"ops@whitmoreprop.example.com", address:"310 Richmond St, London, ON", accessNotes:"Mechanical room key at front desk."},
     c4:{name:"Leila Mansour", phone:"519-555-0177", email:"leila.m@example.com", address:"27 Hyde Park Rd, London, ON"},
   };
   for (const [id,c] of Object.entries(custs)) await put("customers", id, c);
