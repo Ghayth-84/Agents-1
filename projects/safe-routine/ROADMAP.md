@@ -134,6 +134,13 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
 - Job notes (owner, Dec 2026): the office's job notes describe the WORK (what the customer reported, parts to bring), so
   a technician sees them as soon as the job is theirs, to plan and buy parts. Customer details stay in their own fields
   with the 24 h rule; the job-notes box tells office staff not to type customer details there.
+- Removed job notes (owner, Dec 2026): when the office removes a job note (e.g. typed a phone number by mistake), a
+  technician sees only "Note removed by the office" — never the removed text. The office keeps the full history (R26:
+  nothing is truly deleted).
+- Appliance notes (owner, Dec 2026): the equipment "Internal notes" field becomes "Appliance notes (technicians see
+  these)": location in the house, quirks, parts. Always visible to technicians, like job notes. A hint says: no customer
+  names, phones or gate codes — those go in Access notes. Office staff must move any gate codes already typed there to
+  Access notes by hand.
 - Order of the window rules (Claude, from the owner's "active is always open"): closed job → hidden; active job (driving /
   on site / working, also a cancelled job sent back to working) → open; cancelled → 2 h; in review → hidden.
 - Remove customer addresses from notice texts (found in round 2c): 4498, rtIncompleteNotify, 7339–7362 (old lines).
