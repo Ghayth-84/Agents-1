@@ -24,6 +24,10 @@ Payments section (owner, Dec 2026):
 - Step 2 (needs the real server): connect ONE payment provider so the app can send a "pay now" link or take card
   payments. Which provider is decided later after research (fees, Canada support, Interac); a lawyer/accountant checks
   the contract and card-data rules first.
+- Receipts (owner, Dec 2026): for any payment taken on site (cash included) the technician can EITHER send the
+  customer a receipt from the app (opens the phone's email/SMS with the receipt filled in; automatic sending needs the
+  server later) OR write a paper receipt and take a photo of it, which is saved on the payment. Each app receipt gets a
+  receipt number. Receipt wording/required fields (HST number etc.) to be checked by an accountant.
 - Never store card numbers in the app.
 
 Open questions for later:
