@@ -369,6 +369,17 @@ show in the office so the management will know."
   - Solo eligibility for gas work includes the TSSA number.
   - The office "missing number" banner: the owner sees everyone; supervisors/dispatchers only their teams. On phones
     a short line ("TSSA number missing: N people").
+- Fix round R39b done (commit 4d9b903). Claude's choices after review R39b:
+  - A G2/G1 without a number may send a hazard report on ANY job in their scope (same as a red tag), not only
+    gas-rule jobs. A G3 stays limited to gas-rule jobs (round 18c) until the owner decides otherwise.
+  - Credential list on save: a credential changed or removed on another device is never written back; the owner is
+    told to re-check it. Identical name+number credentials are matched one by one.
+  - Old sign-offs whose signer has no number still count (flagged for the office), but only while the row is
+    unchanged. A changed row is a new sign-off and needs a signer with a number.
+  - The office sees a warning on open gas jobs assigned to a technician without a number ("reassign").
+  - Send back of a gas-rule job currently uses the same rule as Approve (G2+ and a number). Owner to decide.
+  - Waiting for the owner: (1) confirm the approval rule; (2) Send back rule; (3) may a G3 report a hazard on a
+    job without gas rules?
 
 ## Before publishing
 See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms of Use + lawyer, real login/server).
