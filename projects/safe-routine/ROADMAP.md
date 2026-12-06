@@ -48,6 +48,26 @@ Open questions for later:
 
 Not now: customer portal with online payments (needs server + payment provider), live GPS tracking (privacy), full warehouse inventory (van stock covers the field), automatic assignment / route optimization.
 
+## Inventory / van stock (research Dec 2026 — owner asked to beat the best apps)
+Full report: `reports/Field service inventory features.md` (notes in `research_notes/`). Most sources were seen only as
+search summaries (network blocked); the report labels each claim. Design below is Claude's proposal, not sourced fact.
+Lesson: every extra tap is skipped by technicians, so stock must move as a side effect of closing a job, work offline,
+and never block the tech. Small shops' real tool today is a spreadsheet + a fixed restock day + a monthly count.
+- Step 1 (offline, no server, grows the existing Van stock):
+  - optional quantity + min/max per van item (ok/low/out stays for shops that don't count);
+  - append-only movement log (who, when, van, item, +/−, reason, job); totals computed from it — also fixes the risk
+    that an office "Restocked" and a technician's offline edit overwrite each other (one record per person today);
+  - job part with source "Van stock" comes off that van when the job closes, with one-tap undo;
+  - negative stock allowed with a warning + a "fix count" list (owner decision pending);
+  - restock list shows WHY ("on hand 2, min 3 → bring 4"); office "Restocked" writes log lines;
+  - monthly van count on the phone with reason codes (used not recorded, damaged, lost, found, other);
+  - counter purchase on a job: supplier, part, qty, cost, optional receipt photo (never card numbers; LAWYER G5).
+- Step 2: van templates; shop ↔ van transfers; supplier price-list CSV import with undo; order list shared as PDF/CSV
+  with partial receiving; supplier web-store link; barcode scanning (iOS Safari support must be tested).
+- Step 3: Ontario refrigerant cylinder log + leak-test notice — only after the owner adds refrigeration (CODE-RULES R34)
+  and the lawyer answers LAWYER-QUESTIONS G1–G7. Every field "Not checked" until approved.
+- Before building: show 2–3 technicians a paper mock-up of "used on job → van" and "monthly count".
+
 ## Privacy between businesses (owner requirement, Dec 2026) — MUST for the real login/server
 One person can belong to more than one business (e.g. employed G2 at Company A and also a registered
 Solo contractor with his own business B). The businesses must NEVER learn about each other.

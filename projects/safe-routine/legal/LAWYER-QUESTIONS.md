@@ -230,6 +230,62 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
 
 ---
 
+## G. Inventory and refrigerant records (from the inventory research, Dec 2026)
+
+Source: `../reports/Field service inventory features.md`. Our reading of O. Reg. 463/10 is NOT checked; the refrigerant
+log will not be built until these are answered and the owner decides to add refrigeration (CODE-RULES R34).
+
+**G1. Is our reading of O. Reg. 463/10 current and correct?**
+- Q: We read the e-Laws text (file says "no amendments", saved 2011). Is it current? Does our reading hold: s. 23(1)
+  records (refrigerant bought + seller, discharges + reason, date/worker/employer, work done, amounts used and
+  recaptured), s. 23(3) leak-test notice with certificate number and expiry, s. 23(7) employer keeps 2 years, s. 25 refill
+  only with a no-leak notice under 6 months old, s. 30 container deposit?
+- Lawyer's answer:
+
+---
+
+**G2. How long to keep refrigerant records, and who keeps them?**
+- Q: Ontario says 2 years (employer). The federal Halocarbon Regulations (federal systems, federal or First Nations land)
+  appear to say 5 years (owner). Should the app keep 5 years for everyone? Who is legally responsible: employer,
+  technician, or the equipment owner?
+- Lawyer's answer:
+
+---
+
+**G3. Are app records and app-printed notices acceptable?**
+- Q: Does a record kept in the app meet the duty to "promptly create records"? Is a leak-test notice printed from the app
+  acceptable on the equipment?
+- Lawyer's answer:
+
+---
+
+**G4. Technician certificate numbers**
+- Q: Storing each technician's ODP certificate number and expiry (to print on notices and warn before expiry): is this
+  personal information needing consent or special handling?
+- Lawyer's answer:
+
+---
+
+**G5. Receipt photos**
+- Q: Technicians may photograph supplier receipts for parts bought on a job. A receipt can show part of a card number or
+  personal details. May we store these photos? Must we tell users to cover card digits, or blur them?
+- Lawyer's answer:
+
+---
+
+**G6. HFOs**
+- Q: Do pure HFO refrigerants (e.g. R-1234yf) count as "halocarbons" under O. Reg. 463/10?
+- Lawyer's answer:
+
+---
+
+**G7. Other rules not researched**
+- Q: Do other rules apply that we did not research, e.g. O. Reg. 347 (waste) for recovered refrigerant, or TSSA record
+  duties for gas parts (CSA-certified components, gas valve serial numbers, CO alarms)?
+- Lawyer's answer:
+
+---
+
 ## Not for the lawyer (owner and TSSA / code questions — listed so nothing is lost)
 
 These are decided by the owner against the codes, not by the lawyer:
@@ -240,6 +296,7 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-06: G1–G7 added (inventory and refrigerant records, from the inventory research).
 - 2026-12-06: F2 added (taking payments).
 - 2026-12-05: B4 and B5 updated (address 24 h before the visit; red tag by photo).
 - 2026-12-05: document created from the privacy research, Terms draft, offline plan, roadmap and owner decisions so far.
