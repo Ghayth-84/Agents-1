@@ -2545,8 +2545,10 @@ const CUST_WINDOW = 24*3600000, CUST_CANCEL_KEEP = 2*3600000;
 const CUST_ACTIVE = ["en_route","arrived","working"];
 const custDone = j=> !!j && (j.status==="completed" || j.status==="completion_review" || !!j.canceled);
 /* Window end (owner, Dec 2026). Order (ROADMAP "Order of the window rules"): Closed = hidden; active (En route / On site / Working —
-   also a canceled job the office sent back to Working) = always open; canceled = open for 2 h after the cancel, then hidden (a
-   cancel time more than 5 min in the future — a phone clock set ahead — is not trusted: hidden); In review = hidden. Otherwise open
+   also a canceled job the office sent back to Working) = always open; canceled = open for 2 h after the cancel, then hidden. canceled.at
+   is written by the assigned technician's own phone (now() = phone time, no server time; an edit keeps the first time), so reader and writer normally share one
+   clock. A cancel time more than 5 min ahead of this phone's clock (a second device, or the clock was corrected) is hidden only
+   until it is less than 5 min ahead; then it opens until cancel time + 2 h like any other cancel. In review = hidden. Otherwise open
    from 24 h before the visit until the end of the day AFTER the visit (local time) — a job never started whose time passed then
    hides until the office gives it a new time. No time: hidden. */
 const CUST_CLOCK_SKEW = 5*60000;
@@ -2555,7 +2557,7 @@ function custWindowOpen(j){
   if (j.status==="completed") return false;
   if (CUST_ACTIVE.includes(j.status)) return true;
   if (j.canceled){ const c = j.canceled.at ? validDate(j.canceled.at) : null, t = c ? c.getTime() : NaN;
-    return !!c && t <= Date.now() + CUST_CLOCK_SKEW && Date.now() < Math.min(t, Date.now()) + CUST_CANCEL_KEEP; }
+    return !!c && t <= Date.now() + CUST_CLOCK_SKEW && Date.now() < t + CUST_CANCEL_KEEP; }
   if (custDone(j)) return false;
   const d = j.scheduledAt ? validDate(j.scheduledAt) : null;
   if (!d) return false;
@@ -2569,16 +2571,23 @@ const NAME_TITLE = /^(dr|mr|mrs|ms|mx|miss|prof)\.?$/i;
 const nameInitials = n=>{ const w = String(n||"").trim().split(/\s+/).filter(x=>x && !NAME_TITLE.test(x)).slice(0,2); return w.length ? w.map(x=>x[0].toUpperCase()+".").join(" ") : "?"; };
 /* Street and city only. The street is the first part that starts with a number (unit / lot / R.R. prefixes removed); name or
    unit parts before it are dropped, and words after the street suffix (St, Rd, Ave…) in that part are dropped (they may be a
-   name). The city is the LAST usable part after the street: parts starting with c/o or attn, unit words (Basement, Unit, Rear,
-   Upper…), the province, postal codes and "Canada" are skipped. Every leftover number is removed (ordinals like "1st" stay).
+   name). The city is the LAST usable part after the street and not after the province / postal-code part (a part after it may
+   be a name): parts starting with c/o or attn, unit words (Basement, Unit, Rear, Upper…), the province, postal codes and
+   "Canada" are skipped. "Ste", "Box" and "Lot" count as unit words only before a number ("Ste 200", not "Ste-Foy", "Boxgrove").
+   Every leftover number is removed, except ordinals ("1st") and route numbers (Hwy 7, Concession Rd 5, County Rd 2, Line 4).
    No commas: the street words up to the suffix only, no city (a name and a city can't be told apart); no suffix: nothing.
    When unsure (no part starts with a number): the city only, or nothing. */
-const SC_UNIT = /^(?:(?:unit|apt|apartment|suite|ste|lot|r\.?\s?r\.?|rural route|po box|p\.?\s?o\.?\s?box|box)\.?\s*#?\s*[\w\/]*|#\s*[\w\/]+)\s*(?:[-–,]\s*)?/i;
+const SC_UNIT = /^(?:(?:(?:unit|apt|apartment|suite)\b|r\.?\s?r\.?|rural route\b)\.?\s*#?\s*[\w\/]*|(?:ste|lot|po box|p\.?\s?o\.?\s?box|box)\b\.?\s*#?\s*\d[\w\/]*|#\s*[\w\/]+)\s*(?:[-–,]\s*)?/i;
 const SC_PROV = /(?:^|\s+)(?:on|ont\.?|ontario|qc|quebec|québec|bc|ab|alberta|mb|manitoba|sk|saskatchewan|ns|nb|nl|pe|pei|yt|nt|nu)$/i;
-const SC_STREET = /^(\S+\s+(?:.*?\s)??(?:st|street|rd|road|ave|avenue|blvd|boulevard|dr|drive|cres|crescent|crt|court|ct|way|lane|ln|pl|place|hwy|highway|line|sideroad|trail|trl|pkwy|parkway|cir|circle|terrace|terr|gate|sq|square|row|gdns|gardens)\.?(?:\s+(?:n|s|e|w|ne|nw|se|sw|north|south|east|west)\b)?)(?:\s|$)/i;
+const SC_STREET = /^(\S+\s+(?:.*?\s)??(?:st|street|rd|road|ave|avenue|blvd|boulevard|dr|drive|cres|crescent|crt|court|ct|way|lane|ln|pl|place|hwy|highway|line|sideroad|trail|trl|pkwy|parkway|cir|circle|terrace|terr|gate|sq|square|row|gdns|gardens)\.?(?:\s+(?:n|s|e|w|ne|nw|se|sw|north|south|east|west)\b)?(?:\s+\d+[a-z]?\b)?)(?:\s|$)/i;
 const SC_SKIP = /^(?:c\s*\/\s*o\b|c\.\s?o\.|care of\b|attn\b|attention\b|(?:basement|bsmt|unit|apt|apartment|suite|rear|upper|lower|main floor|ground floor|floor|fl|flr|bldg|building|room|rm|penthouse|ph|coach house|canada)\b)/i;
+const SC_ROUTE = /^(?:highway|hwy|concession|conc|line|sideroad)\.?$/i, SC_ROUTE2 = /^(?:county|regional|concession|conc)\.?$/i;
+const SC_POSTAL = /\b[a-z]\d[a-z]\s?\d[a-z]\d\b/i;
 function streetCity(a){
-  const clean = t=> String(t||"").replace(/\b[a-z]\d[a-z]\s?\d[a-z]\d\b/ig, " ").split(/\s+/).filter(w=> w && !/^[-–#\/]+$/.test(w) && (!/\d/.test(w) || /^\d+(st|nd|rd|th)$/i.test(w))).join(" ").replace(SC_PROV, "").trim();
+  /* A route number (Hwy 7, Concession Rd 5, County Rd 2, Line 4…) stays; every other number goes. */
+  const route = (w, i)=> /^\d+[a-z]?$/i.test(w[i]) && i > 0 && (SC_ROUTE.test(w[i-1]) || (/^(?:rd|road)\.?$/i.test(w[i-1]) && i > 1 && SC_ROUTE2.test(w[i-2])));
+  const clean = t=>{ const w = String(t||"").replace(/\b[a-z]\d[a-z]\s?\d[a-z]\d\b/ig, " ").split(/\s+/).filter(x=> x && !/^[-–#\/]+$/.test(x));
+    return w.filter((x, i)=> !/\d/.test(x) || /^\d+(st|nd|rd|th)$/i.test(x) || route(w, i)).join(" ").replace(SC_PROV, "").trim(); };
   const unit = t=>{ let x = String(t||"").trim(); for (let k = 0; k < 3; k++){ const y = x.replace(SC_UNIT, "").trim(); if (y===x) break; x = y; } return x; };
   const parts = String(a||"").split(",").map(x=>x.trim()).filter(Boolean);
   const usable = p=> !SC_SKIP.test(p) && !SC_SKIP.test(unit(p));
@@ -2588,12 +2597,14 @@ function streetCity(a){
     if (/^\d/.test(u)){ si = i; st = u.replace(/^\d[\w\/]*(?:\s*[-–]\s*\d[\w\/]*)?\s+/, ""); if (st===u) st = ""; }
     else if (lotFirst && /^[a-z]/i.test(u)){ si = i; st = u; }
   }
-  const cityOf = from=>{ for (let i = parts.length-1; i >= from; i--){ if (!usable(parts[i])) continue; const u = unit(parts[i]); if (!u || /^\d/.test(u)) continue; const c = clean(u); if (c) return c; } return ""; };
+  /* A part after the province / postal-code part is never the city (it may be a name): search up to that part only. */
+  const cityOf = from=>{ let to = parts.length-1; for (let i = from; i < parts.length; i++) if (SC_PROV.test(parts[i].replace(SC_POSTAL, "").trim()) || SC_POSTAL.test(parts[i])){ to = i; break; }
+    for (let i = to; i >= from; i--){ if (!usable(parts[i])) continue; const u = unit(parts[i]); if (!u || /^\d/.test(u)) continue; const c = clean(u); if (c) return c; } return ""; };
   if (si < 0){ /* fail closed: city only — the last part that is not a province / postal code (never the first part: it may be a name) */
     for (let i = parts.length-1; i >= 1; i--){ if (!usable(parts[i])) continue; const c = clean(unit(parts[i])); if (c && !/\d/.test(unit(parts[i]).replace(/\b[a-z]\d[a-z]\s?\d[a-z]\d\b/ig,""))) return c; }
     return "";
   }
-  st = clean(st.replace(/\s+(?:(?:unit|apt|apartment|suite|ste)\.?\s*|#\s*)\S+$/i, ""));
+  st = clean(st.replace(/\s+(?:(?:unit|apt|apartment|suite)\b\.?\s*|ste\.?\s*#?\s*(?=\d)|#\s*)\S+$/i, ""));
   const m = st.match(SC_STREET);
   if (parts.length===1) return m ? m[1] : "";
   if (m) st = m[1];
@@ -4029,16 +4040,6 @@ function ownerAlerts(){
   if (due.length) out.push({c:"info", ic:"box", t:`${due.length} unit(s) are due for yearly maintenance`, s:"Last service was over 12 months ago, or its date can't be read.", go:()=>{ S.ui.eqQ=""; S.ui.eqDue=true; go("equipment"); }});
   return out;
 }
-function activityFeed(){
-  const f = [];
-  S.jobs.forEach(j=>{
-    const s = sub(j.id);
-    s.events.forEach(e=> f.push(Object.assign({kind:"event", job:j}, e)));
-    liveNotes(s).forEach(n=> f.push({kind:"note", job:j, at:n.at, by:n.by, text:n.text}));
-    s.media.forEach(m=> f.push({kind:"media", job:j, at:m.at, by:m.by, text:m.category||"Photo"}));
-  });
-  return f.sort((a,b)=>ts(b.at)-ts(a.at));
-}
 
 /* ------------------------------ DISPATCH ------------------------------ */
 function renderDispatch(){
@@ -5147,6 +5148,8 @@ function warnBeep(){
 /* Notes are never truly deleted: an edit keeps the old text (versions), a removal marks the note removed (hidden from the
    normal view, shown struck through in the history). Only the person who wrote a note can change or remove it. */
 const liveNotes = s=> objList(s.notes).filter(n=>!n.removed);
+/* Removed job notes (owner, Dec 2026): the office sees the removed text in the history; anyone else (technicians) never does. */
+const removedNoteText = n=> custFullRole() ? String(n?.text||"") : CUST_FULL_ROLES.includes(userById(n?.removedById)?.role) ? "Note removed by the office" : "Note removed";
 function noteEl(j, n, editable){
   const vers = objList(n.versions);
   const r = el(`<div class="note"><div class="meta">${esc(n.by)} · ${esc(fmtDate(n.at))}${n.editedAt?` · edited by ${esc(n.editedBy||"?")} ${esc(fmtDate(n.editedAt))}`:""}</div><div class="curv" style="white-space:pre-wrap">${esc(n.text)}</div></div>`);
@@ -5204,13 +5207,13 @@ function textBox(title, value, okLabel){
 function jobNotes(j, s){
   const editable = can.note(j);
   const wrap = el(`<div class="card"><div class="card-h"><div><h3>Notes</h3><div class="hint">Anything worth recording: what the customer reported, what you found, wind, odd details. Time-stamped. Private to the trade team.</div></div></div>
-    ${editable?`<div class="stack" id="nbox"><textarea class="in" id="nt" name="note" placeholder="Type a note…"></textarea><div class="row between wrap"><span></span><button class="btn primary" id="add">${icon("plus","sm")} Add note</button></div></div><hr class="sep">`:""}
+    ${editable?`<div class="stack" id="nbox"><textarea class="in" id="nt" name="note" placeholder="Type a note…"></textarea>${custFullRole()?`<div class="hint">Describe the work. Don't type customer names, phone numbers or gate codes here — use the customer's fields.</div>`:""}<div class="row between wrap"><span></span><button class="btn primary" id="add">${icon("plus","sm")} Add note</button></div></div><hr class="sep">`:""}
     <div class="stack tight" id="list"></div></div>`);
   const list = $("#list", wrap);
   const live = liveNotes(s), removed = objList(s.notes).filter(n=>n.removed);
   if (!live.length) list.innerHTML = `<div class="hint">No notes yet.</div>`;
   live.forEach(n=> list.appendChild(noteEl(j, n, editable)));
-  if (removed.length) wrap.appendChild(historyToggle(()=>{ const w = el(`<div class="stack tight"></div>`); removed.forEach(n=> w.appendChild(el(`<div class="note old struck"><div class="meta">${esc(n.by)} · ${esc(fmtDate(n.at))} · removed by ${esc(n.removedBy||"?")} ${esc(fmtDate(n.removedAt))}</div><div style="white-space:pre-wrap">${esc(n.text)}</div></div>`))); return w; }, removed.length));
+  if (removed.length) wrap.appendChild(historyToggle(()=>{ const w = el(`<div class="stack tight"></div>`); removed.forEach(n=> w.appendChild(el(`<div class="note old struck"><div class="meta">${esc(n.by)} · ${esc(fmtDate(n.at))} · removed by ${esc(n.removedBy||"?")} ${esc(fmtDate(n.removedAt))}</div><div style="white-space:pre-wrap">${esc(removedNoteText(n))}</div></div>`))); return w; }, removed.length));
   if (editable){
     const ta = $("#nt", wrap);
     const bar = addBar({textarea:ta});
@@ -7997,7 +8000,7 @@ function timelineItem(f){
 function jobTimeline(j, s){
   const f = [];
   s.events.forEach(e=>f.push(Object.assign({kind:"event"}, e)));
-  s.notes.forEach(n=>f.push({kind:"note", at:n.at, by:n.by, text:(n.removed?"Note (removed later, kept in history): ":"Note: ")+n.text}));
+  s.notes.forEach(n=>f.push({kind:"note", at:n.at, by:n.by, text:n.removed ? (custFullRole() ? "Note (removed later, kept in history): "+n.text : removedNoteText(n)) : "Note: "+n.text}));
   s.media.forEach(m=>f.push({kind:"media", at:m.at, by:m.by, text:`${m.category||"Photo"} added${m.caption?" — "+m.caption:""}`}));
   s.materials.forEach(m=>f.push({kind:"material", at:m.at, by:m.by, text:`Expense: ${m.description} — ${money(lineTotal(m))}`}));
   s.help.forEach(h=>{ f.push({kind:"help", at:h.at, by:h.by, text:"Asked for help: "+h.message}); if (h.response) f.push({kind:"answer", at:h.resolvedAt||h.at, by:h.resolvedBy, text:"Answered: "+h.response}); });
@@ -8130,7 +8133,7 @@ function equipmentForm(e, presetCustomer){
     </div></div>
     <div class="fstep" data-title="Site and notes"><div class="grid g2">
       <div class="field" style="grid-column:1/-1"><label>Customer / site</label><select name="siteCustomerId"><option value="">—</option>${eqCustOptions(e?.siteCustomerId||presetCustomer||"")}</select></div>
-      <div class="field" style="grid-column:1/-1"><label>Internal notes</label><textarea name="notes" placeholder="Location in house, access, quirks…">${esc(e?.notes||"")}</textarea></div>
+      <div class="field" style="grid-column:1/-1"><label>Appliance notes (technicians see these)</label><textarea name="notes" placeholder="Location in the house, quirks, parts…">${esc(e?.notes||"")}</textarea>${custFullRole()?`<div class="hint">No customer names, phones or gate codes here — use Access notes on the customer.</div>`:""}</div>
     </div></div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">${editing?"Save":"Add equipment"}</button></div></form>`);
   stepWizard(b, {saveAny:editing});
@@ -8209,7 +8212,7 @@ function renderEquipmentDetail(id){
     <div><div class="k">Warranty</div><div class="v">${e.warrantyUntil && badDate(e.warrantyUntil)?esc(BAD_DATE_TXT):e.warrantyUntil?(ts(e.warrantyUntil)>Date.now()?"Until "+esc(fmtDateOnly(e.warrantyUntil)):"Expired "+esc(fmtDateOnly(e.warrantyUntil))):"—"}</div></div>
     <div><div class="k">Last service</div><div class="v">${ls?esc(fmtDateOnly(doneAt(ls))):"None on file"}</div></div>
     <div><div class="k">Yearly maintenance</div><div class="v">${md?.unreadable?`<span style="color:var(--warn)">Date can't be read — check the ${esc(md.basis)}</span>`:md?(md.overdue?`<span style="color:var(--warn)">Due since ${esc(fmtDateOnly(md.due))}</span>`:"Next by "+esc(fmtDateOnly(md.due))):"—"}</div></div>
-  </div>${e.notes?`<div class="note mt">${esc(e.notes)}</div>`:""}</div>`));
+  </div>${e.notes?`<div class="note mt"><b>Appliance notes:</b> ${esc(e.notes)}</div>`:""}</div>`));
   $("#cl", g)?.addEventListener("click", ev=>{ ev.preventDefault(); openCustomer(c.id); });
   const hist = el(`<div class="card"><div class="card-h"><h3>Service history</h3></div></div>`);
   const jobs = S.jobs.filter(j=>j.equipmentId===e.id && (!isField() || j.technicianId===S.userId)).sort(byTimeDesc);
