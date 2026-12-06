@@ -156,6 +156,15 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
   INCOMPLETE and overdue rules work exactly as before. The customer's name is never typed. Editing a saved red tag and
   the G3 hazard report form are not changed in this step.
   IMMEDIATE question (owner, Dec 2026): starts EMPTY on a new red tag; the technician must tap Yes or No before saving.
+  With no answer, EVERY save (incl. "I had to leave the site" and "Save as incomplete") is blocked until Yes/No is tapped
+  (owner, Dec 2026).
+  Tag attached (owner, Dec 2026): a quick question "Tag attached to the appliance?" [Yes] [No → why]; a photo never sets it.
+  Description (owner, Dec 2026): a Tag front photo is enough; with no typed note the record and alerts say "(no
+  description typed — see tag photo)". The text is added only when the record is built (never into drafts) and only if
+  the Tag front photo is really in the record.
+  Claude's choices (Dec 2026): the job's appliance stays pre-selected (one tap to change); the tag-photo rule is unchanged
+  (any Tag front / Tag back / Close-up photo); ticks and gas places fill the time "now" and SHOW it next to the item with
+  "change"; "Gas utility called" defaults "how" to Phone; gas "Yes" with no place shows a warning that nothing is recorded.
 - Access notes (owner, Dec 2026): two fields. "Internal notes" stays office-only. A new "Access notes — the technician
   sees these" field (gate code, dog, parking) shows to technicians only inside the 24 h window, like the address.
 - Window end (owner, Dec 2026): a cancelled job keeps the address and Call button for the technician for 2 hours after
