@@ -112,6 +112,11 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
 - Window end (owner, Dec 2026): a cancelled job keeps the address and Call button for the technician for 2 hours after
   the cancel, then hides. A job never started whose visit time passed keeps them until the end of the day after the
   visit, then hides until the office gives it a new time. An active job (en route / on site / working) is always open.
+- Job notes (owner, Dec 2026): the office's job notes describe the WORK (what the customer reported, parts to bring), so
+  a technician sees them as soon as the job is theirs, to plan and buy parts. Customer details stay in their own fields
+  with the 24 h rule; the job-notes box tells office staff not to type customer details there.
+- Order of the window rules (Claude, from the owner's "active is always open"): closed job → hidden; active job (driving /
+  on site / working, also a cancelled job sent back to working) → open; cancelled → 2 h; in review → hidden.
 - Remove customer addresses from notice texts (found in round 2c): 4498, rtIncompleteNotify, 7339–7362 (old lines).
 - Photos of a filled tag show the customer's name: they follow the same "who may see" rules as the address.
 
