@@ -284,6 +284,15 @@ show in the office so the management will know."
   - The "Mark as lost" reason is visible to office roles only (like removed/edited notes).
   - G3 hint wording: "a G2 or higher (your supervisor, or a licensed office person) must decide this".
   - The pause notice goes to the owner plus the dispatchers/supervisors of the job's team, not every office person.
+- Claude's choices after fix round PZ3:
+  - A G2 on a "needs G1" job is not "no valid licence": they may Pause (Forward still refuses a too-low licence).
+  - Non-gas jobs: a technician whose trade licence does not fit can still Pause with reason + note (no one acts for them).
+  - Solo without R27 cannot Pause a gas job (they should not be on gas jobs at all).
+  - Resume of a gas-rule job needs G2 or higher (an unlicensed owner/supervisor cannot Resume a G3's job). TO BUILD.
+  - The 3-day notice and the Forward office notice are team-scoped like the pause notice; the job's named supervisor
+    always sees all three. TO BUILD.
+  - Cancel form: an older "Left unsafe" record is fully read-only for someone below G2.
+  - Lost reason and team scope are hidden on screen only until the real server; add to the server-rules list.
 - Open points for later: Time on site per visit (for billing)?
 
 ## TSSA number required for gas technicians (owner, Dec 2026) — build after the Pause fix rounds
