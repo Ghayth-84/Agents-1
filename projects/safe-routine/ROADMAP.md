@@ -302,6 +302,13 @@ show in the office so the management will know."
     as fitting if any of their trades fits (if the data has more than one trade).
   - The accountant does not see the "Mark as lost" reason (office = owner, supervisor, dispatcher).
   - Cancel lock on an old "Left unsafe" record applies to every job; "Change cancel details" is not offered then.
+- Claude's choices after review PZ4:
+  - Until credentials have a type (R39 round): on a gas job, an expired credential of unknown type BLOCKS a Forward
+    (safe side). Names that clearly are not gas (e.g. "driver") are ignored.
+  - After "result unknown", the record shows the time of the try that actually worked (an operation id links the
+    retries; the time is always fresh).
+  - Canceling a paused gas job may clear the pause without G2 (Cancel has its own rules; "Left unsafe" needs G2+).
+  - Question for the owner later (CODE-RULES): does a TSSA gas certificate have an expiry date the app must check?
 - Open points for later: Time on site per visit (for billing)?
 
 ## Jobs and Projects (owner idea, Dec 2026) — build after R39, BEFORE Payments step 1
