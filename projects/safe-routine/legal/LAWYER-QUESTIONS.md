@@ -105,6 +105,7 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
 - Update (owner, Dec 2026): the full address and map show from 24 hours before the visit (to plan the route), and the
   technician sees all their appointments for that day. Is that still "only what they need, when they need it"?
 - Note: a web app cannot hide the number from the phone's own call log.
+- Also: the "Call customer" button holds the number in its link; a technician can see it by long-pressing the button.
 - Lawyer's answer:
 
 **B5. The red tag needs the customer's full name** (updated Dec 2026)

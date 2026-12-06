@@ -109,6 +109,9 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
   each is one question answered with one press of a big button (e.g. IMMEDIATE? [Yes] [No]) — not 3 fast clicks.
 - Access notes (owner, Dec 2026): two fields. "Internal notes" stays office-only. A new "Access notes — the technician
   sees these" field (gate code, dog, parking) shows to technicians only inside the 24 h window, like the address.
+- Window end (owner, Dec 2026): a cancelled job keeps the address and Call button for the technician for 2 hours after
+  the cancel, then hides. A job never started whose visit time passed keeps them until the end of the day after the
+  visit, then hides until the office gives it a new time. An active job (en route / on site / working) is always open.
 - Remove customer addresses from notice texts (found in round 2c): 4498, rtIncompleteNotify, 7339–7362 (old lines).
 - Photos of a filled tag show the customer's name: they follow the same "who may see" rules as the address.
 
