@@ -146,6 +146,15 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
   who goes to this address. Your photo stays the official record."
   (Wording to be checked by the owner; no code rule is claimed in it.) In the app they are called "3 quick questions":
   each is one question answered with one press of a big button (e.g. IMMEDIATE? [Yes] [No]) — not 3 fast clicks.
+- Red tag build plan (Claude, Dec 2026, from the owner's answers above): a NEW red tag opens as a quick screen in 4
+  parts: (1) photos of the paper tag — Tag front (required) and Tag back — plus an optional note; (2) the learning tip
+  "ⓘ Why these 3 questions?" (open the first 3 times for each person, then folded); (3) the 3 quick questions as big
+  buttons — which appliance, IMMEDIATE hazard Yes/No, gas shut off Yes/No (if Yes: appliance valve / main at the meter /
+  gas utility confirmed); (4) the tick list — customer told, gas utility called, written notice given — each tick
+  records the time "now" (changeable later). Everything else in today's form (times, "how", code clause, TSSA, no-tag
+  reason, utility reference) moves under "More details" and is unchanged. Same stored fields, so R12/R13/R21–R23,
+  INCOMPLETE and overdue rules work exactly as before. The customer's name is never typed. Editing a saved red tag and
+  the G3 hazard report form are not changed in this step.
 - Access notes (owner, Dec 2026): two fields. "Internal notes" stays office-only. A new "Access notes — the technician
   sees these" field (gate code, dog, parking) shows to technicians only inside the 24 h window, like the address.
 - Window end (owner, Dec 2026): a cancelled job keeps the address and Call button for the technician for 2 hours after
