@@ -246,7 +246,16 @@ show in the office so the management will know."
   technician, until it arrives.
 - **Solo:** just Pause / Resume (no forwarding).
 - **Office view:** a "Paused" list with the reason, the days paused and who has it.
-- Open points for later: a pause longer than N days warns the office? Time on site per visit (for billing)?
+- Build choices (Claude, Dec 2026):
+  - A paused job's customer details (address, Call) stay open for the assigned technician until the end of the day after
+    the pause (same as a missed visit). If the office gives it a new visit time, the normal 24 h window applies.
+    After a Forward, the old technician loses access at once; the new one gets the normal window (active job = open).
+  - The office is warned when a job has been paused for more than 3 days (one notice, shown in the Paused list).
+  - Forward list: only colleagues in the same company whose licence fits the job (others shown greyed with the reason).
+  - A forwarded job keeps its visit time; the new technician must accept nothing — it simply becomes theirs, and both
+    the new technician and the office get a notice.
+  - Time on site per visit (billing): NOT in this step; the Pause/Resume times are recorded so it can be added later.
+- Open points for later: Time on site per visit (for billing)?
 
 ## Before publishing
 See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms of Use + lawyer, real login/server).
