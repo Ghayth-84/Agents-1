@@ -2570,22 +2570,27 @@ const custFullRole = ()=> CUST_FULL_ROLES.includes(S.role);
 const NAME_TITLE = /^(dr|mr|mrs|ms|mx|miss|prof)\.?$/i;
 const nameInitials = n=>{ const w = String(n||"").trim().split(/\s+/).filter(x=>x && !NAME_TITLE.test(x)).slice(0,2); return w.length ? w.map(x=>x[0].toUpperCase()+".").join(" ") : "?"; };
 /* Street and city only. The street is the first part that starts with a number (unit / lot / R.R. prefixes removed); name or
-   unit parts before it are dropped, and words after the street suffix (St, Rd, Ave…) in that part are dropped (they may be a
-   name). The city is the LAST usable part after the street and not after the province / postal-code part (a part after it may
-   be a name): parts starting with c/o or attn, unit words (Basement, Unit, Rear, Upper…), the province, postal codes and
-   "Canada" are skipped. "Ste", "Box" and "Lot" count as unit words only before a number ("Ste 200", not "Ste-Foy", "Boxgrove").
+   unit parts before it are dropped. In that part, words after a known street suffix (St, Rd, Ave…) are dropped (they may be a
+   name); a street that starts with a route word (Highway 35, Line 4, Conc 5…) keeps only the route word and number. A street
+   with no known suffix (e.g. "Rue Principale …") is kept whole, words after it included (known gap). The city is the LAST
+   usable part after the street and not after the province / postal-code / "Canada" part (a part after it may be a name):
+   parts starting with c/o or attn, unit words (Basement, Unit, Rear, Upper…), the province, postal codes and "Canada" are
+   skipped. With no province / postal-code / "Canada" part and 2+ possible city parts: no city. "Ste", "Box" and "Lot" count as unit words only before a number ("Ste 200", not "Ste-Foy", "Boxgrove").
    Every leftover number is removed, except ordinals ("1st") and route numbers (Hwy 7, Concession Rd 5, County Rd 2, Line 4).
    No commas: the street words up to the suffix only, no city (a name and a city can't be told apart); no suffix: nothing.
    When unsure (no part starts with a number): the city only, or nothing. */
 const SC_UNIT = /^(?:(?:(?:unit|apt|apartment|suite)\b|r\.?\s?r\.?|rural route\b)\.?\s*#?\s*[\w\/]*|(?:ste|lot|po box|p\.?\s?o\.?\s?box|box)\b\.?\s*#?\s*\d[\w\/]*|#\s*[\w\/]+)\s*(?:[-–,]\s*)?/i;
 const SC_PROV = /(?:^|\s+)(?:on|ont\.?|ontario|qc|quebec|québec|bc|ab|alberta|mb|manitoba|sk|saskatchewan|ns|nb|nl|pe|pei|yt|nt|nu)$/i;
-const SC_STREET = /^(\S+\s+(?:.*?\s)??(?:st|street|rd|road|ave|avenue|blvd|boulevard|dr|drive|cres|crescent|crt|court|ct|way|lane|ln|pl|place|hwy|highway|line|sideroad|trail|trl|pkwy|parkway|cir|circle|terrace|terr|gate|sq|square|row|gdns|gardens)\.?(?:\s+(?:n|s|e|w|ne|nw|se|sw|north|south|east|west)\b)?(?:\s+\d+[a-z]?\b)?)(?:\s|$)/i;
+const SC_STREET = /^(\S+\s+(?:.*?\s)??(?:st|street|rd|road|ave|avenue|blvd|boulevard|dr|drive|cres|crescent|crt|court|ct|way|lane|ln|pl|place|hwy|highway|line|sideroad|trail|trl|pkwy|parkway|cir|circle|terrace|terr|gate|sq|square|row|gdns|gardens)\.?(?:\s+(?:n|s|e|w|ne|nw|se|sw|north|south|east|west)\b)?(?:\s+\d{1,3}[a-z]?\b)?)(?:\s|$)/i;
+const SC_ROUTE_ST = /^((?:highway|hwy|line|sideroad|concession|conc)\.?\s+\d{1,3}[a-z]?(?:\s+(?:n|s|e|w|ne|nw|se|sw|north|south|east|west)\b)?)(?:\s|$)/i;
 const SC_SKIP = /^(?:c\s*\/\s*o\b|c\.\s?o\.|care of\b|attn\b|attention\b|(?:basement|bsmt|unit|apt|apartment|suite|rear|upper|lower|main floor|ground floor|floor|fl|flr|bldg|building|room|rm|penthouse|ph|coach house|canada)\b)/i;
 const SC_ROUTE = /^(?:highway|hwy|concession|conc|line|sideroad)\.?$/i, SC_ROUTE2 = /^(?:county|regional|concession|conc)\.?$/i;
 const SC_POSTAL = /\b[a-z]\d[a-z]\s?\d[a-z]\d\b/i;
 function streetCity(a){
-  /* A route number (Hwy 7, Concession Rd 5, County Rd 2, Line 4…) stays; every other number goes. */
-  const route = (w, i)=> /^\d+[a-z]?$/i.test(w[i]) && i > 0 && (SC_ROUTE.test(w[i-1]) || (/^(?:rd|road)\.?$/i.test(w[i-1]) && i > 1 && SC_ROUTE2.test(w[i-2])));
+  a = String(a||"").slice(0, 300); /* long input: keeps the regexes fast */
+  /* A route number (Hwy 7, Concession Rd 5, County Rd 2, Line 4…) stays: 1–3 digits (+ a letter), not followed by another
+     number ("Line 519 555 1234" is a phone number). Every other number goes. */
+  const route = (w, i)=> /^\d{1,3}[a-z]?$/i.test(w[i]) && !/^\d/.test(w[i+1]||"") && i > 0 && (SC_ROUTE.test(w[i-1]) || (/^(?:rd|road)\.?$/i.test(w[i-1]) && i > 1 && SC_ROUTE2.test(w[i-2])));
   const clean = t=>{ const w = String(t||"").replace(/\b[a-z]\d[a-z]\s?\d[a-z]\d\b/ig, " ").split(/\s+/).filter(x=> x && !/^[-–#\/]+$/.test(x));
     return w.filter((x, i)=> !/\d/.test(x) || /^\d+(st|nd|rd|th)$/i.test(x) || route(w, i)).join(" ").replace(SC_PROV, "").trim(); };
   const unit = t=>{ let x = String(t||"").trim(); for (let k = 0; k < 3; k++){ const y = x.replace(SC_UNIT, "").trim(); if (y===x) break; x = y; } return x; };
@@ -2597,15 +2602,17 @@ function streetCity(a){
     if (/^\d/.test(u)){ si = i; st = u.replace(/^\d[\w\/]*(?:\s*[-–]\s*\d[\w\/]*)?\s+/, ""); if (st===u) st = ""; }
     else if (lotFirst && /^[a-z]/i.test(u)){ si = i; st = u; }
   }
-  /* A part after the province / postal-code part is never the city (it may be a name): search up to that part only. */
-  const cityOf = from=>{ let to = parts.length-1; for (let i = from; i < parts.length; i++) if (SC_PROV.test(parts[i].replace(SC_POSTAL, "").trim()) || SC_POSTAL.test(parts[i])){ to = i; break; }
-    for (let i = to; i >= from; i--){ if (!usable(parts[i])) continue; const u = unit(parts[i]); if (!u || /^\d/.test(u)) continue; const c = clean(u); if (c) return c; } return ""; };
+  /* A part after the province / postal-code / "Canada" part is never the city (it may be a name): search up to that part only. */
+  const cityOf = from=>{ let to = parts.length-1, stop = false; for (let i = from; i < parts.length; i++) if (SC_PROV.test(parts[i].replace(SC_POSTAL, "").trim()) || SC_POSTAL.test(parts[i]) || /^canada$/i.test(parts[i])){ to = i; stop = true; break; }
+    const cands = []; for (let i = to; i >= from; i--){ if (!usable(parts[i])) continue; const u = unit(parts[i]); if (!u || /^\d/.test(u)) continue; const c = clean(u); if (c) cands.push(c); }
+    /* No province / postal-code / "Canada" part and 2+ parts that could be the city: no city (owner, Dec 2026: never risk a name). */
+    return !stop && cands.length > 1 ? "" : (cands[0] || ""); };
   if (si < 0){ /* fail closed: city only — the last part that is not a province / postal code (never the first part: it may be a name) */
     for (let i = parts.length-1; i >= 1; i--){ if (!usable(parts[i])) continue; const c = clean(unit(parts[i])); if (c && !/\d/.test(unit(parts[i]).replace(/\b[a-z]\d[a-z]\s?\d[a-z]\d\b/ig,""))) return c; }
     return "";
   }
   st = clean(st.replace(/\s+(?:(?:unit|apt|apartment|suite)\b\.?\s*|ste\.?\s*#?\s*(?=\d)|#\s*)\S+$/i, ""));
-  const m = st.match(SC_STREET);
+  const m = st.match(SC_ROUTE_ST) || st.match(SC_STREET);
   if (parts.length===1) return m ? m[1] : "";
   if (m) st = m[1];
   return [st, cityOf(si+1)].filter(Boolean).join(", ");
@@ -4500,7 +4507,7 @@ function openJobForm(j, pre){
       <div class="field"><label>Reference #</label><input name="refNumber" value="${esc(j?.refNumber||nextRef())}" ${editing?"readonly":""}></div>
       <div class="field newc" hidden><label>New customer name *</label><input name="newName"></div>
       <div class="field newc" hidden><label>Phone</label><input name="newPhone" type="tel"></div>
-      <div class="field" style="grid-column:1/-1"><label>Service address *</label><input name="siteAddress" required value="${esc(j?.siteAddress||"")}" placeholder="Street, city, province">${editing?`<div class="hint">Can always be corrected. Each change is recorded in the job timeline.</div>`:""}</div>
+      <div class="field" style="grid-column:1/-1"><label>Service address *</label><input name="siteAddress" required maxlength="300" value="${esc(j?.siteAddress||"")}" placeholder="Street, city, province">${editing?`<div class="hint">Can always be corrected. Each change is recorded in the job timeline.</div>`:""}</div>
     </div></div>
     <div class="fstep" data-title="When, who and what"><div class="grid g2">
       <div class="field"><label>Date &amp; time *</label><input type="datetime-local" name="scheduledAt" required value="${esc(toLocalInput(j ? j.scheduledAt : validDate(pv.scheduledAt) ? pv.scheduledAt : null))}"></div>
@@ -5164,12 +5171,13 @@ function noteEl(j, n, editable){
       await changeNote(j, n, {text});
     }));
     rb.addEventListener("click", withBusy(rb, async ()=>{
-      if (!(await confirmBox("Remove this note?", "It is hidden from the notes, but kept in the history with your name and the time.", "Remove", true))) return;
+      if (!(await confirmBox("Remove this note?", custFullRole() ? "It is hidden from the notes, but kept in the history with your name and the time." : "It is hidden from the notes. The office keeps it in the history.", "Remove", true))) return;
       await changeNote(j, n, {removed:true});
     }));
     r.appendChild(ab);
   }
-  if (vers.length) r.appendChild(historyToggle(()=>{ const w = el(`<div class="stack tight"></div>`); vers.slice().reverse().forEach(v=> w.appendChild(el(`<div class="note old"><div class="meta">${esc(v.by||"")} · ${esc(fmtDate(v.at))} · replaced by ${esc(v.replacedBy||"?")} ${esc(fmtDate(v.replacedAt))}</div><div style="white-space:pre-wrap">${esc(v.text)}</div></div>`))); return w; }, vers.length));
+  /* Edited notes (owner, Dec 2026): old versions are office-only; others see the current text and the "edited" mark only. */
+  if (vers.length && custFullRole()) r.appendChild(historyToggle(()=>{ const w = el(`<div class="stack tight"></div>`); vers.slice().reverse().forEach(v=> w.appendChild(el(`<div class="note old"><div class="meta">${esc(v.by||"")} · ${esc(fmtDate(v.at))} · replaced by ${esc(v.replacedBy||"?")} ${esc(fmtDate(v.replacedAt))}</div><div style="white-space:pre-wrap">${esc(v.text)}</div></div>`))); return w; }, vers.length));
   return r;
 }
 async function changeNote(j, n, ch){
@@ -8337,7 +8345,7 @@ function customerForm(c){
   const b = el(`<form>${modalHead(c?"Edit customer":"Add customer")}
     <div class="fstep" data-title="Name and address"><div class="stack">
     <div class="field"><label>Name *</label><input name="name" required value="${esc(c?.name||"")}"></div>
-    <div class="field"><label>Service address</label><input name="address" value="${esc(c?.address||"")}"></div></div></div>
+    <div class="field"><label>Service address</label><input name="address" maxlength="300" value="${esc(c?.address||"")}"></div></div></div>
     <div class="fstep" data-title="Contact"><div class="stack">
     <div class="field"><label>Phone</label><input name="phone" type="tel" value="${esc(c?.phone||"")}"></div>
     <div class="field"><label>Email</label><input name="email" type="email" value="${esc(c?.email||"")}"></div></div></div>
