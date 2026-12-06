@@ -304,6 +304,27 @@ show in the office so the management will know."
   - Cancel lock on an old "Left unsafe" record applies to every job; "Change cancel details" is not offered then.
 - Open points for later: Time on site per visit (for billing)?
 
+## Jobs and Projects (owner idea, Dec 2026) — build after R39, BEFORE Payments step 1
+- Owner: a **Job** = one address. A **Project** = a group of jobs at many addresses/units, e.g. a condo with 20
+  townhouses or a building with 15 apartments. Goal: better order and grouping.
+- Owner decisions:
+  - Customer: the project has ONE paying customer (condo corporation / property manager). Each job in it is one unit
+    with its own address and an optional resident contact for that unit.
+  - Billing: the office chooses per project: one invoice for the whole project (default) or one invoice per job.
+    It must stay editable later (can be changed while nothing is invoiced yet; a later change is a Payments question).
+  - Order: Pause fix rounds → R39 TSSA number → Projects → Payments step 1.
+- Claude's build choices:
+  - A project has: name, paying customer, site address (optional), status (open / closed), billing choice, notes.
+  - "New job" asks "Job or part of a project?". Jobs inside a project keep every job rule (licences, red tags,
+    pause, privacy windows); the project never weakens a safety rule.
+  - Adding many units at once: a quick "add units" list (Unit 1..20 or typed list) creates one job per unit.
+  - Office sees a Projects list with progress (done / open / red tags / paused per project).
+  - Technicians see only the project name and their own unit's job details, under the same privacy windows as
+    today; never the full unit list with residents.
+  - A red tag or "left unsafe" on any unit shows on the project card for the office.
+  - A project can close only when every job in it is closed or canceled.
+  - Not in this step: project budgets/quotes, Gantt/time planning.
+
 ## TSSA number required for gas technicians (owner, Dec 2026) — build after the Pause fix rounds
 - Owner: "Gas technicians cannot work without TSSA number." See CODE-RULES R39.
 - Today: the number is "optional" at first setup (owner) and in the team member form; Solo and others the same.
