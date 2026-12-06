@@ -1449,16 +1449,20 @@ function showSetup(){
       <div class="field"><label>Your role</label><input value="${esc(ROLE_LABELS.owner)}" disabled></div>
       ${pathsFieldHtml([], false)}
       <div class="field"><label>Gas licence (optional)</label><select name="gasLicence">${GAS_LICENCES.map(l=>`<option value="${l}">${l==="none"?"None":l}</option>`).join("")}</select></div>
-      <div class="field"><label>TSSA certificate number (optional)</label><input name="tssaCertNumber"></div>
+      <div class="field"><label>TSSA certificate number <span data-tssareq hidden>*</span><span data-tssaopt>(optional with no gas licence)</span></label><input name="tssaCertNumber" maxlength="60"><div class="hint">Required with a G3, G2 or G1 gas licence (R39).</div></div>
     </div>
     <div class="mf"><button class="btn primary">${icon("check","sm")} Create and start</button></div></form></div>`);
   document.body.appendChild(wrap);
   const f = $("form", wrap);
+  /* R39: the TSSA number is required when a gas licence is chosen. */
+  const tssaUi = ()=>{ const g = f.gasLicence.value!=="none"; $("[data-tssareq]", f).hidden = !g; $("[data-tssaopt]", f).hidden = g; };
+  f.gasLicence.addEventListener("change", tssaUi); tssaUi();
   setTimeout(()=>f.companyName.focus(), 30);
   onSubmit(f, async ()=>{
     const companyName = f.companyName.value.trim(), name = f.name.value.trim();
     if (!companyName){ fieldErr(f.companyName, "Enter the company name."); return; }
     if (!name){ fieldErr(f.name, "Enter your name."); return; }
+    if (GAS_LICENCES.includes(f.gasLicence.value) && f.gasLicence.value!=="none" && !f.tssaCertNumber.value.trim()){ fieldErr(f.tssaCertNumber, "Enter your TSSA certificate number — required with a gas licence (R39)."); return; }
     /* R34: the company's trade paths (one or more). */
     const paths = pathsFromForm(f); if (!paths.length){ fieldErr($("input[name=path]", f), "Choose at least one trade path."); return; }
     /* Someone may have finished setup on another device. */
@@ -2745,8 +2749,17 @@ function noticeWhere(h){
 /* R32 / R33 (round 17): safety records go by the licence, not the job title — G2 or higher. A G3 is a helper and reports a
    hazard to the supervisor instead (hazard report). Office people without a licence never record them. */
 const SAFETY_LIC = "G2";
-const safetyLicOk = u=> !!u && hasLic(u, SAFETY_LIC);
+/* R39 (owner rule, Dec 2026): a person with a gas licence (G3, G2 or G1, any role) needs a TSSA certificate number on their
+   profile. Without it they can log in, but cannot be assigned gas-rule jobs (schedCheck) or do gas safety records (red tag,
+   hazard report, removal, statements, approval on gas jobs, the Pause site state). No gas licence = not affected. The number
+   is trimmed text only — no format is checked (the format is not known). ONE helper: every R39 gate goes through tssaOk. */
+const hasTssa = u=> !!String(u?.tssaCertNumber??"").trim();
+const tssaOk = u=> !!u && (licOf(u)==="none" || hasTssa(u));
+const TSSA_MSG = "No TSSA certificate number recorded (R39): with a gas licence, no gas jobs and no gas safety records (red tag, hazard report, removal, approval) until it is added. The owner adds it under Team.";
+const safetyLicOk = u=> !!u && hasLic(u, SAFETY_LIC) && tssaOk(u);
 const RT_LIC_MSG = "Only a G2 or G1 gas technician can record red tags, their steps or on-site safety statements (R32). A G3 reports the hazard to the supervisor.";
+/* R39: the reason shown — the missing TSSA number when that is what stops a licensed person. */
+const rtLicMsg = u=> !!u && !tssaOk(u) ? TSSA_MSG : RT_LIC_MSG;
 /* R33 (owner rule: the licence decides, not the job title): the job's named supervisor — any active G2/G1 user named on the
    job, whatever their role (also a dispatcher; never an accountant) — has the same job-level powers on that ONE job: open it,
    field work, status steps, approve / send back (the usual approval rules still apply: no self-approval below G2 on gas jobs), the
@@ -2761,10 +2774,10 @@ const supOnJob = j=>{ const u = me(); return !!u && !!j && j.supervisorId===S.us
    A G3 keeps the hazard report path (g3Reporter) on gas-rule jobs only. R37: the job scope only — no trade-licence check
    (company rule tradeLicence "block" never stops a red tag; the save checks only the G2+ gas licence, safetyLicOk). */
 const rtStartAny = j=> !!j && can.redTag() && !isClosed(j) && ((["owner","supervisor"].includes(S.role) && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j));
-const g3Reporter = j=>{ const u = me(); return !!u && !!j && gasRules(j) && licOf(u)==="G3" && S.role!=="accountant" && (isField() ? j.technicianId===S.userId : jobInScope(j)); };
+const g3Reporter = j=>{ const u = me(); return !!u && !!j && gasRules(j) && licOf(u)==="G3" && tssaOk(u) /* R39 */ && S.role!=="accountant" && (isField() ? j.technicianId===S.userId : jobInScope(j)); };
 /* Round 18b (owner decision 3): on a job without gas rules (no-licence, electrical, plumbing) the job's named supervisor may
    approve without a gas licence (normal approval rules: not an accountant). Gas-rule jobs: G2/G1 named supervisor (R33). */
-const namedSupApprover = (u, j)=> !!u && !!j && j.supervisorId===u.id && u.role!=="accountant" && (gasRules(j) ? hasLic(u, "G2") : true);
+const namedSupApprover = (u, j)=> !!u && !!j && j.supervisorId===u.id && u.role!=="accountant" && (gasRules(j) ? hasLic(u, "G2") && tssaOk(u) /* R39 */ : true);
 const can = {
   /* Solo edits only their own jobs (j given), and creates jobs for themselves. Office: only jobs in their teams (A-3). */
   editJob: j=> (["owner","dispatcher","supervisor"].includes(S.role) && (!j || jobInTeamScope(j))) || (isSolo() && (!j || (j.technicianId===S.userId && soloJobOk(j)))),
@@ -2776,7 +2789,8 @@ const can = {
   note: j=> !isClosed(j) && S.role!=="accountant" && soloJobOk(j) && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j)),
   advance: j=> !isClosed(j) && j.status!=="completion_review" && !isPaused(j) && fieldOk(me(), j) && soloJobOk(j) && (((S.role==="owner" || S.role==="supervisor") && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j)),
   /* R33: the job's named supervisor may approve / send back that job too (approveJob still refuses self-approval below G2 on gas-rule jobs). */
-  approve: j=> j.status==="completion_review" && ((["owner","supervisor"].includes(S.role) && jobInScope(j)) || supOnJob(j) || (!gasRules(j) && namedSupApprover(me(), j))),
+  /* R39: no approval of a gas-rule job by a licensed person without a TSSA number (no gas licence: unchanged). */
+  approve: j=> j.status==="completion_review" && (!gasRules(j) || tssaOk(me())) && ((["owner","supervisor"].includes(S.role) && jobInScope(j)) || supOnJob(j) || (!gasRules(j) && namedSupApprover(me(), j))),
   qr: ()=> S.role!=="accountant",
   manage: ()=> S.role==="owner",
   /* Same roles the screens already show these to: Customers tab (owner, dispatcher); equipment and red-tag buttons (not accountant). */
@@ -3188,7 +3202,7 @@ function navCount0(key){
 const pickableUsers = ()=> activeUsers().filter(u=>ROLE_LABELS[u.role]).sort((a,b)=>String(a.name||"").localeCompare(String(b.name||"")));
 /* compact: "Name · G2" (the role is the group heading) — fits the narrow side bar. Full: "Name — Role · G2". */
 /* Technician pickers: someone without G3+ is listed but marked (assigning is blocked, R29). */
-const techOptLabel = u=> userLabel(u)+(fieldLicOk(u) ? "" : " — no gas licence (no gas jobs)");
+const techOptLabel = u=> userLabel(u)+(fieldLicOk(u) ? (tssaOk(u) ? "" : " — no TSSA number (no gas jobs, R39)") : " — no gas licence (no gas jobs)");
 function userLabel(u, compact){
   const lic = licOf(u), tail = lic!=="none" ? " · "+lic : "";
   return compact ? (u.name||"(no name)")+tail : `${u.name||"(no name)"} — ${ROLE_LABELS[u.role]||u.role}${tail}`;
@@ -3399,8 +3413,14 @@ function renderBanner(){
     rows.push(`${icon("alert","sm")}<span class="long"><b>Couldn't reach the server — showing example data.</b> Nothing you do here is saved. Reload to try again.${nd?` ${nd} red tag(s) saved on this phone are kept and can be sent when the server is reachable again.`:""}</span><span class="short"><b>Couldn't reach the server — showing example data.</b></span>`); }
   else if (mode==="preview") rows.push(`${icon("eye","sm")}<span class="long"><b>Preview mode.</b> Shared storage isn't reachable here, so example data is shown and changes last only until you reload.</span><span class="short"><b>Preview:</b> example data, lost on reload.</span>`);
   else if (S.loadErrors.length) rows.push(`${icon("alert","sm")}<span class="long"><b>Some data couldn't be loaded</b> (${esc(S.loadErrors.join(", "))}). What you see may be incomplete — reload to try again before relying on it.</span><span class="short"><b>Some data didn't load</b> — reload before relying on it.</span>`);
+  /* R39: a person with a gas licence and no TSSA certificate number (self: where to add it; office: who is missing it). */
+  const meU = S.userId ? me() : null, own = S.role==="owner", go1 = own ? ` <button type="button" class="btn sm" data-tssago>Open Team</button>` : "";
+  if (meU && !tssaOk(meU)) rows.push(`${icon("alert","sm")}<span data-tssaban="self"><b>Add your TSSA certificate number.</b> ${own ? "Team → your card → TSSA certificate number." : "Ask the owner to add it under Team."} Until then: no gas jobs and no gas safety records (R39).${go1}</span>`);
+  const miss = meU && OFFICE_ROLES.includes(S.role) ? activeUsers().filter(x=>x.id!==meU.id && !tssaOk(x)) : [];
+  if (miss.length) rows.push(`${icon("alert","sm")}<span data-tssaban="office"><b>TSSA certificate number missing:</b> ${esc(miss.map(x=>x.name).join(", "))} — no gas jobs or gas safety records until it is added${own ? " under Team" : " (the owner adds it under Team)"} (R39).${meU && !tssaOk(meU) ? "" : go1}</span>`);
   b.hidden = !rows.length;
   b.innerHTML = rows.map(r=>`<div class="bl">${r}</div>`).join("");
+  $$("[data-tssago]", b).forEach(x=>x.addEventListener("click", ()=>go("users")));
   syncTopH();
 }
 function drawTabbar(){
@@ -4337,10 +4357,10 @@ function renderJob(id){
     wrap.appendChild(el(`<div class="actionbar mt pzbar" data-pzg3>${isPaused(j)
       ? `<button type="button" class="btn" data-resume disabled title="${esc(PZ_G2_MSG)}">${icon("chev","sm")} Resume</button><button type="button" class="btn" data-forward disabled title="${esc(PZ_G2_MSG)}">${icon("send","sm")} Forward</button>`
       : `<button type="button" class="btn" data-pause disabled title="${esc(PZ_G2_MSG)}">${icon("clock","sm")} Pause job</button>`}
-      <span class="hint" data-pzg3why>${isSolo() ? `${esc(PZ_G2_MSG)} — Solo gas work is not allowed for this account (R27). A Solo has no supervisor or office to decide it for you: see the note on Today.` : `${esc(PZ_G2_WHO(sup))} (company rule: ${isG3 ? "a G3 is a helper" : "no valid gas licence for this job counts like a G3"}).${isG3 ? " You can still report a hazard." : ""}`}</span></div>`));
+      <span class="hint" data-pzg3why>${isSolo() ? `${esc(PZ_G2_MSG)} — Solo gas work is not allowed for this account (R27). A Solo has no supervisor or office to decide it for you: see the note on Today.` : `${esc(PZ_G2_WHO(sup))} (company rule: ${isG3 ? "a G3 is a helper" : "no valid gas licence for this job counts like a G3"}).${isG3 && tssaOk(me()) ? " You can still report a hazard." : ""}`}</span></div>`));
   } else if (isPaused(j) && !canResume(j) && pzOfficeNoLic(j)){
     /* PZ4 (decision (a)): an owner / supervisor below G2 can't Resume a gas-rule job — said why. */
-    wrap.appendChild(el(`<div class="actionbar mt pzbar" data-pzresnolic><span class="hint">Resume needs G2 or higher (company rule: a G3 or unlicensed person decides nothing on a gas job) — a licensed supervisor resumes it, or reassign the job.</span></div>`));
+    wrap.appendChild(el(`<div class="actionbar mt pzbar" data-pzresnolic><span class="hint">${hasLic(me(), SAFETY_LIC) && !tssaOk(me()) ? esc(TSSA_MSG) : "Resume needs G2 or higher (company rule: a G3 or unlicensed person decides nothing on a gas job) — a licensed supervisor resumes it, or reassign the job."}</span></div>`));
   }
 
   const leakOn = leakTabOn(j); /* a failed result stays reachable for a re-test */
@@ -4531,6 +4551,8 @@ async function approveJob(j, solo){
         if (j.technicianId!==approver.id){ toast("This job is not yours — nothing was changed.", "bad"); render(); return null; }
       }
       else if (!["owner","supervisor"].includes(approver.role) && !namedSupApprover(approver, j)){ toast(gasRules(j) ? "Only an owner, a supervisor or the job's named G2/G1 supervisor can approve a gas job." : "Only an owner, a supervisor or the job's named supervisor can approve a job.", "bad"); render(); return null; }
+      /* R39: approval / Solo finish of a gas-rule job needs the TSSA number (fresh approver). */
+      if (gasRules(j) && !tssaOk(approver)){ toast(TSSA_MSG+" Nothing was saved.", "bad"); render(); return null; }
       const self = solo || workedOnJob(j, approver.id);
       if (self && gasRules(j) && !hasLic(approver, "G2")){ toast(SELF_APPROVE_MSG, "bad"); render(); return null; }
       const items = completionItems(j);
@@ -4603,10 +4625,17 @@ async function uniqueRef(wanted){
    "cred" (clearly not gas: the name says "driver", e.g. "Driver's licence G2"), else "credunk" (type unknown). On a gas-rule
    job "credgas" AND "credunk" refuse a Forward (safe side, as in PZ3); "cred" stays a warning. */
 const credNum = x=> String(x||"").replace(/[\s-]+/g, "").toUpperCase();
-const credKind = (u, c)=>{ if (!c) return "cred";
+/* R39 round: each credential has a type, set by the owner in the team member form. The name guess below (credGuess) is used
+   only when a credential has no valid type yet (older records): "gas" → "credgas", "trade" → "credtrade", "other" → "cred". */
+const CRED_TYPES = {gas:"Gas certificate", trade:"Trade licence", other:"Other"};
+const credType = c=> c && Object.hasOwn(CRED_TYPES, c.type) ? c.type : "";
+const credGuess = (u, c)=>{ if (!c) return "cred";
   if (credNum(u?.tssaCertNumber) && credNum(c.number)===credNum(u.tssaCertNumber)) return "credgas";
   const n = String(c.name||""); if (/driver/i.test(n)) return "cred";
   return /\bgas\b|\btssa\b|\bG[123]\b/i.test(n) ? "credgas" : "credunk"; };
+const credKind = (u, c)=>{ const t = credType(c); return t==="gas" ? "credgas" : t==="trade" ? "credtrade" : t==="other" ? "cred" : credGuess(u, c); };
+/* The form's pre-selected guess for an untyped credential ("" = no safe guess: the owner must choose). */
+const credGuessType = (u, c)=>{ const k = credGuess(u, c); return k==="credgas" ? "gas" : k==="cred" ? "other" : ""; };
 function techWarnings(techId, whenIso, trade, excludeId, opts){
   const out = []; const u = userById(techId); if (!u) return out;
   const t = ts(whenIso);
@@ -4616,7 +4645,8 @@ function techWarnings(techId, whenIso, trade, excludeId, opts){
   const add = (m, k)=>{ out.push(m); if (Array.isArray(opts?.kinds)) opts.kinds.push(k); };
   if (clash) add(`${u.name} already has ${clash.refNumber} within 90 minutes of this time.`, "clash");
   if (trade && u.trade && u.trade!==trade) add(`${u.name}'s trade is ${THEMES[u.trade]?.label||u.trade}, not ${THEMES[trade]?.label||trade}. Confirm they hold the right licence.`, "trade");
-  /* PZ5: the kind of an expired credential — "credgas" / "credunk" / "cred" (credKind; temporary until the type field, R39). */
+  /* The kind of an expired credential — "credgas" / "credtrade" / "cred" by its type; "credunk" only for an untyped one whose
+     name gives no safe guess (credKind, R39 round). */
   (u.credentials||[]).forEach(c=>{ if (c.expires && ts(c.expires) < t) add(`${u.name}'s ${c.name} expires before this job (${fmtDateOnly(c.expires)}).`, credKind(u, c)); });
   return out;
 }
@@ -4829,7 +4859,7 @@ function openJobForm(j, pre){
       /* W-1: switched to a gas trade — "left safe" and the cancel statements are G2+ safety statements on a gas job (R32).
          Any of them confirmed by someone who is not an active G2/G1 no longer counts: cleared (logged below). Uses the job just
          re-read. */
-      const g2Ok = id=>{ const u = id ? userById(id) : null; return !!u && u.active!==false && safetyLicOk(u); };
+      const g2Ok = id=>{ const u = id ? userById(id) : null; return !!u && u.active!==false && hasLic(u, SAFETY_LIC); }; /* R39: a statement made earlier is judged by the licence only (not the TSSA number added later) */
       const gasCleared = [];
       if (toGas || themeOn){
         const r0 = j.readings||{};
@@ -5939,7 +5969,7 @@ function jobSafety(j){
      except to a G2/G1 (D2, rtStartAny), who may start a red tag on any job. */
   const canTag = (gasRules(j) ? can.fieldWorkAny(j) : rtStartAny(j)) /* R27 never blocks red tags (owner rule) */, licOk = safetyLicOk(me()), g3 = !licOk && g3Reporter(j);
   const head = el(`<div class="card"><div class="card-h"><div><h3>Unsafe conditions (red tag)</h3><div class="hint">Record any unacceptable condition you find. The record follows the equipment, so the next technician sees it.</div></div>${g3?`<button class="btn danger solid" id="report">${icon("alert","sm")} Report hazard to my supervisor</button>`:canTag?`<button class="btn danger" id="add" ${licOk?"":"disabled"}>${icon("tag","sm")} Report unsafe condition</button>`:""}</div>
-    ${g3?`<div class="callout warn" style="margin-bottom:8px">${icon("alert","sm")}<div>A G3 works as a helper: report the hazard to your supervisor — a G2 or G1 writes the red tag (R32).</div></div>`:canTag && !licOk?`<div class="callout warn" style="margin-bottom:8px">${icon("lock","sm")}<div>${esc(RT_LIC_MSG)}</div></div>`:""}
+    ${g3?`<div class="callout warn" style="margin-bottom:8px">${icon("alert","sm")}<div>A G3 works as a helper: report the hazard to your supervisor — a G2 or G1 writes the red tag (R32).</div></div>`:canTag && !licOk?`<div class="callout warn" style="margin-bottom:8px">${icon("lock","sm")}<div>${esc(rtLicMsg(me()))}</div></div>`:""}
     <div class="hint">Based on a summary of Ontario O. Reg. 212/01 ss. 13–14 (immediate hazard vs. no immediate hazard). Always follow the regulation and CSA B149.1 themselves.</div></div>`);
   if (licOk) $("#add", head)?.addEventListener("click", ()=>hazardForm(j));
   $("#report", head)?.addEventListener("click", ()=>hazardReportForm(j));
@@ -6018,6 +6048,8 @@ function hazardReportForm(j, draft){
     if (!(await requireMe())){ if (ME_NET_FAIL) await keep(description, imm==="yes"); return; }
     /* A safety alert: only the person and the accountant role are checked (not the job's status or the licence). */
     if (!rtGate(S.role!=="accountant", "Your role can't send a hazard report.")) return;
+    /* R39 (owner rule): no hazard report from a licensed person without a TSSA number (fresh person, requireMe). The form stays open. */
+    if (!rtGate(tssaOk(me()), TSSA_MSG+" If there is danger now, keep people away and call your supervisor.")) return;
     const pend = bar.pending(), saved = preUp.slice(); let failed = 0;
     for (const it of pend){
       if (it.kind!=="text" && upMap.has(it)){ saved.push(Object.assign({}, upMap.get(it), {label:it.label||"", note:String(it.note||"").trim()})); continue; }
@@ -6940,7 +6972,7 @@ function hzLinkForm(r, j){
   showModal(b);
   onSubmit(b, async ()=>{
     const h = tags.find(x=>x.id===b.hz.value); if (!h){ fieldErr(b.hz, "Choose the red tag."); return; }
-    if (!rtGate(hzrManageOk(jobById(r.jobId)||j), RT_LIC_MSG)) return;
+    if (!rtGate(hzrManageOk(jobById(r.jobId)||j), rtLicMsg(me()))) return;
     const cur = await hzReportRead(r.id); if (!cur) return;
     if (!hzrOpen(cur)){ hzReportStore(r.id, cur, {}); toast("This report was already handled on another device. The screen has been refreshed.", "bad"); closeOverlay(); render(); return; }
     { const nw = hzrNewerOpen(Object.assign({}, r, cur, {id:r.id})); if (nw){ toast(`There is a newer update — open report ${nw.id} and check that one first.`, "bad"); closeOverlay(); render(); return; } }
@@ -6963,7 +6995,7 @@ function hzCloseForm(r, j){
   showModal(b);
   onSubmit(b, async ()=>{
     const why = b.why.value.trim(); if (!why){ fieldErr(b.why, "Give the reason."); return; }
-    if (!rtGate(hzrManageOk(jobById(r.jobId)||j), RT_LIC_MSG)) return;
+    if (!rtGate(hzrManageOk(jobById(r.jobId)||j), rtLicMsg(me()))) return;
     const cur = await hzReportRead(r.id); if (!cur) return;
     if (!hzrOpen(cur)){ hzReportStore(r.id, cur, {}); toast("This report was already handled on another device. The screen has been refreshed.", "bad"); closeOverlay(); render(); return; }
     { const nw = hzrNewerOpen(Object.assign({}, r, cur, {id:r.id})); if (nw){ toast(`There is a newer update — open report ${nw.id} and check that one first.`, "bad"); closeOverlay(); render(); return; } }
@@ -7162,6 +7194,7 @@ function clearRule(h){
   if (!u) why = "Choose who you are first.";
   else if (u.active===false) why = "Your account is turned off.";
   else if (licOf(u)==="G3") why = "A G3 cannot remove a red tag. A G2 or G1 must verify the repair.";
+  else if (!tssaOk(u)) why = TSSA_MSG; /* R39 */
   else if (!hasLic(u, need)) why = need==="G1" ? "This appliance is over 400,000 BTU/h. Only a G1 can remove this red tag." : "Only a G2 or G1 gas technician can remove a red tag.";
   return {ok:!why, why, known, unknownWhy};
 }
@@ -7283,7 +7316,7 @@ const RT_KEEP = " Nothing was saved — your entries are still here.";
 /* Refusal inside the red tag flow: message only, the open form stays open with its data. */
 function rtGate(ok, msg){ if (ok) return true; toast(msg+RT_KEEP, "bad"); return false; }
 /* R32: a person whose role allows red tags but who has no G2+ is told why (not "your role"). */
-const rtRoleMsg = msg=> S.role!=="accountant" && !safetyLicOk(me()) ? RT_LIC_MSG : msg;
+const rtRoleMsg = msg=> S.role!=="accountant" && !safetyLicOk(me()) ? rtLicMsg(me()) : msg;
 const RT_FIELD_NAMES = {rtv:"record format", tagOutcome:"what happened", noTagReason:"reason no tag", noTagNote:"no-tag note", equipmentId:"appliance", hazardLevel:"hazard level",
   description:"description", codeRef:"code clause", tssaNotified:"TSSA notified", shutoff:"gas shut-off", told:"who was told", gasShutOff:"gas shut off (yes/no)",
   gasShutOffAt:"gas shut-off time", customerInformedAt:"customer told", distributorNotifiedAt:"gas utility told verbally", writtenNoticeSentAt:"written notice to the gas utility",
@@ -7914,7 +7947,7 @@ function redTagPage(j, h, draft, rep){
     }
     const u = me(); if (!u){ showWho(); toast("Choose who you are first."+RT_KEEP, "bad"); return; }
     if (!rtGate(can.redTag(), rtRoleMsg("Your role can't record red tags."))) return;
-    if (!editing && !rtGate(safetyLicOk(u), RT_LIC_MSG)) return;
+    if (!editing && !rtGate(safetyLicOk(u), rtLicMsg(u))) return;
     if (editing && !rtGate(rtCanEdit(h), "Only the person who recorded this red tag, a supervisor or an owner can change it.")) return;
     let startedBy = null;
     if (opened.id && opened.id!==S.userId){
@@ -8039,7 +8072,7 @@ function redTagPage(j, h, draft, rep){
     if (lockCore && Object.hasOwn(patch, "hazardLevel") && !(patch.hazardLevel==="immediate" && h.hazardLevel==="not_immediate" && tagOpen(h))){ delete patch.hazardLevel; delete changes.hazardLevel; }
     if (lockCore && Object.hasOwn(patch, "equipmentId")){ delete patch.equipmentId; delete changes.equipmentId; }
     const upgrade = lockCore && patch.hazardLevel==="immediate";
-    if (upgrade && !rtGate(safetyLicOk(u), RT_LIC_MSG)) return;
+    if (upgrade && !rtGate(safetyLicOk(u), rtLicMsg(u))) return;
     const mainOffBefore = mainGasOff(h);
     HZ_STEPS.forEach(s=>{ if (Object.hasOwn(patch, s.k) && stepOk(patch[s.k])){ patch[s.by] = who; patch[s.rec] = at; } });
     const after0 = Object.assign({}, h, patch);
@@ -8048,7 +8081,7 @@ function redTagPage(j, h, draft, rep){
     /* "No red tag needed" changed to a red tag: the same as recording a new red tag (G2+, notice due, rating mark, managers told). */
     const reopen = h.status==="no_tag" && Object.hasOwn(patch, "tagOutcome") && !!OUTCOMES[patch.tagOutcome] && patch.tagOutcome!=="none_needed";
     if (reopen){
-      if (!rtGate(safetyLicOk(u), RT_LIC_MSG)) return;
+      if (!rtGate(safetyLicOk(u), rtLicMsg(u))) return;
       patch.status = "open";
       patch.writtenNoticeDueAt = new Date(ts(at)+14*DAY).toISOString();
       const markEq = after0.equipmentId || jobById(h.jobId)?.equipmentId || null;
@@ -9004,6 +9037,7 @@ function renderTeam(){
     const c = el(`<div class="card" style="${u.active===false?"opacity:.55":""}"><div class="row">${avatar(u,"lg")}<div style="flex:1;min-width:0"><b>${esc(u.name)}</b><div class="hint">${esc(ROLE_LABELS[u.role]||u.role)} · ${esc(THEMES[u.trade]?.label||"—")}</div></div><span class="pill nodot ${licOf(u)==="none"?"slate":"info"}" title="${esc(u.tssaCertNumber?"TSSA cert "+u.tssaCertNumber:"")}">${licOf(u)==="none"?"No gas licence":esc(licOf(u))}</span><button class="btn ghost sm" aria-label="Edit">${icon("pencil","sm")}</button></div>
       ${[["electrical","Electrical"],["plumbing","Plumbing"]].map(([p,l])=>{ const x = tradeLicOf(u,p); return x?`<div class="hint mt" data-tradelic="${p}">${esc(l)} licence: ${esc(x.type||"—")} · ${esc(x.number||"—")}${x.expires?" · exp. "+esc(x.expires):""}${tradeLicIssue(u,p)?` <span class="pill bad">${esc(tradeLicIssue(u,p))}</span>`:""}</div>`:""; }).join("")}
       ${noFieldFlag(u)?`<div class="mt"><span class="pill ${[null,"gas"].includes(pathOfTrade(u.trade))?"bad":"slate"} incpill" data-nofieldpill>${esc(NO_FIELD_TXT)}${u.wasApprentice?" (was Apprentice)":""}</span></div>`:""}
+      ${!tssaOk(u)?`<div class="mt"><span class="pill bad incpill" data-notssa>TSSA certificate number missing — no gas jobs or gas safety records (R39)</span></div>`:""}
       ${licOf(u)==="G3"?`<div class="hint mt" data-signoffs>G3 skills sign-offs (general supervision): ${esc(signOffText(u))}${legacySignOff(u)?` · <span style="color:var(--bad)">${esc(legacySignOff(u))}</span>`:""}</div>`:""}
       ${u.role==="solo"?`<div class="hint mt">Contractor registration: ${esc(u.contractorProvince||"—")} · ${esc(u.contractorRegNumber||"—")}</div>${soloEligible(u)?"":`<div class="mt"><span class="pill bad incpill">Solo gas work not allowed (R27): ${esc(soloWhy(u))}</span></div>`}`:""}
       <div class="row wrap mt">${creds||`<span class="hint">No licences on file.</span>`}</div>${u.active===false?`<div class="mt"><span class="pill slate">Deactivated</span></div>`:""}</div>`);
@@ -9012,8 +9046,12 @@ function renderTeam(){
   });
   return wrap;
 }
+/* The credentials as saved: named rows only, name trimmed, the type kept only when valid (R39 round), no form marks. */
+const credsOut = list=> list.filter(c=>c && String(c.name||"").trim()).map(c=>{ const o = Object.assign({}, c, {name:String(c.name).trim()}); delete o._g; if (!credType(o)) delete o.type; return o; });
 function userForm(u){
-  const creds = (u?.credentials||[]).map(c=>Object.assign({}, c)); /* deep copy: typing must not change the saved user until Save succeeds */
+  /* R39 round: an older credential with no type gets the name guess pre-selected, marked "please check" (_g) until the owner saves. */
+  const creds = (u?.credentials||[]).map(c=>{ const x = Object.assign({}, c); /* deep copy: typing must not change the saved user until Save succeeds */
+    if (!credType(x)){ x.type = credGuessType(u, x); x._g = true; } return x; });
   const b = el(`<form data-online>${modalHead(u?"Edit "+u.name:"Add person", u?"":"In the real app this sends a sign-in invite.")}
     <div class="fstep" data-title="Person and role"><div class="grid g2">
     <div class="field"><label>Full name *</label><input name="name" required value="${esc(u?.name||"")}"></div>
@@ -9024,7 +9062,7 @@ function userForm(u){
     </div></div>
     <div class="fstep" data-title="Licence and registration"><div class="grid g2">
     <div class="field"><label>Gas licence (gas path)</label><select name="gasLicence">${GAS_LICENCES.map(l=>`<option value="${l}" ${licOf(u)===l?"selected":""}>${l==="none"?"None":l}</option>`).join("")}</select></div>
-    <div class="field"><label>TSSA certificate number</label><input name="tssaCertNumber" value="${esc(u?.tssaCertNumber||"")}"></div>
+    <div class="field"><label>TSSA certificate number <span data-tssareq hidden>*</span><span data-tssaopt>(optional with no gas licence)</span></label><input name="tssaCertNumber" maxlength="60" value="${esc(u?.tssaCertNumber||"")}"><div class="hint">Required with a G3, G2 or G1 gas licence (R39). Typed as on the certificate — no format is checked.</div></div>
     <div class="field"><label>Contractor registration — province / territory <span data-soloreq hidden>*</span></label><select name="contractorProvince"><option value="">—</option>${PROVINCES.map(x=>`<option value="${esc(x)}" ${u?.contractorProvince===x?"selected":""}>${esc(x)}</option>`).join("")}</select></div>
     <div class="field"><label>Contractor registration number <span data-soloreq hidden>*</span></label><input name="contractorRegNumber" maxlength="60" value="${esc(u?.contractorRegNumber||"")}" placeholder="Needed for the Solo role"></div>
     <div class="field" style="grid-column:1/-1"><label>Address</label><input name="address" value="${esc(u?.address||"")}" placeholder="Used on red-tag removal records"></div>
@@ -9037,8 +9075,9 @@ function userForm(u){
     ${u?`<label class="check mt"><input type="checkbox" name="active" ${u.active!==false?"checked":""}><span>Active (unticking removes them from scheduling but keeps their history)</span></label>`:""}</div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" data-online>Save</button></div></form>`);
   const drawC = ()=>{ const cl = $("#cl", b); cl.innerHTML = ""; if (!creds.length) cl.innerHTML = `<div class="hint">None yet. e.g. G3, G2, ODP, 313A, 309A, Working at Heights.</div>`;
-    creds.forEach((c,i)=>{ const r = el(`<div class="grid g3" style="align-items:end"><div class="field"><label>Licence</label><input value="${esc(c.name)}" data-k="name"></div><div class="field"><label>Number</label><input value="${esc(c.number||"")}" data-k="number"></div><div class="field"><label>Expires</label><div class="row"><input type="date" value="${esc(c.expires||"")}" data-k="expires"><button type="button" class="btn ghost sm" aria-label="Remove">${icon("x","sm")}</button></div></div></div>`);
-      $$("[data-k]", r).forEach(inp=>inp.addEventListener("input", ()=>{ creds[i][inp.dataset.k] = inp.value; }));
+    creds.forEach((c,i)=>{ const r = el(`<div class="grid g3" style="align-items:end" data-cred><div class="field"><label>Licence</label><input value="${esc(c.name)}" data-k="name"></div><div class="field"><label>Number</label><input value="${esc(c.number||"")}" data-k="number"></div><div class="field"><label>Expires</label><div class="row"><input type="date" value="${esc(c.expires||"")}" data-k="expires"><button type="button" class="btn ghost sm" aria-label="Remove">${icon("x","sm")}</button></div></div>
+        <div class="field"><label>Type</label><select data-k="type"><option value="">${c._g?"Not sure — please choose":"Choose…"}</option>${Object.entries(CRED_TYPES).map(([k,l])=>`<option value="${k}" ${c.type===k?"selected":""}>${esc(l)}</option>`).join("")}</select>${c._g?`<div class="hint" data-credcheck style="color:var(--warn)">Please check — ${c.type?"guessed from the name":"type not set"}. Saved when you save this form.</div>`:""}</div></div>`);
+      $$("[data-k]", r).forEach(inp=>inp.addEventListener(inp.tagName==="SELECT"?"change":"input", ()=>{ creds[i][inp.dataset.k] = inp.value; if (inp.dataset.k==="type" && creds[i]._g){ delete creds[i]._g; $("[data-credcheck]", r)?.remove(); } }));
       $("button", r).addEventListener("click", ()=>{ creds.splice(i,1); drawC(); }); cl.appendChild(r); }); };
   drawC();
   $("#ac", b).addEventListener("click", ()=>{ creds.push({name:"", number:"", expires:""}); drawC(); });
@@ -9052,7 +9091,8 @@ function userForm(u){
   drawS();
   $("[data-addsoff]", b).addEventListener("click", ()=>{ soffs.push({taskType:"", at:"", byId:""}); drawS(); });
   const soloUi = ()=>{ const on = b.role.value==="solo"; $("[data-solohint]", b).hidden = !on; $$("[data-soloreq]", b).forEach(x=>x.hidden = !on);
-    $("[data-nofield]", b).hidden = !noFieldFlag({role:b.role.value, gasLicence:b.gasLicence.value}); $("[data-g3only]", b).hidden = b.gasLicence.value!=="G3"; };
+    $("[data-nofield]", b).hidden = !noFieldFlag({role:b.role.value, gasLicence:b.gasLicence.value}); $("[data-g3only]", b).hidden = b.gasLicence.value!=="G3";
+    const g = b.gasLicence.value!=="none"; $("[data-tssareq]", b).hidden = !g; $("[data-tssaopt]", b).hidden = g; };
   b.role.addEventListener("change", soloUi); b.gasLicence.addEventListener("change", soloUi); soloUi();
   stepWizard(b, {saveAny:!!u});
   showModal(b, {wide:true});
@@ -9061,14 +9101,17 @@ function userForm(u){
   const formData = ()=> ({name:b.name.value.trim(), email:b.email.value.trim(), role:b.role.value, trade:b.trade.value, skillsSignOffs:signOffs(),
       gasLicence:GAS_LICENCES.includes(b.gasLicence.value)?b.gasLicence.value:"none", tssaCertNumber:b.tssaCertNumber.value.trim(), address:b.address.value.trim(),
       contractorProvince:PROVINCES.includes(b.contractorProvince.value)?b.contractorProvince.value:"", contractorRegNumber:b.contractorRegNumber.value.trim(),
-      electricalLicence:tradeLicFromForm(b, "e", u?.electricalLicence), plumbingLicence:tradeLicFromForm(b, "p", u?.plumbingLicence), credentials:creds.filter(c=>String(c.name||"").trim()).map(c=>Object.assign({}, c, {name:String(c.name).trim()})),
+      electricalLicence:tradeLicFromForm(b, "e", u?.electricalLicence), plumbingLicence:tradeLicFromForm(b, "p", u?.plumbingLicence), credentials:credsOut(creds),
       ...(u?{active:b.active.checked}:{})});
-  /* Values when the form was opened: on save only the fields the editor changed are written (another device may have changed the rest). */
-  const open0 = formData();
+  /* Values when the form was opened: on save only the fields the editor changed are written (another device may have changed the rest).
+     R39 round: the credentials are compared with what is stored, so a pre-selected type guess is saved with the form. */
+  const open0 = formData(); open0.credentials = credsOut(objList(u?.credentials).map(c=>Object.assign({}, c)));
   onSubmit(b, async ()=>{
     if (!roleGate(can.manage(), "Only an owner can change the team.")) return;
     const d = formData();
     if (!d.name){ fieldErr(b.name, "Enter the person's full name."); return; }
+    /* R39: a gas licence needs the TSSA certificate number (not asked when the person is being turned off). */
+    if (d.gasLicence!=="none" && !d.tssaCertNumber && (!u || b.active.checked)){ fieldErr(b.tssaCertNumber, "Enter the TSSA certificate number — required with a G3, G2 or G1 gas licence (R39)."); return; }
     if (b.gasLicence.value==="G3"){
       const rows = $$("[data-soff]", b), badI = soffs.findIndex(x=> (x.taskType||x.at||x.byId) && !(g3TaskOk(x.taskType) && dFromKey(x.at) && x.byId));
       if (badI>=0){ const r = rows[badI], x = soffs[badI]; fieldErr($(`[data-k="${!g3TaskOk(x.taskType)?"taskType":!dFromKey(x.at)?"at":"byId"}"]`, r), "Skills sign-off: choose the task type, the date and who signed it — or remove the row."); return; }
@@ -9966,7 +10009,7 @@ const pzOpen = j=> !!j && !isClosed(j) && !j.canceled && CUST_ACTIVE.includes(j.
    not apply: a technician whose trade licence does not fit (R34, company rule "block") may still Pause with reason + note only;
    the site-state choice needs a fitting licence (pzSiteOk). */
 const canPause = j=> pzOpen(j) && !isPaused(j) && !!S.userId && !g3NoDecide(j) && ((isField() && j.technicianId===S.userId) || g3Proxy(j));
-const pzSiteOk = j=> fieldOk(me(), j) && soloJobOk(j) && !g3NoDecide(j);
+const pzSiteOk = j=> fieldOk(me(), j) && soloJobOk(j) && !g3NoDecide(j) && (!gasRules(j) || tssaOk(me())); /* R39 */
 /* Owner decision P4: an owner / supervisor in scope may Resume (clear) any pause, e.g. the technician left the company.
    PZ4 (company rule "a G3 decides nothing", decision (a) in review PZ3): on a gas-rule job that owner / supervisor needs G2 or
    higher (safetyLicOk) — an unlicensed one sees why (pzOfficeNoLic, job page). */
@@ -10232,12 +10275,13 @@ async function pzLineOnce(jobId, eid, type, extra){
   return true;
 }
 /* The "paused" timeline line, fixed id paused_<op> (PZ5): written at most once, also later when it is missing. */
-async function pzPausedLine(j, p, st0, left){
+/* S3 (review PZ5): failMsg — the refusal path's own toast (the pause itself was not changed by this try). */
+async function pzPausedLine(j, p, st0, left, failMsg){
   const site = String(p.site||""), note = String(p.note||""), eid = "paused_"+String(p.op||"");
   const rec = {eventAt:p.at, note:`Paused (${STATUS[st0]?.label||st0}) — ${pauseReasonText(p)} · left: ${PAUSE_SITES[site]||"not recorded (the licence does not fit this job)"} · handover: ${note}`+(left.length?` · not sent yet from ${p.by||"the"}'s phone: ${pzUnsentText(left)}`:""), reason:p.reason||"", site};
   if (!p.op || !SAFE_ID.test(eid)) return logEvent(j.id, "paused", rec);
   const ok = await pzLineOnce(j.id, eid, "paused", rec);
-  if (!ok) toast("Saved, but the timeline entry couldn't be recorded.", "bad");
+  if (!ok) toast(failMsg || "Saved, but the timeline entry couldn't be recorded.", "bad");
   return ok;
 }
 
@@ -10253,7 +10297,7 @@ function pauseJobForm(j){
       <div class="hint" id="pzNh">The office and whoever continues the job read this. No customer phone numbers or gate codes here (Access notes).</div></div>
     ${siteOk ? `<fieldset class="field mt" style="border:0;padding:0;min-width:0"><legend style="font-weight:700;margin-bottom:6px">The site is left *</legend>${sites.map(([k,l])=>opt("ps", k, l)).join("")}
       <div class="hint">Handover information only — it is not the “left in safe operating condition” or “left OFF” statement of the closing checklist.</div></fieldset>`
-      : `<div class="callout mt" data-pznosite>${icon("lock","sm")}<div><b>The site is left:</b> not recorded by you — your licence does not fit this job. Tell your supervisor or the office the state of the site.</div></div>`}
+      : `<div class="callout mt" data-pznosite>${icon("lock","sm")}<div><b>The site is left:</b> not recorded by you — ${gasRules(j) && !tssaOk(me()) ? "no TSSA certificate number recorded (R39)" : "your licence does not fit this job"}. Tell your supervisor or the office the state of the site.</div></div>`}
     <div class="callout bad mt" data-prt hidden>${icon("tag","sm")}<div>${can.redTag() ? "The red tag page opens after pausing (the usual red tag rules apply)." : g3Reporter(j) ? "Your hazard report to the supervisor opens after pausing — a G2 or G1 records the red tag." : "A G2 or G1 must record the red tag."}</div></div>
     <div class="callout bad mt" data-pun hidden>${icon("alert","sm")}<div>Left unsafe: the office gets the SAFETY notice, and ${can.redTag() ? "the red tag page opens after pausing — an open red tag must be recorded." : "your hazard report opens after pausing — a G2 or G1 records the red tag."}</div></div>
     ${unsentFormPart(j)}
@@ -10277,6 +10321,8 @@ function pauseJobForm(j){
     /* One step on the CURRENT server copy (W1/W6): refused when it is paused already, changed, or no longer this person's to pause.
        The form stays open (typing kept) on a refusal or a network failure. */
     const r = await pzTx(j, cur=>{
+      /* S4 (review PZ5): the database may run this step again — values from an earlier attempt are reset first. */
+      landed = null; paused = null; st0 = "";
       /* PZ5 (review PZ4 W2): this form's pause arrived earlier and has ended since (resumed / cleared) — never paused again. */
       const lp = cur.lastPause && typeof cur.lastPause==="object" ? cur.lastPause : null;
       if (lp && lp.op===op && (lp.byId||null)===(who?.id||null)){ landed = lp;
@@ -10284,16 +10330,17 @@ function pauseJobForm(j){
       if (isPaused(cur)) return `${cur.refNumber||j.refNumber} is already paused (by ${cur.paused.by||"someone"}, ${fmtDate(cur.paused.at)}). Nothing was changed.`;
       if (!pzOpen(cur)) return `${cur.refNumber||j.refNumber} was changed on another device (now ${STATUS[cur.status]?.label||cur.status}${cur.canceled?", canceled":""}). Nothing was saved.`;
       if (!canPause(cur)) return g3NoDecide(cur) ? PZ_G2_MSG+" — nothing was saved." : "This job can no longer be paused by you (reassigned, or your role changed). Nothing was saved.";
-      if (site0 && !pzSiteOk(cur)) return `The site state needs a licence that fits this job (yours no longer does). Nothing was saved.`;
+      if (site0 && !pzSiteOk(cur)) return gasRules(cur) && !tssaOk(me()) ? TSSA_MSG+" Nothing was saved." : `The site state needs a licence that fits this job (yours no longer does). Nothing was saved.`;
       st0 = cur.status;
-      paused = {at, op, by:who?.name||"", byId:who?.id||null, reason, reasonNote, note:note0, site:site0, schedAt:cur.scheduledAt||null, tab, handAt:null, nv:PZ_NOTE_V};
+      /* S3 (review PZ5): st = the status at the pause (shown in a "paused" line written later). */
+      paused = {at, op, by:who?.name||"", byId:who?.id||null, reason, reasonNote, note:note0, site:site0, schedAt:cur.scheduledAt||null, tab, handAt:null, nv:PZ_NOTE_V, st:cur.status};
       return Object.assign({paused}, unsentMerge(cur, left));
     }, false, cur=>{ const ok = !!cur.paused && !!op && cur.paused.op===op && (cur.paused.byId||null)===(who?.id||null);
       /* our earlier write found (PZ4): its values (and its time — PZ5) come from the server copy */
-      if (ok){ paused = cur.paused; st0 = st0 || cur.status; at = cur.paused.at; } return ok; });
+      if (ok){ paused = cur.paused; st0 = (STATUS[cur.paused.st] ? cur.paused.st : "") || st0 || cur.status; at = cur.paused.at; } return ok; });
     if (!r.ok){ if (r.why && r.why!=="gone") toast(r.why, "bad");
       /* PZ5 (review PZ4 W2): its "paused" timeline line is written now if it is missing (fixed id — never twice). */
-      if (landed) await pzPausedLine(j, landed, r.cur?.status||j.status||"", []);
+      if (landed) await pzPausedLine(j, landed, (STATUS[landed.st] ? landed.st : "")||r.cur?.status||j.status||"", [], "Your earlier pause is on the job, but its timeline entry couldn't be recorded yet.");
       render(); return; }
     b._pzOp = null;
     const site = String(paused.site||"");
@@ -10325,8 +10372,12 @@ async function resumeJob(j){
     if (!PZ_RES_OP.has(rk)) PZ_RES_OP.set(rk, uid("op"));
     const who = me(), op = PZ_RES_OP.get(rk); let at = now(), p = null;
     /* One step on the CURRENT server copy (W6): a job reassigned or resumed meanwhile is never changed. */
+    const p0at = j.paused?.at || null;
     const r = await pzTx(j, cur=>{
+      p = null; /* S4: reset per attempt */
       if (!isPaused(cur)) return `${cur.refNumber||j.refNumber} is not paused any more — the screen has been refreshed. Nothing was changed.`;
+      /* S1 (review PZ5, Claude's choice: refuse, safe side): a NEWER pause than the one on this screen is never resumed unseen. */
+      if (p0at && cur.paused.at!==p0at) return `${cur.refNumber||j.refNumber} was paused again by ${cur.paused.by||"someone"} since — open it again. Nothing was changed.`;
       if (!canResume(cur)) return g3NoDecide(cur) || pzOfficeNoLic(cur) ? PZ_G2_MSG+" — nothing was changed." : "You can no longer resume this job (reassigned, or your role / licence changed). Nothing was changed.";
       p = cur.paused;
       return {paused:null, lastPause:Object.assign({}, p, {resumedAt:at, resumedBy:who?.name||"", resumedById:who?.id||null, resumeOp:op})};
@@ -10356,7 +10407,7 @@ function forwardJobForm(j){
   const cands = forwardCands(j), forOther = j.technicianId!==S.userId;
   const b = el(`<form class="pzform" data-online>${modalHead("Forward job", j.refNumber+" · to a colleague")}
     <fieldset class="field" style="border:0;padding:0;margin:0;min-width:0"><legend style="font-weight:700;margin-bottom:6px">Forward to *</legend><div class="stack tight" data-fwdlist tabindex="-1">${cands.length ? cands.map(c=>`<label class="check${c.ok?"":" off"}" data-fwd="${esc(c.u.id)}"${c.ok?"":` aria-disabled="true"`}><input type="radio" name="ft" value="${esc(c.u.id)}" ${c.ok?"":"disabled"}><span><b>${esc(c.u.name)}</b>${licOf(c.u)!=="none"?` · ${esc(licOf(c.u))}`:""}${c.ok?(c.warn?`<div class="hint">${esc(c.warn)}</div>`:""):`<div class="hint" data-why>Not possible: ${esc(c.why)}</div>`}</span></label>`).join("") : `<div class="hint">No colleague in the company to forward to.</div>`}</div>
-      <div class="hint">Only colleagues whose licence fits this job can be chosen (the office's assign check, and every licence, trade, supervisor-licence or — on a gas job — expired credential warning counts as a “no” here; an expired driver's licence does not). The job keeps its visit time and stays paused; it becomes theirs at once${forOther?"":" and you lose access to it"}. The office and ${cands.length?"they":"the new technician"} are told.</div></fieldset>
+      <div class="hint">Only colleagues whose licence fits this job can be chosen (the office's assign check, and every licence, trade, supervisor-licence or expired gas certificate / trade licence warning counts as a “no” here; an expired credential of type “Other” does not). The job keeps its visit time and stays paused; it becomes theirs at once${forOther?"":" and you lose access to it"}. The office and ${cands.length?"they":"the new technician"} are told.</div></fieldset>
     <div class="field mt"><label for="pzF">Note for them (optional)</label><textarea id="pzF" name="fn" maxlength="600" placeholder="Why you are forwarding it, what is next."></textarea></div>
     ${unsentFormPart(j)}
     <div class="mf"><button type="button" class="btn" data-close>Back</button><button class="btn primary" data-fwdsave data-online>${icon("send","sm")} Forward</button></div></form>`);
@@ -10374,6 +10425,7 @@ function forwardJobForm(j){
        write (late); the time is fresh on every try. Known gap: a re-tap after the new technician forwarded it on is refused. */
     const who = me(), op = pzFormOp(b); let at = now(), from = null, chk = null;
     const r = await pzTx(j, cur=>{
+      from = null; chk = null; /* S4: reset per attempt */
       if (!isPaused(cur)) return `${cur.refNumber||j.refNumber} is not paused — only a paused job can be forwarded (Pause it first). Nothing was changed.`;
       if (!canForward(cur)) return g3NoDecide(cur) ? PZ_G2_MSG+" — nothing was changed." : "You can no longer forward this job (reassigned, or your role changed). Nothing was changed.";
       if (cur.technicianId===to) return `${cur.refNumber||j.refNumber} is already ${tu.name}'s. Nothing was changed.`;
@@ -10388,7 +10440,8 @@ function forwardJobForm(j){
     if (!r.ok){ if (r.why && r.why!=="gone") toast(r.why, "bad"); render(); return; }
     b._pzOp = null;
     const fromName = userById(from)?.name||"";
-    await logEvent(j.id, "forwarded", {note:`Forwarded by ${who?.name||"?"}${forOther&&fromName?` (from ${fromName})`:""} to ${tu.name} (paused)${fnote?` — ${fnote}`:""}`+(left.length?` · not sent yet from ${who?.name||"the"}'s phone: ${pzUnsentText(left)}`:""), fromTechId:from, toTechId:to});
+    /* S2 (review PZ5): eventAt = the time of the try that worked (shown and sorted by it, also after a late success). */
+    await logEvent(j.id, "forwarded", {eventAt:at, note:`Forwarded by ${who?.name||"?"}${forOther&&fromName?` (from ${fromName})`:""} to ${tu.name} (paused)${fnote?` — ${fnote}`:""}`+(left.length?` · not sent yet from ${who?.name||"the"}'s phone: ${pzUnsentText(left)}`:""), fromTechId:from, toTechId:to});
     /* Notices: job ref and names only — never a customer detail or the typed note.
        PZ4 (decision (b), Claude's choice after review PZ3): the office notice has a fixed id (fwd_<job>_<time>, never twice) and
        is for the old AND the new technician's teams; the job's named supervisor gets their own copy (<id>_sup) — not when they
@@ -10456,7 +10509,9 @@ async function pzTick(){
     if (OFFICE_ROLES.includes(S.role) && !isOffline()){
       for (const j of pausedJobs().filter(x=>pauseLate(x.paused))){
         /* PZ4: for the technician's teams (teamIds, at the time it is sent); the named supervisor's own copy (…_sup). */
-        const nid = "pause3d_"+j.id+"_"+tsId(j.paused.at), sup = pzSupFor(j, j.paused, null), ids = pzNoteIds(nid, sup);
+        /* S5 (review PZ5): the supervisor copy for every pause, also older (nv 3) ones — pzSendPair writes the office notice
+           without the supervisor (notTo), so there is no double notice (pzSupFor's nv gate is for the late FIRST notice only). */
+        const nid = "pause3d_"+j.id+"_"+tsId(j.paused.at), sup = pzSupOf(j, null), ids = pzNoteIds(nid, sup);
         if (!SAFE_ID.test(nid) || ids.every(x=> done.has(x) || NOTE_OK.has(x))) continue;
         const msg = `${j.refNumber} has been paused for more than ${PZ_LATE_DAYS} days (since ${fmtDate(j.paused.at)}) — ${userById(j.technicianId)?.name||"unassigned"}. Reason: ${PAUSE_REASONS[j.paused.reason]||"Other"}.`;
         const r = await pzSendPair(nid, msg, {toRole:"office", jobId:j.id, kind:"pause3d", teamIds:pzJobTeams(j)}, sup, `${msg} You supervise this job.`, true);
@@ -11159,6 +11214,8 @@ function schedCheck(t, ctx){
          only — no-licence-path jobs need no licence; electrical / plumbing check that trade's recorded licence (company rule). */
       const path = pathOfTrade(t.trade);
       if ((path==="gas" || path===null || own) && !fieldLicOk(tech)) blocks.push(`No licence: ${tech.name} has no G3 or higher gas licence recorded — not allowed gas field work (R29).`);
+      /* R39 (owner rule): a gas licence without a TSSA certificate number — no gas-rule job (office assign, calendar, Forward). */
+      else if ((path==="gas" || path===null || own) && !tssaOk(tech)) blocks.push(`No TSSA number: ${tech.name} has a ${licOf(tech)} gas licence but no TSSA certificate number recorded — no gas jobs until the owner adds it under Team (R39).`);
       if (tradeLicPath(path)){
         const iss = tradeLicIssue(tech, path, t.start);
         if (iss) (rules.tradeLicence==="block" ? (m=>blocks.push(m)) : warnF)(`Licence: ${tech.name} — ${iss} (R34; ${PATHS[path].label} rules not configured yet${rules.tradeLicence==="block"?" — company rule: block":" — company rule: warning only"}).`);
@@ -11218,14 +11275,18 @@ function schedCheck(t, ctx){
          PZ4 (Claude's choice after review PZ3): only an expired credential that matters for the job refuses it — on a gas-rule
          job the gas certificate ("credgas", see techWarnings); the trade licence of an electrical / plumbing job is the R34
          check above (tagged). Other expired cards (e.g. first aid) stay warnings. The trade is one value per person (u.trade).
-         PZ5 (Claude's choice P-1, TEMPORARY until the credential type field, R39): on a gas-rule job an expired credential of
-         UNKNOWN type ("credunk") counts like the gas certificate; only names that are clearly not gas ("driver") stay warnings. */
-      const kinds = []; techWarnings(t.techId, t.start, t.trade, t.jobId, {noClash:true, kinds}).forEach((w, i)=> (kinds[i]==="trade" || ((kinds[i]==="credgas" || kinds[i]==="credunk") && gas)) ? warnF(w) : warns.push(w));
+         R39 round: the credential's type decides — on a gas-rule job an expired "Gas certificate" refuses a Forward, "Other" only
+         warns; on an electrical / plumbing job an expired "Trade licence" refuses it (tagged like the R34 trade licence check).
+         An untyped (older) credential keeps the PZ5 safe side on gas jobs: its name guess, and unknown ("credunk") refuses. */
+      const tradeJob = tradeLicPath(pathOfTrade(t.trade)) && !gas;
+      const kinds = []; techWarnings(t.techId, t.start, t.trade, t.jobId, {noClash:true, kinds}).forEach((w, i)=> (kinds[i]==="trade" || ((kinds[i]==="credgas" || kinds[i]==="credunk") && gas) || (kinds[i]==="credtrade" && tradeJob)) ? warnF(w) : warns.push(w));
     }
   } else if (t.fromTechId && rules.crossTeam==="owner" && S.role!=="owner" && !t.teamId && !teamsOfTech(t.fromTechId).length)
     blocks.push("Unassigning: this job's team is unknown (its technician is in no team). Company rule for moving jobs between teams: owner only — ask the owner.");
   if (t.supervisorId){
     if (!sup || sup.active===false || !hasLic(sup,"G2") || ["solo","accountant"].includes(sup.role)) blocks.push("Supervisor needed: the supervisor must be an active G2 or G1 on the team.");
+    /* R39: the named supervisor of a gas-rule job needs the TSSA number too (naming them is assigning them to the job). */
+    else if (gas && !tssaOk(sup)) blocks.push(`Supervisor needed: ${sup.name} has no TSSA certificate number recorded — not as supervisor on a gas job until the owner adds it under Team (R39).`);
     else {
       if (t.techId && sup.id===t.techId) blocks.push("The technician can't be their own supervisor.");
       if (!supTypeOk(t.supervisionType)) blocks.push("Choose the supervision type: direct (on site) or general (readily available).");
