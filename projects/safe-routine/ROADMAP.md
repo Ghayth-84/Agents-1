@@ -352,6 +352,14 @@ show in the office so the management will know."
 - Also in this round (Claude, after Pause review PZ4): give each credential a type (Gas certificate / Trade licence /
   Other). The Forward check uses the type instead of guessing from the name ("credIsGas"). Old credentials: guess
   once, then the owner can correct it in the team member form.
+- Built R39 round (Dec 2026). Claude's choices after the build (owner said "cannot work without TSSA number"):
+  - A gas technician without a number cannot do ANY field work on a gas-rule job (readings, status steps, leak test,
+    Pause/Resume), not only assignment and safety records.
+  - Exception (safety first): a hazard report is never blocked — anyone may warn about danger. The report shows
+    "no TSSA number on file" for the office.
+  - Supervisor validity (supCandidates, supValid, G3 sign-off "signed by") also needs a number.
+  - Untyped credential with no safe guess stays untyped and keeps blocking Forward on gas jobs; an expired
+    "trade" credential blocks Forward on electrical/plumbing jobs.
 
 ## Before publishing
 See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms of Use + lawyer, real login/server).
