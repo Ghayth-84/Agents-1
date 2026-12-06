@@ -320,6 +320,22 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 .toldrow:first-of-type{border-top:0}
 .yn{display:flex; gap:12px; flex-wrap:wrap}
 .yn label{display:flex; gap:6px; align-items:center}
+/* Red tag quick screen (new red tag): big one-tap answers; everything else under "More details". */
+.rtq{border:1px solid var(--border); border-radius:12px; padding:12px 14px; margin-top:12px}
+.rtq > h4{margin:0 0 8px}
+.qbtns{display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:8px}
+.qbtns .btn{min-height:48px; white-space:normal; font-size:15px; text-align:center; overflow-wrap:anywhere}
+.qbtns .btn[aria-pressed="true"]{background:var(--primary); border-color:var(--primary); color:var(--primary-ink)}
+.qbtns.yesno .btn[data-v="immediate"][aria-pressed="true"], .qbtns.yesno .btn[data-v="no"][aria-pressed="true"]{background:var(--bad); border-color:var(--bad); color:#fff}
+.qbar{margin-top:10px}
+.qbar .addbtns > :not([data-k="photo"]){display:none}
+.qbar .addbtns [data-k="photo"]{min-height:48px; font-size:15px; padding:10px 16px}
+.qtick{min-height:48px; align-items:center; margin-top:8px}
+.qtick input{width:22px; height:22px; margin-top:0}
+.rttip{border:1px solid var(--border); border-radius:12px; padding:10px 14px; margin-top:12px; background:var(--surface2)}
+.rttip > summary, .rtmore > summary{cursor:pointer; font-weight:650; min-height:44px; display:flex; align-items:center}
+.rtmore{margin-top:14px; border-top:1px solid var(--border); padding-top:4px}
+.rtmore > summary{font-size:15px}
 
 /* ---------- merged from the Dec 4 UX update (calm home, to-do, van stock, knowledge, modern layer) ---------- */
 .kb h3{margin:18px 0 6px} .kb p{margin:8px 0} .kb ul{margin:6px 0 6px 18px; padding:0} .kb li{margin:5px 0}
@@ -2779,6 +2795,8 @@ function noticeOverdue(h){ const d = noticeDue(h); return !stepOk(h.writtenNotic
 const isV2 = h=> !!h && h.rtv===2;
 const RT_ATT_LABELS = ["Tag front","Tag back","Close-up","Far / wide","Appliance nameplate","Gas valve (closed)","Meter / main shut-off","Other"];
 const TAG_PHOTO_LABELS = new Set(["Tag front","Tag back","Close-up"]);
+/* New red tag, quick screen: saved as the description when a Tag front photo is added and nothing was typed. */
+const RT_TAG_DESC = "See photo of the paper tag.";
 const NO_TAG_REASONS = {customer_conflict:"Customer conflict", refused_entry:"Refused entry", no_tag:"No tag available", had_to_leave:"Had to leave", other:"Other"};
 const LEAVE_REASONS = {fight:"Fight", fire:"Fire", emergency:"Emergency", other:"Other"};
 const OUTCOMES = {attached:"I attached a physical red tag", not_attached:"Unsafe — I could not attach a physical tag", none_needed:"No red tag needed"};
@@ -7264,6 +7282,36 @@ function redTagPage(j, h, draft, rep){
     <div class="field"><label>How</label><select name="t_${T.k}_m"><option value="">Choose…</option>${TOLD_METHODS.map(m=>`<option ${v.method===m?"selected":""}>${esc(m)}</option>`).join("")}</select></div></div>
     ${T.k==="utilityWritten"?`<div class="hint">${dueHint}</div>`:""}${T.k==="utilityVerbal"?`<div class="hint">Immediate hazard: promptly, saying the gas was shut off. No immediate hazard: right away (212/01 s.13(3)(b), s.14(3)(a)).</div>`:""}</div>`; };
   let so = st.shutoff;
+  /* Quick screen (new red tag only, owner plan Dec 2026): tag photos + note, the learning tip, 3 quick questions and a
+     tick list. Every control here only sets the SAME fields as the form under "More details" (kept in sync both ways),
+     so the stored record and every rule are unchanged. The tip is open the first 3 times this person opens a new red tag
+     on this phone, then folded (counter in localStorage; if it can't be read or written, it shows open). */
+  const tipOpen = editing ? false : (()=>{ try{ const k = "sr_rttip_"+mode+"_"+(S.userId||"x"); const n = parseInt(localStorage.getItem(k)||"0", 10) || 0; localStorage.setItem(k, String(n+1)); return n<3; }catch(e){ return true; } })();
+  const qb = (attr, v, label)=> `<button type="button" class="btn" ${attr}="${esc(v)}" aria-pressed="false">${esc(label)}</button>`;
+  const quickHtml = editing ? "" : `<div data-quick>
+      <section class="rtq" data-qsec="tag"><h4>Photos of the paper red tag</h4>
+        <div class="hint">Fill in the paper red tag by hand, then take photos of it. The photo replaces typing.</div>
+        <div class="qbar"><b>Tag front *</b> <span class="hint">needed when you attached the red tag</span><div data-barF></div></div>
+        <div class="qbar"><b>Tag back</b> <span class="hint">(optional)</span><div data-barB></div></div>
+        <div class="field mt"><label for="rtq_note">Short note (optional)</label><textarea id="rtq_note" name="q_note" rows="2" style="min-height:56px" placeholder="Objective observations only."></textarea>
+          <div class="hint" data-qnotehint>With a Tag front photo this can stay empty. Without a tag photo, write what you found.</div></div>
+      </section>
+      <details class="rttip" data-tip ${tipOpen?"open":""}><summary>ⓘ Why these 3 questions?</summary>
+        <p style="margin:6px 0 4px">The app can't read handwriting. Your answers let it: (1) link the tag to the right appliance, (2) start the red IMMEDIATE alarm and tell the office if it is an immediate hazard, (3) show MAIN GAS OFF to everyone who goes to this address. Your photo stays the official record.</p></details>
+      <section class="rtq" data-qsec="eq"><h4>1. Which appliance?</h4><div class="qbtns" data-qeq role="group" aria-label="Appliance"></div></section>
+      <section class="rtq" data-qsec="lvl"><h4>2. IMMEDIATE hazard?</h4><div class="qbtns yesno" data-qlvl role="group" aria-label="Immediate hazard">${qb("data-v","immediate","Yes")}${qb("data-v","not_immediate","No")}</div></section>
+      <section class="rtq" data-qsec="gas"><h4>3. Gas shut off?</h4><div class="qbtns yesno" data-qgas role="group" aria-label="Gas shut off">${qb("data-v","yes","Yes")}${qb("data-v","no","No")}</div>
+        <div data-qkinds hidden><div class="hint mt" style="margin-bottom:6px">Where? Choose one or more. The time is set to now — change it under More details if needed.</div>
+          <div class="qbtns" role="group" aria-label="Where the gas was shut off">${qb("data-qso","appliance","Appliance valve")}${qb("data-qso","meter","Main gas at the meter")}${qb("data-qso","utility","Gas utility confirmed off")}</div></div>
+        <div class="field mt" data-qnone hidden><label for="rtq_none">Why was the gas not shut off? *</label><textarea id="rtq_none" name="q_noneReason" rows="2" style="min-height:56px"></textarea></div>
+      </section>
+      <section class="rtq" data-qsec="ticks"><h4>Tick what you did</h4><div class="hint">Each tick records the time now (change it under More details if needed).</div>
+        <label class="check qtick"><input type="checkbox" data-qtick="customerVerbal"><span>Customer told</span></label>
+        <label class="check qtick"><input type="checkbox" data-qtick="utilityVerbal"><span>Gas utility called</span></label>
+        <label class="check qtick"><input type="checkbox" data-qtick="copyLeft"><span>Written notice given to the customer</span></label>
+      </section>
+    </div>
+    <details class="rtmore" data-more><summary>More details</summary>`;
   const b = el(`<form class="rtpage">${modalHead(editing?"Red tag — add or change details":"Red tag", [j?.refNumber, cust ? custView(j||null, cust).name : ""].filter(Boolean).join(" · "))}
     <div class="callout warn" data-who hidden>${icon("user","sm")}<div style="flex:1"><b>Choose who you are</b> to save this red tag. Nothing you entered is lost.<div class="field mt"><select data-whosel aria-label="Person"></select></div></div></div>
     ${draft?.late?`<div class="callout bad" data-latemsg role="alert">${icon("alert","sm")}<div><b>${esc(draft.lateMsg || "An earlier try already reached the server. Your newer changes were NOT saved yet — press Save to add them as an edit.")}</b>${draft.key?`<div class="hint">Kept on this phone by ${esc(draft.by||"?")} · ${esc(fmtDate(draft.at))}.</div>`:""}</div></div>`
@@ -7276,6 +7324,7 @@ function redTagPage(j, h, draft, rep){
     ${j && !gasRules(j)?`<div class="callout" data-nogasinfo>${icon("flame","sm")}<div>This is a${/^[aeiou]/i.test(String(THEMES[j.requiredTrade]?.label||j.requiredTrade||""))?"n":""} <b>${esc(THEMES[j.requiredTrade]?.label||j.requiredTrade||"non-gas")}</b> job. Saving a red tag makes this job follow the gas rules (gas licence needed for field work, G2+ for “left safe” and statements). A “no red tag needed” check does not change the job.</div></div>`:""}
     <div class="callout bad" style="align-items:center"><div style="flex:1"><b>Had to leave?</b> One tap saves everything entered so far, marked INCOMPLETE.</div><button type="button" class="btn danger solid sm" data-leave>${icon("alert","sm")} I had to leave the site</button></div>
     <div data-edit>
+      ${editing?"":quickHtml}
       <section class="rtsec" data-sec="outcome"><h4>1. What happened *</h4>
         <div class="stack tight">${Object.entries(OUTCOMES).map(([k,l])=>`<label class="check"><input type="radio" name="outcome" value="${k}" ${st.tagOutcome===k?"checked":""} ${k==="none_needed"&&lockCore&&st.tagOutcome!=="none_needed"?"disabled":""}><span>${esc(l)}</span></label>`).join("")}</div>
         <div class="grid g2 mt" data-notag hidden>
@@ -7286,7 +7335,7 @@ function redTagPage(j, h, draft, rep){
         <div class="grid g2">
           <div class="field"><label>Appliance</label><select name="equipmentId" ${lockCore?"disabled":""}>${eqSel&&lockCore?"":`<option value="">Not linked</option>`}${eqList.map(e=>`<option value="${esc(e.id)}" ${eqSel===e.id?"selected":""}>${esc(equipmentLabel(e))}</option>`).join("")}${eqSel && !eqList.some(e=>e.id===eqSel)?`<option value="${esc(eqSel)}" selected>(unknown — ${esc(eqSel)})</option>`:""}</select></div>
           <div class="field"><label>Hazard level *</label><select name="level" ${lockCore&&!canUpLevel?"disabled":""}><option value="immediate" ${st.hazardLevel==="immediate"?"selected":""}>Immediate hazard</option><option value="not_immediate" ${st.hazardLevel==="not_immediate"?"selected":""}>No immediate hazard</option></select></div>
-          <div class="field" style="grid-column:1/-1"><label>What did you find? *</label><textarea name="description" placeholder="Objective observations only."></textarea></div>
+          <div class="field" style="grid-column:1/-1"><label>What did you find? <span data-descstar>*</span></label><textarea name="description" placeholder="Objective observations only."></textarea>${editing?"":`<div class="hint" data-descopt hidden>A Tag front photo is added, so this can stay empty — then “${esc(RT_TAG_DESC)}” is saved.</div>`}</div>
           <div class="field"><label>Code clause (CSA B149.1 / regulation)</label><input name="codeRef" placeholder="e.g. B149.1 clause …" value="${esc(st.codeRef)}"></div>
           <label class="check" style="align-self:end"><input type="checkbox" name="tssa" ${st.tssaNotified?"checked":""}><span>TSSA notified (CO poisoning, asphyxiation, explosion or fire may be gas-related)</span></label>
         </div>
@@ -7319,7 +7368,7 @@ function redTagPage(j, h, draft, rep){
         <div class="toldrow" data-told="copyLeft"><b>Written notice given to the user (customer) *</b>${yn("t_copyLeft", st.told.copyLeft)}<div class="hint">Required for every unsafe condition (212/01 s.13(3)(c), s.14(3)(b)). Immediate hazard: describes the hazard and says not to use the appliance until fixed. No immediate hazard: describes the condition and says the gas distributor was told.</div></div>
         <div class="hint" data-nonimm>No immediate hazard (212/01 s.14(3)): (a) tell the gas distributor orally right away; (b) written notice to the user right away; (c) written notice to the distributor within 14 days of finding it; (d) a notice affixed to the appliance (section 1: “I attached a physical red tag” — required for every unsafe condition, immediate or not). Info only: the distributor's own notice to the user sets a correction deadline of not more than 90 days (s.14(1)) — that limit is the distributor's, not the technician's.</div>
       </section>
-    </div>
+    ${editing?"":`</details>`}</div>
     <div data-confirm hidden></div>
     <div class="mf" data-mfe><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn danger solid" data-review>${icon("check","sm")} Review and save</button></div>
     <div class="mf" data-mfc hidden><button type="button" class="btn" data-back>${icon("undo","sm")} Go back and fix</button><button type="button" class="btn danger" data-inc>Save as incomplete</button><button type="button" class="btn go" data-ok>${icon("check","sm")} I confirm — save</button></div>
@@ -7327,9 +7376,20 @@ function redTagPage(j, h, draft, rep){
   b.description.value = st.description; b.so_noneReason.value = so.noneReason||"";
   b.noValidate = true; b.addEventListener("submit", e=>e.preventDefault());
   addNowBtns(b);
-  const bar1 = addBar({labels:RT_ATT_LABELS, defaultLabel:"Other"});
-  const bar2 = addBar({labels:RT_ATT_LABELS, defaultLabel:"Gas valve (closed)"});
+  /* barsChanged: set below (quick screen); a bar can change only after the page is built. */
+  let barsChanged = ()=>{};
+  const bar1 = addBar({labels:RT_ATT_LABELS, defaultLabel:"Other", onChange:()=>barsChanged()});
+  const bar2 = addBar({labels:RT_ATT_LABELS, defaultLabel:"Gas valve (closed)", onChange:()=>barsChanged()});
+  /* Quick screen: photos of the paper tag (same add bar, photo button only; label preset, can be changed). */
+  const barF = addBar({labels:RT_ATT_LABELS, defaultLabel:"Tag front", onChange:()=>barsChanged()});
+  const barB = addBar({labels:RT_ATT_LABELS, defaultLabel:"Tag back", onChange:()=>barsChanged()});
+  const bars = [barF, barB, bar1, bar2];
+  const allPending = ()=> bars.flatMap(x=>x.pending());
+  const stopBars = ()=> bars.forEach(x=>x.stop());
   $("[data-bar1]", b).appendChild(bar1.node); $("[data-bar2]", b).appendChild(bar2.node);
+  if (!editing){ $("[data-barF]", b).appendChild(barF.node); $("[data-barB]", b).appendChild(barB.node); }
+  /* A Tag front photo waiting to be saved (new red tag): the description may stay empty (RT_TAG_DESC is saved). */
+  const hasFront = ()=> !editing && allPending().some(it=> it.kind==="photo" && it.label==="Tag front");
   /* Already saved attachments (editing): label / note can be changed, or the attachment removed (kept in the history). */
   const attEd = {};
   if (editing){
@@ -7346,6 +7406,7 @@ function redTagPage(j, h, draft, rep){
       row.appendChild(ctl); box.appendChild(row);
     });
   }
+  let qsync = ()=>{}; /* quick screen display (new red tag): set below */
   const sync = ()=>{
     const out = b.querySelector("input[name=outcome]:checked")?.value || "";
     $("[data-notag]", b).hidden = out!=="not_attached";
@@ -7357,6 +7418,7 @@ function redTagPage(j, h, draft, rep){
     TOLD.forEach(T=>{ $(`[data-tdet="${T.k}"]`, b).hidden = b.querySelector(`input[name="t_${T.k}"]:checked`)?.value!=="yes"; });
     $("[data-nonimm]", b).hidden = b.level.value!=="not_immediate";
     { const w = $("[data-hzrimmwarn]", b); if (w) w.hidden = b.level.value==="immediate"; }
+    qsync();
   };
   const applyLocks = ()=>{
     ["meter","utility"].forEach(k=>{ const x = b["so_"+k], L = lockOf(k); if (L) x.checked = true; x.disabled = L; $(`[data-lock="${k}"]`, b).hidden = !L; });
@@ -7369,6 +7431,81 @@ function redTagPage(j, h, draft, rep){
     if (["so_appliance","so_meter","so_utility"].includes(n) && e.target.checked) b.so_none.checked = false;
     sync();
   });
+  /* ---- Quick screen (new red tag). Each control only sets the existing fields under "More details" (and fires their
+     normal change / input events), and qsync shows those fields again, so both stay in sync both ways. ---- */
+  if (!editing){
+    const q = sel=> $(sel, b);
+    const nowLocal = ()=> toLocalInput(now());
+    const fire = (x, ev)=> x.dispatchEvent(new Event(ev||"change", {bubbles:true}));
+    /* Times / methods filled by a quick control: cleared again by its untick only while they still hold that value. */
+    const qSet = {};
+    const setIfEmpty = (inp, key, v)=>{ if (!inp.value){ inp.value = v; qSet[key] = v; fire(inp, "input"); } };
+    const clearMine = (inp, key)=>{ if (qSet[key]!==undefined && inp.value===qSet[key]){ inp.value = ""; fire(inp, "input"); } delete qSet[key]; };
+    let gasYes = false; /* "Yes" pressed, no place chosen yet (nothing is stored until a place is chosen) */
+    /* 1. Appliance: one big button per option of the appliance list (same list, same values, incl. "Not linked"). */
+    const eqBox = q("[data-qeq]");
+    eqBox.innerHTML = [...b.equipmentId.options].map(o=> `<button type="button" class="btn" data-eq="${esc(o.value)}" aria-pressed="false">${esc(o.textContent)}</button>`).join("");
+    eqBox.addEventListener("click", e=>{ const x = e.target.closest("[data-eq]"); if (!x || b.equipmentId.disabled) return; b.equipmentId.value = x.dataset.eq; fire(b.equipmentId); });
+    /* 2. IMMEDIATE hazard: Yes = "Immediate hazard", No = "No immediate hazard" (same select as More details). */
+    q("[data-qlvl]").addEventListener("click", e=>{ const x = e.target.closest("[data-v]"); if (!x || b.level.disabled) return; b.level.value = x.dataset.v; fire(b.level); });
+    /* 3. Gas shut off: Yes shows the places (appliance valve / main at the meter / utility confirmed); No = "Gas was NOT
+       shut off" (its reason stays required). A place set to Yes gets the time now unless a time is already there. */
+    const soTime = k=> k==="utility" ? ["so_uat","t_so_uat"] : ["so_at","t_so_at"];
+    q("[data-qgas]").addEventListener("click", e=>{
+      const x = e.target.closest("[data-v]"); if (!x) return;
+      if (x.dataset.v==="yes"){ gasYes = true; if (b.so_none.checked){ b.so_none.checked = false; fire(b.so_none); } }
+      else { gasYes = false; if (!b.so_none.checked){ b.so_none.checked = true; fire(b.so_none); } clearMine(b.so_at, "t_so_at"); clearMine(b.so_uat, "t_so_uat"); }
+      sync();
+    });
+    $$("[data-qso]", b).forEach(x=> x.addEventListener("click", ()=>{
+      const k = x.dataset.qso, box = b["so_"+k]; if (box.disabled) return;
+      const [tn, tk] = soTime(k);
+      box.checked = !box.checked; fire(box);
+      if (box.checked) setIfEmpty(b[tn], tk, nowLocal());
+      /* The appliance / meter time is shared: cleared only when neither of them is ticked any more. */
+      else if (k==="utility" || (!b.so_appliance.checked && !b.so_meter.checked)) clearMine(b[tn], tk);
+      gasYes = true; sync();
+    }));
+    /* Tick list: Customer told = "Homeowner / customer told verbally"; Gas utility called = "Gas utility / distributor told
+       verbally" (how: Phone, if no "how" was chosen); Written notice = "Written notice given to the user". A tick sets Yes and
+       the time now (if empty); unticking clears the answer and what the tick filled in. */
+    const radioSet = (n, v)=> $$(`input[name="${n}"]`, b).forEach(r=>{ r.checked = v!==null && r.value===v; });
+    $$("[data-qtick]", b).forEach(c=> c.addEventListener("change", ()=>{
+      const k = c.dataset.qtick;
+      if (k==="copyLeft") radioSet("t_copyLeft", c.checked ? "yes" : null);
+      else {
+        const at = b.elements["t_"+k+"_at"], m = b.elements["t_"+k+"_m"];
+        radioSet("t_"+k, c.checked ? "yes" : null);
+        if (c.checked){ setIfEmpty(at, "t_"+k+"_at", nowLocal()); if (k==="utilityVerbal" && !m.value){ m.value = "Phone"; qSet["t_"+k+"_m"] = "Phone"; } }
+        else { clearMine(at, "t_"+k+"_at"); if (qSet["t_"+k+"_m"]!==undefined && m.value===qSet["t_"+k+"_m"]) m.value = ""; delete qSet["t_"+k+"_m"]; }
+      }
+      sync();
+    }));
+    /* Note <-> "What did you find?", gas-off reason <-> "Why was the gas not shut off?" (same text both ways). */
+    const mirror = (a, z)=>{ a.addEventListener("input", ()=>{ z.value = a.value; }); z.addEventListener("input", ()=>{ a.value = z.value; }); };
+    mirror(b.q_note, b.description); mirror(b.q_noneReason, b.so_noneReason);
+    const press = (box, attr, v)=> $$(`[${attr}]`, box).forEach(x=> x.setAttribute("aria-pressed", String(x.getAttribute(attr)===v)));
+    qsync = ()=>{
+      press(eqBox, "data-eq", b.equipmentId.value);
+      press(q("[data-qlvl]"), "data-v", b.level.value);
+      const anySo = b.so_appliance.checked || b.so_meter.checked || b.so_utility.checked;
+      if (b.so_none.checked) gasYes = false;
+      const gas = b.so_none.checked ? "no" : (anySo || gasYes) ? "yes" : "";
+      press(q("[data-qgas]"), "data-v", gas);
+      q("[data-qkinds]").hidden = gas!=="yes"; q("[data-qnone]").hidden = gas!=="no";
+      $$("[data-qso]", b).forEach(x=> x.setAttribute("aria-pressed", String(!!b["so_"+x.dataset.qso].checked)));
+      $$("[data-qtick]", b).forEach(c=>{ c.checked = b.querySelector(`input[name="t_${c.dataset.qtick}"]:checked`)?.value==="yes"; });
+      if (b.q_note.value!==b.description.value) b.q_note.value = b.description.value;
+      if (b.q_noneReason.value!==b.so_noneReason.value) b.q_noneReason.value = b.so_noneReason.value;
+      const f = hasFront();
+      q("[data-descopt]").hidden = !f; q("[data-descstar]").hidden = f;
+    };
+    /* A Tag front photo added: "What happened" becomes "I attached a physical red tag" — only if nothing was chosen. */
+    barsChanged = ()=>{
+      if (hasFront() && !b.querySelector("input[name=outcome]:checked")){ const o = b.querySelector("input[name=outcome][value=attached]"); if (o && !o.disabled){ o.checked = true; fire(o); return; } }
+      sync();
+    };
+  }
   applyLocks(); sync();
   /* Show the values of a form state for these keys (a refreshed field, or a draft put back). */
   const fill = (s, keys)=>{
@@ -7423,6 +7560,8 @@ function redTagPage(j, h, draft, rep){
     const r = {rtv:2, tagOutcome:radio("outcome"), noTagReason:b.noTagReason.value, noTagNote:b.noTagNote.value.trim(), equipmentId:b.equipmentId.value||null,
       hazardLevel:b.level.value==="not_immediate"?"not_immediate":"immediate", description:b.description.value.trim(), codeRef:b.codeRef.value.trim(), tssaNotified:b.tssa.checked, shutoff:sh, told};
     if (r.tagOutcome!=="not_attached"){ r.noTagReason = ""; r.noTagNote = ""; }
+    /* New red tag: a Tag front photo replaces typing — an empty description is saved as RT_TAG_DESC. */
+    if (!editing && !r.description && hasFront()) r.description = RT_TAG_DESC;
     if (lockCore){ r.hazardLevel = canUpLevel && tagOpen(h) && h.hazardLevel==="not_immediate" && b.level.value==="immediate" ? "immediate" : h.hazardLevel; r.equipmentId = h.equipmentId||null; if (r.tagOutcome==="none_needed" && h.tagOutcome!=="none_needed") r.tagOutcome = h.tagOutcome||""; }
     return {r, err};
   };
@@ -7439,13 +7578,16 @@ function redTagPage(j, h, draft, rep){
   /* The record as it would be after saving (for the missing-items check and the summary). */
   const candidate = r=>{
     const atts = curAtts(h?.attachments).filter(a=>!attEd[a.id]?.remove).map(a=>Object.assign({}, a, {label:attEd[a.id]?.label ?? a.label}))
-      .concat(repAtts).concat(bar1.pending().concat(bar2.pending()).map(it=>({kind:it.kind, label:it.label, note:it.note})));
+      .concat(repAtts).concat(allPending().map(it=>({kind:it.kind, label:it.label, note:it.note})));
     return Object.assign({}, h||{}, r, rtMapped(r), {attachments:atts});
   };
+  /* A field under the folded "More details" is opened before it is shown (an error, or a missing part). */
+  const openMore = x=>{ const d = x?.closest?.("details[data-more]"); if (d && !d.open) d.open = true; };
+  const rtErr = (inp, msg)=>{ openMore(inp); fieldErr(inp, msg); };
   const showEdit = ()=>{ $("[data-edit]", b).hidden = false; $("[data-confirm]", b).hidden = true; $("[data-mfe]", b).hidden = false; $("[data-mfc]", b).hidden = true; };
   const showConfirm = ()=>{
     const {r, err} = collect(false);
-    if (err){ showEdit(); fieldErr(err.input, err.msg); return; }
+    if (err){ showEdit(); rtErr(err.input, err.msg); return; }
     const c = candidate(r), miss = rtMissing(c);
     const mk = new Set(miss.map(m=>m.k));
     $$(".rtsec", b).forEach(sec=> sec.classList.toggle("miss", mk.has(sec.dataset.sec)));
@@ -7472,25 +7614,34 @@ function redTagPage(j, h, draft, rep){
   $("[data-back]", b).addEventListener("click", ()=>{
     showEdit();
     const first = $(".rtsec.miss", b);
+    openMore(first);
     if (first){ try{ first.scrollIntoView({block:"start"}); }catch(e){} }
   });
   /* Person picker inside the page (the account was turned off or removed while it was open): pick, then save again. */
   const showWho = ()=>{ const w = $("[data-who]", b); $("[data-whosel]", w).innerHTML = userOptions(false); w.hidden = false; showEdit(); try{ w.scrollIntoView({block:"center"}); }catch(e){} };
   $("[data-whosel]", b).addEventListener("change", e=>{ if (setUser(e.target.value)) $("[data-who]", b).hidden = true; });
-  if (draft?.items?.length) bar1.addItems(draftToItems(draft.items));
+  /* A new red tag's draft: its Tag front / Tag back photos go back to the quick screen, the rest to section 3. */
+  if (draft?.items?.length){
+    const di = draftToItems(draft.items), tagOf = it=> !editing && it.file && attKind(it.file.type)==="photo" ? it.label : "";
+    const pick = l=> di.filter(it=> tagOf(it)===l);
+    if (pick("Tag front").length) barF.addItems(pick("Tag front"));
+    if (pick("Tag back").length) barB.addItems(pick("Tag back"));
+    const rest = di.filter(it=> !["Tag front","Tag back"].includes(tagOf(it)));
+    if (rest.length) bar1.addItems(rest);
+  }
   const ov = showModal(b, {wide:true, noFocus:true});
   ov._keep = true;
-  const finishOk = ()=>{ ov._keep = false; bar1.stop(); bar2.stop(); if (draft?.key) lsRemove(draft.key); };
+  const finishOk = ()=>{ ov._keep = false; stopBars(); if (draft?.key) lsRemove(draft.key); };
   /* "I had to leave the site" and the server can't be reached: keep everything on this phone. */
   const keepDraft = async (r, leave)=>{
     /* Example data shown because the server couldn't be reached (round 14d): nothing is kept on the phone — the form stays open. */
     if (PREVIEW_FALLBACK){ toast("Example data only — this red tag is NOT kept. Reconnect and record it again.", "bad"); return false; }
-    const di = await draftItems(bar1.pending().concat(bar2.pending()));
+    const di = await draftItems(allPending());
     const res = rtKeepDraft({key:draft?.key, at:now(), by:me()?.name||opened.name||"", byId:S.userId||opened.id||null, jobId:j?.id||h?.jobId||null,
       hazardId:editing?h.id:null, fromReportId:fromRep?.id||null, r, leave:leave||draft?.leave||null, items:di.list, itemsDropped:di.dropped,
       newHzId:editing?null:newHz.id, newHzTried:editing?false:newHz.tried});
     toast(draftMsg(res), res.ok?undefined:"bad");
-    if (res.ok){ ov._keep = false; bar1.stop(); bar2.stop(); closeOverlay(); render(); }
+    if (res.ok){ ov._keep = false; stopBars(); closeOverlay(); render(); }
     return res.ok;
   };
   /* Files that couldn't be uploaded (or didn't fit in the record) on a saved "had to leave": kept on this phone for this tag. */
@@ -7504,7 +7655,7 @@ function redTagPage(j, h, draft, rep){
   let upDone = false; /* this page wrote the R38 upgrade (late "Immediate hazard" message below) */
   const save = async (mode, leave)=>{
     const {r, err} = collect(mode==="leave" || mode==="autoup");
-    if (err){ showEdit(); fieldErr(err.input, err.msg); return; }
+    if (err){ showEdit(); rtErr(err.input, err.msg); return; }
     /* Fresh licence and role. A refusal (account off, role changed, no person chosen) keeps the page open with the reason
        shown. Only when the server can't be reached does "had to leave" keep everything on this phone. */
     if (!(await requireMe())){
@@ -7536,7 +7687,7 @@ function redTagPage(j, h, draft, rep){
     const at = now(), who = u.name||"";
     const leftSite = mode==="leave" ? {at, reason:leave.reason, note:leave.note, by:who, byId:S.userId}
       : draft?.leave ? {at:draft.at, reason:draft.leave.reason, note:draft.leave.note, by:draft.by||"", byId:draft.byId||null} : null;
-    const pendingAll = bar1.pending().concat(bar2.pending());
+    const pendingAll = allPending();
     if (!editing){
       const id = newHz.id;
       /* W1: a retry first checks whether an earlier try already arrived — before any upload, so no file is uploaded for a
@@ -7742,7 +7893,7 @@ function redTagPage(j, h, draft, rep){
       const ok = isImmediate(h), kp = F.kept ? "kept on this phone" : "NOT kept on this phone (storage full or blocked) — don't close this page";
       const already = ok && !upDone ? `Already upgraded to IMMEDIATE by ${h.upgradedToImmediate?.by || "someone else"} — nothing was changed.` : "";
       if (ok && !A.rest){ if (F.key) lsRemove(F.key); if (already) toast(already); return; }
-      ov._keep = false; bar1.stop(); bar2.stop(); closeOverlay();
+      ov._keep = false; stopBars(); closeOverlay();
       const m = ok ? (already || "IMMEDIATE HAZARD recorded (upgrade) — the managers were told.")+" Your other newer changes are below: check them and press Save."
         : !tagOpen(h) ? `This red tag was closed — the IMMEDIATE answer is ${kp}; ask a supervisor.`
         : `IMMEDIATE not recorded yet — ${kp}. Press Save to record it (upgrade to Immediate hazard), or call your supervisor.`;
