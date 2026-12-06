@@ -167,6 +167,13 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
   Access notes by hand.
 - Order of the window rules (Claude, from the owner's "active is always open"): closed job → hidden; active job (driving /
   on site / working, also a cancelled job sent back to working) → open; cancelled → 2 h; in review → hidden.
+- Privacy P1–P5 follow-ups (reviews Dec 2026, none leak more than before): an ordinal after a route number hides the
+  number ("Line 4 2nd floor"); with a province part, a name typed just before it can show ("Elm St, Jane Doe, ON"); a
+  province word inside a name stops the city search ("Mohamed Ab"); "Highway7" written as one word; French streets with
+  no English suffix keep a trailing name ("Rue Principale Jean Tremblay"); a single part before "Canada" is shown as the
+  city even if it is a name; attachment label/note history is shown to everyone (owner to decide like edited notes);
+  maxlength 300 on address fields may block saving an old longer address. SERVER RULES (before the real server): removed
+  note text and old note versions are still downloaded to the technician's phone — hiding is screen-only today.
 - Remove customer addresses from notice texts (found in round 2c): 4498, rtIncompleteNotify, 7339–7362 (old lines).
 - Photos of a filled tag show the customer's name: they follow the same "who may see" rules as the address.
 

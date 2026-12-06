@@ -2603,9 +2603,9 @@ function streetCity(a){
     else if (lotFirst && /^[a-z]/i.test(u)){ si = i; st = u; }
   }
   /* A part after the province / postal-code / "Canada" part is never the city (it may be a name): search up to that part only. */
-  const cityOf = from=>{ let to = parts.length-1, stop = false; for (let i = from; i < parts.length; i++) if (SC_PROV.test(parts[i].replace(SC_POSTAL, "").trim()) || SC_POSTAL.test(parts[i]) || /^canada$/i.test(parts[i])){ to = i; stop = true; break; }
+  const cityOf = from=>{ let to = parts.length-1, stop = false; for (let i = from; i < parts.length; i++) if (SC_PROV.test(parts[i].replace(SC_POSTAL, "").trim()) || SC_POSTAL.test(parts[i]) || /^canada$/i.test(parts[i])){ to = i; stop = !/^canada$/i.test(parts[i]); break; }
     const cands = []; for (let i = to; i >= from; i--){ if (!usable(parts[i])) continue; const u = unit(parts[i]); if (!u || /^\d/.test(u)) continue; const c = clean(u); if (c) cands.push(c); }
-    /* No province / postal-code / "Canada" part and 2+ parts that could be the city: no city (owner, Dec 2026: never risk a name). */
+    /* No province / postal-code part ("Canada" only limits the search) and 2+ parts that could be the city: no city (owner, Dec 2026: never risk a name). */
     return !stop && cands.length > 1 ? "" : (cands[0] || ""); };
   if (si < 0){ /* fail closed: city only — the last part that is not a province / postal code (never the first part: it may be a name) */
     for (let i = parts.length-1; i >= 1; i--){ if (!usable(parts[i])) continue; const c = clean(unit(parts[i])); if (c && !/\d/.test(unit(parts[i]).replace(/\b[a-z]\d[a-z]\s?\d[a-z]\d\b/ig,""))) return c; }
