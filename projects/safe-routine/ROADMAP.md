@@ -309,6 +309,16 @@ show in the office so the management will know."
     retries; the time is always fresh).
   - Canceling a paused gas job may clear the pause without G2 (Cancel has its own rules; "Left unsafe" needs G2+).
   - Question for the owner later (CODE-RULES): does a TSSA gas certificate have an expiry date the app must check?
+- **DONE (Dec 2026)** — built PZ1, fixed PZ2–PZ5, final review "ready to close" (commit e3d673a; tests pz1–pz5 +
+  full suite pass). Follow-ups (do in the R39 round, small):
+  - S1: Resume must refuse if the job was paused again since the screen loaded (Claude's choice: refuse, safe side).
+  - S2: Forward timeline line gets eventAt. S3: "paused" line after a refusal shows the status at pause + own toast.
+  - S4: reset per-attempt values in the transaction; a "resumed" line can be lost if lastPause is overwritten (rare).
+  - S5: supervisor copy of the 3-day notice for older (nv 3) pauses.
+  - Known, accepted: Forward re-tap after an onward forward; Pause refusal repeats until the form is reopened;
+    no pzTick retry for a missing "paused"/"forwarded" line once the form was closed.
+  - Temporary credKind guess (unknown expired credential blocks Forward on gas jobs) is replaced by the credential
+    type field in the R39 round.
 - Open points for later: Time on site per visit (for billing)?
 
 ## Jobs and Projects (owner idea, Dec 2026) — build after R39, BEFORE Payments step 1
