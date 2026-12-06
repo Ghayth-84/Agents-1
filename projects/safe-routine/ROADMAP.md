@@ -107,6 +107,8 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
   who goes to this address. Your photo stays the official record."
   (Wording to be checked by the owner; no code rule is claimed in it.) In the app they are called "3 quick questions":
   each is one question answered with one press of a big button (e.g. IMMEDIATE? [Yes] [No]) — not 3 fast clicks.
+- Access notes (owner, Dec 2026): two fields. "Internal notes" stays office-only. A new "Access notes — the technician
+  sees these" field (gate code, dog, parking) shows to technicians only inside the 24 h window, like the address.
 - Remove customer addresses from notice texts (found in round 2c): 4498, rtIncompleteNotify, 7339–7362 (old lines).
 - Photos of a filled tag show the customer's name: they follow the same "who may see" rules as the address.
 
