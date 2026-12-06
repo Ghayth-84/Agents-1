@@ -155,6 +155,7 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
   reason, utility reference) moves under "More details" and is unchanged. Same stored fields, so R12/R13/R21–R23,
   INCOMPLETE and overdue rules work exactly as before. The customer's name is never typed. Editing a saved red tag and
   the G3 hazard report form are not changed in this step.
+  IMMEDIATE question (owner, Dec 2026): starts EMPTY on a new red tag; the technician must tap Yes or No before saving.
 - Access notes (owner, Dec 2026): two fields. "Internal notes" stays office-only. A new "Access notes — the technician
   sees these" field (gate code, dog, parking) shows to technicians only inside the 24 h window, like the address.
 - Window end (owner, Dec 2026): a cancelled job keeps the address and Call button for the technician for 2 hours after
