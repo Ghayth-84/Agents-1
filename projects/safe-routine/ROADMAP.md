@@ -58,7 +58,7 @@ and never block the tech. Small shops' real tool today is a spreadsheet + a fixe
   - append-only movement log (who, when, van, item, +/−, reason, job); totals computed from it — also fixes the risk
     that an office "Restocked" and a technician's offline edit overwrite each other (one record per person today);
   - job part with source "Van stock" comes off that van when the job closes, with one-tap undo;
-  - negative stock allowed with a warning + a "fix count" list (owner decision pending);
+  - negative stock allowed with a warning + a "fix count" list for the office (owner, Dec 2026);
   - restock list shows WHY ("on hand 2, min 3 → bring 4"); office "Restocked" writes log lines;
   - monthly van count on the phone with reason codes (used not recorded, damaged, lost, found, other);
   - counter purchase on a job: supplier, part, qty, cost, optional receipt photo (never card numbers; LAWYER G5).
@@ -157,6 +157,10 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
 - Removed job notes (owner, Dec 2026): when the office removes a job note (e.g. typed a phone number by mistake), a
   technician sees only "Note removed by the office" — never the removed text. The office keeps the full history (R26:
   nothing is truly deleted).
+- Edited job notes (owner, Dec 2026): technicians see only the current text (marked "edited"); old versions in
+  "Show history" are office-only, like removed notes.
+- Address with no province/postal code (owner, Dec 2026): before the window, when 2 parts could be the city, show the
+  street only (never risk a name). Inside the window the full address shows as usual.
 - Appliance notes (owner, Dec 2026): the equipment "Internal notes" field becomes "Appliance notes (technicians see
   these)": location in the house, quirks, parts. Always visible to technicians, like job notes. A hint says: no customer
   names, phones or gate codes — those go in Access notes. Office staff must move any gate codes already typed there to
