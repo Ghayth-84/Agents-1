@@ -2159,6 +2159,18 @@ function assetUrl(u){
   }catch(e){}
   return "";
 }
+/* RT4: a file-service asset id as returned (text or number); anything else is null. */
+const okAssetId = v=> (typeof v==="string" && v) || (typeof v==="number" && Number.isFinite(v)) ? v : null;
+/* RT4 (W4, ROADMAP grace period): does a file-service link kept in a draft still work? "gone" only for a 404 / 410 answer;
+   "ok" for a 2xx answer; offline, a timeout (4 s), a blocked request or any other answer is "unknown" — the link is then
+   kept (never blocks a save). */
+async function assetCheck(url){
+  if (navigator.onLine===false || !/^https?:/i.test(String(url||""))) return "unknown";
+  const ac = typeof AbortController==="function" ? new AbortController() : null, tm = ac ? setTimeout(()=>ac.abort(), 4000) : null;
+  try{ const r = await fetch(url, {method:"HEAD", cache:"no-store", signal:ac?.signal}); return r.status===404 || r.status===410 ? "gone" : r.ok ? "ok" : "unknown"; }
+  catch(e){ return "unknown"; }
+  finally{ if (tm) clearTimeout(tm); }
+}
 /* Photos are scaled down (longest side 1600 px) and saved as JPEG (quality 0.8) before inlining. null if the browser can't decode it. */
 async function shrinkImage(file){
   if (!/^image\/(jpeg|png|webp|bmp)$/i.test(file.type||"")) return null;
@@ -2179,7 +2191,7 @@ async function uploadFile(file){
   const bad = fileProblem(file); if (bad){ toast(bad, "bad"); return null; }
   let assetErr = null;
   if (assets){
-    try{ const up = await assets.upload(file); const u = up && !/^blob:/i.test(String(up.url||"")) ? assetUrl(up.url) : ""; if (u) return {url:u, assetId:up.id||null}; throw new Error("upload returned no usable URL"); }
+    try{ const up = await assets.upload(file); const u = up && !/^blob:/i.test(String(up.url||"")) ? assetUrl(up.url) : ""; if (u) return {url:u, assetId:okAssetId(up.id)}; throw new Error("upload returned no usable URL"); }
     catch(e){ console.error(e); assetErr = e; }
   }
   const tooBig = n=> mode==="live" && n > MAX_INLINE;
@@ -2800,11 +2812,13 @@ const isV2 = h=> !!h && h.rtv===2;
 const RT_ATT_LABELS = ["Tag front","Tag back","Close-up","Far / wide","Appliance nameplate","Gas valve (closed)","Meter / main shut-off","Other"];
 const TAG_PHOTO_LABELS = new Set(["Tag front","Tag back","Close-up"]);
 /* Red tag description when nothing was typed and a Tag front photo is really in the stored record (owner, Dec 2026). Added
-   only when the record is built (create / edit save) — never in a draft. RT_TAG_DESC_OLD: the text of the first quick-screen
-   build; a draft that holds either text is put back with an empty description. */
+   only when the record is built (create / edit save) — never in a draft. A draft or a page that holds this text is put back
+   with an empty description, and typing exactly this text counts as typing nothing. RT4: the wording of the first test build
+   ("See photo of the paper tag.") never reached real records (ROADMAP "History wording"), so it is ordinary typed text. */
 const RT_TAG_DESC = "(no description typed — see tag photo)";
-const RT_TAG_DESC_OLD = "See photo of the paper tag.";
-const isTagDesc = v=> { const t = String(v||"").trim(); return t===RT_TAG_DESC || t===RT_TAG_DESC_OLD; };
+const isTagDesc = v=> String(v||"").trim()===RT_TAG_DESC;
+/* RT4: "no real text" — empty, or only the fallback text. */
+const noDescTxt = v=> !String(v||"").trim() || isTagDesc(v);
 /* A Tag front photo in a record's (current) attachments — uploaded, not just waiting on the phone. */
 const hasFrontAtt = atts=> curAtts(atts).some(a=> a.kind==="photo" && a.label==="Tag front");
 /* History / timeline words for a description set or removed by the "photo decides" rule (not typed by the editor). */
@@ -4990,6 +5004,7 @@ function jobReadings(j, s){
    (saveAttachments, after the person and permission checks). opts.labels: label choices (red tag); opts.defaultLabel;
    opts.textarea: where Speak-to-write types (else it adds a Text item). */
 const attKind = t=> /^image\//i.test(t||"") ? "photo" : /^video\//i.test(t||"") ? "video" : /^audio\//i.test(t||"") ? "audio" : "file";
+const ATT_KINDS = new Set(["photo","video","audio","file"]);
 const KIND_ICON = {photo:"camera", video:"image", audio:"mic", file:"file", text:"pencil"};
 const SPEAK_NA = "Speak-to-write isn't available here — use your keyboard's microphone button.";
 /* Add bars that are recording or listening right now. sweepRecorders stops any that are no longer on screen (all=true:
@@ -5018,9 +5033,9 @@ function addBar(opts){
   const draw = ()=>{
     list.innerHTML = "";
     items.forEach(it=>{
-      const name = it.kind==="text" ? "Text" : (it.file.name||"File");
+      const name = it.kind==="text" ? "Text" : (it.file?.name || it.name || "File");
       const r = el(`<div class="attitem" data-kind="${esc(it.kind)}">
-        <div class="row between" style="gap:8px">${it.preview?`<img class="prev" src="${esc(it.preview)}" alt="">`:icon(KIND_ICON[it.kind]||"file","sm")}<span style="flex:1;min-width:0;word-break:break-all"><b>${esc(name)}</b>${it.file?` <span class="hint">${(it.file.size/1048576).toFixed(1)} MB</span>`:""}</span><button type="button" class="btn ghost sm" data-rm>Remove</button></div>
+        <div class="row between" style="gap:8px">${it.preview?`<img class="prev" src="${esc(it.preview)}" alt="">`:icon(KIND_ICON[it.kind]||"file","sm")}<span style="flex:1;min-width:0;word-break:break-all"><b>${esc(name)}</b>${it.file?` <span class="hint">${(it.file.size/1048576).toFixed(1)} MB</span>`:it.kind!=="text"?` <span class="hint">uploaded earlier (no copy on this phone)</span>`:""}</span><button type="button" class="btn ghost sm" data-rm>Remove</button></div>
         ${it.kind==="text"?`<textarea class="in" data-text placeholder="Type here…"></textarea>`:""}
         ${labelSel(it)}
         <input class="in" data-note placeholder="Note (optional)"></div>`);
@@ -5106,7 +5121,9 @@ function addBar(opts){
     /* W4: the attachment id (_att) and an earlier upload of the same file (_up) are kept, so a resend reuses the id (a stored
        record is matched by id) and the upload (no second upload — draftItems / draftToItems keep it through a phone draft). */
     addItems: list=>{ const keep = (it, x)=>{ if (x._att) it._att = x._att; if (x._up) it._up = x._up; return it; };
-      (list||[]).forEach(x=>{ if (x.kind==="text") items.push(keep({kind:"text", text:x.text||"", label:x.label||"", note:x.note||""}, x)); else if (x.file){ const kind = attKind(x.file.type); items.push(keep({kind, file:x.file, label:x.label||"", note:x.note||"", preview: kind==="photo" && /^image\/(jpeg|png|webp|gif)$/i.test(x.file.type) ? localBlobUrl(x.file) : null}, x)); } }); draw(); },
+      (list||[]).forEach(x=>{ if (x.kind==="text") items.push(keep({kind:"text", text:x.text||"", label:x.label||"", note:x.note||""}, x)); else if (x.file){ const kind = attKind(x.file.type); items.push(keep({kind, file:x.file, label:x.label||"", note:x.note||"", preview: kind==="photo" && /^image\/(jpeg|png|webp|gif)$/i.test(x.file.type) ? localBlobUrl(x.file) : null}, x)); }
+        /* RT4: a file already uploaded whose copy was too big to keep on this phone — its link alone rebuilds the attachment. */
+        else if (x._up && !x._up.file && ATT_KINDS.has(x.kind)) items.push(keep({kind:x.kind, file:null, name:String(x.name||""), label:x.label||"", note:x.note||"", preview:null}, x)); }); draw(); },
     stop: ()=>{ try{ recState?.stop(); }catch(e){} try{ dict?.stop(); }catch(e){} },
   };
 }
@@ -5119,10 +5136,17 @@ async function saveAttachments(items){
     const a0 = it._att || (it._att = {id:uid("att")});
     const base = {id:a0.id, kind:it.kind, label:it.label||"", note:String(it.note||"").trim(), at:now(), by:me()?.name||"", byId:S.userId||null};
     if (it.kind==="text"){ const t = String(it.text||"").trim(); if (t) saved.push(Object.assign(base, {text:t})); continue; }
-    const up = it._up && it._up.file===it.file ? it._up.up : await uploadFile(it.file); if (!up){ failed++; failedItems.push(it); continue; }
+    let up = it._up && (it._up.file||null)===(it.file||null) ? it._up.up : null;
+    const nm = String(it.file?.name || it.name || "");
+    /* RT4 (W4): a link kept in a phone draft is checked once before it is linked again. Gone (404 / 410: e.g. deleted by the
+       server cleanup) -> the phone copy is uploaded instead; with no phone copy the item fails (never a dead link in the record). */
+    if (up && it._up.fromDraft){ const st = await assetCheck(up.url);
+      if (st==="gone"){ it._up = null; up = null; if (!it.file) toast(`“${nm||"A file"}” is no longer on the file service and this phone has no copy of it. Remove it and add it again.`, "bad"); }
+      else if (st==="ok") delete it._up.fromDraft; }
+    if (!up && it.file){ up = await uploadFile(it.file); if (up) it._up = {file:it.file, up, type:String(it.file.type||"")}; }
+    if (!up){ failed++; failedItems.push(it); continue; }
     /* type: the type of the file really uploaded (a draft keeps a smaller copy of a photo, possibly in another format). */
-    if (!(it._up && it._up.file===it.file)) it._up = {file:it.file, up, type:String(it.file.type||"")};
-    saved.push(Object.assign(base, {url:up.url, assetId:up.assetId, contentType:String(it._up.type ?? it.file.type ?? ""), name:String(it.file.name||"")}));
+    saved.push(Object.assign(base, {url:up.url, assetId:up.assetId, contentType:String(it._up.type ?? it.file?.type ?? ""), name:nm}));
   }
   return {saved, failed, failedItems};
 }
@@ -5743,15 +5767,16 @@ async function draftItems(items){
   /* RT3 (W2): a file already uploaded to the file service keeps its upload result (the same URL / asset id a record stores),
      so "Send saved red tag" links it instead of uploading it again (no orphan file with the customer's name on it). Only a
      file-service URL is kept: a photo stored inline (data URL, no file service) has no server file to reuse. */
-  const upd = it=>{ const u = it._up && it.file && it._up.file===it.file ? it._up.up : null; const url = u ? assetUrl(u.url) : "";
-    return url ? {up:{url, assetId: typeof u.assetId==="string" && u.assetId ? u.assetId : null, type:String(it._up.type ?? it.file.type ?? "")}} : {}; };
+  const upd = it=>{ const u = it._up && (it._up.file||null)===(it.file||null) ? it._up.up : null; const url = u ? assetUrl(u.url) : "";
+    return url ? {up:{url, assetId:okAssetId(u.assetId), type:String(it._up.type ?? it.file?.type ?? "")}} : {}; };
   for (const it of items||[]){
     if (it.kind==="text"){ if (String(it.text||"").trim()) list.push(Object.assign({kind:"text", text:it.text, label:it.label||"", note:it.note||""}, aid(it))); continue; }
     let url = null;
-    try{ url = await shrinkImage(it.file); }catch(e){ url = null; }
+    if (it.file){ try{ url = await shrinkImage(it.file); }catch(e){ url = null; } }
     if (!url && it.file && it.file.size <= RT_DRAFT_MAX){ try{ url = await new Promise((res, rej)=>{ const r = new FileReader(); r.onload=()=>res(r.result); r.onerror=()=>rej(r.error); r.readAsDataURL(it.file); }); }catch(e){ url = null; } }
     if (typeof url==="string" && /^data:[^;,]*;base64,/.test(url) && url.length <= RT_DRAFT_MAX*1.4) list.push(Object.assign({kind:it.kind, url, type:url.slice(5, url.indexOf(";")), name:String(it.file?.name||"file"), label:it.label||"", note:it.note||""}, aid(it), upd(it)));
-    else dropped++;
+    /* RT4: no copy fits on the phone, but the file is already uploaded: the link alone is kept (it rebuilds the attachment). */
+    else { const u = upd(it); if (u.up && ATT_KINDS.has(it.kind)) list.push(Object.assign({kind:it.kind, name:String(it.file?.name || it.name || "file"), label:it.label||"", note:it.note||""}, aid(it), u)); else dropped++; }
   }
   return {list, dropped};
 }
@@ -5761,8 +5786,10 @@ function rtKeepDraft(d){
   d.mode = mode==="preview" ? "preview" : "live";
   const put = x=>{ try{ localStorage.setItem(key, JSON.stringify(x)); return true; }catch(e){ return false; } };
   if (put(d)) return {ok:true, key, dropped:d.itemsDropped||0};
-  const n = (d.items||[]).filter(x=>x.kind!=="text").length;
-  d.items = (d.items||[]).filter(x=>x.kind==="text"); d.itemsDropped = (d.itemsDropped||0)+n;
+  /* RT4: an item that is only a file-service link (no file copy) is tiny and is kept, so its upload is not orphaned. */
+  const small = x=> x.kind==="text" || (!x.url && !!x.up);
+  const n = (d.items||[]).filter(x=>!small(x)).length;
+  d.items = (d.items||[]).filter(small); d.itemsDropped = (d.itemsDropped||0)+n;
   return put(d) ? {ok:true, key, dropped:d.itemsDropped} : {ok:false, dropped:0};
 }
 /* Draft items back to Add-bar items (files rebuilt from their data URLs). */
@@ -5770,12 +5797,19 @@ function draftToItems(list){
   /* W4: the attachment id kept in the draft is put back (_att), so the upload reuses it and a stored record is matched by it. */
   const withId = (it, x)=> SAFE_ID.test(String(x.attId||"")) ? Object.assign(it, {_att:{id:String(x.attId)}}) : it;
   /* RT3 (W2): the upload result kept in the draft is put back (_up, tied to the rebuilt file), so it is not uploaded again. */
+  /* RT4 (W4): fromDraft — the link is checked once before it is linked again (saveAttachments). */
   const withUp = (it, x)=>{ const u = x.up && typeof x.up==="object" ? x.up : null, url = u ? assetUrl(u.url) : "";
-    if (url && it.file) it._up = {file:it.file, up:{url, assetId: typeof u.assetId==="string" && u.assetId ? u.assetId : null}, type:String(u.type||it.file.type||"")};
+    if (url) it._up = {file:it.file||null, up:{url, assetId:okAssetId(u.assetId)}, type:String(u.type||it.file?.type||""), fromDraft:true};
     return it; };
   return (list||[]).map(x=>{
+    if (!x || typeof x!=="object") return null;
     if (x.kind==="text") return withId(Object.assign({}, x), x);
     if (x.file) return x; /* already a file (an edit opened right after a late create — rtLateEdit) */
+    /* RT4: a link-only item handed straight from rtLateEdit (its link is checked again here, like any draft link). */
+    if (x._up && typeof x._up==="object"){ const url = assetUrl(x._up.up?.url); if (!url || !ATT_KINDS.has(x.kind)) return null;
+      return Object.assign({}, x, {file:null, _up:{file:null, up:{url, assetId:okAssetId(x._up.up?.assetId)}, type:String(x._up.type||""), fromDraft:x._up.fromDraft===true}}); }
+    /* RT4: only the link was kept (the file was too big for the phone): the link alone rebuilds the attachment. */
+    if (!x.url){ if (!ATT_KINDS.has(x.kind)) return null; const it = withUp(withId({kind:x.kind, label:x.label, note:x.note, file:null, name:String(x.name||"file")}, x), x); return it._up ? it : null; }
     try{ const bin = atob(String(x.url).slice(String(x.url).indexOf(",")+1)); const a = new Uint8Array(bin.length); for (let i=0; i<bin.length; i++) a[i] = bin.charCodeAt(i);
       return withUp(withId({kind:x.kind, label:x.label, note:x.note, file:new File([a], x.name||"file", {type:x.type||""})}, x), x); }catch(e){ console.error(e); return null; }
   }).filter(Boolean);
@@ -7223,14 +7257,14 @@ function rtNewer(sv, r, items, leftSite){
   const txt = v=> String(v||"").trim();
   /* W4: an item without an id (e.g. a draft kept before ids were kept) is matched by its content only when exactly one stored
      attachment and exactly one item look the same; otherwise it is treated as new (uploaded) — never dropped silently. */
-  const same = (a, it)=> a.kind===it.kind && txt(a.label)===txt(it.label) && txt(a.note)===txt(it.note) && (it.kind==="text" ? txt(a.text)===txt(it.text) : txt(a.name)===txt(it.file?.name));
+  const same = (a, it)=> a.kind===it.kind && txt(a.label)===txt(it.label) && txt(a.note)===txt(it.note) && (it.kind==="text" ? txt(a.text)===txt(it.text) : txt(a.name)===txt(it.file?.name ?? it.name));
   const noId = (items||[]).filter(x=>!x._att?.id);
   const newItems = (items||[]).filter(it=>{
     let m = null;
     if (it._att?.id) m = svAtts.find(a=> a && !used.has(a.id) && a.id===it._att.id) || null;
     else {
       const c = svAtts.filter(a=> a && !used.has(a.id) && same(a, it));
-      const twins = noId.filter(x=> x.kind===it.kind && txt(x.label)===txt(it.label) && txt(x.note)===txt(it.note) && (it.kind==="text" ? txt(x.text)===txt(it.text) : txt(x.file?.name)===txt(it.file?.name))).length;
+      const twins = noId.filter(x=> x.kind===it.kind && txt(x.label)===txt(it.label) && txt(x.note)===txt(it.note) && (it.kind==="text" ? txt(x.text)===txt(it.text) : txt(x.file?.name ?? x.name)===txt(it.file?.name ?? it.name))).length;
       m = c.length===1 && twins===1 ? c[0] : null;
     }
     if (!m) return true;
@@ -7262,8 +7296,8 @@ async function rtLateEdit(j, hz, newer, o){
     +(eqLocked ? " The appliance can't be changed on a recorded red tag — record a new red tag for the other appliance." : "")
     +(newer.attLbl ? " Check the labels / notes of the attachments already sent." : "");
   const full = Object.assign({}, ed, {key:res.ok ? res.key : null, kept:!!res.ok, lateMsg:msg, autoLeave:auto ? {reason:o.leftSite.reason, note:o.leftSite.note} : null, leaveTold:!!o.leaveTold,
-    items:newer.newItems.map(it=> Object.assign(it.kind==="text" ? {kind:"text", text:it.text||"", label:it.label||"", note:it.note||""} : {kind:it.kind, file:it.file, label:it.label||"", note:it.note||""},
-      it._att ? {_att:it._att} : {}, it.kind!=="text" && it._up && it._up.file===it.file ? {_up:it._up} : {}))});
+    items:newer.newItems.map(it=> Object.assign(it.kind==="text" ? {kind:"text", text:it.text||"", label:it.label||"", note:it.note||""} : {kind:it.kind, file:it.file||null, name:String(it.name||""), label:it.label||"", note:it.note||""},
+      it._att ? {_att:it._att} : {}, it.kind!=="text" && it._up && (it._up.file||null)===(it.file||null) ? {_up:it._up} : {}))});
   /* W5 (lead decision, safety-increasing): a newer "Immediate hazard" is written at once through the normal edit save (the
      stored values + the higher level only, lenient), so the managers are told even if this page is then closed. The other
      newer changes are opened after it for the person to check. The phone copy (full) is kept until that is saved. */
@@ -7374,7 +7408,7 @@ function redTagPage(j, h, draft, rep){
         <div class="grid g2">
           <div class="field"><label>Appliance</label><select name="equipmentId" ${lockCore?"disabled":""}>${eqSel&&lockCore?"":`<option value="">Not linked</option>`}${eqList.map(e=>`<option value="${esc(e.id)}" ${eqSel===e.id?"selected":""}>${esc(equipmentLabel(e))}</option>`).join("")}${eqSel && !eqList.some(e=>e.id===eqSel)?`<option value="${esc(eqSel)}" selected>(unknown — ${esc(eqSel)})</option>`:""}</select></div>
           <div class="field"><label>Hazard level *</label><select name="level" ${lockCore&&!canUpLevel?"disabled":""}>${editing?"":`<option value="" selected>Choose…</option>`}<option value="immediate" ${editing&&st.hazardLevel==="immediate"?"selected":""}>Immediate hazard</option><option value="not_immediate" ${editing&&st.hazardLevel==="not_immediate"?"selected":""}>No immediate hazard</option></select></div>
-          <div class="field" style="grid-column:1/-1"><label>What did you find? <span data-descstar>*</span></label><textarea name="description" placeholder="Objective observations only."></textarea>${editing?(isTagDesc(st.description)?`<div class="hint" data-desctag>Saved as “${esc(RT_TAG_DESC)}”. It stays while a Tag front photo is in the record — type here to replace it.</div>`:""):`<div class="hint" data-descopt hidden>A Tag front photo is added, so this can stay empty — then “${esc(RT_TAG_DESC)}” is saved.</div>`}</div>
+          <div class="field" style="grid-column:1/-1"><label>What did you find? <span data-descstar>*</span></label><textarea name="description" placeholder="Objective observations only."></textarea>${editing?(isTagDesc(st.description)?`<div class="hint" data-desctag>Saved as “${esc(String(st.description).trim())}”. It stays while a Tag front photo is in the record — type here to replace it.</div>`:""):`<div class="hint" data-descopt hidden>A Tag front photo is added, so this can stay empty — then “${esc(RT_TAG_DESC)}” is saved.</div>`}</div>
           <div class="field"><label>Code clause (CSA B149.1 / regulation)</label><input name="codeRef" placeholder="e.g. B149.1 clause …" value="${esc(st.codeRef)}"></div>
           <label class="check" style="align-self:end"><input type="checkbox" name="tssa" ${st.tssaNotified?"checked":""}><span>TSSA notified (CO poisoning, asphyxiation, explosion or fire may be gas-related)</span></label>
         </div>
@@ -7628,7 +7662,9 @@ function redTagPage(j, h, draft, rep){
     const r = {rtv:2, tagOutcome:radio("outcome"), noTagReason:b.noTagReason.value, noTagNote:b.noTagNote.value.trim(), equipmentId:b.equipmentId.value||null,
       hazardLevel:b.level.value==="not_immediate"?"not_immediate":(b.level.value==="immediate" || editing)?"immediate":"", description:b.description.value.trim(), codeRef:b.codeRef.value.trim(), tssaNotified:b.tssa.checked, shutoff:sh, told};
     if (r.tagOutcome!=="not_attached"){ r.noTagReason = ""; r.noTagNote = ""; }
-    /* An empty description stays empty here (drafts, late edits): RT_TAG_DESC is added only when the record is built. */
+    /* An empty description stays empty here (drafts, late edits): RT_TAG_DESC is added only when the record is built.
+       RT4 (W2): typing exactly RT_TAG_DESC counts as typing nothing — on create and on edit alike — so the photo decides. */
+    if (isTagDesc(r.description)) r.description = "";
     if (lockCore){ r.hazardLevel = canUpLevel && tagOpen(h) && h.hazardLevel==="not_immediate" && b.level.value==="immediate" ? "immediate" : h.hazardLevel; r.equipmentId = h.equipmentId||null; if (r.tagOutcome==="none_needed" && h.tagOutcome!=="none_needed") r.tagOutcome = h.tagOutcome||""; }
     return {r, err};
   };
@@ -7650,7 +7686,7 @@ function redTagPage(j, h, draft, rep){
       .concat(repAtts).concat(allPending().map(it=>({kind:it.kind, label:it.label, note:it.note})));
     const c = Object.assign({}, h||{}, r, rtMapped(r), {attachments:atts});
     /* Preview only: the save adds RT_TAG_DESC only if the Tag front photo is really uploaded into the record. */
-    if (!String(c.description||"").trim() && hasFrontAtt(atts)) c.description = RT_TAG_DESC;
+    if (noDescTxt(c.description)) c.description = hasFrontAtt(atts) ? RT_TAG_DESC : "";
     return c;
   };
   /* A field under the folded "More details" is opened before it is shown (an error, or a missing part). */
@@ -7670,11 +7706,12 @@ function redTagPage(j, h, draft, rep){
     try{ x.focus({preventScroll:true}); }catch(e){}
   };
   const showEdit = ()=>{ $("[data-edit]", b).hidden = false; $("[data-confirm]", b).hidden = true; $("[data-mfe]", b).hidden = false; $("[data-mfc]", b).hidden = true; };
+  let lastMiss = []; /* the missing items of the last "Review and save" (for "Go back and fix") */
   const showConfirm = ()=>{
     if (lvlMissing()){ askLvl(); return; }
     const {r, err} = collect(false);
     if (err){ showEdit(); rtErr(err.input, err.msg); return; }
-    const c = candidate(r), miss = rtMissing(c);
+    const c = candidate(r), miss = rtMissing(c); lastMiss = miss;
     const mk = new Set(miss.map(m=>m.k));
     $$(".rtsec", b).forEach(sec=> sec.classList.toggle("miss", mk.has(sec.dataset.sec)));
     { const tq = $('[data-qsec="tag"]', b); if (tq) tq.classList.toggle("miss", mk.has("photos")); }
@@ -7701,6 +7738,10 @@ function redTagPage(j, h, draft, rep){
   $("[data-back]", b).addEventListener("click", ()=>{
     showEdit();
     let first = $(".rtsec.miss", b);
+    /* RT4: "notice affixed to the appliance" (R20, "not attached") can't be fixed on this page: when it is the only missing
+       item of "what happened", go to the next part that is missing instead (if there is one). */
+    if (first && first.dataset.sec==="outcome" && lastMiss.filter(m=> m.k==="outcome").every(m=> /^notice affixed to the appliance/.test(String(m.t||"")))){
+      const nx = $$(".rtsec.miss", b).find(x=> x.dataset.sec!=="outcome"); if (nx) first = nx; }
     /* New red tag: a missing photo of the tag is added on the quick screen's Tag front bar (labelled "Tag front"), not in
        section 3 (whose bar adds "Other"). */
     /* "What happened" (and its reason) goes to question 4; "hazard description" goes to the quick note (RT3). */
@@ -7717,7 +7758,7 @@ function redTagPage(j, h, draft, rep){
   $("[data-whosel]", b).addEventListener("change", e=>{ if (setUser(e.target.value)) $("[data-who]", b).hidden = true; });
   /* A new red tag's draft: its Tag front / Tag back photos go back to the quick screen, the rest to section 3. */
   if (draft?.items?.length){
-    const di = draftToItems(draft.items), tagOf = it=> !editing && it.file && attKind(it.file.type)==="photo" ? it.label : "";
+    const di = draftToItems(draft.items), tagOf = it=> !editing && it.kind!=="text" && (it.file ? attKind(it.file.type) : it.kind)==="photo" ? it.label : "";
     const pick = l=> di.filter(it=> tagOf(it)===l);
     if (pick("Tag front").length) barF.addItems(pick("Tag front"));
     if (pick("Tag back").length) barB.addItems(pick("Tag back"));
@@ -7820,7 +7861,7 @@ function redTagPage(j, h, draft, rep){
         if (keepItems.length) rec.uploadFailedCount = keepItems.length;
         /* Owner, Dec 2026: nothing typed + a Tag front photo really in this record (uploaded) -> RT_TAG_DESC. Only here (and on
            the edit save), never in a draft. */
-        if (!String(rec.description||"").trim() && hasFrontAtt(rec.attachments)) rec.description = RT_TAG_DESC;
+        if (noDescTxt(rec.description)) rec.description = hasFrontAtt(rec.attachments) ? RT_TAG_DESC : "";
         const miss = rtMissing(rec); rec.incomplete = miss.length>0; rec.missingAtSave = miss.map(m=>m.t);
         const wr = await createDocR("hazards/"+id, rec, mode==="leave", newHz.tried); newHz.tried = true;
         if (!wr.ok){ if (mode==="leave") await keepDraft(r, leave); return; }
@@ -7830,7 +7871,7 @@ function redTagPage(j, h, draft, rep){
          and describe the record actually stored. What this try has that the stored one hasn't (newer) is offered as an edit. */
       const late = !!sv;
       /* The stored record got RT_TAG_DESC from its Tag front photo: an empty description on this try is the same answer. */
-      const rCmp = late && !r.description && isTagDesc(sv.description) && hasFrontAtt(sv.attachments) ? Object.assign({}, r, {description:sv.description}) : r;
+      const rCmp = late && noDescTxt(r.description) && isTagDesc(sv.description) && hasFrontAtt(sv.attachments) ? Object.assign({}, r, {description:sv.description}) : r;
       const newer = late ? rtNewer(sv, rCmp, pendingAll, leftSite) : null;
       if (late){ rec = Object.assign({}, sv); keepItems = []; }
       const imm = rec.hazardLevel==="immediate";
@@ -7867,7 +7908,10 @@ function redTagPage(j, h, draft, rep){
     /* An older record that is being changed is saved in the new format: its converted values go with it. */
     if (!isV2(h) && userKeys.length) KEYS.forEach(k=>{ if (!wkeys.includes(k) && canonJ(open[k])!==raw0[k]) wkeys.push(k); });
     wkeys = wkeys.filter(k=> !sameVal(h[k], next[k]));
-    const clash = wkeys.filter(k=> canonJ(h[k])!==raw0[k]);
+    /* RT4 (W3): a description that is "no real text" on both sides (empty or RT_TAG_DESC — an automatic "photo decides"
+       change by another save) is not a clash: the text this person typed is never wiped by an automatic change. */
+    const desc0 = (()=>{ try{ return JSON.parse(raw0.description); }catch(e){ return null; } })();
+    const clash = wkeys.filter(k=> canonJ(h[k])!==raw0[k] && !(k==="description" && noDescTxt(h.description) && noDescTxt(desc0)));
     if (clash.length){
       /* Show the newer values for those fields; other changes on the page stay. Saving again writes what is then shown. */
       const ks = rtGroupKeys(clash);
@@ -7906,6 +7950,11 @@ function redTagPage(j, h, draft, rep){
        attachments with one id would share the label / remove controls. */
     const haveIds = new Set(objList(h.attachments).map(a=> a && a.id).filter(Boolean));
     const pendingNew = pendingAll.filter(it=> !(it._att?.id && haveIds.has(it._att.id)));
+    /* RT4: a skipped item whose label / note differs from the stored attachment is NOT applied (the stored one may have been
+       corrected by someone else since; a phone copy never overwrites it): the person is told to check it in the saved list. */
+    const dupDiff = pendingAll.filter(it=> it._att?.id && haveIds.has(it._att.id)).filter(it=>{ const a = objList(h.attachments).find(a=> a && a.id===it._att.id);
+      return a && !a.removed && (String(a.label||"")!==String(it.label||"") || String(a.note||"").trim()!==String(it.note||"").trim()); });
+    if (dupDiff.length) toast(`${dupDiff.length} file(s) were already in the record, with another label or note — the record keeps its own. Check the labels in the saved attachments and change them there if needed.`, "bad");
     const up = await saveAttachments(pendingNew);
     if (up.failed && mode!=="leave"){ toast(`${up.failed} file(s) couldn't be uploaded.${RT_KEEP} Remove them or try again.`, "bad"); return; }
     let keepItems = up.failedItems||[];
@@ -7928,11 +7977,19 @@ function redTagPage(j, h, draft, rep){
     /* "The photo decides" (owner, Dec 2026), on every edit save of any record: with no real description typed, RT_TAG_DESC is
        there exactly when a Tag front photo is in the record's current attachments after this save — added if there is one,
        removed if it was removed or relabelled. A stored value that already follows the rule is not written again ("Nothing
-       was changed" stays). The change is marked as automatic in the history (auto), not as typed by this person. */
+       was changed" stays). The change is marked as automatic in the history (auto), not as typed by this person.
+       RT4 (W1, ROADMAP "History wording"): when this person deleted a real typed description, the history and the timeline
+       name THEM as deleting it (a normal change); if the app then adds RT_TAG_DESC, that is a second, separate "set
+       automatically" note (descAuto). "Removed automatically" is used only when the stored text was RT_TAG_DESC. */
+    let descAuto = null;
     { const after = Object.assign({}, h, patch), typed = String(after.description||"").trim();
       if (!typed || isTagDesc(typed)){
         const want = hasFrontAtt(after.attachments) ? RT_TAG_DESC : "";
-        if (String(h.description||"").trim()===want){ delete patch.description; delete changes.description; }
+        if (!noDescTxt(h.description)){
+          patch.description = want; changes.description = {from:h.description??null, to:""};
+          if (want) descAuto = {from:"", to:want, auto:true};
+        }
+        else if (String(h.description||"").trim()===want){ delete patch.description; delete changes.description; }
         else { patch.description = want; changes.description = {from:h.description??null, to:want, auto:true}; }
       } }
     if (leftSite) patch.leftSite = leftSite;
@@ -7947,6 +8004,7 @@ function redTagPage(j, h, draft, rep){
     }
     if (!Object.keys(patch).length && !keepItems.length){ finishOk(); closeOverlay(); toast("Nothing was changed."); return; }
     const hist = {at, by:who, byId:S.userId, changes, attAdded:added.length, attChanged, leftSite:!!leftSite};
+    if (descAuto) hist.descAuto = descAuto;
     if (upgrade) hist.note = "UPGRADED TO IMMEDIATE HAZARD (was: no immediate hazard)";
     if (startedBy){ hist.startedBy = startedBy.name; hist.startedById = startedBy.id; }
     patch.history = objList(h.history).concat([hist]);
@@ -7958,7 +8016,7 @@ function redTagPage(j, h, draft, rep){
     finishOk();
     const logId = (h.jobId && jobById(h.jobId)) ? h.jobId : (j?.id || null);
     const kept = await keepFiles(keepItems, h.id, logId, at, who);
-    const what = Object.keys(changes).map(k=> changes[k]?.auto===true ? rtAutoTxt(changes[k]) : RT_FIELD_NAMES[k]||k);
+    const what = Object.keys(changes).map(k=> changes[k]?.auto===true ? rtAutoTxt(changes[k]) : RT_FIELD_NAMES[k]||k).concat(descAuto ? [rtAutoTxt(descAuto)] : []);
     if (logId) await logEvent(logId, "hazard", {note:`Red tag details changed by ${who}${what.length?": "+what.join(", "):""}${added.length?` · ${added.length} attachment(s) added`:""}${attChanged?` · ${attChanged} attachment(s) edited/removed (kept in history)`:""}${leftSite?" · had to leave the site":""}${startedBy?` · page started by ${startedBy.name}`:""} · ${miss.length?"still INCOMPLETE":"complete"}`, hazardId:h.id});
     if (reopen){
       const jj = h.jobId ? jobById(h.jobId) : null;
@@ -8124,7 +8182,7 @@ function rtHistoryEl(h){
   const w = el(`<div class="stack tight"></div>`);
   objList(h.history).slice().reverse().forEach(e=>{
     const ch = e.changes && typeof e.changes==="object" ? Object.entries(e.changes) : [];
-    w.appendChild(el(`<div class="note old"><div class="meta">${esc(e.by||"")} · ${esc(fmtDate(e.at))}</div>${e.note?`<div>${esc(e.note)}</div>`:""}${ch.map(([k,v])=>`<div><b>${esc(RT_FIELD_NAMES[k]||k)}:</b> <span class="struck">${esc(shortVal(v?.from))}</span> → ${esc(shortVal(v?.to))}${v?.auto===true?` <i>(${esc(rtAutoTxt(v))})</i>`:""}</div>`).join("")}${Number(e.attAdded)>0?`<div>${Number(e.attAdded)} attachment(s) added</div>`:""}${Number(e.attChanged)>0?`<div>${Number(e.attChanged)} attachment(s) edited or removed</div>`:""}${e.leftSite?`<div>Saved with “I had to leave the site”</div>`:""}${e.startedBy?`<div>Page started by ${esc(e.startedBy)}, saved by ${esc(e.by||"?")}</div>`:""}</div>`));
+    w.appendChild(el(`<div class="note old"><div class="meta">${esc(e.by||"")} · ${esc(fmtDate(e.at))}</div>${e.note?`<div>${esc(e.note)}</div>`:""}${ch.map(([k,v])=>`<div><b>${esc(RT_FIELD_NAMES[k]||k)}:</b> <span class="struck">${esc(shortVal(v?.from))}</span> → ${esc(shortVal(v?.to))}${v?.auto===true?` <i>(${esc(rtAutoTxt(v))})</i>`:""}</div>`).join("")}${e.descAuto && typeof e.descAuto==="object"?`<div><b>${esc(RT_FIELD_NAMES.description||"description")}:</b> <span class="struck">${esc(shortVal(e.descAuto.from))}</span> → ${esc(shortVal(e.descAuto.to))} <i>(${esc(rtAutoTxt(e.descAuto))})</i></div>`:""}${Number(e.attAdded)>0?`<div>${Number(e.attAdded)} attachment(s) added</div>`:""}${Number(e.attChanged)>0?`<div>${Number(e.attChanged)} attachment(s) edited or removed</div>`:""}${e.leftSite?`<div>Saved with “I had to leave the site”</div>`:""}${e.startedBy?`<div>Page started by ${esc(e.startedBy)}, saved by ${esc(e.by||"?")}</div>`:""}</div>`));
   });
   const ah = tagView(h).photos ? attHistoryEl(h.attachments) : null; if (ah) w.appendChild(ah); /* privacy P1: tag photos */
   return w;
