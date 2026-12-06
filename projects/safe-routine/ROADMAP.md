@@ -255,6 +255,23 @@ show in the office so the management will know."
   - A forwarded job keeps its visit time; the new technician must accept nothing — it simply becomes theirs, and both
     the new technician and the office get a notice.
   - Time on site per visit (billing): NOT in this step; the Pause/Resume times are recorded so it can be added later.
+- Owner decisions after build review (Dec 2026):
+  - Forwarded while paused: the new technician's address window is counted from the hand-over (end of the next day),
+    like any paused job. (Replaces "active job = open" above.)
+  - Lost/broken phone with unsent work: owner, supervisor or dispatcher can "Mark as lost" with a typed reason; the
+    timeline records who and when.
+  - G3 is a helper only and decides nothing (owner's company rule): no site-state choice, red tag, left unsafe,
+    Pause, Resume or Forward by a G3. A G2 or higher (the job's supervisor or the office) does these. A G3 can still
+    report a hazard. Whether this matches TSSA scope is NOT checked — it is a company rule, stricter is allowed.
+  - Every Pause sends a short notice to the office (job ref, who, reason — no customer details, no typed note);
+    tapping it opens the job so the office can set the next visit at the same address.
+- Claude's choices after review (owner said "you decide"):
+  - Pause/Resume/Forward need signal (no outbox yet); buttons are disabled offline and typing is kept as a draft.
+  - Forward is refused for any licence mismatch, including company "warning only" settings.
+  - Only a paused job can be forwarded (Pause first = hand-over note is always written).
+  - Owner and supervisor can Resume or clear a pause (e.g. technician left the company).
+  - Notes and photos are allowed while paused; status steps wait for Resume.
+  - A technician whose licence no longer fits can still Pause (reason + note only); the site-state choice needs G2+.
 - Open points for later: Time on site per visit (for billing)?
 
 ## Before publishing
