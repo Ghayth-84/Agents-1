@@ -403,6 +403,7 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 .jt b{font-size:15px}
 .jt span{font-size:11.5px; color:var(--text-faint)}
 .jrow .count{margin:0}
+.jrowday{display:flex; align-items:center; border-bottom:1px solid var(--border)} .jrowday:last-child{border-bottom:0} .jrowday .jrow{border-bottom:0; flex:1; min-width:0} .jrowday .navbtn{margin-right:12px; flex:none} .jrowday .ltx > span{white-space:normal}
 /* Home: big tile buttons (fixed home screen). */
 .tiles{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px}
 .tile{display:flex; flex-direction:column; align-items:flex-start; gap:10px; padding:16px; border-radius:16px; border:1px solid var(--border); background:var(--surface); box-shadow:var(--shadow); color:var(--text); font:inherit; text-align:left; cursor:pointer; position:relative; min-height:96px}
@@ -2530,6 +2531,60 @@ function visibleJobs(){
   if (isField()) return S.jobs.filter(j=>j.technicianId===S.userId);
   return S.jobs.filter(jobInScope);
 }
+/* ---- Customer details: who sees what (privacy build P1 — owner decisions P2–P8, Dec 2026). ONE helper for every screen. ----
+   Office (owner, dispatcher, supervisor) and Solo (P5/P8, own jobs) see the full name, address and phone. The accountant keeps
+   what it had before (name + address, no phone). Technicians (also a G3 helper, and a technician who is a job's named
+   supervisor) see INITIALS only ("L. M."). The full address, Navigate, access notes, the "Call customer" button and red tag
+   photos show only from 24 h before the visit start until the job is done (In review / Closed / Canceled); a job with no
+   valid time only while On site / Working. Otherwise: street and city only, no house or unit number. A technician never sees
+   the number written out (the tel: link still dials it; a web app can't remove it from the phone's call log).
+   NOT SECURITY: this is a need-to-know safeguard on the screen only. Every customer record is still downloaded to the phone.
+   Real protection needs server rules (ROADMAP "Privacy between businesses"). */
+const CUST_WINDOW = 24*3600000;
+const custDone = j=> !!j && (j.status==="completed" || j.status==="completion_review" || !!j.canceled);
+function custWindowOpen(j){
+  if (!j || custDone(j)) return false;
+  const d = j.scheduledAt ? validDate(j.scheduledAt) : null;
+  if (!d) return j.status==="arrived" || j.status==="working";
+  return Date.now() >= d.getTime() - CUST_WINDOW;
+}
+const custFullRole = ()=> !isField() || isSolo();
+const nameInitials = n=>{ const w = String(n||"").trim().split(/\s+/).filter(Boolean).slice(0,2); return w.length ? w.map(x=>x[0].toUpperCase()+".").join(" ") : "?"; };
+/* Street and city only: unit / house numbers and the province / postal code are dropped. */
+function streetCity(a){
+  const UNIT = /^(unit|apt|apartment|suite|ste|rr|po box|p\.o\. box)\b|^#/i;
+  const parts = String(a||"").split(",").map(s=>s.trim()).filter(p=> p && !UNIT.test(p) && !/^#?\d+[a-z]?$/i.test(p));
+  let st = parts[0]||"";
+  for (let k = 0; k < 3; k++) st = st.replace(/^((unit|apt|apartment|suite|ste)\.?\s*\S+|#\s*\S+)\s+/i, "").replace(/^(?!\d+(st|nd|rd|th)\b)[#\d][\w\/-]*\s+/i, "");
+  st = st.replace(/\s+((unit|apt|apartment|suite|ste)\.?\s*|#\s*)\S+$/i, "").trim();
+  const city = (parts[1]||"").replace(/\b[a-z]\d[a-z]\s?\d[a-z]\d\b/i, "").trim();
+  return [st, city].filter(Boolean).join(", ");
+}
+/* j: the job (or null). c: the customer (default: the job's). addr: another address to show (default: the job's site address,
+   or the customer's when there is no job). */
+function custView(j, c, addr){
+  if (c===undefined) c = j ? customerById(j.customerId) : null;
+  const full = custFullRole(), open = full || custWindowOpen(j);
+  const a = String(addr!==undefined ? (addr||"") : j ? (j.siteAddress||"") : (c?.address||""));
+  const phone = String(c?.phone||"").trim(), call = open && !!phone && S.role!=="accountant";
+  return {full, open, name: c ? (full ? String(c.name||"") : nameInitials(c.name)) : "",
+    address: open ? a : streetCity(a), canNav: open && !!a.trim(), navUrl: open && a.trim() ? mapsUrl(a) : "",
+    phone: full && S.role!=="accountant" ? phone : "", canCall: call, tel: call ? "tel:"+phone : "",
+    accessNotes: open ? String(c?.notes||"") : "", photos: open,
+    why: open ? "" : custDone(j) ? "Job done: the full address, map and call button are hidden." : (j && !(j.scheduledAt && validDate(j.scheduledAt))) ? "No visit time: the full address shows when you are on site." : "The full address, map and call button show from 24 hours before the visit."};
+}
+/* A customer outside a job (equipment pages): the most open of this person's jobs for that customer decides. */
+const custViewOf = (c, addr)=> custView(c ? (visibleJobs().find(x=>x.customerId===c.id && custWindowOpen(x)) || null) : null, c||null, addr!==undefined ? addr : (c?.address||""));
+/* Red tag records: the tag's job decides (a filled paper tag in a photo shows the customer's name). */
+const tagView = h=> custView(h?.jobId ? jobById(h.jobId)||null : null, customerById(tagCustomer(h))||null, tagAddress(h));
+const tagAddrShown = h=> tagView(h).address; /* the red tag's address as this person may see it (screens only, not matching) */
+const repAddrShown = r=> custView(r?.jobId ? jobById(r.jobId)||null : null, null, r?.siteAddress||"").address; /* hazard report */
+/* Notice texts never carry a customer name, address or phone: job ref, else the appliance + the customer's initials. */
+function noticeWhere(h){
+  const jj = h?.jobId ? jobById(h.jobId) : null; if (jj?.refNumber) return jj.refNumber;
+  const eq = h?.equipmentId ? equipmentLabel(equipmentById(h.equipmentId)) : "no appliance linked", c = customerById(tagCustomer(h||{}));
+  return c ? `${eq}, customer ${nameInitials(c.name)}` : eq;
+}
 /* R32 / R33 (round 17): safety records go by the licence, not the job title — G2 or higher. A G3 is a helper and reports a
    hazard to the supervisor instead (hazard report). Office people without a licence never record them. */
 const SAFETY_LIC = "G2";
@@ -2709,7 +2764,7 @@ function tagsAt(o){
 function mainOffText(h){
   const so = h.shutoff||{};
   const parts = mainOffKinds(h).map(k=> k==="meter" ? `at the meter / main valve${stepOk(so.at)?" ("+fmtDate(so.at)+")":""}` : `by the gas utility${so.utilityWho?" ("+so.utilityWho+")":""}${stepOk(so.utilityAt)?" "+fmtDate(so.utilityAt):""}`);
-  return `${tagAddress(h)||"This site"}: main gas shut off ${parts.join(" and ")}. Restoring it must be recorded on the red tag.`;
+  return `${tagAddrShown(h)||"This site"}: main gas shut off ${parts.join(" and ")}. Restoring it must be recorded on the red tag.`;
 }
 /* Where a red tag record is shown: its job (Safety tab) if this person can open it, else the appliance, else the customer. */
 function openTag(h){
@@ -2734,7 +2789,7 @@ function siteBanners(list, mini){
   }
   if (off.length) w.appendChild(el(`<div class="rtban gasoff" role="alert">${icon("flame")}<div><b class="big">MAIN GAS OFF</b>${off.map(h=>`<div>${esc(mainOffText(h))}</div>`).join("")}</div></div>`));
   open.forEach(h=>{
-    const b = el(`<div class="rtban" role="alert" tabindex="0">${icon("tag")}<div style="min-width:0"><b class="big">${esc(rtLabel(h))}</b><div>${esc(h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"No appliance linked")} · ${esc(tagAddress(h))}</div><div class="hint">${esc(h.description||"(no description yet)")}</div>${incPill(h)?`<div style="margin-top:4px">${incPill(h)}</div>`:""}</div></div>`);
+    const b = el(`<div class="rtban" role="alert" tabindex="0">${icon("tag")}<div style="min-width:0"><b class="big">${esc(rtLabel(h))}</b><div>${esc(h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"No appliance linked")} · ${esc(tagAddrShown(h))}</div><div class="hint">${esc(h.description||"(no description yet)")}</div>${incPill(h)?`<div style="margin-top:4px">${incPill(h)}</div>`:""}</div></div>`);
     const go = ()=>openTag(h); b.addEventListener("click", go); b.addEventListener("keydown", e=>{ if (e.key==="Enter") go(); });
     w.appendChild(b);
   });
@@ -2808,7 +2863,7 @@ function hzReportBanners(list){
   if (!open.length) return null;
   const w = el(`<div class="stack tight mt rtbanners" data-hzrban></div>`);
   open.forEach(r=>{
-    const b = el(`<div class="rtban" role="alert" tabindex="0">${icon("alert")}<div style="min-width:0"><b class="big">HAZARD REPORTED — WAITING FOR G2/G1</b><div>${esc(r.immediate?"Immediate hazard (reported)":"Not immediate (reported)")} · ${esc(r.equipmentId?equipmentLabel(equipmentById(r.equipmentId)):"No appliance linked")} · ${esc(r.siteAddress||"")}</div><div class="hint">${esc(r.description||"")} — ${esc(r.by||"?")} (G3) · ${esc(fmtDate(r.at))}</div></div></div>`);
+    const b = el(`<div class="rtban" role="alert" tabindex="0">${icon("alert")}<div style="min-width:0"><b class="big">HAZARD REPORTED — WAITING FOR G2/G1</b><div>${esc(r.immediate?"Immediate hazard (reported)":"Not immediate (reported)")} · ${esc(r.equipmentId?equipmentLabel(equipmentById(r.equipmentId)):"No appliance linked")} · ${esc(repAddrShown(r))}</div><div class="hint">${esc(r.description||"")} — ${esc(r.by||"?")} (G3) · ${esc(fmtDate(r.at))}</div></div></div>`);
     const go = ()=>{ const j = jobById(r.jobId); if (j && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j))) openJob(j.id, "safety"); else toast("This report is on a job you can't open. Ask a supervisor.", "bad"); };
     b.addEventListener("click", go); b.addEventListener("keydown", e=>{ if (e.key==="Enter") go(); });
     w.appendChild(b);
@@ -2819,7 +2874,7 @@ function hzReportBanners(list){
 function siteWarnings(o){
   const list = tagsAt(o), out = [];
   list.filter(mainGasOff).forEach(h=> out.push("MAIN GAS OFF — "+mainOffText(h)));
-  list.filter(tagOpen).forEach(h=> out.push(`${rtLabel(h)}: ${h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"no appliance linked"} at ${tagAddress(h)||"this site"} — ${h.description||"(no description)"}.${isV2(h)&&rtMissing(h).length?" INCOMPLETE — "+missingText(h)+".":""} You can still create the job.`));
+  list.filter(tagOpen).forEach(h=> out.push(`${rtLabel(h)}: ${h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"no appliance linked"} at ${tagAddrShown(h)||"this site"} — ${h.description||"(no description)"}.${isV2(h)&&rtMissing(h).length?" INCOMPLETE — "+missingText(h)+".":""} You can still create the job.`));
   return out;
 }
 /* R35 (owner decision, round 18b): gas safety INFO on every path. An open red tag, an open (pending) hazard report or MAIN GAS OFF
@@ -2837,8 +2892,8 @@ const GAS_INFO_TAIL = "(gas work only by licensed gas technicians)";
 function gasSafetyInfo(o, ex){
   const list = tagsAt(o).filter(h=> !ex?.tags?.has(h.id)), out = [], eqName = id=> id ? equipmentLabel(equipmentById(id)) : "no appliance linked";
   list.filter(mainGasOff).forEach(h=> out.push("MAIN GAS OFF — "+mainOffText(h)));
-  list.filter(tagOpen).forEach(h=> out.push(`open red tag (${rtLabel(h)}) — ${eqName(h.equipmentId)} at ${tagAddress(h)||"this site"} — ${h.description||"(no description)"}`));
-  hzReportsNear(o).filter(r=> !ex?.reps?.has(r.id)).forEach(r=> out.push(`hazard reported, waiting for a G2/G1 — ${eqName(r.equipmentId)} at ${r.siteAddress||"this site"} — ${r.description||"(no description)"}`));
+  list.filter(tagOpen).forEach(h=> out.push(`open red tag (${rtLabel(h)}) — ${eqName(h.equipmentId)} at ${tagAddrShown(h)||"this site"} — ${h.description||"(no description)"}`));
+  hzReportsNear(o).filter(r=> !ex?.reps?.has(r.id)).forEach(r=> out.push(`hazard reported, waiting for a G2/G1 — ${eqName(r.equipmentId)} at ${repAddrShown(r)||"this site"} — ${r.description||"(no description)"}`));
   return out;
 }
 /* The info box (null if nothing). Not clickable: no gas action is offered from it. */
@@ -3588,8 +3643,9 @@ function openPalette(){
     const q = input.value.trim().toLowerCase(); items = [];
     const match = (...vals)=> !q || vals.filter(Boolean).some(v=>String(v).toLowerCase().includes(q));
     navFor(S.role).forEach(([k,label,ic])=>{ if (match(label)) items.push({g:"Screens", ic, t:label, s:"", go:()=>go(k)}); });
-    visibleJobs().filter(j=>match(j.refNumber, customerById(j.customerId)?.name, j.siteAddress, userById(j.technicianId)?.name, j.jobType)).slice(0,8)
-      .forEach(j=> items.push({g:"Jobs", ic:isClosed(j)?"archive":"wrench", t:`${j.refNumber} · ${customerById(j.customerId)?.name||""}`, s:`${STATUS[j.status]?.label||j.status} · ${fmtDay(j.scheduledAt)}`, go:()=>openJob(j.id)}));
+    /* Privacy P1: match and show only what custView lets this person see (initials / street for a technician). */
+    visibleJobs().filter(j=>{ const cv = custView(j); return match(j.refNumber, cv.name, cv.address, userById(j.technicianId)?.name, j.jobType); }).slice(0,8)
+      .forEach(j=> items.push({g:"Jobs", ic:isClosed(j)?"archive":"wrench", t:`${j.refNumber} · ${custView(j).name}`, s:`${STATUS[j.status]?.label||j.status} · ${fmtDay(j.scheduledAt)}`, go:()=>openJob(j.id)}));
     if ((!isField() || isSolo()) && S.role!=="accountant") S.customers.filter(c=>match(c.name, c.address, c.phone)).slice(0,6)
       .forEach(c=> items.push({g:"Customers", ic:"contact", t:c.name, s:c.address||"", go:()=>openCustomer(c.id)}));
     if (S.role!=="accountant") S.equipment.filter(e=>match(e.manufacturer, e.model, e.serial, e.type)).slice(0,6)
@@ -3618,11 +3674,11 @@ function statusPill(s){ const st = STATUS[s]||{label:s, c:"slate"}; return `<spa
 function prioPill(p){ return `<span class="pill nodot ${PRIO_C[p]||"slate"}">${esc(cap(p))}</span>`; }
 function kpi(label, num, ic, foot, alert){ return `<div class="card kpi ${alert?"alert":""}"><div class="lbl">${icon(ic,"sm")} ${esc(label)}</div><div class="num">${esc(num)}</div>${foot?`<div class="foot">${esc(foot)}</div>`:""}</div>`; }
 function jobCard(j){
-  const c = customerById(j.customerId), t = userById(j.technicianId), n = jobUnseen(j.id);
+  const cv = custView(j), t = userById(j.technicianId), n = jobUnseen(j.id);
   const hz = openHazards(h=>h.jobId===j.id || (j.equipmentId && h.equipmentId===j.equipmentId)).length;
   const card = el(`<div class="jobcard prio-${esc(j.priority)}" tabindex="0" role="button">
     <div class="t1"><span class="ref">${esc(j.refNumber)}</span><span class="row">${n?`<span class="count" title="New activity">${n} new</span>`:""}${statusPill(j.status)}</span></div>
-    <div><div class="cust">${esc(c?.name||"No customer")}</div><div class="addr">${icon("pin","sm")}<span>${esc(j.siteAddress||"")} · ${esc(cap(j.jobType))}</span></div></div>
+    <div><div class="cust">${esc(cv.name||"No customer")}</div><div class="addr">${icon("pin","sm")}<span>${esc(cv.address)} · ${esc(cap(j.jobType))}</span></div></div>
     <div class="row wrap">${j.canceled?`<span class="pill bad">Canceled</span>`:""}${["high","emergency"].includes(j.priority)?prioPill(j.priority):""}${isLate(j)?`<span class="pill bad">Late</span>`:""}${hz?`<span class="pill bad">${icon("tag","sm")} Red tag</span>`:""}</div>
     <div class="t3"><span class="row small dim">${icon("clock","sm")} ${esc(fmtDate(j.scheduledAt))}</span><span class="row small">${t?avatar(t,"sm")+`<span class="dim">${esc(firstName(t.name))}</span>`:`<span class="pill warn">Unassigned</span>`}</span></div>
   </div>`);
@@ -3638,7 +3694,7 @@ function jobTable(list, emptyMsg){
   if (!list.length) return el(`<div class="card">${emptyState("wrench", emptyMsg||"No jobs.")}</div>`);
   const t = el(`<div class="card pad0"><div class="tablewrap"><table><thead><tr><th>Ref</th><th>When</th><th>Customer</th><th>Technician</th><th>Type</th><th>Status</th></tr></thead><tbody></tbody></table></div></div>`);
   list.forEach(j=>{
-    const tr = el(`<tr class="click"><td class="mono">${esc(j.refNumber)}</td><td>${esc(fmtDate(j.scheduledAt))}</td><td>${esc(customerById(j.customerId)?.name||"—")}</td><td>${esc(userById(j.technicianId)?.name||"Unassigned")}</td><td>${esc(cap(j.jobType))}</td><td>${statusPill(j.status)}</td></tr>`);
+    const tr = el(`<tr class="click"><td class="mono">${esc(j.refNumber)}</td><td>${esc(fmtDate(j.scheduledAt))}</td><td>${esc(custView(j).name||"—")}</td><td>${esc(userById(j.technicianId)?.name||"Unassigned")}</td><td>${esc(cap(j.jobType))}</td><td>${statusPill(j.status)}</td></tr>`);
     tr.addEventListener("click", ()=>openJob(j.id)); $("tbody", t).appendChild(tr);
   });
   return t;
@@ -3735,16 +3791,16 @@ function renderHome(){
     const mine = visibleJobs().filter(j=>!isClosed(j)).sort(byTime);
     const next = mine.find(j=>j.status!=="completion_review");
     if (next){
-      const c = customerById(next.customerId);
+      const cv = custView(next);
       const adv = soloCanFinish(next) ? "Finish & close" : can.advance(next) ? STATUS[next.status].next : "";
       const pulseKey = next.id+"|"+next.status, calm = UPNEXT_PULSED===pulseKey; UPNEXT_PULSED = pulseKey;
       const nj = el(`<div class="upnext compact${calm?" nopulse":""}">
         <div class="row" style="gap:8px;min-width:0"><span class="upnext-tag">${icon("nav","sm")} Up next</span><span class="nxmeta">${esc(fmtDate(next.scheduledAt))} · ${esc(STATUS[next.status]?.label||next.status)}</span>${next.canceled?`<span class="pill bad">Canceled</span>`:""}</div>
-        <div class="nxname">${esc(c?.name||next.refNumber||"")}</div>
-        <div class="nxaddr">${esc(next.siteAddress)}${next.jobType?" · "+esc(cap(next.jobType)):""}</div>
+        <div class="nxname">${esc(cv.name||next.refNumber||"")}</div>
+        <div class="nxaddr">${esc(cv.address)}${next.jobType?" · "+esc(cap(next.jobType)):""}</div>${cv.why?`<div class="hint" data-custwhy>${esc(cv.why)}</div>`:""}
         <div class="nxact"><button class="btn primary lg" id="nxOpen">Open<span class="nxjob"> job</span> ${icon("chev","sm")}</button>${adv?`<button class="btn go lg" id="nxAdv" ${soloCanFinish(next)?"data-online":""}>${esc(adv)}</button>`:""}
-          <a class="roundbtn" href="${esc(mapsUrl(next.siteAddress))}" target="_blank" rel="noopener noreferrer" aria-label="Navigate">${icon("nav")}</a>
-          ${c?.phone?`<a class="roundbtn" href="tel:${esc(c.phone)}" aria-label="Call ${esc(c.phone)}">${icon("phone")}</a>`:""}</div></div>`);
+          ${cv.canNav?`<a class="roundbtn" href="${esc(cv.navUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Navigate">${icon("nav")}</a>`:""}
+          ${cv.canCall?`<a class="roundbtn" href="${esc(cv.tel)}" aria-label="${esc(cv.phone?"Call "+cv.phone:"Call customer")}">${icon("phone")}</a>`:""}</div></div>`);
       $("#nxOpen", nj).addEventListener("click", ()=>openJob(next.id));
       { const nb = $("#nxAdv", nj); nb?.addEventListener("click", withBusy(nb, ()=>advanceJob(next))); }
       $("#nextJob", hero).appendChild(nj);
@@ -3802,13 +3858,13 @@ function renderRedTags(){
     const rb = hzReportBanners(mine); if (rb){ rb.style.marginBottom = "12px"; $(".pagehead", wrap).after(rb); } }
   const draw = ()=>{
     const q = String(S.ui.rtQ||"").trim().toLowerCase();
-    const list = rtList(f).filter(h=>!q || [tagAddress(h), h.description, h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"", customerById(tagCustomer(h))?.name, h.by].filter(Boolean).some(v=>String(v).toLowerCase().includes(q)))
+    const list = rtList(f).filter(h=>!q || (cv=>[cv.address, h.description, h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"", cv.name, h.by])(tagView(h)).filter(Boolean).some(v=>String(v).toLowerCase().includes(q)))
       .sort((a,b)=> (rtAttention(b)-rtAttention(a)) || ts(b.at)-ts(a.at));
     const box = $("#list", wrap); box.innerHTML = "";
     if (!list.length){ box.appendChild(el(`<div class="card">${emptyState("shield", f==="all"?"No red tags recorded.":"Nothing here.")}</div>`)); return; }
     box.appendChild(listRows(list, h=>{
       const past = !tagOpen(h);
-      const r = el(`<button type="button" class="lrow ${past && !rtAttention(h)?"old":""}" style="--c:var(--${tagOpen(h)?"bad":"slate"})"><span class="lic">${icon(mainGasOff(h)?"flame":"tag","sm")}</span><span class="ltx"><b>${esc(tagOpen(h)?rtLabel(h):h.status==="no_tag"?"No red tag needed":"Removed")}${mainGasOff(h)?" · MAIN GAS OFF":""}${noticeOverdue(h)?" · notice overdue":""}</b><span>${esc(h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"No appliance linked")} · ${esc(tagAddress(h)||"site")}</span><span>${esc(h.by||"")} · ${esc(fmtDate(h.at))}${isV2(h)&&rtMissing(h).length?" · INCOMPLETE — "+esc(missingText(h)):""}</span></span>${icon("chev","sm")}</button>`);
+      const r = el(`<button type="button" class="lrow ${past && !rtAttention(h)?"old":""}" style="--c:var(--${tagOpen(h)?"bad":"slate"})"><span class="lic">${icon(mainGasOff(h)?"flame":"tag","sm")}</span><span class="ltx"><b>${esc(tagOpen(h)?rtLabel(h):h.status==="no_tag"?"No red tag needed":"Removed")}${mainGasOff(h)?" · MAIN GAS OFF":""}${noticeOverdue(h)?" · notice overdue":""}</b><span>${esc(h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"No appliance linked")} · ${esc(tagAddrShown(h)||"site")}</span><span>${esc(h.by||"")} · ${esc(fmtDate(h.at))}${isV2(h)&&rtMissing(h).length?" · INCOMPLETE — "+esc(missingText(h)):""}</span></span>${icon("chev","sm")}</button>`);
       r.addEventListener("click", ()=>openTag(h)); return r;
     }));
   };
@@ -3825,18 +3881,23 @@ function listRows(list, rowFn, show){
   return w;
 }
 /* ------------------------------ JOBS (list) ------------------------------ */
-function jobRow(j){
-  const c = customerById(j.customerId); const n = jobUnseen(j.id); const hz = jobHazards(j).length;
+/* withNav (privacy P1, "My day"): a field person's Today list also gets a Navigate button while the full address may be shown. */
+function jobRow(j, withNav){
+  const cv = custView(j); const n = jobUnseen(j.id); const hz = jobHazards(j).length;
   const r = el(`<button type="button" class="jrow"><span class="jt"><b class="mono">${esc(fmtTime(j.scheduledAt))}</b><span>${esc(fmtDay(j.scheduledAt))}</span></span>
-    <span class="ltx"><b>${esc(c?.name||j.refNumber)}${j.priority==="emergency"?` <span class="pill bad">Emergency</span>`:""}${j.canceled?` <span class="pill bad">Canceled</span>`:""}${hz?` <span class="pill bad">Red tag</span>`:""}</b><span>${pathBadge(j)} ${esc(j.refNumber)} · ${esc(j.siteAddress)}</span></span>
+    <span class="ltx"><b>${esc(cv.name||j.refNumber)}${j.priority==="emergency"?` <span class="pill bad">Emergency</span>`:""}${j.canceled?` <span class="pill bad">Canceled</span>`:""}${hz?` <span class="pill bad">Red tag</span>`:""}</b><span>${pathBadge(j)} ${esc(j.refNumber)} · ${esc(cv.address)}</span></span>
     ${n?`<span class="count">${n}</span>`:""}${statusPill(j.status)}</button>`);
-  r.addEventListener("click", ()=>openJob(j.id)); return r;
+  r.addEventListener("click", ()=>openJob(j.id));
+  if (!withNav || !cv.canNav) return r;
+  const w = el(`<div class="jrowday"></div>`); w.appendChild(r);
+  w.appendChild(el(`<a class="btn sm navbtn" href="${esc(cv.navUrl)}" target="_blank" rel="noopener noreferrer" aria-label="${esc("Navigate to "+j.refNumber)}">${icon("nav","sm")}<span class="edl"> Go</span></a>`));
+  return w;
 }
 function renderJobsList(){
   const f = ["today","open","closed","all"].includes(S.ui.jobsF) ? S.ui.jobsF : "today";
   const base = visibleJobs();
   const pick = {today:j=>!isClosed(j) && (todayJob(j) || isLate(j)), open:j=>!isClosed(j), closed:isClosed, all:()=>true};
-  const wrap = el(`<div class="lpage"><div class="pagehead"><div><h1>${isField()?"My jobs":"Jobs"}</h1><div class="sub">Today and open jobs first.</div></div>${can.createJob()?`<button class="btn primary" id="nj">${icon("plus","sm")} New job</button>`:""}</div>
+  const wrap = el(`<div class="lpage"><div class="pagehead"><div><h1>${isField()?"My jobs":"Jobs"}</h1><div class="sub">${isField() && f==="today" ? "My day: today's visits in time order. Go = navigate." : "Today and open jobs first."}</div></div>${can.createJob()?`<button class="btn primary" id="nj">${icon("plus","sm")} New job</button>`:""}</div>
     <input class="in lsearch" id="q" data-nodraft="1" placeholder="Search customer, address, ref…" value="${esc(S.ui.jobsQ||"")}" aria-label="Search jobs">
     <div class="seg lchips">${[["today","Today"],["open","Open"],["closed","Closed"],["all","All"]].map(([k,l])=>`<button data-f="${k}" class="${f===k?"active":""}">${l} <span class="faint">${base.filter(pick[k]).length}</span></button>`).join("")}</div>
     <div id="list"></div></div>`);
@@ -3844,11 +3905,11 @@ function renderJobsList(){
   $$("[data-f]", wrap).forEach(b=>b.addEventListener("click", ()=>{ S.ui.jobsF = b.dataset.f; render(); }));
   const draw = ()=>{
     const q = String(S.ui.jobsQ||"").trim().toLowerCase();
-    const list = base.filter(pick[f]).filter(j=>!q || [j.refNumber, customerById(j.customerId)?.name, j.siteAddress, j.jobType].filter(Boolean).some(v=>String(v).toLowerCase().includes(q)))
+    const list = base.filter(pick[f]).filter(j=>!q || (cv=>[j.refNumber, cv.name, cv.address, j.jobType])(custView(j)).filter(Boolean).some(v=>String(v).toLowerCase().includes(q)))
       .sort((a,b)=> (isClosed(a)-isClosed(b)) || (todayJob(b)-todayJob(a)) || (isClosed(a) ? byTimeDesc(a,b) : byTime(a,b)));
     const box = $("#list", wrap); box.innerHTML = "";
     if (!list.length){ box.appendChild(el(`<div class="card">${emptyState("calendar", f==="today"?"No jobs today.":"No jobs match.")}</div>`)); return; }
-    box.appendChild(listRows(list, jobRow));
+    box.appendChild(listRows(list, j=>jobRow(j, isField() && f==="today")));
   };
   $("#q", wrap).addEventListener("input", e=>{ S.ui.jobsQ = e.target.value; draw(); });
   draw(); return wrap;
@@ -3856,8 +3917,8 @@ function renderJobsList(){
 /* Dashboard items for red tags: INCOMPLETE (until completed) and MAIN GAS OFF (until the restore is recorded). */
 function rtDashItems(filter){
   const out = [];
-  S.hazards.filter(h=>filter(h) && mainGasOff(h)).forEach(h=> out.push({c:"bad", ic:"flame", t:`MAIN GAS OFF: ${tagAddress(h)||"site"}`, s:mainOffText(h), go:()=>openTag(h)}));
-  S.hazards.filter(h=>filter(h) && isV2(h) && rtMissing(h).length).forEach(h=> out.push({c:"bad", ic:"tag", t:`Red tag INCOMPLETE: ${h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"no appliance linked"} at ${tagAddress(h)||"site"}`, s:`Missing: ${missingText(h)}. Recorded by ${h.by||"?"} · ${fmtDate(h.at)}.`, go:()=>openTag(h)}));
+  S.hazards.filter(h=>filter(h) && mainGasOff(h)).forEach(h=> out.push({c:"bad", ic:"flame", t:`MAIN GAS OFF: ${tagAddrShown(h)||"site"}`, s:mainOffText(h), go:()=>openTag(h)}));
+  S.hazards.filter(h=>filter(h) && isV2(h) && rtMissing(h).length).forEach(h=> out.push({c:"bad", ic:"tag", t:`Red tag INCOMPLETE: ${h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"no appliance linked"} at ${tagAddrShown(h)||"site"}`, s:`Missing: ${missingText(h)}. Recorded by ${h.by||"?"} · ${fmtDate(h.at)}.`, go:()=>openTag(h)}));
   return out;
 }
 function rtDashEl(filter){
@@ -4005,7 +4066,7 @@ function renderJob(id){
   }
   /* Team privacy (A-3): a job outside this person's teams is not shown. */
   if (!jobInScope(j)) return el(`<div class="card">${emptyState("lock","This job is outside your teams.")}</div>`);
-  const c = customerById(j.customerId), t = userById(j.technicianId), e = equipmentById(j.equipmentId), s = sub(id);
+  const cv = custView(j), t = userById(j.technicianId), e = equipmentById(j.equipmentId), s = sub(id);
   const closed = isClosed(j);
   const wrap = el(`<div class="jobwrap"></div>`);
   const idx = STATUSES.indexOf(j.status);
@@ -4013,19 +4074,21 @@ function renderJob(id){
   const head = el(`<div class="card jobhead">
     <div class="row between top">
       <div style="min-width:0">
-        <h1 class="jhname">${esc(c?.name||"No customer")}</h1>
+        <h1 class="jhname">${esc(cv.name||"No customer")}</h1>
         <div class="jhsub row wrap">${statusPill(j.status)}${["high","emergency"].includes(j.priority)?prioPill(j.priority):""}${isLate(j)?`<span class="pill bad">Late</span>`:""}${j.canceled?`<span class="pill bad">Canceled</span>`:""}<span>${esc(fmtDate(j.scheduledAt))} · ${esc(cap(j.jobType))}</span></div>
       </div>
       <div class="row" id="headActions"></div>
     </div>
     <div class="jhrow">
-      <a class="pillbtn jhnav" href="${esc(mapsUrl(j.siteAddress))}" target="_blank" rel="noopener noreferrer" title="Navigate to ${esc(j.siteAddress)}">${icon("nav","sm")} <span class="jhaddr">Navigate · ${esc(j.siteAddress)}</span></a>
-      ${c?.phone && S.role!=="accountant"?`<a class="pillbtn" href="tel:${esc(c.phone)}">${icon("phone","sm")} ${esc(c.phone)}</a>`:""}
+      ${cv.canNav?`<a class="pillbtn jhnav" href="${esc(cv.navUrl)}" target="_blank" rel="noopener noreferrer" title="Navigate to ${esc(cv.address)}">${icon("nav","sm")} <span class="jhaddr">Navigate · ${esc(cv.address)}</span></a>`
+        :`<span class="pillbtn static jhnav" title="${esc(cv.why)}">${icon("pin","sm")} <span class="jhaddr">${esc(cv.address||"No address")}</span></span>`}
+      ${cv.canCall?`<a class="pillbtn" href="${esc(cv.tel)}" data-call>${icon("phone","sm")} ${esc(cv.phone||"Call customer")}</a>`:""}
       ${e?`<a class="pillbtn" href="#" id="eqLink">${icon("box","sm")} ${esc(equipmentLabel(e))}</a>`:`<span class="pillbtn static faint">${icon("box","sm")} No equipment linked</span>`}
       ${!isField()?`<span class="pillbtn static">${t?avatar(t,"sm")+" "+esc(t.name):`<span class="pill warn">Unassigned</span>`}</span>`:""}
       <span class="pillbtn static" data-trade>${pathBadge(j)} ${esc(THEMES[j.requiredTrade]?.label||j.requiredTrade||"—")}</span>
       ${gasLicRules(j)?`<span class="pillbtn static" data-need>${icon("shield","sm")} Needs ${esc(needOf(j))}${j.supervisorId?` · supervisor ${esc(firstName(userById(j.supervisorId)?.name||"?"))} (${supTypeOk(j.supervisionType)?supNorm(j.supervisionType):"type not set"})`:""}${j.firstActivation?" · first activation":""}${supMissing(j)?` · <b style="color:var(--bad)">supervision issue</b>`:""}</span>`:""}
     </div>
+    ${cv.why?`<div class="hint" data-custwhy style="margin-top:4px">${icon("lock","sm")} ${esc(cv.why)}</div>`:""}
     <div class="steps" aria-label="Progress">${STATUSES.map((st,i)=>`<div class="s ${i<idx||closed?"done":i===idx?"cur":""}"><div class="bar"></div><div class="lb">${esc(STATUS[st].label)}</div></div>`).join("")}</div>
   </div>`);
   $("#eqLink", head)?.addEventListener("click", ev=>{ ev.preventDefault(); openEquipment(e.id); });
@@ -4572,8 +4635,10 @@ function openJobForm(j, pre){
       Object.assign(j, data);
       if (addrChanged){
         const who = me()?.name||ROLE_LABELS[S.role];
-        await logEvent(j.id, "edited", {note:`Site address changed: ${oldAddr||"(empty)"} → ${siteAddress} by ${who}`});
-        if (tagLock(j)) await notify(`Site address of red-tagged job ${j.refNumber} changed: ${oldAddr||"(empty)"} → ${siteAddress} by ${who}.`, {toRole:"managers", jobId:j.id, level:"safety"});
+        /* Privacy P1: the old / new address are kept on the timeline entry (addrFrom / addrTo, office record) but not in its text;
+           the timeline shows them only to people who may see the full address (custView). The notice has no address. */
+        await logEvent(j.id, "edited", {note:`Site address changed by ${who}`, addrFrom:oldAddr||"(empty)", addrTo:siteAddress});
+        if (tagLock(j)) await notify(`Site address of red-tagged job ${j.refNumber} was changed by ${who}. Open the job to see the new address.`, {toRole:"managers", jobId:j.id, level:"safety"});
       }
       const otherChanges = changes.filter(k=>k!=="siteAddress");
       if (otherChanges.length) await logEvent(j.id, "edited", {note:"Changed: "+otherChanges.map(k=>({customerId:"customer",siteAddress:"address",scheduledAt:"time",technicianId:"technician",requiredTrade:"trade",jobType:"type",priority:"priority",equipmentId:"equipment",durationMin:"length",requiredLicence:"required licence",supervisorId:"supervisor",supervisionType:"supervision type",firstActivation:"first activation flag",g3Task:"G3 task type"}[k])).join(", ")});
@@ -5638,7 +5703,7 @@ function hazardReportForm(j, draft){
   const fromRt = !!draft && String(draft.key||"").startsWith(RT_DRAFT);
   const d0 = !draft ? {} : fromRt ? {description:[draft.r?.description||"", draft.leave ? `(Had to leave the site: ${LEAVE_REASONS[draft.leave.reason]||"Other"}${draft.leave.note?" — "+draft.leave.note:""})` : ""].filter(Boolean).join(" "),
       immediate:draft.r?.hazardLevel==="immediate" ? true : draft.r?.hazardLevel ? false : null} : {description:draft.description||"", immediate:typeof draft.immediate==="boolean" ? draft.immediate : null};
-  const b = el(`<form>${modalHead(draft ? "Send saved hazard report" : "Report hazard to my supervisor", [j.refNumber, customerById(j.customerId)?.name].filter(Boolean).join(" · "))}
+  const b = el(`<form>${modalHead(draft ? "Send saved hazard report" : "Report hazard to my supervisor", [j.refNumber, custView(j).name].filter(Boolean).join(" · "))}
     ${draft?`<div class="callout bad">${icon("alert","sm")}<div>${fromRt?`A red tag saved on this phone by ${esc(draft.by||"?")} · ${esc(fmtDate(draft.at))}. A G3 can't record red tags (R32): it is sent as a hazard report instead. Check it, then send.`:`Saved on this phone by ${esc(draft.by||"?")} · ${esc(fmtDate(draft.at))} — not sent yet.`}</div></div>`:""}
     <div class="callout warn">${icon("alert","sm")}<div>This is a <b>report</b>, not a red tag. Your supervisor and the managers are told right away; a G2 or G1 checks it and writes the red tag (R32). If there is danger now, keep people away and call your supervisor.</div></div>
     <div class="field mt"><label>What did you find? *</label><textarea name="desc" maxlength="1000" placeholder="Short and factual: what, where.">${esc(d0.description||"")}</textarea></div>
@@ -6669,14 +6734,19 @@ function hazardCard(h, j){
     ${restTxt}
     ${resolved?`<div class="callout ok mt">${icon("check","sm")}<div><b>Removed${h.removedByType==="tssa_inspector"?" by a TSSA inspector":""}:</b> ${esc(h.removedByType==="tssa_inspector" ? (h.removerName||String(h.resolvedBy||"").replace(/^TSSA inspector\s+/i,"")) : (h.resolvedBy||h.removerName||""))} · ${esc(fmtDateOnly(h.resolvedAt))}<div>Corrective action: ${esc(h.correctiveAction||h.resolution||"")}</div>${h.safeReason?`<div>Why it is safe: ${esc(h.safeReason)}</div>`:""}${h.distributorClearNoticeAt?`<div class="hint">Removal notice sent to the gas distributor: ${esc(fmtDate(h.distributorClearNoticeAt))}</div>`:""}<div data-rmatt></div></div></div>`:""}
     <div class="actionbar mt"></div><div data-hist></div></div>`);
-  { const al = attListEl(h.attachments); if (al) $("[data-att]", c).appendChild(al); }
-  { const al = attListEl(h.removalAttachments); if (al) $("[data-rmatt]", c)?.appendChild(al); }
-  ["meter","utility"].forEach(k=>{ const al = attListEl(rs[k]?.attachments); const box = $(`[data-ratt="${k}"]`, c); if (al && box) box.appendChild(al); });
+  /* Privacy P1: a photo of the filled paper tag shows the customer's name — red tag photos follow the address rule (tagView). */
+  if (tagView(h).photos){
+    { const al = attListEl(h.attachments); if (al) $("[data-att]", c).appendChild(al); }
+    { const al = attListEl(h.removalAttachments); if (al) $("[data-rmatt]", c)?.appendChild(al); }
+    ["meter","utility"].forEach(k=>{ const al = attListEl(rs[k]?.attachments); const box = $(`[data-ratt="${k}"]`, c); if (al && box) box.appendChild(al); });
+  } else if ([h.attachments, h.removalAttachments, rs.meter?.attachments, rs.utility?.attachments].some(x=>curAtts(x).length)) $("[data-att]", c).appendChild(el(`<div class="hint" data-photoshidden>${icon("lock","sm")} Photos hidden. They show from 24 hours before the visit until the job is done.</div>`));
   const ab = $(".actionbar", c);
   const jobOpen = !j || !isClosed(j);
   /* Timeline entries go to the job the tag was raised on, or else the job being viewed. */
   const logJobId = (h.jobId && jobById(h.jobId)) ? h.jobId : (j?.id || null);
-  const tagName = `${equipmentLabel(equipmentById(h.equipmentId))} at ${customerById(h.customerId)?.name||"site"}`;
+  /* Privacy P1: tagName is used in notice texts and form titles — appliance + job ref (or the customer's initials), never the name. */
+  const tagName = (()=>{ const eq = equipmentLabel(equipmentById(h.equipmentId)), jr = h.jobId ? jobById(h.jobId)?.refNumber : "", tc = customerById(tagCustomer(h));
+    return jr ? `${eq} on ${jr}` : tc ? `${eq} (customer ${nameInitials(tc.name)})` : eq; })();
   const audit = async (note, msg)=>{
     if (logJobId) await logEvent(logJobId, "hazard", {note, hazardId:h.id});
     if (msg) await notify(msg, logJobId?{toRole:"managers", jobId:logJobId, level:"safety"}:{toRole:"managers", level:"safety"}); /* red tag steps / removal / restore: level 2 */
@@ -6998,7 +7068,9 @@ function leaveBox(){
   });
 }
 async function rtIncompleteNotify(h, jobId, leave){
-  const where = `${h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"no appliance linked"} at ${tagAddress(h)||"site"}`;
+  /* Privacy P1: no customer address or name in the notice text — job ref, appliance, initials (noticeWhere). */
+  const jr = h.jobId ? jobById(h.jobId)?.refNumber : "";
+  const where = jr ? `${h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"no appliance linked"} on ${jr}` : noticeWhere(h);
   const msg = `${leave?`${leave.by||h.by||"The technician"} had to leave the site (${LEAVE_REASONS[leave.reason]||"Other"}${leave.note?": "+leave.note:""}). `:""}Red tag saved INCOMPLETE (${where}) — missing: ${missingText(h)}.`;
   const t = Object.assign(jobId ? {jobId} : {}, {level:isImmediate(h)||mainGasOff(h) ? "immediate" : "safety"}); /* D11 */
   await notify(msg, Object.assign({toRole:"managers"}, t));
@@ -7106,7 +7178,7 @@ function redTagPage(j, h, draft, rep){
     <div class="field"><label>How</label><select name="t_${T.k}_m"><option value="">Choose…</option>${TOLD_METHODS.map(m=>`<option ${v.method===m?"selected":""}>${esc(m)}</option>`).join("")}</select></div></div>
     ${T.k==="utilityWritten"?`<div class="hint">${dueHint}</div>`:""}${T.k==="utilityVerbal"?`<div class="hint">Immediate hazard: promptly, saying the gas was shut off. No immediate hazard: right away (212/01 s.13(3)(b), s.14(3)(a)).</div>`:""}</div>`; };
   let so = st.shutoff;
-  const b = el(`<form class="rtpage">${modalHead(editing?"Red tag — add or change details":"Red tag", [j?.refNumber, cust?.name].filter(Boolean).join(" · "))}
+  const b = el(`<form class="rtpage">${modalHead(editing?"Red tag — add or change details":"Red tag", [j?.refNumber, cust ? custView(j||null, cust).name : ""].filter(Boolean).join(" · "))}
     <div class="callout warn" data-who hidden>${icon("user","sm")}<div style="flex:1"><b>Choose who you are</b> to save this red tag. Nothing you entered is lost.<div class="field mt"><select data-whosel aria-label="Person"></select></div></div></div>
     ${draft?.late?`<div class="callout bad" data-latemsg role="alert">${icon("alert","sm")}<div><b>${esc(draft.lateMsg || "An earlier try already reached the server. Your newer changes were NOT saved yet — press Save to add them as an edit.")}</b>${draft.key?`<div class="hint">Kept on this phone by ${esc(draft.by||"?")} · ${esc(fmtDate(draft.at))}.</div>`:""}</div></div>`
       :draft?`<div class="callout warn">${icon("alert","sm")}<div><b>Saved on this phone</b> by ${esc(draft.by||"?")} · ${esc(fmtDate(draft.at))}. Check it, then save to send it.</div></div>`:""}
@@ -7176,7 +7248,9 @@ function redTagPage(j, h, draft, rep){
   const attEd = {};
   if (editing){
     const box = $("[data-oldatt]", b);
-    curAtts(h.attachments).forEach(a=>{
+    /* Privacy P1: saved tag photos are not shown (and so can't be changed here) outside the address window. */
+    if (!tagView(h).photos && curAtts(h.attachments).length) box.appendChild(el(`<div class="hint" data-photoshidden>${icon("lock","sm")} Saved photos are hidden. They show from 24 hours before the visit until the job is done. You can still add new ones.</div>`));
+    if (tagView(h).photos) curAtts(h.attachments).forEach(a=>{
       const e = attEd[a.id] = {label:a.label||"", note:a.note||"", remove:false};
       const row = el(`<div class="attitem"></div>`); const tile = attItemEl(a); tile.style.maxWidth = "240px"; row.appendChild(tile);
       const ctl = el(`<div class="grid g2"><select class="in" aria-label="Label">${RT_ATT_LABELS.map(l=>`<option ${a.label===l?"selected":""}>${esc(l)}</option>`).join("")}${a.label && !RT_ATT_LABELS.includes(a.label)?`<option selected>${esc(a.label)}</option>`:""}</select><input class="in" placeholder="Note (optional)"><label class="check"><input type="checkbox"><span>Remove (kept in the history)</span></label></div>`);
@@ -7539,7 +7613,7 @@ function redTagPage(j, h, draft, rep){
       if (jj){ try{ const snap = await db.doc("jobs/"+jj.id).get(); if (snap && snap.exists){ const d = snap.data()||{}; Object.keys(jj).forEach(k=>{ if (k!=="id") delete jj[k]; }); Object.assign(jj, d); } }catch(e){ console.error(e); } }
       /* Now a real red tag: the job gets the gas records mark (a "no red tag needed" check on a non-gas job did not set it). */
       if (jj) await markGasRecords(jj);
-      await notify(`Red tag on ${jj?.refNumber || tagAddress(h) || "site"}: ${h.description||"(no description yet)"}${mainGasOff(h)?" · MAIN GAS OFF":""} (changed from “no red tag needed”)`, Object.assign({toRole:"managers", level:isImmediate(h)||mainGasOff(h)?"immediate":"safety"}, logId?{jobId:logId}:{}));
+      await notify(`Red tag on ${noticeWhere(h)}: ${h.description||"(no description yet)"}${mainGasOff(h)?" · MAIN GAS OFF":""} (changed from “no red tag needed”)`, Object.assign({toRole:"managers", level:isImmediate(h)||mainGasOff(h)?"immediate":"safety"}, logId?{jobId:logId}:{}));
       if (isImmediate(h)) await clearLeftSafeImm(h.jobId||j?.id||null, h.equipmentId||null, j, "immediate hazard red tag");
       if (logId) await logEvent(logId, "hazard", {note:`“No red tag needed” changed to a red tag by ${who}: ${h.description||"(no description yet)"}`, hazardId:h.id});
     }
@@ -7548,21 +7622,21 @@ function redTagPage(j, h, draft, rep){
        for the same appliance (each job re-read first); the managers are told. */
     if (upgrade){
       const jj = h.jobId ? jobById(h.jobId) : null;
-      await notify(`Red tag on ${jj?.refNumber || tagAddress(h) || "site"}: UPGRADED TO IMMEDIATE HAZARD by ${who} — ${h.description||"(no description yet)"}${mainGasOff(h)?" · MAIN GAS OFF":""}`, Object.assign({toRole:"managers", level:"immediate"}, logId?{jobId:logId}:{}));
+      await notify(`Red tag on ${noticeWhere(h)}: UPGRADED TO IMMEDIATE HAZARD by ${who} — ${h.description||"(no description yet)"}${mainGasOff(h)?" · MAIN GAS OFF":""}`, Object.assign({toRole:"managers", level:"immediate"}, logId?{jobId:logId}:{}));
       await clearLeftSafeImm(h.jobId||null, h.equipmentId||null, j, "red tag upgraded to immediate hazard");
       if (logId) await logEvent(logId, "hazard", {note:`Red tag UPGRADED TO IMMEDIATE HAZARD by ${who} (was: no immediate hazard): ${h.description||"(no description yet)"}`, hazardId:h.id});
-      await auditAdd({type:"redtag_upgraded", jobId:logId||null, what:`Red tag on ${jj?.refNumber || tagAddress(h) || "site"} upgraded to immediate hazard by ${who}.`});
+      await auditAdd({type:"redtag_upgraded", jobId:logId||null, what:`Red tag on ${noticeWhere(h)} upgraded to immediate hazard by ${who}.`});
     }
     /* W1: a main gas shut-off added after the red tag was recorded — the managers get the same MAIN GAS OFF notice as on create. */
     if (!mainOffBefore && mainGasOff(h) && !reopen && !upgrade){
       const jj = h.jobId ? jobById(h.jobId) : null;
-      await notify(`Red tag on ${jj?.refNumber || tagAddress(h) || "site"}: ${h.description||"(no description yet)"} · MAIN GAS OFF (shut-off added by ${who})`, Object.assign({toRole:"managers", level:"immediate"}, logId?{jobId:logId}:{}));
+      await notify(`Red tag on ${noticeWhere(h)}: ${h.description||"(no description yet)"} · MAIN GAS OFF (shut-off added by ${who})`, Object.assign({toRole:"managers", level:"immediate"}, logId?{jobId:logId}:{}));
     }
     /* Incomplete: tell the managers on the first incomplete save, on "had to leave", or when what is missing changed. */
     if (miss.length && (!wasInc || (leftSite && !draft?.leaveTold) || canonJ(missOld)!==canonJ(miss.map(missSig)))) await rtIncompleteNotify(h, logId, leave ? Object.assign({by:who}, leave) : null);
-    else if (wasInc && !miss.length) await notify(`Red tag now complete: ${h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"no appliance linked"} at ${tagAddress(h)||"site"}.`, logId?{toRole:"managers", jobId:logId, level:"safety"}:{toRole:"managers", level:"safety"});
+    else if (wasInc && !miss.length) await notify(`Red tag now complete: ${h.equipmentId?equipmentLabel(equipmentById(h.equipmentId)):"no appliance linked"}${h.jobId&&jobById(h.jobId)?" on "+jobById(h.jobId).refNumber:" ("+noticeWhere(h)+")"}.`, logId?{toRole:"managers", jobId:logId, level:"safety"}:{toRole:"managers", level:"safety"});
     /* "Had to leave" with nothing missing: the managers are still told that the technician had to leave, and why. */
-    if (mode==="leave" && !miss.length && !draft?.leaveTold) await notify(`${who||"The technician"} had to leave the site (${LEAVE_REASONS[leave.reason]||"Other"}${leave.note?": "+leave.note:""}). Red tag saved (${tagAddress(h)||"site"}).`, logId?{toRole:"managers", jobId:logId, level:"safety"}:{toRole:"managers", level:"safety"});
+    if (mode==="leave" && !miss.length && !draft?.leaveTold) await notify(`${who||"The technician"} had to leave the site (${LEAVE_REASONS[leave.reason]||"Other"}${leave.note?": "+leave.note:""}). Red tag saved (${noticeWhere(h)}).`, logId?{toRole:"managers", jobId:logId, level:"safety"}:{toRole:"managers", level:"safety"});
     closeOverlay(); toast((miss.length ? "Saved. Still INCOMPLETE — "+missingText(h)+"." : "Saved. The red tag is complete.")+kept); render();
   };
   const okB = $("[data-ok]", b), incB = $("[data-inc]", b), backB = $("[data-back]", b), leaveB = $("[data-leave]", b);
@@ -7700,7 +7774,7 @@ function rtHistoryEl(h){
     const ch = e.changes && typeof e.changes==="object" ? Object.entries(e.changes) : [];
     w.appendChild(el(`<div class="note old"><div class="meta">${esc(e.by||"")} · ${esc(fmtDate(e.at))}</div>${e.note?`<div>${esc(e.note)}</div>`:""}${ch.map(([k,v])=>`<div><b>${esc(RT_FIELD_NAMES[k]||k)}:</b> <span class="struck">${esc(shortVal(v?.from))}</span> → ${esc(shortVal(v?.to))}</div>`).join("")}${Number(e.attAdded)>0?`<div>${Number(e.attAdded)} attachment(s) added</div>`:""}${Number(e.attChanged)>0?`<div>${Number(e.attChanged)} attachment(s) edited or removed</div>`:""}${e.leftSite?`<div>Saved with “I had to leave the site”</div>`:""}${e.startedBy?`<div>Page started by ${esc(e.startedBy)}, saved by ${esc(e.by||"?")}</div>`:""}</div>`));
   });
-  const ah = attHistoryEl(h.attachments); if (ah) w.appendChild(ah);
+  const ah = tagView(h).photos ? attHistoryEl(h.attachments) : null; if (ah) w.appendChild(ah); /* privacy P1: tag photos */
   return w;
 }
 /* ---- completion checklist ---- */
@@ -7835,6 +7909,7 @@ function timelineItem(f){
     else if (kind==="created") text = "Job created" + (f.note?` · ${f.note}`:"");
     else if (kind==="sent_back") text = "Sent back: "+(f.note||"");
     else text = f.note || cap(kind);
+    if (kind==="edited" && f.addrTo!==undefined && custFullRole()) text += `: ${f.addrFrom||"(empty)"} → ${f.addrTo}`;
     if (kind==="status" && f.note && f.status!=="completed") text += ` · ${f.note}`;
     /* D9: a line the office added by hand in place of one a device couldn't save. */
     if (f.addedByHand===true) text += ` · added by hand in place of the missing line${f.addedBy?` (by ${f.addedBy})`:""}`;
@@ -7931,13 +8006,13 @@ function renderEquipment(){
   $$("[data-f]", wrap).forEach(x=>x.addEventListener("click", ()=>{ S.ui.eqF = x.dataset.f; render(); }));
   const draw = ()=>{
     const q = S.ui.eqQ.trim().toLowerCase();
-    const list = base.filter(pick[f]).filter(e=>!q || [e.manufacturer,e.model,e.serial,e.type,customerById(e.siteCustomerId)?.name].filter(Boolean).some(v=>String(v).toLowerCase().includes(q)))
+    const list = base.filter(pick[f]).filter(e=>!q || [e.manufacturer,e.model,e.serial,e.type,custViewOf(customerById(e.siteCustomerId)).name].filter(Boolean).some(v=>String(v).toLowerCase().includes(q)))
       .sort((x,y)=> (redTagged(y)-redTagged(x)) || (maintDueOrUnreadable(y)-maintDueOrUnreadable(x)) || equipmentLabel(x).localeCompare(equipmentLabel(y)));
     const box = $("#list", wrap); box.innerHTML = "";
     if (!list.length){ box.appendChild(el(`<div class="card">${emptyState("box", S.equipment.length?"No equipment matches.":"No equipment recorded yet.")}</div>`)); return; }
     box.appendChild(listRows(list, e=>{
       const md = maintenanceDue(e), hz = redTagged(e);
-      const r = el(`<button type="button" class="lrow" style="--c:var(--${hz?"bad":"violet"})"><span class="lic">${icon(hz?"tag":"box","sm")}</span><span class="ltx"><b>${esc(e.manufacturer)} ${esc(e.model)}</b><span>${esc(e.type||"")}${e.fuel?" · "+esc(e.fuel):""} · S/N ${esc(e.serial||"—")} · ${esc(customerById(e.siteCustomerId)?.name||"no customer")}</span></span>${hz?`<span class="pill bad">Red tag</span>`:""}${md?.unreadable?`<span class="pill warn">Date can't be read</span>`:md?.overdue?`<span class="pill warn">Maintenance due</span>`:""}${e.qrStatus==="active"?`<span class="pill ok">QR</span>`:""}${icon("chev","sm")}</button>`);
+      const r = el(`<button type="button" class="lrow" style="--c:var(--${hz?"bad":"violet"})"><span class="lic">${icon(hz?"tag":"box","sm")}</span><span class="ltx"><b>${esc(e.manufacturer)} ${esc(e.model)}</b><span>${esc(e.type||"")}${e.fuel?" · "+esc(e.fuel):""} · S/N ${esc(e.serial||"—")} · ${esc(custViewOf(customerById(e.siteCustomerId)).name||"no customer")}</span></span>${hz?`<span class="pill bad">Red tag</span>`:""}${md?.unreadable?`<span class="pill warn">Date can't be read</span>`:md?.overdue?`<span class="pill warn">Maintenance due</span>`:""}${e.qrStatus==="active"?`<span class="pill ok">QR</span>`:""}${icon("chev","sm")}</button>`);
       r.addEventListener("click", ()=>openEquipment(e.id)); return r;
     }));
   };
@@ -8020,7 +8095,7 @@ function equipmentForm(e, presetCustomer){
 function renderEquipmentDetail(id){
   const e = equipmentById(id);
   if (!e){ S.view.equipmentId = null; return renderEquipment(); }
-  const c = customerById(e.siteCustomerId); const md = maintenanceDue(e); const ls = lastService(e);
+  const c = customerById(e.siteCustomerId), cv = custViewOf(c); const md = maintenanceDue(e); const ls = lastService(e);
   const wrap = el(`<div></div>`);
   const hz = S.hazards.filter(h=>h.equipmentId===e.id).sort((a,b)=>ts(b.at)-ts(a.at));
   wrap.appendChild(el(`<div class="pagehead"><div><div class="row wrap"><span class="pill nodot slate">${esc(e.type||"Equipment")}</span>${e.fuel?`<span class="pill nodot slate">${esc(e.fuel)}</span>`:""}${hz.some(tagOpen)?`<span class="pill bad">Red-tagged</span>`:""}</div>
@@ -8033,8 +8108,8 @@ function renderEquipmentDetail(id){
   hz.filter(h=>h.status!=="resolved").forEach(h=> wrap.appendChild(hazardCard(h, h.jobId?jobById(h.jobId):null)));
   const g = el(`<div class="grid g-main mt"><div class="stack" id="l"></div><div class="stack" id="r"></div></div>`);
   $("#l", g).appendChild(el(`<div class="card"><div class="card-h"><h3>Details</h3></div><div class="kv">
-    <div><div class="k">Customer</div><div class="v">${c?(!canSeeCustomers()?esc(c.name):`<a href="#" id="cl">${esc(c.name)}</a>`):"—"}</div></div>
-    <div><div class="k">Address</div><div class="v">${esc(c?.address||"—")}</div></div>
+    <div><div class="k">Customer</div><div class="v">${c?(!canSeeCustomers()?esc(cv.name):`<a href="#" id="cl">${esc(cv.name)}</a>`):"—"}</div></div>
+    <div><div class="k">Address</div><div class="v">${esc(cv.address||"—")}</div></div>
     <div><div class="k">Age</div><div class="v">${esc(equipmentAge(e))}</div></div>
     <div><div class="k">Input rating</div><div class="v">${!btuhRecorded(e)?"Not recorded":equipmentBtuh(e)===null?`${esc(rawRating(e))} <span class="hint" style="color:var(--bad)">(rating can't be read — check the rating plate)</span>`:esc(btuText(equipmentBtuh(e)))+(String(e.inputBtuh??"").trim()===""?` <span class="hint">(from the text “${esc(rawRating(e))}” — enter the number in Edit)</span>`:"")}</div></div>
     <div><div class="k">Refrigerant</div><div class="v">${esc(e.refrigerant||"—")}</div></div>
@@ -8233,7 +8308,7 @@ function renderArchive(){
   const draw = ()=>{
     const q = f.q.trim().toLowerCase();
     current = base.filter(j=>{
-      if (q && ![j.refNumber, customerById(j.customerId)?.name, j.siteAddress].filter(Boolean).some(v=>String(v).toLowerCase().includes(q))) return false;
+      if (q && !(cv=>[j.refNumber, cv.name, cv.address])(custView(j)).filter(Boolean).some(v=>String(v).toLowerCase().includes(q))) return false;
       if (f.tech && j.technicianId!==f.tech) return false;
       if (f.type && j.jobType!==f.type) return false;
       const d = ts(j.scheduledAt);
@@ -8249,7 +8324,7 @@ function renderArchive(){
   [["#q","q"],["#from","from"],["#to","to"],["#tech","tech"]].forEach(([sel,k])=>{ const n = $(sel, wrap); if (n) n.addEventListener(n.tagName==="SELECT"||n.type==="date"?"change":"input", ()=>{ f[k] = n.value; draw(); }); });
   $("#clr", wrap).addEventListener("click", ()=>{ S.ui.archive = {q:"",from:"",to:"",tech:"",type:""}; render(); });
   $("#csv", wrap).addEventListener("click", ()=>{
-    const rows = [["Ref","Scheduled","Closed","Customer","Address","Technician","Type","Priority","Approved by"]].concat(current.map(j=>[j.refNumber, j.scheduledAt, j.closedAt||"", customerById(j.customerId)?.name||"", j.siteAddress, userById(j.technicianId)?.name||"", j.jobType, j.priority, j.review?.by||""]));
+    const rows = [["Ref","Scheduled","Closed","Customer","Address","Technician","Type","Priority","Approved by"]].concat(current.map(j=>[j.refNumber, j.scheduledAt, j.closedAt||"", custView(j).name, custView(j).address, userById(j.technicianId)?.name||"", j.jobType, j.priority, j.review?.by||""]));
     downloadFile(`saferoutine-archive-${new Date().toISOString().slice(0,10)}.csv`, toCSV(rows));
   });
   draw(); return wrap;
@@ -9516,7 +9591,7 @@ function fmtElapsed(ms){ const s = Math.max(0, Math.floor(ms/1000)), h = Math.fl
 function renderLive(){
   $("#live")?.remove();
   const j = activeJob(); if (!j || S.view.jobId===j.id || (!S.view.jobId && S.view.tab==="dashboard")) return;
-  const bar = el(`<button type="button" id="live" class="live" aria-label="Open active job"><span class="pulse"></span><b>${esc(STATUS[j.status]?.label||j.status)}</b><span class="dim">${esc(customerById(j.customerId)?.name||j.refNumber)}</span><span class="mono" id="liveT"></span>${icon("chev","sm")}</button>`);
+  const bar = el(`<button type="button" id="live" class="live" aria-label="Open active job"><span class="pulse"></span><b>${esc(STATUS[j.status]?.label||j.status)}</b><span class="dim">${esc(custView(j).name||j.refNumber)}</span><span class="mono" id="liveT"></span>${icon("chev","sm")}</button>`);
   bar.addEventListener("click", ()=>openJob(j.id));
   $("#top").after(bar); tickLive();
 }
@@ -10308,20 +10383,20 @@ function calTrayEl(){
   const trl = $(".trl", t);
   if (!list.length) trl.appendChild(el(`<div class="hint" style="padding:4px">None.</div>`));
   list.forEach(j=>{ const v = calView(j);
-    trl.appendChild(el(`<div class="ctray${CAL_PENDING.has(j.id)?" pending":""}" tabindex="0" role="button" data-id="${esc(j.id)}" ${calCanDrag(j)?"data-drag":""} aria-label="${esc(`${j.refNumber}, unassigned, ${fmtDate(v.scheduledAt)}. Open to assign.`)}"><b>${esc(j.refNumber)}</b><span>${esc(fmtDate(v.scheduledAt))} · ${durOf(v)} min</span><span>${pathBadge(j)} ${esc(customerById(j.customerId)?.name||"")}${gasLicRules(j)?" · needs "+esc(needOf(j)):""}</span></div>`)); });
+    trl.appendChild(el(`<div class="ctray${CAL_PENDING.has(j.id)?" pending":""}" tabindex="0" role="button" data-id="${esc(j.id)}" ${calCanDrag(j)?"data-drag":""} aria-label="${esc(`${j.refNumber}, unassigned, ${fmtDate(v.scheduledAt)}. Open to assign.`)}"><b>${esc(j.refNumber)}</b><span>${esc(fmtDate(v.scheduledAt))} · ${durOf(v)} min</span><span>${pathBadge(j)} ${esc(custView(j).name)}${gasLicRules(j)?" · needs "+esc(needOf(j)):""}</span></div>`)); });
   return t;
 }
 function calEvEl(it, place){
-  const j = it.j, v = it.v, t = userById(v.technicianId), c = customerById(j.customerId);
+  const j = it.j, v = it.v, t = userById(v.technicianId), cv = custView(j);
   const drag = !it.sup && calCanDrag(j);
   const hz = jobHazards(j).length, miss = supMissing(v);
   const flagWhy = [miss?g3SupIssue(v):"", hz?"open red tag":""].filter(Boolean).join(", ");
   const st = isClosed(j) ? "slate" : (STATUS[j.status]?.c || "info");
   const end = endIso(v.scheduledAt, durOf(v));
-  const label = `${j.refNumber}, ${pathLabel(jobPath(j))} path, ${fmtTime(v.scheduledAt)} to ${fmtTime(end)}, ${c?.name||"no customer"}, ${it.sup ? "you supervise "+(t?.name||"") : (t?.name||"unassigned")}${flagWhy?", "+flagWhy:""}`;
+  const label = `${j.refNumber}, ${pathLabel(jobPath(j))} path, ${fmtTime(v.scheduledAt)} to ${fmtTime(end)}, ${cv.name||"no customer"}, ${it.sup ? "you supervise "+(t?.name||"") : (t?.name||"unassigned")}${flagWhy?", "+flagWhy:""}`;
   const style = place ? `top:${place.top}px;height:${place.h}px;left:calc(${place.left}% + 2px);width:calc(${place.w}% - 4px);` : "";
   return el(`<div class="cev${it.sup?" sup":""}${isClosed(j)?" closed":""}${flagWhy?" flag":""}${CAL_PENDING.has(j.id)?" pending":""}" data-id="${esc(j.id)}" ${drag?"data-drag":""} ${it.sup?"data-sup":""} tabindex="0" role="button" aria-label="${esc(label)}" title="${esc(label)}" style="--c:var(--${st});${style}">
-    <b>${esc(j.refNumber)}${pathBadge(j)}</b><span>${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(end))}</span><span>${esc(c?.name||"")}</span>${it.sup?`<span>Supervising ${esc(t?.name||"")}</span>`:gasLicRules(j)&&v.supervisorId?`<span>Sup.: ${esc(firstName(userById(v.supervisorId)?.name))}</span>`:""}
+    <b>${esc(j.refNumber)}${pathBadge(j)}</b><span>${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(end))}</span><span>${esc(cv.name)}</span>${it.sup?`<span>Supervising ${esc(t?.name||"")}</span>`:gasLicRules(j)&&v.supervisorId?`<span>Sup.: ${esc(firstName(userById(v.supervisorId)?.name))}</span>`:""}
     ${drag && place ? `<span class="crs" data-rs aria-hidden="true"></span>` : ""}</div>`);
 }
 /* Side-by-side layout for overlapping jobs in one column. */
@@ -10399,7 +10474,7 @@ function calListEl(c, lanes, phone){
     items.sort((a,b)=>ts(a.v.scheduledAt)-ts(b.v.scheduledAt)).forEach(it=>{
       const j = it.j, v = it.v, t = userById(v.technicianId);
       const r = el(`<div class="clrow"><span class="t">${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(endIso(v.scheduledAt, durOf(v))))}</span>
-        <span class="x"><b>${esc(j.refNumber)}</b> ${pathBadge(j)} · ${esc(customerById(j.customerId)?.name||"")}${isClosed(j)?` <span class="pill slate">Closed</span>`:""}${supMissing(v)?` <span class="pill bad">Supervisor needed</span>`:""}<span>${it.un?`<span class="pill warn">Unassigned</span>`:esc(t?.name||"")}${it.sup?" · you supervise":""}${gasLicRules(j)?" · needs "+esc(needOf(v)):""}${v.supervisorId?" · supervisor "+esc(supText(v)):""}</span><span>${esc(j.siteAddress||"")}</span></span>
+        <span class="x"><b>${esc(j.refNumber)}</b> ${pathBadge(j)} · ${esc(custView(j).name)}${isClosed(j)?` <span class="pill slate">Closed</span>`:""}${supMissing(v)?` <span class="pill bad">Supervisor needed</span>`:""}<span>${it.un?`<span class="pill warn">Unassigned</span>`:esc(t?.name||"")}${it.sup?" · you supervise":""}${gasLicRules(j)?" · needs "+esc(needOf(v)):""}${v.supervisorId?" · supervisor "+esc(supText(v)):""}</span><span>${esc(custView(j).address)}</span></span>
         <button type="button" class="btn sm" data-open>Details</button>${!it.sup && calCanDrag(j)?`<button type="button" class="btn sm" data-move>Move / Reassign</button>`:""}</div>`);
       $("[data-open]", r).addEventListener("click", ()=>calJobSheet(j));
       $("[data-move]", r)?.addEventListener("click", ()=>calMoveForm(j));
@@ -10604,15 +10679,15 @@ function calClick(e){
 
 /* ---- sheets and the Move / Reassign form (the non-drag way) ---- */
 function calJobSheet(j){
-  const v = calView(j), t = userById(v.technicianId), c = customerById(j.customerId);
+  const v = calView(j), t = userById(v.technicianId), cv = custView(j);
   const canOpen = isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j);
   const chk = v.technicianId ? schedCheck(checkInput(v, {fromTechId:v.technicianId})) : {blocks:[], warns:[]};
   const issues = chk.blocks.concat(chk.warns).filter(x=>!/^Off-team/.test(x));
-  const body = el(`<div>${modalHead(j.refNumber, c?.name||"")}
+  const body = el(`<div>${modalHead(j.refNumber, cv.name)}
     <div class="stack tight">
       <div class="row">${icon("clock","sm")}<span>${esc(fmtDate(v.scheduledAt))} – ${esc(fmtTime(endIso(v.scheduledAt, durOf(v))))} (${durOf(v)} min)</span></div>
       <div class="row">${icon("user","sm")}<span>${t?esc(t.name)+(licOf(t)!=="none"?" · "+esc(licOf(t)):""):`<span class="pill warn">Unassigned</span>`}</span></div>
-      <div class="row">${icon("pin","sm")}<span>${esc(j.siteAddress||"")}</span></div>
+      <div class="row">${icon("pin","sm")}<span>${esc(cv.address)}</span>${cv.canNav && isField()?` <a class="btn sm" href="${esc(cv.navUrl)}" target="_blank" rel="noopener noreferrer">${icon("nav","sm")} Navigate</a>`:""}</div>${cv.why?`<div class="hint" data-custwhy>${esc(cv.why)}</div>`:""}
       <div class="row">${statusPill(j.status)} <span class="hint">${pathBadge(j)} ${esc(THEMES[j.requiredTrade]?.label||"")} · ${esc(cap(j.jobType))}</span></div>
       ${gasLicRules(j)?`<div class="row">${icon("shield","sm")}<span>Requires licence: <b>${esc(needOf(v))}</b>${v.supervisorId?" · Supervisor: "+esc(supText(v)):""}</span></div>`:""}
       ${gasLicRules(j) && v.firstActivation?`<div class="row">${icon("flame","sm")}<span>${esc(FIRST_ACT_TXT)}</span></div>`:""}
@@ -10636,7 +10711,7 @@ function calSlotSheet(techId, key, min){
   if (!mayNew && !un.length) return;
   const body = el(`<div>${modalHead("New job here", `${tech?.name||""} · ${fmtDate(when.toISOString())}`)}
     <div class="stack tight">${mayNew?`<button type="button" class="btn primary block" data-new>${icon("plus","sm")} New job here</button>`:""}
-    ${un.length?`<h4 class="mt">Or place an unassigned job here</h4>${un.map(j=>`<button type="button" class="btn block" style="justify-content:flex-start" data-place="${esc(j.id)}"><b class="mono">${esc(j.refNumber)}</b> · ${esc(customerById(j.customerId)?.name||"")} · ${durOf(j)} min</button>`).join("")}`:""}</div>
+    ${un.length?`<h4 class="mt">Or place an unassigned job here</h4>${un.map(j=>`<button type="button" class="btn block" style="justify-content:flex-start" data-place="${esc(j.id)}"><b class="mono">${esc(j.refNumber)}</b> · ${esc(custView(j).name)} · ${durOf(j)} min</button>`).join("")}`:""}</div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button></div></div>`);
   $("[data-new]", body)?.addEventListener("click", ()=>openJobForm(null, {technicianId:techId, scheduledAt:when.toISOString(), durationMin:60}));
   $$("[data-place]", body).forEach(b=>b.addEventListener("click", ()=>{
@@ -10678,7 +10753,7 @@ function calMoveForm(j, pre){
   const techOpts = isSolo() ? `<option value="${esc(S.userId)}" selected>${esc(userLabel(me()))}</option>`
     : `<option value="">Unassigned</option>${curT?`<option value="${esc(curT.id)}" selected>${esc(userLabel(curT))}</option>`:""}${lanes.map(u=>`<option value="${esc(u.id)}" ${v.technicianId===u.id?"selected":""}>${esc(techOptLabel(u))}</option>`).join("")}`;
   const d = validDate(v.scheduledAt) || new Date();
-  const b = el(`<form data-online>${modalHead("Move / Reassign "+j.refNumber, customerById(j.customerId)?.name||"")}
+  const b = el(`<form data-online>${modalHead("Move / Reassign "+j.refNumber, custView(j).name)}
     <div class="grid g2">
       <div class="field"><label>Technician</label><select name="tech" ${isSolo()||inReview?"disabled":""}>${techOpts}</select>${inReview?`<div class="hint">Locked while waiting for review.</div>`:""}</div>
       <div class="field"><label>Date *</label><input type="date" name="date" value="${esc(dKey(d))}"></div>
