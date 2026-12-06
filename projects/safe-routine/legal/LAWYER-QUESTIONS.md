@@ -106,6 +106,10 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   technician sees all their appointments for that day. Is that still "only what they need, when they need it"?
 - Note: a web app cannot hide the number from the phone's own call log.
 - Also: the "Call customer" button holds the number in its link; a technician can see it by long-pressing the button.
+- Window details (owner, Dec 2026): always open while the job is active (driving / on site / working); a cancelled job
+  stays open 2 hours after the cancel; a missed visit stays open until the end of the next day; a technician also sees a
+  red tag's photos while they have an open job on the same appliance or at the same site. Access notes (gate code, dog,
+  parking) are a separate field the technician sees only in the window; "Internal notes" stay office-only.
 - Lawyer's answer:
 
 **B5. The red tag needs the customer's full name** (updated Dec 2026)

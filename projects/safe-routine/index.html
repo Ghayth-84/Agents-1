@@ -503,6 +503,7 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 .jhsub{font-size:13px; font-weight:600; margin-top:5px; gap:6px; color:var(--text-dim)}
 .jhrow{margin:10px -4px 0}
 .jhnav{min-width:0; max-width:72%; flex:none}
+.jhrow.hascall .jhnav{max-width:calc(100% - 150px)} /* privacy P2: the call button stays fully on screen next to Navigate */
 .jhnav .jhaddr{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:inherit; color:inherit; margin:0}
 .jobhead .steps{margin:10px 0 0}
 .jobhead .steps .bar{height:4px}
@@ -2535,30 +2536,57 @@ function visibleJobs(){
    Office (owner, dispatcher, supervisor) and Solo (P5/P8, own jobs) see the full name, address and phone. The accountant keeps
    what it had before (name + address, no phone). Technicians (also a G3 helper, and a technician who is a job's named
    supervisor) see INITIALS only ("L. M."). The full address, Navigate, access notes, the "Call customer" button and red tag
-   photos show only from 24 h before the visit start until the job is done (In review / Closed / Canceled); a job with no
-   valid time only while On site / Working. Otherwise: street and city only, no house or unit number. A technician never sees
+   photos show only inside the window (custWindowOpen: 24 h before the visit until the job is done; see the window-end rules
+   there; privacy build P2). Otherwise: street and city only, no house or unit number. A technician never sees
    the number written out (the tel: link still dials it; a web app can't remove it from the phone's call log).
    NOT SECURITY: this is a need-to-know safeguard on the screen only. Every customer record is still downloaded to the phone.
    Real protection needs server rules (ROADMAP "Privacy between businesses"). */
-const CUST_WINDOW = 24*3600000;
+const CUST_WINDOW = 24*3600000, CUST_CANCEL_KEEP = 2*3600000;
+const CUST_ACTIVE = ["en_route","arrived","working"];
 const custDone = j=> !!j && (j.status==="completed" || j.status==="completion_review" || !!j.canceled);
+/* Window end (owner, Dec 2026): done (In review / Closed) = hidden. Canceled = open for 2 h after the cancel, then hidden. An active
+   job (En route / On site / Working) is always open. Otherwise open from 24 h before the visit until the end of the day AFTER the
+   visit (local time) — a job never started whose time passed then hides until the office gives it a new time. No time: hidden. */
 function custWindowOpen(j){
-  if (!j || custDone(j)) return false;
+  if (!j) return false;
+  if (j.canceled){ const c = j.canceled.at ? validDate(j.canceled.at) : null; return !!c && Date.now() < c.getTime() + CUST_CANCEL_KEEP; }
+  if (custDone(j)) return false;
+  if (CUST_ACTIVE.includes(j.status)) return true;
   const d = j.scheduledAt ? validDate(j.scheduledAt) : null;
-  if (!d) return j.status==="arrived" || j.status==="working";
-  return Date.now() >= d.getTime() - CUST_WINDOW;
+  if (!d) return false;
+  const end = new Date(d.getFullYear(), d.getMonth(), d.getDate()+2).getTime();
+  return Date.now() >= d.getTime() - CUST_WINDOW && Date.now() < end;
 }
-const custFullRole = ()=> !isField() || isSolo();
-const nameInitials = n=>{ const w = String(n||"").trim().split(/\s+/).filter(Boolean).slice(0,2); return w.length ? w.map(x=>x[0].toUpperCase()+".").join(" ") : "?"; };
-/* Street and city only: unit / house numbers and the province / postal code are dropped. */
+/* Whitelist: an unknown role sees what a technician sees (fails closed). The accountant has no phone (custView). */
+const CUST_FULL_ROLES = ["owner","dispatcher","supervisor","accountant","solo"];
+const custFullRole = ()=> CUST_FULL_ROLES.includes(S.role);
+const NAME_TITLE = /^(dr|mr|mrs|ms|mx|miss|prof)\.?$/i;
+const nameInitials = n=>{ const w = String(n||"").trim().split(/\s+/).filter(x=>x && !NAME_TITLE.test(x)).slice(0,2); return w.length ? w.map(x=>x[0].toUpperCase()+".").join(" ") : "?"; };
+/* Street and city only. The street is the first part that starts with a number (unit / lot / R.R. prefixes removed); name or
+   unit parts before it are dropped. Postal codes, the province and every leftover number are removed (ordinals like "1st"
+   stay). When unsure (no part starts with a number): the city only, or nothing. */
+const SC_UNIT = /^(?:(?:unit|apt|apartment|suite|ste|lot|r\.?\s?r\.?|rural route|po box|p\.?\s?o\.?\s?box|box)\.?\s*#?\s*[\w\/]*|#\s*[\w\/]+)\s*(?:[-–,]\s*)?/i;
+const SC_PROV = /(?:^|\s+)(?:on|ont\.?|ontario|qc|quebec|québec|bc|ab|alberta|mb|manitoba|sk|saskatchewan|ns|nb|nl|pe|pei|yt|nt|nu)$/i;
+const SC_SUFFIX = /^(.*?\b(?:st|street|rd|road|ave|avenue|blvd|boulevard|dr|drive|cres|crescent|crt|court|ct|way|lane|ln|pl|place|hwy|highway|line|sideroad|trail|trl|pkwy|parkway|cir|circle|terrace|terr|gate|sq|square|row|gdns|gardens)\.?(?:\s+(?:n|s|e|w|ne|nw|se|sw|north|south|east|west))?)\s+(\S.*)$/i;
 function streetCity(a){
-  const UNIT = /^(unit|apt|apartment|suite|ste|rr|po box|p\.o\. box)\b|^#/i;
-  const parts = String(a||"").split(",").map(s=>s.trim()).filter(p=> p && !UNIT.test(p) && !/^#?\d+[a-z]?$/i.test(p));
-  let st = parts[0]||"";
-  for (let k = 0; k < 3; k++) st = st.replace(/^((unit|apt|apartment|suite|ste)\.?\s*\S+|#\s*\S+)\s+/i, "").replace(/^(?!\d+(st|nd|rd|th)\b)[#\d][\w\/-]*\s+/i, "");
-  st = st.replace(/\s+((unit|apt|apartment|suite|ste)\.?\s*|#\s*)\S+$/i, "").trim();
-  const city = (parts[1]||"").replace(/\b[a-z]\d[a-z]\s?\d[a-z]\d\b/i, "").trim();
-  return [st, city].filter(Boolean).join(", ");
+  const clean = t=> String(t||"").replace(/\b[a-z]\d[a-z]\s?\d[a-z]\d\b/ig, " ").split(/\s+/).filter(w=> w && !/^[-–#\/]+$/.test(w) && (!/\d/.test(w) || /^\d+(st|nd|rd|th)$/i.test(w))).join(" ").replace(SC_PROV, "").trim();
+  const unit = t=>{ let x = String(t||"").trim(); for (let k = 0; k < 3; k++){ const y = x.replace(SC_UNIT, "").trim(); if (y===x) break; x = y; } return x; };
+  const parts = String(a||"").split(",").map(x=>x.trim()).filter(Boolean);
+  let si = -1, st = "";
+  for (let i = 0; i < parts.length && si < 0; i++){
+    const lotFirst = /^lot\s*\d/i.test(parts[i]), u = unit(parts[i]);
+    if (/^\d/.test(u)){ si = i; st = u.replace(/^\d[\w\/]*(?:\s*[-–]\s*\d[\w\/]*)?\s+/, ""); if (st===u) st = ""; }
+    else if (lotFirst && /^[a-z]/i.test(u)){ si = i; st = u; }
+  }
+  const cityOf = from=>{ for (let i = from; i < parts.length; i++){ const u = unit(parts[i]); if (!u || /^\d/.test(u)) continue; const c = clean(u); if (c) return c; } return ""; };
+  if (si < 0){ /* fail closed: city only — the last part that is not a province / postal code (never the first part: it may be a name) */
+    for (let i = parts.length-1; i >= 1; i--){ const c = clean(unit(parts[i])); if (c && !/\d/.test(unit(parts[i]).replace(/\b[a-z]\d[a-z]\s?\d[a-z]\d\b/ig,""))) return c; }
+    return "";
+  }
+  st = st.replace(/\s+(?:(?:unit|apt|apartment|suite|ste)\.?\s*|#\s*)\S+$/i, "");
+  let city = cityOf(si+1);
+  if (!city && parts.length===1){ const m = clean(st).match(SC_SUFFIX); if (m) return [clean(m[1]), m[2]].filter(Boolean).join(", "); }
+  return [clean(st), city].filter(Boolean).join(", ");
 }
 /* j: the job (or null). c: the customer (default: the job's). addr: another address to show (default: the job's site address,
    or the customer's when there is no job). */
@@ -2567,16 +2595,45 @@ function custView(j, c, addr){
   const full = custFullRole(), open = full || custWindowOpen(j);
   const a = String(addr!==undefined ? (addr||"") : j ? (j.siteAddress||"") : (c?.address||""));
   const phone = String(c?.phone||"").trim(), call = open && !!phone && S.role!=="accountant";
+  const masked = open ? a : (streetCity(a) || (a.trim() ? "Address hidden" : ""));
+  const past = !open && !!j && !custDone(j) && !!(j.scheduledAt && validDate(j.scheduledAt)) && Date.now() >= validDate(j.scheduledAt).getTime();
   return {full, open, name: c ? (full ? String(c.name||"") : nameInitials(c.name)) : "",
-    address: open ? a : streetCity(a), canNav: open && !!a.trim(), navUrl: open && a.trim() ? mapsUrl(a) : "",
+    address: masked, canNav: open && !!a.trim(), navUrl: open && a.trim() ? mapsUrl(a) : "",
     phone: full && S.role!=="accountant" ? phone : "", canCall: call, tel: call ? "tel:"+phone : "",
-    accessNotes: open ? String(c?.notes||"") : "", photos: open,
-    why: open ? "" : custDone(j) ? "Job done: the full address, map and call button are hidden." : (j && !(j.scheduledAt && validDate(j.scheduledAt))) ? "No visit time: the full address shows when you are on site." : "The full address, map and call button show from 24 hours before the visit."};
+    accessNotes: open ? String(c?.accessNotes||"").trim() : "", photos: open,
+    why: open ? "" : j?.canceled ? "Job canceled: the full address, map and call button are hidden." : custDone(j) ? "Job done: the full address, map and call button are hidden."
+      : (j && !(j.scheduledAt && validDate(j.scheduledAt))) ? "No visit time: the full address shows when you tap “Start driving”."
+      : past ? "The visit time has passed: the full address shows again when the office gives a new time, or when you tap “Start driving”."
+      : "The full address, map and call button show from 24 hours before the visit."};
 }
-/* A customer outside a job (equipment pages): the most open of this person's jobs for that customer decides. */
-const custViewOf = (c, addr)=> custView(c ? (visibleJobs().find(x=>x.customerId===c.id && custWindowOpen(x)) || null) : null, c||null, addr!==undefined ? addr : (c?.address||""));
-/* Red tag records: the tag's job decides (a filled paper tag in a photo shows the customer's name). */
-const tagView = h=> custView(h?.jobId ? jobById(h.jobId)||null : null, customerById(tagCustomer(h))||null, tagAddress(h));
+/* This person's jobs (visibleJobs: a technician's own jobs; never widened to jobs where they are only the named supervisor)
+   with the window open. Computed once per screen draw (cleared in renderMain), not once per row or per keystroke. */
+let CUST_OPEN_C = null;
+function custOpenJobs(){
+  const k = S.userId+"|"+S.role+"|"+Math.floor(Date.now()/60000);
+  if (!CUST_OPEN_C || CUST_OPEN_C.k!==k || CUST_OPEN_C.jobs!==S.jobs || CUST_OPEN_C.n!==S.jobs.length) CUST_OPEN_C = {k, jobs:S.jobs, n:S.jobs.length, list:visibleJobs().filter(custWindowOpen)};
+  return CUST_OPEN_C.list;
+}
+/* A customer outside a job (equipment pages): an open job of this person for that customer (the same appliance first) decides,
+   and its SITE address is shown. Office / Solo: the customer's address, as before. */
+function custViewOf(c, addr, eqId){
+  if (!c) return custView(null, null, addr!==undefined ? addr : "");
+  if (custFullRole()) return custView(null, c, addr!==undefined ? addr : (c.address||""));
+  const mine = custOpenJobs().filter(x=>x.customerId===c.id), j = (eqId && mine.find(x=>x.equipmentId===eqId)) || mine[0] || null;
+  return custView(j, c, addr!==undefined ? addr : j ? (j.siteAddress||"") : (c.address||""));
+}
+/* Red tag records: the tag's job decides; also open while this person has an open job on the same appliance, or for the same
+   customer at the same site address (a technician sent to fix / remove a tag recorded on an earlier job). */
+function tagView(h){
+  const own = h?.jobId ? jobById(h.jobId)||null : null, c = customerById(tagCustomer(h||{}))||null, addr = tagAddress(h||{});
+  if (custFullRole() || !h || custWindowOpen(own)) return custView(own, c, addr);
+  const ta = normAddr(addr), cid = tagCustomer(h);
+  const other = custOpenJobs().find(x=> (h.equipmentId && x.equipmentId===h.equipmentId) || (cid && x.customerId===cid && !!ta && normAddr(x.siteAddress)===ta));
+  return custView(other || own, c, addr);
+}
+/* Job notes written by the office ("Notes for the technician" from the job form, and later office notes) may hold customer
+   details: a technician sees them only inside the window. Their own notes and other technicians' notes always show. */
+const custNoteShown = (j, n)=> custFullRole() || custWindowOpen(j) || (!!n?.byId && (n.byId===S.userId || userById(n.byId)?.role==="technician"));
 const tagAddrShown = h=> tagView(h).address; /* the red tag's address as this person may see it (screens only, not matching) */
 const repAddrShown = r=> custView(r?.jobId ? jobById(r.jobId)||null : null, null, r?.siteAddress||"").address; /* hazard report */
 /* Notice texts never carry a customer name, address or phone: job ref, else the appliance + the customer's initials. */
@@ -3249,6 +3306,7 @@ function openMoreSheet(rest){
   showModal(body, {sheet:true});
 }
 function renderMain(){
+  CUST_OPEN_C = null; /* privacy P2: open-window jobs are recomputed once per screen */
   const main = $("#main"); main.innerHTML = "";
   /* The home tiles' size watcher stops when the main view is replaced (renderHome starts it again for a new home view). */
   if (HOME_RO) HOME_RO.disconnect();
@@ -3648,7 +3706,7 @@ function openPalette(){
       .forEach(j=> items.push({g:"Jobs", ic:isClosed(j)?"archive":"wrench", t:`${j.refNumber} · ${custView(j).name}`, s:`${STATUS[j.status]?.label||j.status} · ${fmtDay(j.scheduledAt)}`, go:()=>openJob(j.id)}));
     if ((!isField() || isSolo()) && S.role!=="accountant") S.customers.filter(c=>match(c.name, c.address, c.phone)).slice(0,6)
       .forEach(c=> items.push({g:"Customers", ic:"contact", t:c.name, s:c.address||"", go:()=>openCustomer(c.id)}));
-    if (S.role!=="accountant") S.equipment.filter(e=>match(e.manufacturer, e.model, e.serial, e.type)).slice(0,6)
+    if (S.role!=="accountant") myEquipment().filter(e=>match(e.manufacturer, e.model, e.serial, e.type)).slice(0,6)
       .forEach(e=> items.push({g:"Equipment", ic:"box", t:`${e.manufacturer||""} ${e.model||""}`, s:`${e.type||""} · S/N ${e.serial||"—"}`, go:()=>openEquipment(e.id)}));
     if (!q) items = items.filter(i=>i.g!=="Customers" && i.g!=="Equipment").slice(0,12);
     sel = Math.min(sel, Math.max(items.length-1,0));
@@ -3960,7 +4018,7 @@ function activityFeed(){
   S.jobs.forEach(j=>{
     const s = sub(j.id);
     s.events.forEach(e=> f.push(Object.assign({kind:"event", job:j}, e)));
-    liveNotes(s).forEach(n=> f.push({kind:"note", job:j, at:n.at, by:n.by, text:n.text}));
+    liveNotes(s).filter(n=>custNoteShown(j, n)).forEach(n=> f.push({kind:"note", job:j, at:n.at, by:n.by, text:n.text}));
     s.media.forEach(m=> f.push({kind:"media", job:j, at:m.at, by:m.by, text:m.category||"Photo"}));
   });
   return f.sort((a,b)=>ts(b.at)-ts(a.at));
@@ -4079,7 +4137,7 @@ function renderJob(id){
       </div>
       <div class="row" id="headActions"></div>
     </div>
-    <div class="jhrow">
+    <div class="jhrow${cv.canCall?" hascall":""}">
       ${cv.canNav?`<a class="pillbtn jhnav" href="${esc(cv.navUrl)}" target="_blank" rel="noopener noreferrer" title="Navigate to ${esc(cv.address)}">${icon("nav","sm")} <span class="jhaddr">Navigate · ${esc(cv.address)}</span></a>`
         :`<span class="pillbtn static jhnav" title="${esc(cv.why)}">${icon("pin","sm")} <span class="jhaddr">${esc(cv.address||"No address")}</span></span>`}
       ${cv.canCall?`<a class="pillbtn" href="${esc(cv.tel)}" data-call>${icon("phone","sm")} ${esc(cv.phone||"Call customer")}</a>`:""}
@@ -4089,6 +4147,7 @@ function renderJob(id){
       ${gasLicRules(j)?`<span class="pillbtn static" data-need>${icon("shield","sm")} Needs ${esc(needOf(j))}${j.supervisorId?` · supervisor ${esc(firstName(userById(j.supervisorId)?.name||"?"))} (${supTypeOk(j.supervisionType)?supNorm(j.supervisionType):"type not set"})`:""}${j.firstActivation?" · first activation":""}${supMissing(j)?` · <b style="color:var(--bad)">supervision issue</b>`:""}</span>`:""}
     </div>
     ${cv.why?`<div class="hint" data-custwhy style="margin-top:4px">${icon("lock","sm")} ${esc(cv.why)}</div>`:""}
+    ${cv.accessNotes?`<div class="note" data-access style="margin-top:6px;white-space:pre-wrap"><b>Access notes:</b> ${esc(cv.accessNotes)}</div>`:""}
     <div class="steps" aria-label="Progress">${STATUSES.map((st,i)=>`<div class="s ${i<idx||closed?"done":i===idx?"cur":""}"><div class="bar"></div><div class="lb">${esc(STATUS[st].label)}</div></div>`).join("")}</div>
   </div>`);
   $("#eqLink", head)?.addEventListener("click", ev=>{ ev.preventDefault(); openEquipment(e.id); });
@@ -4161,7 +4220,7 @@ function equipmentLabel(e){ return e ? `${e.manufacturer||""} ${e.model||""}`.tr
 function jobOverview(j, s){
   const items = completionItems(j); const done = items.filter(i=>i.ok).length;
   const todo = todoTasks(j), tdone = todo.filter(t=>t.done||t.skipped).length;
-  const notes = liveNotes(s), hz = jobHazards(j), e = equipmentById(j.equipmentId);
+  const notes = liveNotes(s).filter(n=>custNoteShown(j, n)), hz = jobHazards(j), e = equipmentById(j.equipmentId);
   const openHelp = s.help.filter(h=>h.status!=="resolved").length;
   const leakOn = leakTabOn(j);
   const lk = leakResultKind(effectiveLeak(j));
@@ -4437,7 +4496,7 @@ function openJobForm(j, pre){
       ${supFieldsHtml(j||{}, THEMES[j?.requiredTrade||defaultTrade()]?.gas || jobGasOwn(j), editing && supLocked(j))}
       <div style="grid-column:1/-1" data-pathslot></div>
     </div></div>
-    ${editing?"":`<div class="fstep" data-title="Notes and to-do"><div class="field"><label>Notes for the technician</label><textarea name="notes" placeholder="Gate code, parking, what the customer reported…"></textarea></div>
+    ${editing?"":`<div class="fstep" data-title="Notes and to-do"><div class="field"><label>Notes for the technician</label><textarea name="notes" placeholder="The work: what the customer reported, parts to bring…"></textarea><div class="hint">Gate codes, pets and parking go in the customer's Access notes.</div></div>
     <div class="grid g2 mt" style="align-items:end"><div class="field"><label>To-do template</label><select name="tpl"><option value="">None</option>${Object.keys(TASK_TEMPLATES).map(k=>`<option value="${esc(k)}">${esc(k)}</option>`).join("")}</select></div><div class="hint">Pick one to fill the list, then edit it.</div></div>
     <div class="field mt"><label>To-do for the technician (one per line)</label><textarea name="tasks" placeholder="Leave empty if there's nothing specific"></textarea></div></div>`}
     <div id="warn" class="stack tight mt"></div>
@@ -5132,9 +5191,11 @@ function jobNotes(j, s){
     ${editable?`<div class="stack" id="nbox"><textarea class="in" id="nt" name="note" placeholder="Type a note…"></textarea><div class="row between wrap"><span></span><button class="btn primary" id="add">${icon("plus","sm")} Add note</button></div></div><hr class="sep">`:""}
     <div class="stack tight" id="list"></div></div>`);
   const list = $("#list", wrap);
-  const live = liveNotes(s), removed = objList(s.notes).filter(n=>n.removed);
+  const live = liveNotes(s).filter(n=>custNoteShown(j, n)), removed = objList(s.notes).filter(n=>n.removed && custNoteShown(j, n));
+  const hidN = objList(s.notes).filter(n=>!custNoteShown(j, n)).length;
   if (!live.length) list.innerHTML = `<div class="hint">No notes yet.</div>`;
   live.forEach(n=> list.appendChild(noteEl(j, n, editable)));
+  if (hidN) list.appendChild(el(`<div class="hint" data-noteshidden>${icon("lock","sm")} ${hidN} note(s) from the office are hidden. They show from 24 hours before the visit until the job is done.</div>`));
   if (removed.length) wrap.appendChild(historyToggle(()=>{ const w = el(`<div class="stack tight"></div>`); removed.forEach(n=> w.appendChild(el(`<div class="note old struck"><div class="meta">${esc(n.by)} · ${esc(fmtDate(n.at))} · removed by ${esc(n.removedBy||"?")} ${esc(fmtDate(n.removedAt))}</div><div style="white-space:pre-wrap">${esc(n.text)}</div></div>`))); return w; }, removed.length));
   if (editable){
     const ta = $("#nt", wrap);
@@ -7910,6 +7971,8 @@ function timelineItem(f){
     else if (kind==="sent_back") text = "Sent back: "+(f.note||"");
     else text = f.note || cap(kind);
     if (kind==="edited" && f.addrTo!==undefined && custFullRole()) text += `: ${f.addrFrom||"(empty)"} → ${f.addrTo}`;
+    /* Privacy P2: lines saved before P1 wrote both addresses in the note ("Site address changed: OLD → NEW by X"). Shown short; stored data unchanged. */
+    if (kind==="edited" && !custFullRole() && /^Site address changed: /.test(String(f.note||""))) text = "Site address changed";
     if (kind==="status" && f.note && f.status!=="completed") text += ` · ${f.note}`;
     /* D9: a line the office added by hand in place of one a device couldn't save. */
     if (f.addedByHand===true) text += ` · added by hand in place of the missing line${f.addedBy?` (by ${f.addedBy})`:""}`;
@@ -7920,7 +7983,7 @@ function timelineItem(f){
 function jobTimeline(j, s){
   const f = [];
   s.events.forEach(e=>f.push(Object.assign({kind:"event"}, e)));
-  s.notes.forEach(n=>f.push({kind:"note", at:n.at, by:n.by, text:(n.removed?"Note (removed later, kept in history): ":"Note: ")+n.text}));
+  s.notes.forEach(n=>f.push({kind:"note", at:n.at, by:n.by, text:!custNoteShown(j, n) ? "Note from the office (hidden: it shows from 24 hours before the visit)" : (n.removed?"Note (removed later, kept in history): ":"Note: ")+n.text}));
   s.media.forEach(m=>f.push({kind:"media", at:m.at, by:m.by, text:`${m.category||"Photo"} added${m.caption?" — "+m.caption:""}`}));
   s.materials.forEach(m=>f.push({kind:"material", at:m.at, by:m.by, text:`Expense: ${m.description} — ${money(lineTotal(m))}`}));
   s.help.forEach(h=>{ f.push({kind:"help", at:h.at, by:h.by, text:"Asked for help: "+h.message}); if (h.response) f.push({kind:"answer", at:h.resolvedAt||h.at, by:h.resolvedBy, text:"Answered: "+h.response}); });
@@ -7990,14 +8053,18 @@ function maintenanceDue(e){
   const due = ts(base)+365*DAY;
   return {due:new Date(due).toISOString(), overdue:due<Date.now(), basis:last?"last maintenance":"install date"};
 }
+/* A technician sees the equipment of the customers on their own jobs only (equipment list and search palette). */
+function myEquipment(){
+  if (!isField() || isSolo()) return S.equipment;
+  const mineCust = new Set(visibleJobs().map(j=>j.customerId)); return S.equipment.filter(e=>mineCust.has(e.siteCustomerId));
+}
 function renderEquipment(){
   if (S.view.equipmentId) return renderEquipmentDetail(S.view.equipmentId);
   if (S.ui.eqDue){ S.ui.eqF = "due"; S.ui.eqDue = false; } /* "maintenance due" link from the owner's list */
   const f = ["all","redtag","due","qr"].includes(S.ui.eqF) ? S.ui.eqF : "all";
   const redTagged = e=> openHazards(h=>h.equipmentId===e.id).length>0;
   const pick = {all:()=>true, redtag:redTagged, due:maintDueOrUnreadable, qr:e=>e.qrStatus==="active"};
-  let base = S.equipment;
-  if (isField() && !isSolo()){ const mineCust = new Set(visibleJobs().map(j=>j.customerId)); base = base.filter(e=>mineCust.has(e.siteCustomerId)); }
+  const base = myEquipment();
   const wrap = el(`<div class="lpage"><div class="pagehead"><div><h1>Equipment passport</h1><div class="sub">Every unit you service, with its history, photos, red tags and QR status.</div></div>${S.role!=="accountant"?`<button class="btn primary" id="add">${icon("plus","sm")} Add equipment</button>`:""}</div>
     <input class="in lsearch" id="q" data-nodraft="1" placeholder="Search make, model, serial, customer…" value="${esc(S.ui.eqQ)}" aria-label="Search equipment">
     <div class="seg lchips">${[["all","All"],["redtag","Red-tagged"],["due","Maintenance due"],["qr","QR active"]].map(([k,l])=>`<button data-f="${k}" class="${f===k?"active":""}">${l} <span class="faint">${base.filter(pick[k]).length}</span></button>`).join("")}</div>
@@ -8019,6 +8086,16 @@ function renderEquipment(){
   $("#q", wrap).addEventListener("input", e=>{ S.ui.eqQ = e.target.value; draw(); });
   draw(); return wrap;
 }
+/* Privacy P2: the office / Solo pick from every customer. A technician picks only from the customers of their own jobs whose
+   window is open (initials + job ref + street), plus the current value (initials) — the real customer id is saved. */
+function eqCustOptions(cur){
+  const opt = (id, label)=> `<option value="${esc(id)}" ${cur===id?"selected":""}>${esc(label)}</option>`;
+  if (custFullRole()) return S.customers.map(c=>opt(c.id, c.name)).join("");
+  const seen = new Set(), out = [];
+  if (cur){ seen.add(cur); const c = customerById(cur); out.push(opt(cur, c ? nameInitials(c.name) : "(customer not found)")); }
+  custOpenJobs().forEach(j=>{ if (!j.customerId || seen.has(j.customerId) || !customerById(j.customerId)) return; seen.add(j.customerId); const cv = custView(j); out.push(opt(j.customerId, `${cv.name} · ${j.refNumber} · ${streetCity(j.siteAddress)||"site"}`)); });
+  return out.join("");
+}
 function equipmentForm(e, presetCustomer){
   const editing = !!e;
   const b = el(`<form>${modalHead(editing?"Edit equipment":"Add equipment")}
@@ -8037,7 +8114,7 @@ function equipmentForm(e, presetCustomer){
       <div class="field"><label>Warranty until</label><input name="warrantyUntil" type="date" value="${esc(e?.warrantyUntil||"")}"></div>
     </div></div>
     <div class="fstep" data-title="Site and notes"><div class="grid g2">
-      <div class="field" style="grid-column:1/-1"><label>Customer / site</label><select name="siteCustomerId"><option value="">—</option>${S.customers.map(c=>`<option value="${esc(c.id)}" ${(e?.siteCustomerId||presetCustomer)===c.id?"selected":""}>${esc(c.name)}</option>`).join("")}</select></div>
+      <div class="field" style="grid-column:1/-1"><label>Customer / site</label><select name="siteCustomerId"><option value="">—</option>${eqCustOptions(e?.siteCustomerId||presetCustomer||"")}</select></div>
       <div class="field" style="grid-column:1/-1"><label>Internal notes</label><textarea name="notes" placeholder="Location in house, access, quirks…">${esc(e?.notes||"")}</textarea></div>
     </div></div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">${editing?"Save":"Add equipment"}</button></div></form>`);
@@ -8095,7 +8172,7 @@ function equipmentForm(e, presetCustomer){
 function renderEquipmentDetail(id){
   const e = equipmentById(id);
   if (!e){ S.view.equipmentId = null; return renderEquipment(); }
-  const c = customerById(e.siteCustomerId), cv = custViewOf(c); const md = maintenanceDue(e); const ls = lastService(e);
+  const c = customerById(e.siteCustomerId), cv = custViewOf(c, undefined, e.id); const md = maintenanceDue(e); const ls = lastService(e);
   const wrap = el(`<div></div>`);
   const hz = S.hazards.filter(h=>h.equipmentId===e.id).sort((a,b)=>ts(b.at)-ts(a.at));
   wrap.appendChild(el(`<div class="pagehead"><div><div class="row wrap"><span class="pill nodot slate">${esc(e.type||"Equipment")}</span>${e.fuel?`<span class="pill nodot slate">${esc(e.fuel)}</span>`:""}${hz.some(tagOpen)?`<span class="pill bad">Red-tagged</span>`:""}</div>
@@ -8140,8 +8217,8 @@ function qrCard(e){
   const card = el(active ? `<div class="card" style="text-align:center"><div class="card-h"><h3>${icon("qr","sm")} Equipment QR</h3><span class="pill ok">Active</span></div>
     <div id="qrbox"></div>
     <div class="tiny faint mono" style="word-break:break-all;margin-top:6px">${esc(e.qrToken)}</div>
-    ${safeUrl(qc.signatureImage,"img")?`<img src="${esc(safeUrl(qc.signatureImage,"img"))}" alt="Homeowner signature" style="background:#fff;border:1px solid var(--border);border-radius:10px;width:100%;max-width:260px;margin-top:12px">`:""}
-    <div class="hint" style="margin-top:6px">Signed by ${esc(qc.signedName||"homeowner")} · ${esc(fmtDateOnly(qc.at))}<br>${esc(qc.policyVersion||"")}</div>
+    ${custFullRole() && safeUrl(qc.signatureImage,"img")?`<img src="${esc(safeUrl(qc.signatureImage,"img"))}" alt="Homeowner signature" style="background:#fff;border:1px solid var(--border);border-radius:10px;width:100%;max-width:260px;margin-top:12px">`:""}
+    <div class="hint" style="margin-top:6px">Signed by ${esc(qc.signedName ? (custFullRole() ? qc.signedName : nameInitials(qc.signedName)) : "homeowner")} · ${esc(fmtDateOnly(qc.at))}<br>${esc(qc.policyVersion||"")}</div>
     <div class="hint mt">Scanning opens this passport for your company's authorized technicians only.</div>
     ${can.qr()?`<button class="btn danger sm mt" id="wd">Record homeowner withdrawal</button>`:""}</div>`
   : `<div class="card" style="text-align:center"><div class="card-h"><h3>${icon("qr","sm")} Equipment QR</h3><span class="pill ${e.qrStatus==="declined"||e.qrStatus==="withdrawn"?"bad":"slate"}">${esc(label)}</span></div>
@@ -8247,13 +8324,14 @@ function customerForm(c){
     <div class="field"><label>Phone</label><input name="phone" type="tel" value="${esc(c?.phone||"")}"></div>
     <div class="field"><label>Email</label><input name="email" type="email" value="${esc(c?.email||"")}"></div></div></div>
     <div class="fstep" data-title="Notes">
-    <div class="field"><label>Internal notes</label><textarea name="notes" placeholder="Access, pets, preferred times…">${esc(c?.notes||"")}</textarea></div></div>
+    <div class="field"><label>Access notes — the technician sees these</label><textarea name="accessNotes" placeholder="Gate code, dog, parking…">${esc(c?.accessNotes||"")}</textarea><div class="hint">Technicians see these only from 24 hours before a visit until the job is done.</div></div>
+    <div class="field"><label>Internal notes</label><textarea name="notes" placeholder="Office only: billing, preferred times…">${esc(c?.notes||"")}</textarea><div class="hint">Office only. Technicians never see these.</div></div></div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
   stepWizard(b, {saveAny:!!c});
   showModal(b);
   onSubmit(b, async ()=>{
     if (!roleGate(can.customers(), "Your role can't change customer records.")) return;
-    const d = {name:b.name.value.trim(), address:b.address.value.trim(), phone:b.phone.value.trim(), email:b.email.value.trim(), notes:b.notes.value.trim()};
+    const d = {name:b.name.value.trim(), address:b.address.value.trim(), phone:b.phone.value.trim(), email:b.email.value.trim(), notes:b.notes.value.trim(), accessNotes:b.accessNotes.value.trim()};
     if (!d.name){ fieldErr(b.name, "Enter the customer's name."); return; }
     if (b.email.validity.typeMismatch){ fieldErr(b.email, "Enter a valid email address, or leave it empty."); return; }
     if (c){ if (!(await writeDoc("customers/"+c.id, d, true))) return; Object.assign(c, d); closeOverlay(); toast("Saved."); render(); return; }
@@ -8275,7 +8353,7 @@ function renderCustomerDetail(id){
   const g = el(`<div class="grid g-main"><div class="stack" id="l"></div><div class="stack" id="r"></div></div>`);
   $("#r", g).appendChild(el(`<div class="card"><div class="card-h"><h3>Contact</h3></div><div class="stack tight">
     ${c.phone?`<a class="btn" href="tel:${esc(c.phone)}">${icon("phone","sm")} ${esc(c.phone)}</a>`:""}${c.email?`<a class="btn" href="mailto:${esc(c.email)}">${icon("send","sm")} ${esc(c.email)}</a>`:""}
-    ${c.address?`<a class="btn" href="${esc(mapsUrl(c.address))}" target="_blank" rel="noopener noreferrer">${icon("nav","sm")} Directions</a>`:""}${c.notes?`<div class="note">${esc(c.notes)}</div>`:""}</div></div>`));
+    ${c.address?`<a class="btn" href="${esc(mapsUrl(c.address))}" target="_blank" rel="noopener noreferrer">${icon("nav","sm")} Directions</a>`:""}${c.accessNotes?`<div class="note"><b>Access notes:</b> ${esc(c.accessNotes)}</div>`:""}${c.notes?`<div class="note"><b>Internal notes:</b> ${esc(c.notes)}</div>`:""}</div></div>`));
   const eqs = S.equipment.filter(e=>e.siteCustomerId===c.id);
   const ec = el(`<div class="card"><div class="card-h"><h3>Equipment</h3>${can.equipment()?`<button class="btn sm" id="ae">${icon("plus","sm")} Add</button>`:""}</div><div class="stack tight" id="el"></div></div>`);
   $("#ae", ec)?.addEventListener("click", ()=>equipmentForm(null, c.id));
