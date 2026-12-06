@@ -5130,6 +5130,11 @@ function addBar(opts){
 /* Uploads the waiting items and returns attachment records {saved, failed}. Call only after the person / permission checks. */
 async function saveAttachments(items){
   const saved = [], failedItems = []; let failed = 0;
+  /* RT4 review W1: all draft links are checked AT THE SAME TIME (one 4 s limit in total, not 4 s per file), so a weak signal
+     never delays the record and the managers' notice by more than about 4 s. */
+  const pre = new Map();
+  await Promise.all(items.filter(it=> it._up && it._up.fromDraft && it._up.up && (it._up.file||null)===(it.file||null))
+    .map(async it=>{ pre.set(it, await assetCheck(it._up.up.url)); }));
   for (const it of items){
     /* W1: the attachment id and the uploaded file are kept on the item, so a retry of the same form reuses them (no second
        upload, and a record stored by an earlier try can be matched to the items). */
@@ -5140,7 +5145,7 @@ async function saveAttachments(items){
     const nm = String(it.file?.name || it.name || "");
     /* RT4 (W4): a link kept in a phone draft is checked once before it is linked again. Gone (404 / 410: e.g. deleted by the
        server cleanup) -> the phone copy is uploaded instead; with no phone copy the item fails (never a dead link in the record). */
-    if (up && it._up.fromDraft){ const st = await assetCheck(up.url);
+    if (up && it._up.fromDraft){ const st = pre.has(it) ? pre.get(it) : await assetCheck(up.url);
       if (st==="gone"){ it._up = null; up = null; if (!it.file) toast(`“${nm||"A file"}” is no longer on the file service and this phone has no copy of it. Remove it and add it again.`, "bad"); }
       else if (st==="ok") delete it._up.fromDraft; }
     if (!up && it.file){ up = await uploadFile(it.file); if (up) it._up = {file:it.file, up, type:String(it.file.type||"")}; }
