@@ -28,6 +28,8 @@ Payments section (owner, Dec 2026):
   customer a receipt from the app (opens the phone's email/SMS with the receipt filled in; automatic sending needs the
   server later) OR write a paper receipt and take a photo of it, which is saved on the payment. Each app receipt gets a
   receipt number. Receipt wording/required fields (HST number etc.) to be checked by an accountant.
+- Payment note (owner, Dec 2026): every payment has an optional note box, e.g. "paid half, rest next visit",
+  "cheque dated next Friday", "customer will e-Transfer tonight". The note goes to the office with the payment.
 - Never store card numbers in the app.
 
 Open questions for later:
