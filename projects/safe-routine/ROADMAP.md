@@ -178,6 +178,14 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
   Claude's choices (Dec 2026): the job's appliance stays pre-selected (one tap to change); the tag-photo rule is unchanged
   (any Tag front / Tag back / Close-up photo); ticks and gas places fill the time "now" and SHOW it next to the item with
   "change"; "Gas utility called" defaults "how" to Phone; gas "Yes" with no place shows a warning that nothing is recorded.
+- Red tag quick screen — DONE (Dec 2026, rounds RT1–RT4b, last review "ready to merge", all 30 suites pass). Follow-ups:
+  phone storage full drops items that have both a phone copy and an upload link (should keep the link); a dead draft link
+  shows a misleading message on the next try and is miscounted in "had to leave"; a file service that answers 404 to a
+  HEAD without login would make every draft link look gone; drafts have no age limit (warn after ~80 days, grace 90);
+  the duplicate toast compares against the stored label; the photo-link check must be tried inside the real artifact
+  before publishing; one test (dead-link toast) failed once in 3 runs — timing in the test, the record was correctly
+  not saved. Owner to confirm: the history wording rule, the 90-day grace period, and that no quick-screen test build
+  was ever published.
 - Access notes (owner, Dec 2026): two fields. "Internal notes" stays office-only. A new "Access notes — the technician
   sees these" field (gate code, dog, parking) shows to technicians only inside the 24 h window, like the address.
 - Window end (owner, Dec 2026): a cancelled job keeps the address and Call button for the technician for 2 hours after
