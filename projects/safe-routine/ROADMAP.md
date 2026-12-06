@@ -360,6 +360,15 @@ show in the office so the management will know."
   - Supervisor validity (supCandidates, supValid, G3 sign-off "signed by") also needs a number.
   - Untyped credential with no safe guess stays untyped and keeps blocking Forward on gas jobs; an expired
     "trade" credential blocks Forward on electrical/plumbing jobs.
+- Claude's choices after review R39:
+  - Member form: the number is required for a new gas person, when the gas licence or the number is changed, or when
+    a person is re-activated. Other edits of an existing person without a number save (banner + red pill stay).
+  - A guessed credential type is stored only after the owner has seen it (step 3) and saved. New credentials need a type.
+  - Approving a gas-rule job needs G2 or higher AND a TSSA number for everyone, also office roles (follows the owner's
+    "anything is G2 and above"; an unlicensed office person can no longer approve gas work). Owner to confirm.
+  - Solo eligibility for gas work includes the TSSA number.
+  - The office "missing number" banner: the owner sees everyone; supervisors/dispatchers only their teams. On phones
+    a short line ("TSSA number missing: N people").
 
 ## Before publishing
 See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms of Use + lawyer, real login/server).
