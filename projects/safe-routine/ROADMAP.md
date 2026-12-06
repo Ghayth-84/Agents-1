@@ -383,6 +383,10 @@ show in the office so the management will know."
   - Send back of a gas-rule job: "Minimum of G3, office people can write notes, but cannot take safety decisions
     because they are not licensed." So Send back needs G3+ and a TSSA number; unlicensed office people add notes only.
   - A G3 may send a hazard report on any job in their scope (not only gas-rule jobs). Still no red tag, no decision.
+  - "Last safety decision will be minimum of G2. Nobody can close a job without a minimum requirement of G2."
+    Applies to gas-rule jobs ("G2 is a gas technician"). Every path that closes a gas-rule job needs G2/G1 + number.
+  - Cancel: "If nobody touched anything, Office can close it. Once the job started, nobody can close it without a
+    minimum of G2." Started = on-site status or later, or any field record (en route alone is not started).
 
 ## Before publishing
 See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms of Use + lawyer, real login/server).
