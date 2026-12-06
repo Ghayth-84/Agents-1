@@ -3086,9 +3086,20 @@ const jobUnseen = jobId=> TRACKED.reduce((n,s)=> n+sectionUnseen(jobId,s).length
    that person's own copy (<event>__<person id>). If their own copy was refused (or not sent / not loaded), they see the role
    notice — never nothing. A two-copies case (own copy older than the newest 100) is the safe side. */
 const D12_ROLE_RX = /__r-[\w-]+$/;
+/* PZ4 (Claude's choice after review PZ3): "office" = owner, supervisor and dispatcher — ONE list (office notices, Mark as lost
+   and its reason). The accountant is not office. */
+const OFFICE_ROLES = ["owner","supervisor","dispatcher"];
+/* PZ4: the pause, 3-day and Forward notices name the teams they are for (teamIds: every team of the technician — after a
+   Forward, of the old and the new one; a PZ3 pause notice has one teamId). Seen by the owner and the dispatchers / supervisors
+   who manage one of those teams; none listed, or none of them exists any more: the whole office. The job's named supervisor
+   always sees them (their own copy <id>_sup, or the role notice when that copy is not here). */
+const PZ_NOTE_KINDS = ["pause","pause3d","forward"];
+const noteTeams = n=> Array.isArray(n.teamIds) ? n.teamIds.filter(x=>typeof x==="string" && x) : (typeof n.teamId==="string" && n.teamId ? [n.teamId] : []);
 function myNotifs(){
   let held = null;
-  const ownHeld = n=>{ if (n.kind!=="d12" || typeof n.id!=="string") return true;
+  const ownHeld = n=>{
+    if (PZ_NOTE_KINDS.includes(n.kind) && typeof n.id==="string"){ held = held || new Set(S.notifications.map(x=>x && x.id)); return held.has(n.id+"_sup"); }
+    if (n.kind!=="d12" || typeof n.id!=="string") return true;
     /* Round 2e: the id ends with "__r-"+toRole → cut exactly that ending (an event id holding "__r-" itself stays whole);
        otherwise the old pattern (fallback). */
     const suf = typeof n.toRole==="string" && n.toRole ? "__r-"+n.toRole : "";
@@ -3102,12 +3113,18 @@ function myNotifs(){
     /* Round 2c: a role notice that lists people who got their own copy of the same event (notTo) is not shown to them —
        one person, one notice per event (e.g. the job's supervisor is also one of the managers). */
     if (Array.isArray(n.notTo) && n.notTo.includes(S.userId) && ownHeld(n)) return false;
-    /* Team privacy (A-3): a role notice about a job outside this person's scope is not listed. */
-    if (n.jobId){ const j = jobById(n.jobId); if (j && !jobInScope(j)) return false; }
-    /* PZ3: a pause notice for one team (teamId) — the owner, and the dispatchers / supervisors who manage that team. */
-    if (n.kind==="pause" && typeof n.teamId==="string" && n.teamId && S.role!=="owner" && !managedTeams(S.userId).some(t=>t.id===n.teamId)) return false;
+    /* PZ4: pause / 3-day / Forward notices — team-scoped (noteTeams); the job's named supervisor is never filtered out. */
+    let pzTeam = false;
+    if (PZ_NOTE_KINDS.includes(n.kind) && S.role!=="owner" && !(n.jobId && !!S.userId && jobById(n.jobId)?.supervisorId===S.userId)){
+      const live = noteTeams(n).filter(id=> teamList().some(t=>t.id===id));
+      if (live.length){ if (!managedTeams(S.userId).some(t=>live.includes(t.id))) return false; pzTeam = true; }
+    }
+    /* Team privacy (A-3): a role notice about a job outside this person's scope is not listed. PZ4 (Claude's choice after review
+       PZ3): a Forward notice also goes to the OLD team's office — the job left their scope, the notice (job ref and names only)
+       is still shown to them. */
+    if (n.jobId && !(pzTeam && n.kind==="forward")){ const j = jobById(n.jobId); if (j && !jobInScope(j)) return false; }
     /* Pause build: "office" = owner, supervisor and dispatcher (one notice for the whole office). */
-    if (n.toRole) return n.toRole===S.role || n.toRole==="all" || (n.toRole==="managers" && ["owner","supervisor"].includes(S.role)) || (n.toRole==="office" && ["owner","supervisor","dispatcher"].includes(S.role));
+    if (n.toRole) return n.toRole===S.role || n.toRole==="all" || (n.toRole==="managers" && ["owner","supervisor"].includes(S.role)) || (n.toRole==="office" && OFFICE_ROLES.includes(S.role));
     return false;
   });
 }
@@ -4320,7 +4337,10 @@ function renderJob(id){
     wrap.appendChild(el(`<div class="actionbar mt pzbar" data-pzg3>${isPaused(j)
       ? `<button type="button" class="btn" data-resume disabled title="${esc(PZ_G2_MSG)}">${icon("chev","sm")} Resume</button><button type="button" class="btn" data-forward disabled title="${esc(PZ_G2_MSG)}">${icon("send","sm")} Forward</button>`
       : `<button type="button" class="btn" data-pause disabled title="${esc(PZ_G2_MSG)}">${icon("clock","sm")} Pause job</button>`}
-      <span class="hint" data-pzg3why>${esc(PZ_G2_WHO(sup))} (company rule: ${isG3 ? "a G3 is a helper" : "no valid gas licence for this job counts like a G3"}).${isG3 ? " You can still report a hazard." : ""}</span></div>`));
+      <span class="hint" data-pzg3why>${isSolo() ? `${esc(PZ_G2_MSG)} — Solo gas work is not allowed for this account (R27). A Solo has no supervisor or office to decide it for you: see the note on Today.` : `${esc(PZ_G2_WHO(sup))} (company rule: ${isG3 ? "a G3 is a helper" : "no valid gas licence for this job counts like a G3"}).${isG3 ? " You can still report a hazard." : ""}`}</span></div>`));
+  } else if (isPaused(j) && !canResume(j) && pzOfficeNoLic(j)){
+    /* PZ4 (decision (a)): an owner / supervisor below G2 can't Resume a gas-rule job — said why. */
+    wrap.appendChild(el(`<div class="actionbar mt pzbar" data-pzresnolic><span class="hint">Resume needs G2 or higher (company rule: a G3 or unlicensed person decides nothing on a gas job) — a licensed supervisor resumes it, or reassign the job.</span></div>`));
   }
 
   const leakOn = leakTabOn(j); /* a failed result stays reachable for a re-test */
@@ -4578,6 +4598,7 @@ async function uniqueRef(wanted){
   while (refs.has("JOB-"+n)) n++;
   return "JOB-"+n;
 }
+const credIsGas = (u, c)=> !!c && ((!!u?.tssaCertNumber && String(c.number||"").trim()===String(u.tssaCertNumber).trim()) || /\bgas\b|\bG[123]\b/i.test(String(c.name||"")));
 function techWarnings(techId, whenIso, trade, excludeId, opts){
   const out = []; const u = userById(techId); if (!u) return out;
   const t = ts(whenIso);
@@ -4587,7 +4608,9 @@ function techWarnings(techId, whenIso, trade, excludeId, opts){
   const add = (m, k)=>{ out.push(m); if (Array.isArray(opts?.kinds)) opts.kinds.push(k); };
   if (clash) add(`${u.name} already has ${clash.refNumber} within 90 minutes of this time.`, "clash");
   if (trade && u.trade && u.trade!==trade) add(`${u.name}'s trade is ${THEMES[u.trade]?.label||u.trade}, not ${THEMES[trade]?.label||trade}. Confirm they hold the right licence.`, "trade");
-  (u.credentials||[]).forEach(c=>{ if (c.expires && ts(c.expires) < t) add(`${u.name}'s ${c.name} expires before this job (${fmtDateOnly(c.expires)}).`, "cred"); });
+  /* PZ4: "credgas" = the gas certificate — its number is the person's TSSA certificate number, or its name says gas / G1–G3
+     (credentials have no type field yet — see the PZ4 report). Any other credential: "cred". */
+  (u.credentials||[]).forEach(c=>{ if (c.expires && ts(c.expires) < t) add(`${u.name}'s ${c.name} expires before this job (${fmtDateOnly(c.expires)}).`, credIsGas(u, c) ? "credgas" : "cred"); });
   return out;
 }
 /* pre (new job only): {technicianId, scheduledAt, durationMin} from the calendar, {customerId, equipmentId} from a customer or
@@ -8402,9 +8425,10 @@ function timelineItem(f){
     if (kind==="edited" && !custFullRole() && /^Site address changed: /.test(String(f.note||""))) text = "Site address changed";
     if (kind==="status" && f.note && f.status!=="completed") text += ` · ${f.note}`;
     /* PZ3 (Claude's choice after review PZ2): the "Mark as lost" reason is shown to office roles only (like removed notes;
+       PZ4: office = OFFICE_ROLES — owner, supervisor, dispatcher; not the accountant;
        screen-only until a real login exists). Others — also for lines saved before PZ3, whose note holds the reason — see
        who's phone and "marked as lost by the office". */
-    if (kind==="unsentlost") text = ["owner","supervisor","dispatcher","accountant"].includes(S.role) ? (f.note || "Marked as lost")+(typeof f.reason==="string" && f.reason ? ` — reason: ${f.reason}` : "")
+    if (kind==="unsentlost") text = OFFICE_ROLES.includes(S.role) ? (f.note || "Marked as lost")+(typeof f.reason==="string" && f.reason ? ` — reason: ${f.reason}` : "")
       : `Work on ${(typeof f.lostBy==="string" && f.lostBy) || userById(f.lostById)?.name || "a colleague"}'s phone marked as lost by the office`;
     /* D9: a line the office added by hand in place of one a device couldn't save. */
     if (f.addedByHand===true) text += ` · added by hand in place of the missing line${f.addedBy?` (by ${f.addedBy})`:""}`;
@@ -9691,7 +9715,11 @@ const stmtLicOk = j=> !gasLicRules(j) || safetyLicOk(me());
 const canStateCancel = (j, c)=> !!S.userId && stmtLicOk(j) && ((!!c && S.userId===c.byId) || onSiteOnJob(j, S.userId) || supOnJob(j));
 const STMT_STATUSES = EDITABLE_READING_STATUSES.concat("completion_review");
 /* Who may change the cancel record later (like correcting paper): the person who recorded it, a supervisor or an owner. */
-const canEditCancel = j=> !!j.canceled && !isClosed(j) && (j.canceled.byId===S.userId || ["owner","supervisor"].includes(S.role));
+/* PZ4 (review PZ3 W3; Claude's choice: every job): a record that says "Left unsafe" can't be changed by someone below G2 —
+   "Change details" is not offered then (cancelUnsafeLocked: the reason is shown instead). */
+const cancelUnsafeLocked = j=>{ const lv = ((j && j.canceled)||{}).leave||{}; return lv.kind==="partial" && lv.state==="unsafe" && !safetyLicOk(me()); };
+const canEditCancel0 = j=> !!j.canceled && !isClosed(j) && (j.canceled.byId===S.userId || ["owner","supervisor"].includes(S.role));
+const canEditCancel = j=> canEditCancel0(j) && !cancelUnsafeLocked(j);
 /* Round 2b W3: a cancel notice is level 2 when the record itself says unsafe (reason "Unsafe to work" or "Left unsafe") —
    from the chosen fields, never from typed text. */
 const cancelLevel = c=> c && (c.reason==="Unsafe to work" || (c.leave||{}).state==="unsafe") ? "safety" : "none";
@@ -9716,6 +9744,7 @@ function cancelInfoEl(j){
   { const al = attListEl(lv.attachments); if (al) $("[data-catt]", x).appendChild(al); }
   const act = $("[data-cact]", x);
   if (canEditCancel(j)){ const e = el(`<button type="button" class="btn sm">${icon("pencil","sm")} Change details</button>`); e.addEventListener("click", ()=>cancelJobForm(j, true)); act.appendChild(e); }
+  else if (canEditCancel0(j) && cancelUnsafeLocked(j)) act.appendChild(el(`<div class="hint" data-cunsafelock>Change details: ${esc(PZ_G2_MSG)} — this record says “Left unsafe”; only a G2 or G1 can change it.</div>`));
   if (gasRules(j) && lv.state==="unsafe" && !unsafeTagOk(j) && (can.redTag() || g3Reporter(j))){ const r = el(`<button type="button" class="btn sm danger solid">${icon("tag","sm")} ${can.redTag()?"Record the red tag":"Report hazard to my supervisor"}</button>`); r.addEventListener("click", ()=>hazardForm(j)); act.appendChild(r); }
   /* The on-site statements (round 14d): only the person who recorded the cancel or someone with field work on the job, while
      the job is open or in review. Each save re-reads the job, the person, red tags and the job records; it is logged. */
@@ -9776,7 +9805,7 @@ function cancelJobForm(j, edit){
     <div class="field mt" data-nwf hidden><label class="check"><input type="checkbox" name="nw" ${c0.noWork?"checked":""}><span><b>I did not work on or change the appliance *</b><div class="hint">Saved with your name and the time. It replaces “left in safe operating condition” on the closing checklist.</div></span></label><div class="hint" data-nwno hidden>${esc(WORK_MSG)} — choose “Worked on it partly”.</div>${may?"":`<div class="hint">${esc(stmtWho(j))}</div>`}</div>
     <div data-k="partial" hidden>
       <div class="field mt"><label>What was done *</label><textarea name="did" maxlength="600">${esc(lv0.did||"")}</textarea></div>
-      <div class="field mt"><label>State the appliance was left in *</label>${states.map(([k,l])=>opt("st", k, l, lv0.state===k)).join("")}${unsafeLock ? `<div class="hint" data-unsafelock>${esc(PZ_G2_MSG)} — this record says “Left unsafe”; only a G2 or G1 can change or re-save it.</div>` : gasR && !unsafeOk() ? `<div class="hint" data-unsafeg2>“Left unsafe”: ${esc(PZ_G2_MSG)}. If the appliance is unsafe, report the hazard to your supervisor now.</div>` : ""}</div>
+      <div class="field mt"><label>State the appliance was left in *</label>${states.map(([k,l])=>opt("st", k, l, lv0.state===k)).join("")}${unsafeLock ? `<div class="hint" data-unsafelock>${esc(PZ_G2_MSG)} — this record says “Left unsafe”; only a G2 or G1 can change or re-save it.</div>` : gasR && !unsafeOk() ? `<div class="hint" data-unsafeg2>“Left unsafe”: ${esc(PZ_G2_MSG)}.${S.role==="technician" ? " If the appliance is unsafe, report the hazard to your supervisor now." : ""}</div>` : ""}</div>
       <div class="field mt" data-stoff hidden><label class="check"><input type="checkbox" name="lo" ${c0.leftOff?"checked":""}><span><b>I left the appliance OFF and not operating *</b><div class="hint">Saved with your name and the time. A safety item on the closing checklist.</div></span></label>${may?"":`<div class="hint">${esc(stmtWho(j))}</div>`}</div>
       <div class="callout bad mt" data-stun hidden>${icon("tag","sm")}<div>Left unsafe: a red tag must be recorded. The red tag page opens after saving (the usual red tag rules apply). The job can't be closed until it is recorded.</div></div>
       <div class="hint mt" data-stsafe hidden>“Left in safe operating condition” must then be confirmed in Readings before the job can be closed.</div></div>
@@ -9796,8 +9825,9 @@ function cancelJobForm(j, edit){
     $("[data-stoff]", b).hidden = st!=="off"; b.lo.disabled = !may;
     $("[data-stun]", b).hidden = st!=="unsafe"; $("[data-stsafe]", b).hidden = st!=="safe";
     $("[data-unsafe]", b).hidden = !(gasR || rtStartAny(j)) || b.r.value!=="Unsafe to work";
-    /* PZ3: a "Left unsafe" record edited by someone below G2 — the appliance and state choices are read-only. */
-    if (unsafeLock) $$("input[name=ap], input[name=st]", b).forEach(x=>{ x.disabled = true; });
+    /* PZ3: a "Left unsafe" record edited by someone below G2 — read-only. PZ4 (review PZ3 W3): EVERY field and Save (no typing
+       that can never be saved); only Back / close stay. Not offered then (canEditCancel) — this covers a form reached anyway. */
+    if (unsafeLock) $$("input, select, textarea, button:not([data-close])", b).forEach(x=>{ x.disabled = true; });
   };
   b.addEventListener("change", sync); sync();
   /* Offline round 1: kept on this phone until saved. The two signed statements ("did not work on", "left OFF") and the state
@@ -9930,8 +9960,11 @@ const pzOpen = j=> !!j && !isClosed(j) && !j.canceled && CUST_ACTIVE.includes(j.
    the site-state choice needs a fitting licence (pzSiteOk). */
 const canPause = j=> pzOpen(j) && !isPaused(j) && !!S.userId && !g3NoDecide(j) && ((isField() && j.technicianId===S.userId) || g3Proxy(j));
 const pzSiteOk = j=> fieldOk(me(), j) && soloJobOk(j) && !g3NoDecide(j);
-/* Owner decision P4: an owner / supervisor in scope may Resume (clear) any pause, e.g. the technician left the company. */
-const canResume = j=> isPaused(j) && !!S.userId && !g3NoDecide(j) && ((isField() && j.technicianId===S.userId && fieldOk(me(), j) && soloJobOk(j)) || (["owner","supervisor"].includes(S.role) && jobInScope(j)) || g3Proxy(j));
+/* Owner decision P4: an owner / supervisor in scope may Resume (clear) any pause, e.g. the technician left the company.
+   PZ4 (company rule "a G3 decides nothing", decision (a) in review PZ3): on a gas-rule job that owner / supervisor needs G2 or
+   higher (safetyLicOk) — an unlicensed one sees why (pzOfficeNoLic, job page). */
+const pzOfficeNoLic = j=> !!j && gasRules(j) && ["owner","supervisor"].includes(S.role) && jobInScope(j) && !safetyLicOk(me());
+const canResume = j=> isPaused(j) && !!S.userId && !g3NoDecide(j) && ((isField() && j.technicianId===S.userId && fieldOk(me(), j) && soloJobOk(j)) || (["owner","supervisor"].includes(S.role) && jobInScope(j) && (!gasRules(j) || safetyLicOk(me()))) || g3Proxy(j));
 /* Solo: no Forward (works alone). Only a PAUSED job can be forwarded (Pause first = the handover note is always written). */
 const canForward = j=> isPaused(j) && !!S.userId && !g3NoDecide(j) && ((S.role==="technician" && j.technicianId===S.userId) || g3Proxy(j));
 /* The assigned G3 (or technician with no valid gas licence) on a gas job: the buttons are shown disabled with the reason. */
@@ -9997,7 +10030,7 @@ function unsentMerge(cur, left){
   if (left.length){ const r = unsentRec(left, me()); o[(r.byId||"x")+"__"+r.dev] = r; }
   return {unsentOn:Object.keys(o).length ? o : null};
 }
-const LOST_ROLES = ["owner","supervisor","dispatcher"];
+const LOST_ROLES = OFFICE_ROLES;
 function unsentBanner(j){
   const list = unsentEntries(j?.unsentOn); if (!list.length) return null;
   const box = el(`<div data-unsent></div>`);
@@ -10026,14 +10059,17 @@ function unsentLostForm(j, key, u){
   onSubmit(b, ()=> once("unsent:"+j.id, async ()=>{
     const reason = b.lr.value.trim(); if (!reason){ fieldErr(b.lr, "Write why the work is lost."); return; }
     if (!LOST_ROLES.includes(S.role)){ toast("Your role can't do this any more. Nothing was changed.", "bad"); return; }
+    /* PZ4 (review PZ3 W1): a unique mark (unsentLostLast, the time kept per form) — after a timeout, only OUR write counts as
+       done (never the work arriving at the same moment), and our write with another entry changed meanwhile still does. */
+    const markedAt = b._pzAt || (b._pzAt = now()), byMe = S.userId||null;
     const r = await pzTx(j, cur=>{
       if (!jobInScope(cur)) return "This job is outside your teams — nothing was changed.";
       if (isClosed(cur)) return `${cur.refNumber||j.refNumber} is closed — nothing was changed.`;
       const all = unsentEntries(cur.unsentOn), hit = all.find(([k, v])=> k===key && v.at===u.at);
       if (!hit) return "This mark changed or is gone already (the work arrived, or someone else cleared it). Nothing was changed — check the job again.";
       const o = {}; all.filter(x=>x!==hit).forEach(([k, v])=>{ o[k] = v; });
-      return {unsentOn:Object.keys(o).length ? o : null};
-    });
+      return {unsentOn:Object.keys(o).length ? o : null, unsentLostLast:{key, at:u.at||null, byId:byMe, markedAt}};
+    }, false, cur=> !!cur.unsentLostLast && cur.unsentLostLast.markedAt===markedAt && cur.unsentLostLast.byId===byMe && cur.unsentLostLast.key===key);
     if (!r.ok){ if (r.why && r.why!=="gone") toast(r.why, "bad"); render(); return; }
     /* PZ3 (ROADMAP "Claude's choices after review PZ2"): the typed reason is its own field, shown to office roles only
        (timelineItem — like removed notes; screen-only until a real login exists). */
@@ -10048,19 +10084,26 @@ function unsentLostForm(j, key, u){
    PZ3 (review W1): a transaction that TIMES OUT may still commit later. The job is then read again from the server (createCheck:
    a cached copy is not proof); every field of the last patch found there (canonW) — or late(serverCopy) true, e.g. "already paused
    by me with the same time" — = success ({late:true}), so the caller's follow-up steps (timeline, notices) still run.
-   An error thrown by mk itself (an app bug, not the network) is said as such (kind "bug"). */
+   An error thrown by mk itself (an app bug, not the network) is said as such (kind "bug").
+   PZ4 (review PZ3 W2): late(cur) is also tried BEFORE mk on every run — our own earlier write already there (the database ran
+   the step again after a commit whose answer was lost, or a re-tap after "result unknown": the callers keep their time per
+   form) = success with nothing more to write, never a refusal. late may fill the caller's values from the server copy. */
 async function pzTx(j, mk, quiet, late){
-  const path = "jobs/"+j.id; let cur = null, patch = null, why = null, mkErr = null;
-  const run = c=>{ cur = c; let r; try{ r = mk(Object.assign({}, c, {id:j.id})); }catch(e){ mkErr = e; throw e; }
+  const path = "jobs/"+j.id; let cur = null, patch = null, why = null, mkErr = null, lateHit = false;
+  const run = c=>{ cur = c; lateHit = false; let r;
+    if (late){ let lh = false; try{ lh = !!late(Object.assign({}, c, {id:j.id})); }catch(e){ mkErr = e; throw e; }
+      if (lh){ why = null; patch = null; lateHit = true; return; } }
+    try{ r = mk(Object.assign({}, c, {id:j.id})); }catch(e){ mkErr = e; throw e; }
     if (typeof r==="string"){ why = r; patch = null; } else patch = r && Object.keys(r).length ? r : null; };
   const bug = e=>{ console.error("pause check failed (app error)", path, e); if (!quiet) toast("Something went wrong in the app while checking this job — nothing was saved. Reload the page and try again.", "bad"); return {ok:false, kind:"bug"}; };
   if (typeof db.runTransaction==="function"){
-    try{ await writeLimit(db.runTransaction(async t=>{ cur = null; patch = null; why = null; mkErr = null; const ref = db.doc(path), snap = await t.get(ref);
+    try{ await writeLimit(db.runTransaction(async t=>{ cur = null; patch = null; why = null; mkErr = null; lateHit = false; const ref = db.doc(path), snap = await t.get(ref);
         if (!snap || !snap.exists){ why = "gone"; return; } run((typeof snap.data==="function" ? snap.data() : null) || {}); if (patch) t.update(ref, patch); }));
       writeNote(true, null, path);
     }catch(e){
       if (mkErr) return bug(mkErr);
       console.error("job update failed", path, e);
+      let ver = null;
       if (e?.srTimeout && (patch || late)){
         const chk = await createCheck(path, Math.min(VERIFY_TIMEOUT, WRITE_TIMEOUT)), d = chk.state==="yes" ? (chk.data||{}) : null;
         let hit = false; try{ hit = !!d && ((!!patch && Object.keys(patch).every(k=> patch[k]===undefined || canonW(d[k])===canonW(patch[k]))) || (!!late && !!late(Object.assign({}, d, {id:j.id})))); }catch(e2){ console.error(e2); }
@@ -10068,10 +10111,12 @@ async function pzTx(j, mk, quiet, late){
           const live = jobById(j.id);
           [j].concat(live && live!==j ? [live] : []).forEach(x=>{ Object.keys(x).forEach(k=>{ if (k!=="id") delete x[k]; }); Object.assign(x, d); });
           return {ok:true, why:null, patch:patch||{}, cur:d, late:true}; }
+        /* PZ4 (review PZ3 suggestion): read from the server and the change is not there (yet). */
+        if (d) ver = "no";
       }
       const kind = !isOffline() && txBusy(e) ? "busy" : writeFailKind(e);
       writeNote(false, kind==="busy" ? null : kind, path, !!e?.srTimeout);
-      if (!quiet) toast(kind==="busy" ? "Someone else was changing this job at the same moment — nothing was saved. Try again." : writeFailMsg(e, {kind, timedOut:!!e?.srTimeout}), "bad");
+      if (!quiet) toast(kind==="busy" ? "Someone else was changing this job at the same moment — nothing was saved. Try again." : writeFailMsg(e, Object.assign({kind, timedOut:!!e?.srTimeout}, ver ? {verified:ver} : {})), "bad");
       return {ok:false, kind};
     }
   } else {
@@ -10086,7 +10131,7 @@ async function pzTx(j, mk, quiet, late){
   /* The form's job and the list's copy (a sync while the form was open replaces the list's object) both get the server copy. */
   const live = jobById(j.id);
   [j].concat(live && live!==j ? [live] : []).forEach(x=>{ Object.keys(x).forEach(k=>{ if (k!=="id") delete x[k]; }); Object.assign(x, cur, patch||{}); });
-  return {ok:!why, why, patch, cur};
+  return Object.assign({ok:!why, why, patch, cur}, lateHit ? {late:true} : {});
 }
 /* Office reassign of a job (job form / calendar): AFTER the reassign is saved, a job that is paused on the server and now
    belongs to techId gets the hand-over time (the new technician's address window counts from it). Never a copy of an older
@@ -10137,13 +10182,28 @@ async function pzLeft(j, form){
    pause_<job>_<pause time> (notifyOnce): a retry (pzTick) never sends it twice. Tapping it opens the job.
    PZ3 (Claude's choice after review PZ2): it is for the owner plus the dispatchers / supervisors who manage the JOB'S TEAM
    (teamId on the notice — myNotifs). A job with no team (or a team that no longer exists): the whole office, as before.
-   PZ_NOTE_V marks pauses made by this build: older pauses never get a late first notice from pzTick. */
+   PZ_NOTE_V marks pauses made by this build: older pauses never get a late first notice from pzTick.
+   PZ4 (Claude's choice after review PZ3): the team = EVERY team the technician belongs to (teamIds — the same as the Paused
+   list); the job's named supervisor gets their own copy (pause_…_sup; notTo on the office notice), retried like it. */
 const PZ_NOTE_V = 3;
 const pzNoticeId = (jid, p)=> "pause_"+jid+"_"+tsId(p?.at);
+/* The teams of these technicians (ids, no repeats). */
+const pzTeamIds = (...techIds)=> [...new Set(techIds.filter(Boolean).flatMap(id=> teamsOfTech(id).map(t=>t.id)))];
+/* A job's teams for its notices: its technician's teams; an unassigned job: its own team (if it still exists). */
+const pzJobTeams = j=> j.technicianId ? pzTeamIds(j.technicianId) : (j.teamId && teamList().some(t=>t.id===j.teamId) ? [j.teamId] : []);
+/* The named supervisor who gets their own copy (not the person who caused it). */
+const pzSupOf = (j, byId)=>{ const s = j && j.supervisorId ? userById(j.supervisorId) : null; return s && s.active!==false && s.id!==byId ? s.id : null; };
+const pzNoteIds = (nid, supId)=> [nid].concat(supId ? [nid+"_sup"] : []);
+/* The office notice (fixed id) and, with supId, the supervisor's own copy (fixed id <nid>_sup). ok = both are on the server. */
+async function pzSendPair(nid, msg, target, supId, supMsg, bg){
+  const r1 = await notifyOnce(nid, msg, Object.assign({}, target, supId ? {notTo:[supId]} : {}), {bg:!!bg, noToast:true});
+  const r2 = supId ? await notifyOnce(nid+"_sup", supMsg||msg, {toUser:supId, jobId:target.jobId, kind:target.kind, fromId:target.fromId||null}, {bg:!!bg, noToast:true}) : {ok:true};
+  return {ok:!!r1.ok && !!r2.ok};
+}
 function pzNoticeSend(j, p, bg){
   const nid = pzNoticeId(j.id, p); if (!SAFE_ID.test(nid)) return Promise.resolve({ok:false});
-  const team = j.teamId && teamList().some(t=>t.id===j.teamId) ? j.teamId : null;
-  return notifyOnce(nid, `${j.refNumber} paused by ${p.by||"?"} (${PAUSE_REASONS[p.reason]||"Other"}).`, Object.assign({toRole:"office", jobId:j.id, kind:"pause", fromId:p.byId||null}, team?{teamId:team}:{}), {bg:!!bg, noToast:true});
+  const msg = `${j.refNumber} paused by ${p.by||"?"} (${PAUSE_REASONS[p.reason]||"Other"}).`;
+  return pzSendPair(nid, msg, {toRole:"office", jobId:j.id, kind:"pause", fromId:p.byId||null, teamIds:pzJobTeams(j)}, pzSupOf(j, p.byId), `${msg} You supervise this job.`, bg);
 }
 
 function pauseJobForm(j){
@@ -10172,24 +10232,28 @@ function pauseJobForm(j){
   onSubmit(b, ()=> once("status:"+j.id, async ()=>{
     const reason = radioVal(b, "pr"); if (!Object.hasOwn(PAUSE_REASONS, reason)){ fieldErr($("input[name=pr]", b), "Choose why the job is paused."); return; }
     const reasonNote = reason==="other" ? b.po.value.trim() : ""; if (reason==="other" && !reasonNote){ fieldErr(b.po, "Write why the job is paused."); return; }
-    const note = b.pn.value.trim(); if (!note){ fieldErr(b.pn, "Write a short handover note."); return; }
-    const site = siteOk ? radioVal(b, "ps") : ""; if (siteOk && !sites.some(([k])=>k===site)){ fieldErr($("input[name=ps]", b), "Choose the state the site is left in."); return; }
+    const note0 = b.pn.value.trim(); if (!note0){ fieldErr(b.pn, "Write a short handover note."); return; }
+    const site0 = siteOk ? radioVal(b, "ps") : ""; if (siteOk && !sites.some(([k])=>k===site0)){ fieldErr($("input[name=ps]", b), "Choose the state the site is left in."); return; }
     const tab = S.view.jobId===j.id && S.view.jobTab ? S.view.jobTab : "overview";
     const left = await pzLeft(j, b);
-    const who = me(), at = now(); let paused = null, st0 = "";
+    /* PZ4 (review PZ3 W2): the time is kept per form — a re-tap after "result unknown" finds the earlier write (late). */
+    const who = me(), at = b._pzAt || (b._pzAt = now()); let paused = null, st0 = "";
     /* One step on the CURRENT server copy (W1/W6): refused when it is paused already, changed, or no longer this person's to pause.
        The form stays open (typing kept) on a refusal or a network failure. */
     const r = await pzTx(j, cur=>{
       if (isPaused(cur)) return `${cur.refNumber||j.refNumber} is already paused (by ${cur.paused.by||"someone"}, ${fmtDate(cur.paused.at)}). Nothing was changed.`;
       if (!pzOpen(cur)) return `${cur.refNumber||j.refNumber} was changed on another device (now ${STATUS[cur.status]?.label||cur.status}${cur.canceled?", canceled":""}). Nothing was saved.`;
       if (!canPause(cur)) return g3NoDecide(cur) ? PZ_G2_MSG+" — nothing was saved." : "This job can no longer be paused by you (reassigned, or your role changed). Nothing was saved.";
-      if (site && !pzSiteOk(cur)) return `The site state needs a licence that fits this job (yours no longer does). Nothing was saved.`;
+      if (site0 && !pzSiteOk(cur)) return `The site state needs a licence that fits this job (yours no longer does). Nothing was saved.`;
       st0 = cur.status;
-      paused = {at, by:who?.name||"", byId:who?.id||null, reason, reasonNote, note, site, schedAt:cur.scheduledAt||null, tab, handAt:null, nv:PZ_NOTE_V};
+      paused = {at, by:who?.name||"", byId:who?.id||null, reason, reasonNote, note:note0, site:site0, schedAt:cur.scheduledAt||null, tab, handAt:null, nv:PZ_NOTE_V};
       return Object.assign({paused}, unsentMerge(cur, left));
-    }, false, cur=> !!cur.paused && cur.paused.at===at && (cur.paused.byId||null)===(who?.id||null));
+    }, false, cur=>{ const ok = !!cur.paused && cur.paused.at===at && (cur.paused.byId||null)===(who?.id||null);
+      /* our earlier write found (PZ4): its values come from the server copy */
+      if (ok && !paused){ paused = cur.paused; st0 = cur.status; } return ok; });
     if (!r.ok){ if (r.why && r.why!=="gone") toast(r.why, "bad"); render(); return; }
-    await logEvent(j.id, "paused", {eventAt:at, note:`Paused (${STATUS[st0]?.label||st0}) — ${pauseReasonText(paused)} · left: ${PAUSE_SITES[site]||"not recorded (the licence does not fit this job)"} · handover: ${note}`+(left.length?` · not sent yet from ${who?.name||"the"}'s phone: ${pzUnsentText(left)}`:""), reason, site});
+    const site = String(paused.site||""), note = String(paused.note||"");
+    await logEvent(j.id, "paused", {eventAt:at, note:`Paused (${STATUS[st0]?.label||st0}) — ${pauseReasonText(paused)} · left: ${PAUSE_SITES[site]||"not recorded (the licence does not fit this job)"} · handover: ${note}`+(left.length?` · not sent yet from ${who?.name||"the"}'s phone: ${pzUnsentText(left)}`:""), reason:paused.reason||"", site});
     draftDone(b); closeOverlay();
     /* "Left unsafe": the same D12 SAFETY notice as the cancel form (one notice per event, fixed id). Not awaited. */
     if (site==="unsafe") d12Send("leftunsafe_"+j.id+"_"+tsId(at), `SAFETY: ${j.refNumber} was recorded "Left unsafe" by ${who?.name||"?"} (job paused). An open red tag must be recorded for the appliance.`, j);
@@ -10202,18 +10266,24 @@ function pauseJobForm(j){
     else if (site==="redtag" || site==="unsafe") toast(pauseTagOpen(j) ? "An open red tag on this job / appliance is already recorded." : "A G2 or G1 must record the red tag — tell your supervisor now.", pauseTagOpen(j)?undefined:"bad");
   }));
 }
+/* PZ4 (review PZ3 W2): the Resume time is kept per job and pause until it succeeds — a re-tap after "result unknown" finds
+   the earlier write (late) instead of being refused with "not paused any more". */
+const PZ_RES_AT = new Map();
 async function resumeJob(j){
   return once("status:"+j.id, async ()=>{
     if (needSignal()) return;
-    const who = me(), at = now(); let p = null;
+    const rk = j.id+"|"+String(j.paused?.at||"");
+    const who = me(), at = PZ_RES_AT.get(rk) || now(); let p = null; PZ_RES_AT.set(rk, at);
     /* One step on the CURRENT server copy (W6): a job reassigned or resumed meanwhile is never changed. */
     const r = await pzTx(j, cur=>{
       if (!isPaused(cur)) return `${cur.refNumber||j.refNumber} is not paused any more — the screen has been refreshed. Nothing was changed.`;
-      if (!canResume(cur)) return g3NoDecide(cur) ? PZ_G2_MSG+" — nothing was changed." : "You can no longer resume this job (reassigned, or your role / licence changed). Nothing was changed.";
+      if (!canResume(cur)) return g3NoDecide(cur) || pzOfficeNoLic(cur) ? PZ_G2_MSG+" — nothing was changed." : "You can no longer resume this job (reassigned, or your role / licence changed). Nothing was changed.";
       p = cur.paused;
       return {paused:null, lastPause:Object.assign({}, p, {resumedAt:at, resumedBy:who?.name||"", resumedById:who?.id||null})};
-    }, false, cur=> !!p && !!cur.lastPause && cur.lastPause.resumedAt===at && (cur.lastPause.resumedById||null)===(who?.id||null));
+    }, false, cur=>{ const ok = !!cur.lastPause && cur.lastPause.resumedAt===at && (cur.lastPause.resumedById||null)===(who?.id||null);
+      if (ok && !p) p = cur.lastPause; return ok; });
     if (!r.ok){ if (r.why && r.why!=="gone") toast(r.why, "bad"); render(); return; }
+    PZ_RES_AT.delete(rk);
     const gap = ts(at)-ts(p.at);
     await logEvent(j.id, "resumed", {eventAt:at, pausedAt:p.at||null, note:`Resumed by ${who?.name||"?"} — paused ${fmtDate(p.at)}, resumed ${fmtDate(at)}${Number.isFinite(gap)&&gap>0?` (${tlGap(gap)})`:""} · ${STATUS[j.status]?.label||j.status}`});
     const tabs = ["overview","tasks","readings","notes","media","leak","materials","safety","completion","help","timeline"];
@@ -10235,7 +10305,7 @@ function forwardJobForm(j){
   const cands = forwardCands(j), forOther = j.technicianId!==S.userId;
   const b = el(`<form class="pzform" data-online>${modalHead("Forward job", j.refNumber+" · to a colleague")}
     <fieldset class="field" style="border:0;padding:0;margin:0;min-width:0"><legend style="font-weight:700;margin-bottom:6px">Forward to *</legend><div class="stack tight" data-fwdlist tabindex="-1">${cands.length ? cands.map(c=>`<label class="check${c.ok?"":" off"}" data-fwd="${esc(c.u.id)}"${c.ok?"":` aria-disabled="true"`}><input type="radio" name="ft" value="${esc(c.u.id)}" ${c.ok?"":"disabled"}><span><b>${esc(c.u.name)}</b>${licOf(c.u)!=="none"?` · ${esc(licOf(c.u))}`:""}${c.ok?(c.warn?`<div class="hint">${esc(c.warn)}</div>`:""):`<div class="hint" data-why>Not possible: ${esc(c.why)}</div>`}</span></label>`).join("") : `<div class="hint">No colleague in the company to forward to.</div>`}</div>
-      <div class="hint">Only colleagues whose licence fits this job can be chosen (the office's assign check, and every licence, trade, credential or supervisor-licence warning counts as a “no” here). The job keeps its visit time and stays paused; it becomes theirs at once${forOther?"":" and you lose access to it"}. The office and ${cands.length?"they":"the new technician"} are told.</div></fieldset>
+      <div class="hint">Only colleagues whose licence fits this job can be chosen (the office's assign check, and every licence, trade, expired gas certificate or supervisor-licence warning counts as a “no” here). The job keeps its visit time and stays paused; it becomes theirs at once${forOther?"":" and you lose access to it"}. The office and ${cands.length?"they":"the new technician"} are told.</div></fieldset>
     <div class="field mt"><label for="pzF">Note for them (optional)</label><textarea id="pzF" name="fn" maxlength="600" placeholder="Why you are forwarding it, what is next."></textarea></div>
     ${unsentFormPart(j)}
     <div class="mf"><button type="button" class="btn" data-close>Back</button><button class="btn primary" data-fwdsave data-online>${icon("send","sm")} Forward</button></div></form>`);
@@ -10249,7 +10319,8 @@ function forwardJobForm(j){
     const left = await pzLeft(j, b);
     /* The same fresh reads as an office reassign (company rules, teams, the new technician's licence, every job for overlaps). */
     const fr = await calFresh([to, j.supervisorId]); if (!fr) return;
-    const who = me(), at = now(); let from = null, chk = null;
+    /* PZ4 (review PZ3 W2): the time is kept per form — a re-tap after "result unknown" finds the earlier write (late). */
+    const who = me(), at = b._pzAt || (b._pzAt = now()); let from = null, chk = null;
     const r = await pzTx(j, cur=>{
       if (!isPaused(cur)) return `${cur.refNumber||j.refNumber} is not paused — only a paused job can be forwarded (Pause it first). Nothing was changed.`;
       if (!canForward(cur)) return g3NoDecide(cur) ? PZ_G2_MSG+" — nothing was changed." : "You can no longer forward this job (reassigned, or your role changed). Nothing was changed.";
@@ -10257,22 +10328,27 @@ function forwardJobForm(j){
       chk = schedCheck(checkInput(cur, {techId:to}), Object.assign({}, fr, {forward:true}));
       if (chk.blocks.length) return `Not forwarded — ${chk.blocks[0]} Nothing was changed.`;
       from = cur.technicianId||null;
-      const data = {technicianId:to, forwarded:{by:who?.name||"", byId:who?.id||null, toId:to, to:tu.name||"", at, note:fnote}, paused:Object.assign({}, cur.paused, {handAt:at})};
+      const data = {technicianId:to, forwarded:{by:who?.name||"", byId:who?.id||null, toId:to, to:tu.name||"", at, note:fnote, fromId:from}, paused:Object.assign({}, cur.paused, {handAt:at})};
       const nt = jobTeamFor(cur, to); if (nt!==(cur.teamId||null)) data.teamId = nt;
       return Object.assign(data, unsentMerge(cur, left));
-    }, false, cur=> !!from && cur.technicianId===to && !!cur.forwarded && cur.forwarded.at===at && (cur.forwarded.byId||null)===(who?.id||null));
+    }, false, cur=>{ const ok = cur.technicianId===to && !!cur.forwarded && cur.forwarded.at===at && (cur.forwarded.byId||null)===(who?.id||null);
+      if (ok && !from) from = cur.forwarded.fromId||null; return ok; });
     if (!r.ok){ if (r.why && r.why!=="gone") toast(r.why, "bad"); render(); return; }
     const fromName = userById(from)?.name||"";
     await logEvent(j.id, "forwarded", {note:`Forwarded by ${who?.name||"?"}${forOther&&fromName?` (from ${fromName})`:""} to ${tu.name} (paused)${fnote?` — ${fnote}`:""}`+(left.length?` · not sent yet from ${who?.name||"the"}'s phone: ${pzUnsentText(left)}`:""), fromTechId:from, toTechId:to});
-    /* Notices: job ref and names only — never a customer detail or the typed note. */
-    await notify(`${j.refNumber} forwarded by ${who?.name||"?"} to ${tu.name}.${left.length?` Some work is still on ${who?.name||"their"}'s phone, not sent yet.`:""}`, {toRole:"office", jobId:j.id});
+    /* Notices: job ref and names only — never a customer detail or the typed note.
+       PZ4 (decision (b), Claude's choice after review PZ3): the office notice has a fixed id (fwd_<job>_<time>, never twice) and
+       is for the old AND the new technician's teams; the job's named supervisor gets their own copy (<id>_sup) — not when they
+       forwarded it or it was forwarded to them. */
+    const fid = "fwd_"+j.id+"_"+tsId(at), fsup = j.supervisorId && j.supervisorId!==S.userId && j.supervisorId!==to ? j.supervisorId : null;
+    const fo = SAFE_ID.test(fid) ? await pzSendPair(fid, `${j.refNumber} forwarded by ${who?.name||"?"} to ${tu.name}.${left.length?` Some work is still on ${who?.name||"their"}'s phone, not sent yet.`:""}`,
+      {toRole:"office", jobId:j.id, kind:"forward", fromId:who?.id||null, teamIds:pzTeamIds(from, to)}, fsup, `${j.refNumber}, which you supervise, was forwarded by ${who?.name||"?"} to ${tu.name}.`, false) : {ok:false};
     await notify(`${who?.name||"A colleague"} forwarded ${j.refNumber} to you (${fmtDate(j.scheduledAt)}) — it is paused: open it for the handover note.`, {toUser:to, jobId:j.id});
     if (from && from!==S.userId) await notify(`${j.refNumber} was forwarded by ${who?.name||"?"} to ${tu.name}. It is no longer on your schedule.`, {toUser:from, jobId:j.id});
-    if (j.supervisorId && j.supervisorId!==S.userId && j.supervisorId!==to) await notify(`${j.refNumber}, which you supervise, was forwarded by ${who?.name||"?"} to ${tu.name}.`, {toUser:j.supervisorId, jobId:j.id});
     const warn = chk && chk.warns.length ? ` Warning: ${chk.warns[0]}` : "";
     draftDone(b); closeOverlay(); draftsRefresh();
     if (!visibleJobs().some(x=>x.id===j.id)) S.view.jobId = null;
-    toast(`Forwarded ${j.refNumber} to ${tu.name}. The office was told.${warn}`); render(); scrollMainTop();
+    toast(`Forwarded ${j.refNumber} to ${tu.name}. ${fo.ok ? "The office was told." : "The office notice could not be sent — tell the office."}${warn}`, fo.ok ? undefined : "bad"); render(); scrollMainTop();
   }));
 }
 
@@ -10318,15 +10394,19 @@ async function pzTick(){
     const done = pzDone(); let add = false;
     /* PZ3: only pauses made by this build (nv) and not older than PZ_LATE_DAYS (the 3-day notice covers those). */
     if (!isOffline() && !isSolo()) for (const j of S.jobs.filter(x=> isPaused(x) && x.paused.byId===S.userId && Number(x.paused.nv)>=PZ_NOTE_V && !pauseLate(x.paused))){
-      const nid = pzNoticeId(j.id, j.paused); if (done.has(nid) || NOTE_OK.has(nid) || !SAFE_ID.test(nid)) continue;
+      const nid = pzNoticeId(j.id, j.paused), ids = pzNoteIds(nid, pzSupOf(j, j.paused.byId));
+      if (!SAFE_ID.test(nid) || ids.every(x=> done.has(x) || NOTE_OK.has(x))) continue;
       const r = await pzNoticeSend(j, j.paused, true);
-      if (r.ok){ done.add(nid); add = true; }
+      if (r.ok){ ids.forEach(x=>done.add(x)); add = true; }
     }
-    if (["owner","supervisor","dispatcher"].includes(S.role) && !isOffline()){
+    if (OFFICE_ROLES.includes(S.role) && !isOffline()){
       for (const j of pausedJobs().filter(x=>pauseLate(x.paused))){
-        const nid = "pause3d_"+j.id+"_"+tsId(j.paused.at); if (done.has(nid) || !SAFE_ID.test(nid)) continue;
-        const r = await notifyOnce(nid, `${j.refNumber} has been paused for more than ${PZ_LATE_DAYS} days (since ${fmtDate(j.paused.at)}) — ${userById(j.technicianId)?.name||"unassigned"}. Reason: ${PAUSE_REASONS[j.paused.reason]||"Other"}.`, {toRole:"office", jobId:j.id, kind:"pause3d"}, {bg:true, noToast:true});
-        if (r.ok){ done.add(nid); add = true; }
+        /* PZ4: for the technician's teams (teamIds, at the time it is sent); the named supervisor's own copy (…_sup). */
+        const nid = "pause3d_"+j.id+"_"+tsId(j.paused.at), sup = pzSupOf(j, null), ids = pzNoteIds(nid, sup);
+        if (!SAFE_ID.test(nid) || ids.every(x=> done.has(x) || NOTE_OK.has(x))) continue;
+        const msg = `${j.refNumber} has been paused for more than ${PZ_LATE_DAYS} days (since ${fmtDate(j.paused.at)}) — ${userById(j.technicianId)?.name||"unassigned"}. Reason: ${PAUSE_REASONS[j.paused.reason]||"Other"}.`;
+        const r = await pzSendPair(nid, msg, {toRole:"office", jobId:j.id, kind:"pause3d", teamIds:pzJobTeams(j)}, sup, `${msg} You supervise this job.`, true);
+        if (r.ok){ ids.forEach(x=>done.add(x)); add = true; }
       }
     }
     if (add){ lsSet(PZ_KEY(), JSON.stringify([...done].slice(-300))); try{ renderTop(); }catch(e){} }
@@ -11025,7 +11105,10 @@ function schedCheck(t, ctx){
       /* Pause build: a technician forwarding their own job (ctx.forward) picks a colleague, not someone on "their" calendar — the
          company's cross-team rule below still applies. */
       /* PZ3 (review W2): only a FIELD forwarder skips it — an office supervisor forwarding for a G3 (g3Proxy) keeps the check. */
-      if (t.techId!==t.fromTechId && !(ctx.forward && isField()) && !canSeeTech(t.techId)) blocks.push(`Off-team: ${tech.name} is not in a team you manage.`);
+      /* PZ4 (Claude's choice after review PZ3): the job's named supervisor acting for their G3 (supOnJob — g3Proxy) may Forward to
+         a colleague in ANY team of that technician; outside those teams the check stays. */
+      const supFwd = !!ctx.forward && !!t.fromTechId && !!jRec && supOnJob(jRec) && shareTeam(t.fromTechId, t.techId);
+      if (t.techId!==t.fromTechId && !(ctx.forward && isField()) && !supFwd && !canSeeTech(t.techId)) blocks.push(`Off-team: ${tech.name} is not in a team you manage.`);
       /* A-2: owner-only rule — the job's own team (kept while unassigned) is checked too, so a job can't leave its team
          through the Unassigned tray. */
       if (t.techId!==t.fromTechId && rules.crossTeam==="owner" && S.role!=="owner"){
@@ -11069,8 +11152,11 @@ function schedCheck(t, ctx){
           }
         } else if (lic!=="none" && LIC_RANK[lic] < LIC_RANK[need]) warnF(`Licence: ${tech.name} is ${lic}; this job is set to need ${need}.`);
       }
-      /* PZ3: the trade mismatch and an expired credential are tagged (kinds — techWarnings) and refuse a Forward. */
-      const kinds = []; techWarnings(t.techId, t.start, t.trade, t.jobId, {noClash:true, kinds}).forEach((w, i)=> (kinds[i]==="trade" || kinds[i]==="cred") ? warnF(w) : warns.push(w));
+      /* PZ3: the trade mismatch and an expired credential are tagged (kinds — techWarnings) and refuse a Forward.
+         PZ4 (Claude's choice after review PZ3): only an expired credential that matters for the job refuses it — on a gas-rule
+         job the gas certificate ("credgas", see techWarnings); the trade licence of an electrical / plumbing job is the R34
+         check above (tagged). Other expired cards (e.g. first aid) stay warnings. The trade is one value per person (u.trade). */
+      const kinds = []; techWarnings(t.techId, t.start, t.trade, t.jobId, {noClash:true, kinds}).forEach((w, i)=> (kinds[i]==="trade" || (kinds[i]==="credgas" && gas)) ? warnF(w) : warns.push(w));
     }
   } else if (t.fromTechId && rules.crossTeam==="owner" && S.role!=="owner" && !t.teamId && !teamsOfTech(t.fromTechId).length)
     blocks.push("Unassigning: this job's team is unknown (its technician is in no team). Company rule for moving jobs between teams: owner only — ask the owner.");
@@ -11093,7 +11179,7 @@ function schedCheck(t, ctx){
   /* Pause build (owner choice after review): a Forward is refused for ANY licence mismatch — also what the company rules set to
      "warning only" (G3 without a supervisor, trade licence R34, a licence below the job's need, first activation / general
      supervision limits) and (PZ3, Claude's choice after fix round PZ2) the technician's trade not fitting, an expired credential
-     and a named supervisor whose licence is below the job's need. These are the TAGGED warnings (warnF). R9 (over 400,000 BTU/h)
+     (PZ4: only the gas certificate on a gas-rule job) and a named supervisor whose licence is below the job's need. These are the TAGGED warnings (warnF). R9 (over 400,000 BTU/h)
      stays a warning while "Not checked". The office reassign keeps its own behaviour (warnings stay warnings). */
   if (ctx.forward){ const keep = [];
     warns.forEach((w, i)=> (fwdTag.has(i) ? blocks : keep).push(w)); warns.length = 0; keep.forEach(w=>warns.push(w)); }
