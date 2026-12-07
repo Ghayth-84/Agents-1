@@ -684,3 +684,9 @@ See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms o
 - Claude: one small icon can carry 2 ideas at most. Shield = protection (technician, equipment, company);
   checklist / tick = routine and reminders. Concepts in `icon/` (SVG). Not final until the owner picks one.
 - Before publishing: name and icon trademark check (LAWYER-QUESTIONS A7). No TSSA/CSA or other logos.
+- Chosen (Dec 2026, owner: "take your decision"): green routine ring with arrow (routine / reminders) around a white
+  shield (protection of equipment, company, management) with a hard hat (technician's personal safety, the main
+  point) and a check (job done safely). Merged from Claude's concept 3 and the hard-hat idea in the owner's ChatGPT
+  tests. Files: icon/icon.svg (rounded), icon-fullbleed.svg (app stores; iOS/Android round the corners themselves),
+  icon-maskable.svg (Android round shapes), icon/png/ (all sizes). Earlier ideas in icon/concepts/.
+  Not yet added to the app (next to the PWA step).
