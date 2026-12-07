@@ -478,6 +478,21 @@ show in the office so the management will know."
     review queue is unchanged.
   - A dispatcher counts as "in scope" for hazard reports (owner: any job in their scope).
 
+## Calendar colours are not clear (owner, Dec 2026) — small fix right after R39d
+- Owner: when he opens the calendar for a technician he sees colours (orange, grey, blue...) and does not know what
+  they mean. His idea: every 5 seconds the box changes to show the status ("in progress" etc.).
+- Claude checked the code: the box colour is the job status, but the status word is never shown and there is no key.
+  Worse, two pairs share a colour: "En route" and "In review" are both blue; "Assigned" and "Closed" are both grey.
+- Claude's decision (owner idea not adopted as is): no text that changes every 5 seconds. A dispatcher reading 20
+  boxes would see them flip while reading, it hides half the information at any moment, and moving content is an
+  accessibility problem (WCAG 2.2.2). Instead:
+  1. Every status gets its own colour (no two statuses the same).
+  2. The status word is shown inside the box with a coloured dot (e.g. "● On site"), next to the job number/time.
+  3. A colour key above the calendar: each colour with its word, plus "!" = needs attention, dashed = you supervise,
+     faded = closed. Tap the key to hide it.
+  4. Tapping a box still opens the full details.
+  Owner can still ask for the 5-second change; Claude advises against it.
+
 ## Outside review by Gemini (Dec 2026) — Claude's assessment, owner to approve
 - Gemini did not read the app file (it said so); its answer is general advice. Already in the app: offline storage
   in IndexedDB with a localStorage fallback, photos shrunk before saving (1600 px, JPEG 0.8), unsent-work marks,
