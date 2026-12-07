@@ -455,6 +455,7 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 /* CAL1b: greyed-out next step on an office-canceled job (real disabled button; red text so it is not read as an action). */
 .ocxadv{flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:3px}
 .ocxadv .hint{font-size:11.5px; line-height:1.25; white-space:normal; color:var(--text)}
+.hero .ocxadv .hint{color:#b9c8e2} /* CAL1c W1: Up next card sits on the dark hero (same colour as .hero .dim) */
 .btn.ocxno,.btn.ocxno[disabled]{opacity:1; width:100%; background:var(--surface2); color:var(--bad); border:1.5px solid var(--bad); cursor:not-allowed; box-shadow:none; transform:none}
 @media (max-width:600px){ .jobbar .helpbtn{flex:none!important; width:44px; min-width:44px!important; height:44px; padding:0!important; border-radius:50%!important} .jobbar .helpbtn span{display:none} .jobbar .btn.danger{flex:1} }
 .betatag{font-size:10px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; background:var(--brand-blue); color:#fff; padding:2px 6px; border-radius:6px; vertical-align:middle}
@@ -2846,6 +2847,8 @@ const sendBackLicMsg = u=> !!u && hasLic(u, "G3") && !tssaOk(u) ? tssaMsg(u) : "
 /* Who may review (approve / send back) this job, before the licence checks: an owner / supervisor in scope, the named G2/G1
    supervisor (R33), or on a job without gas rules its named supervisor (round 18b). */
 const reviewWho = j=> (["owner","supervisor"].includes(S.role) && jobInScope(j)) || supOnJob(j) || (!gasRules(j) && namedSupApprover(me(), j));
+/* CAL1c: everything can.advance checks except the office cancel; shared with ocxAdvBlocked so the two cannot drift apart. */
+const advBase = j=> !isClosed(j) && j.status!=="completion_review" && !isPaused(j) && fieldOk(me(), j) && soloJobOk(j) && (((S.role==="owner" || S.role==="supervisor") && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j));
 const can = {
   /* Solo edits only their own jobs (j given), and creates jobs for themselves. Office: only jobs in their teams (A-3). */
   editJob: j=> (["owner","dispatcher","supervisor"].includes(S.role) && (!j || jobInTeamScope(j))) || (isSolo() && (!j || (j.technicianId===S.userId && soloJobOk(j)))),
@@ -2858,7 +2861,7 @@ const can = {
   /* The same without the R27 Solo check (round 18b): used only for the red tag button — red tags are never blocked by Solo eligibility. */
   fieldWorkAny: j=> !isClosed(j) && fieldOk(me(), j) && ((["owner","supervisor"].includes(S.role) && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j)),
   note: j=> !isClosed(j) && S.role!=="accountant" && soloJobOk(j) && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j)),
-  advance: j=> !isClosed(j) && j.status!=="completion_review" && !isPaused(j) && !ocxIsOffice(j) && fieldOk(me(), j) && soloJobOk(j) && (((S.role==="owner" || S.role==="supervisor") && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j)),
+  advance: j=> advBase(j) && !ocxIsOffice(j),
   /* R33: the job's named supervisor may approve / send back that job too (approveJob still refuses self-approval below G2 on gas-rule jobs). */
   /* R39 + owner decision 4 (confirmed): a gas-rule job is approved only by a G2/G1 with a TSSA number (approveLicOk). */
   approve: j=> j.status==="completion_review" && approveLicOk(me(), j) && reviewWho(j),
@@ -4114,7 +4117,7 @@ function renderHome(){
         <div class="nxact"><button class="btn primary lg" id="nxOpen">Open<span class="nxjob"> job</span> ${icon("chev","sm")}</button><span data-nxadvno></span>${adv?`<button class="btn go lg" id="nxAdv" ${soloCanFinish(next)||isPaused(next)?"data-online":""}>${esc(adv)}</button>`:""}
           ${cv.canNav?`<a class="roundbtn" href="${esc(cv.navUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Navigate">${icon("nav")}</a>`:""}
           ${cv.canCall?`<a class="roundbtn" href="${esc(cv.tel)}" aria-label="${esc(cv.phone?"Call "+cv.phone:"Call customer")}">${icon("phone")}</a>`:""}</div></div>`);
-      { const ph = $("[data-nxadvno]", nj); if (advNo) ph.replaceWith(ocxAdvNoEl("The office canceled this job. Open it to answer.")); else ph.remove(); }
+      { const ph = $("[data-nxadvno]", nj); if (advNo) ph.replaceWith(ocxAdvNoEl(next, true)); else ph.remove(); }
       $("#nxOpen", nj).addEventListener("click", ()=>openJob(next.id));
       { const nb = $("#nxAdv", nj); nb?.addEventListener("click", withBusy(nb, ()=> isPaused(next) ? resumeJob(next) : advanceJob(next))); }
       $("#nextJob", hero).appendChild(nj);
@@ -4437,7 +4440,7 @@ function renderJob(id){
     const fin = soloCanFinish(j), label = fin ? "Finish & close" : STATUS[j.status].next;
     const b = el(`<button class="btn ${fin||j.status==="working"?"primary":"go"} lg" ${fin?"data-online":""}>${icon(fin||j.status==="working"?"send":"chev")} ${esc(label)}</button>`);
     b.addEventListener("click", withBusy(b, ()=>advanceJob(j))); bar.appendChild(b);
-  } else if (ocxAdvBlocked(j)) bar.appendChild(ocxAdvNoEl("The office canceled this job. Answer the cancel above."));
+  } else if (ocxAdvBlocked(j)) bar.appendChild(ocxAdvNoEl(j, false));
   if (can.sendBack(j)){
     const r = el(`<button class="btn danger lg" data-sendback>${icon("undo")} Send back</button>`); r.addEventListener("click", ()=>sendBackJob(j));
     /* Owner decision (R39c): a G3+ with a number (not G2/G1) sends back but does not approve — told why. */
@@ -10460,8 +10463,12 @@ const ocxIsOffice = j=> !!j && !!j.canceled && typeof j.canceled==="object" && j
 const ocxPending = j=> ocxIsOffice(j) && j.canceled.state==="awaiting_tech" && !isClosed(j);
 /* CAL1b (owner request): the person who would have the next-step button (can.advance without its ocxIsOffice part) sees it
    greyed out on an office-canceled, not-closed job. Keep in step with can.advance. Display only: the saves still refuse (OCX_STOP_MSG). */
-const ocxAdvBlocked = j=> ocxIsOffice(j) && !isClosed(j) && j.status!=="completion_review" && !isPaused(j) && fieldOk(me(), j) && soloJobOk(j) && (((S.role==="owner" || S.role==="supervisor") && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j));
-const ocxAdvNoEl = hint=> el(`<div class="ocxadv" data-ocxadvno><button type="button" class="btn lg ocxno" disabled aria-disabled="true">${icon("x","sm")} Canceled — don't start</button><span class="hint">${esc(hint)}</span></div>`);
+const ocxAdvBlocked = j=> ocxIsOffice(j) && !isClosed(j) && advBase(j);
+/* CAL1c: "don't start" only on a not-started job; any other status (rare: an office cancel needs a not-started job) gets a neutral label. */
+const ocxAdvNoLabel = j=> (j.status==="assigned" || j.status==="en_route") ? "Canceled — don't start" : "Canceled — no next step";
+/* CAL1c W2: only the technician who must answer is told to answer; everyone else is told it waits for the technician. */
+const ocxAdvNoHint = (j, home)=> ocxTechId(j)===S.userId ? (home ? "The office canceled this job. Open it to answer." : "The office canceled this job. Answer the cancel above.") : "The office canceled this job. Waiting for the technician to confirm.";
+const ocxAdvNoEl = (j, home)=> el(`<div class="ocxadv" data-ocxadvno><button type="button" class="btn lg ocxno" disabled aria-disabled="true">${icon("x","sm")} ${esc(ocxAdvNoLabel(j))}</button><span class="hint">${esc(ocxAdvNoHint(j, home))}</span></div>`);
 const ocxPendLate = j=> ocxPending(j) && Date.now()-ts(j.canceled.at) >= CREQ_REMIND_MS;
 /* R39g (owner answer after review R39f, gap closed): the LAST technician of a job — the one assigned now, else the one it was
    last taken from (j.lastTechId, written on every reassign / unassign), else (older data) the newest techId in its office-cancel /
@@ -12423,7 +12430,7 @@ function calKeyEl(c, lanes, phone){
   if (c.view==="list") return null;
   /* CAL1b S5: the choice is also kept in memory, so it survives re-renders when localStorage is blocked. */
   const off = typeof S.ui.calKeyOff==="boolean" ? S.ui.calKeyOff : lsGet(CAL_KEY_LS)==="1", boxes = c.view!=="month";
-  const un = c.view==="month" && !phone && !lanes.some(l=>l.u.id===c.tech); /* the same test as calMonthEl's "all" */
+  const un = c.view==="month" && !phone && seesUnassigned() && !lanes.some(l=>l.u.id===c.tech); /* calMonthEl's "all" + calUnassigned's seesUnassigned (CAL1c W3) */
   const k = el(`<div class="calkey${off?" off":""}" data-calkey>
     <button type="button" class="calkeyh" data-calkeyt aria-expanded="${!off}" aria-controls="calKeyBody">${icon("chev","sm")}Colour key</button>
     <div class="calkeyb" id="calKeyBody" ${off?"hidden":""}>${STATUSES.map(s=>`<span class="ck" data-ckst="${esc(s)}" style="--c:var(--${calStC(s)})"><i class="cdot" aria-hidden="true"></i>${esc(calStLabel(s))}</span>`).join("")}<span class="ck" data-ckm="canceled" style="--c:var(--bad)"><i class="cdot" aria-hidden="true"></i>Canceled</span>${un?`<span class="ck" data-ckm="un"><i class="ckbox un" aria-hidden="true"></i>Unassigned (no technician)</span>`:""}${boxes?`<span class="ck" data-ckm="flag"><i class="ckflag" aria-hidden="true">!</i>Needs attention</span>`:""}<span class="ck" data-ckm="sup"><i class="ckbox dash" aria-hidden="true"></i>${phone?"Dashed = supervised":"Dashed = supervised job (can't be moved)"}</span>${boxes?`<span class="ck" data-ckm="closed"><i class="ckbox fade" aria-hidden="true"></i>Faded = closed</span>`:""}</div>
