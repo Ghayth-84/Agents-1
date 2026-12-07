@@ -477,6 +477,21 @@ show in the office so the management will know."
   - "Any role" in the approve / send back rules means the licence rule applies to office roles too; who may see the
     review queue is unchanged.
   - A dispatcher counts as "in scope" for hazard reports (owner: any job in their scope).
+- Fix round R39d done (commit 159cf8f, office cancel built). Owner answers after review R39d (Claude's recommendations):
+  - Nobody can answer a cancel request (the requester is the only G2/G1, e.g. the named supervisor asked on a G3's
+    job): any OTHER G2/G1 with a number in scope may answer. If there is nobody, the app says so before sending.
+    The office may WITHDRAW its own request (withdrawing cancels nothing).
+  - Office cancel of an assigned, not-started job: the job is NOT closed at once. It shows "Canceled — waiting for
+    the technician's confirmation"; the technician stops at once. It closes only when the technician taps
+    "OK, I did not work on it". If he answers "I already worked on it", it becomes a normal cancel request
+    (G2/G1 answers, site state). Protects against work recorded offline that has not arrived yet.
+  - Accepting a cancel on a STARTED gas job always records the site state (left safe / OFF / unsafe), even if the
+    technician says he did not touch the appliance.
+- Claude's choices after review R39d:
+  - A canceled job never counts as a service visit (last service, maintenance due date, "jobs closed" reports).
+  - A started request is not answerable once the job is in review; the office sees "submitted for review instead".
+  - Status changes by the technician (On site, readings) are refused on a job that is canceled or closed.
+  - Unassigned job that has started (rare): the office must assign it first (gas and non-gas), as built.
 
 ## Calendar colours are not clear (owner, Dec 2026) — small fix right after R39d
 - Owner: when he opens the calendar for a technician he sees colours (orange, grey, blue...) and does not know what
