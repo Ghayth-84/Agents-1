@@ -580,7 +580,8 @@ show in the office so the management will know."
     company items are set per trade path (Gas, Electrical, Plumbing, No-licence; refrigeration uses Gas);
     "Reminder only" items can be skipped with no reason, the clean-up item needs a reason; only the owner edits
     company items; editing an item's text or mode makes it a new item (old ticks do not count for it);
-    after a send-back, items skipped at the last submit are asked again (old reason prefilled); ticking a skipped
+    after a send-back, every skipped item (skipped in the submit box or with the row's Skip button) is asked
+    again (old reason prefilled; one tap can skip it again, so it is a reminder, not a stop); ticking a skipped
     item keeps the skip in its history; submitted jobs keep a copy of their items so history never changes.
 - Safety items that come from the codes stay as they are and keep their "Not checked" status in CODE-RULES until the
   owner approves them. No new code rule is invented here.
