@@ -586,6 +586,17 @@ show in the office so the management will know."
      faded = closed. Tap the key to hide it.
   4. Tapping a box still opens the full details.
   Owner can still ask for the 5-second change; Claude advises against it.
+- Built in CAL1 (11c455b) and CAL1b (review fixes). Decisions:
+  - Owner (Dec 2026): a job the office canceled (not closed yet) shows "● Canceled" in red in the calendar.
+  - Owner idea (Dec 2026), Claude agreed: on such a job the next-step button (Start driving / Arrived / Start work)
+    stays visible but greyed out with red text "Canceled — don't start" and cannot be pressed, so the technician
+    at the address understands why he cannot start. Shown only to people who would normally have that button.
+    The save-side refusal stays the real guard.
+  - Claude's choices: unassigned month lines get their own grey dotted look (were orange like Working); "In review"
+    is teal everywhere (badges too); closed boxes faded less (0.70) for readable text; dashed = "supervised job"
+    (neutral words); unknown status shows "Unknown status"; month view shows colour only (no room for the word).
+  - Claude's choice: "Canceled" in the calendar follows the app's existing red pill rule (any j.canceled not closed),
+    so a Solo on-site cancel waiting in review also shows red "Canceled", the same as its pill elsewhere.
 
 ## Outside review by Gemini (Dec 2026) — Claude's assessment, owner to approve
 - Gemini did not read the app file (it said so); its answer is general advice. Already in the app: offline storage

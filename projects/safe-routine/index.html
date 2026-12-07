@@ -19,7 +19,7 @@
   --bg:#f3f5f9; --surface:#ffffff; --surface2:#eef1f6; --surface3:#e5e9f1;
   --border:#dde2ec; --text:#0f1b2e; --text-dim:#5a6579; --text-faint:#8a94a7;
   --ok:#14804a; --warn:#b26a00; --bad:#c62f1e; --info:#1f74db; --violet:#6d4fd8; --slate:#5a6579;
-  --teal:#0b7f86; /* CAL1: calendar "In review" colour (CAL_ST_C) */
+  --teal:#0b7f86; /* CAL1: "In review" colour (CAL_ST_C; CAL1b S9: also STATUS.c badges) */
   --shadow:0 1px 2px rgba(15,27,46,.06), 0 4px 16px rgba(15,27,46,.06);
   --shadow-lg:0 12px 40px rgba(8,16,34,.22);
   --radius:14px; --radius-sm:10px;
@@ -149,7 +149,7 @@ svg.i.lg{width:22px; height:22px}
 .pill{display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:650; padding:3px 10px; border-radius:30px; white-space:nowrap; background:color-mix(in srgb, var(--c,var(--slate)) 13%, transparent); color:var(--c,var(--slate)); border:1px solid color-mix(in srgb, var(--c,var(--slate)) 28%, transparent)}
 .pill::before{content:""; width:6px; height:6px; border-radius:50%; background:currentColor}
 .pill.nodot::before{display:none}
-.pill.ok{--c:var(--ok)} .pill.warn{--c:var(--warn)} .pill.bad{--c:var(--bad)} .pill.info{--c:var(--info)} .pill.violet{--c:var(--violet)} .pill.slate{--c:var(--slate)}
+.pill.ok{--c:var(--ok)} .pill.warn{--c:var(--warn)} .pill.bad{--c:var(--bad)} .pill.info{--c:var(--info)} .pill.violet{--c:var(--violet)} .pill.slate{--c:var(--slate)} .pill.teal{--c:var(--teal)}
 .count{display:inline-flex; align-items:center; justify-content:center; background:var(--brand-red); color:#fff; font-size:11px; font-weight:700; border-radius:20px; padding:1px 7px; min-width:20px; margin-left:6px}
 .avatar{width:30px; height:30px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-weight:750; font-size:12px; color:#fff; flex:none; background:var(--av,#475569)}
 .avatar.sm{width:24px; height:24px; font-size:10.5px}
@@ -452,6 +452,10 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 .pzform .check.off{opacity:.6}
 .pzform .check.off input{cursor:not-allowed}
 .jobbar .btn.primary,.jobbar .btn.go{flex:1}
+/* CAL1b: greyed-out next step on an office-canceled job (real disabled button; red text so it is not read as an action). */
+.ocxadv{flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:3px}
+.ocxadv .hint{font-size:11.5px; line-height:1.25; white-space:normal; color:var(--text)}
+.btn.ocxno,.btn.ocxno[disabled]{opacity:1; width:100%; background:var(--surface2); color:var(--bad); border:1.5px solid var(--bad); cursor:not-allowed; box-shadow:none; transform:none}
 @media (max-width:600px){ .jobbar .helpbtn{flex:none!important; width:44px; min-width:44px!important; height:44px; padding:0!important; border-radius:50%!important} .jobbar .helpbtn span{display:none} .jobbar .btn.danger{flex:1} }
 .betatag{font-size:10px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; background:var(--brand-blue); color:#fff; padding:2px 6px; border-radius:6px; vertical-align:middle}
 .todo .tlist{display:flex; flex-direction:column}
@@ -655,6 +659,11 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 .cev .cst{display:inline; margin-left:5px; font-weight:650; font-size:10.5px}
 .cdot{display:inline-block; flex:none; width:7px; height:7px; border-radius:50%; background:var(--c,var(--info)); margin-right:3px; vertical-align:1px}
 .cev.flag .cevh{padding-right:14px}
+/* CAL1b S6: phone Week (7 narrow day columns): the coloured dot comes first, before the ref (the word never fits there). */
+.calpage[data-view="week"] .cg .cev{padding-left:3px; padding-right:3px}
+.calpage[data-view="week"] .cg .cevh{display:flex; align-items:center; min-width:0}
+.calpage[data-view="week"] .cg .cevh b{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.calpage[data-view="week"] .cg .cev .cst{order:-1; flex:none; margin:0; font-size:0; line-height:0}
 /* CAL1: colour key above the calendar (tap the header to hide / show). */
 .calkey{flex:none; font-size:11.5px; color:var(--text-dim); display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; min-width:0}
 .calkeyh{border:0; background:none; padding:2px 0; font:inherit; font-weight:700; color:var(--text-dim); cursor:pointer; display:inline-flex; align-items:center; gap:3px}
@@ -664,12 +673,16 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 .calkey .ck{display:inline-flex; align-items:center; white-space:nowrap; color:var(--text)}
 .calkey .ckflag{display:inline-flex; align-items:center; justify-content:center; width:14px; height:14px; border-radius:50%; background:var(--bad); color:#fff; font-size:10px; font-weight:800; font-style:normal; margin-right:4px}
 .calkey .ckbox{display:inline-block; width:16px; height:11px; border-radius:3px; margin-right:4px; border:1px solid var(--slate); background:color-mix(in srgb, var(--slate) 16%, var(--surface))}
-.calkey .ckbox.dash{border-style:dashed; border-color:var(--violet)}
+/* CAL1b S7: neutral swatch (text colour, striped like a supervised box) — violet is the "On site" colour. */
+.calkey .ckbox.dash{border-style:dashed; border-color:var(--text); background:repeating-linear-gradient(135deg, color-mix(in srgb, var(--violet) 10%, var(--surface)) 0 3px, var(--surface) 3px 6px)}
+/* CAL1b W1: unassigned month line = grey dotted (no status colour). */
+.calkey .ckbox.un{border:0; border-left:3px dotted var(--text-faint); border-radius:0; background:none; width:10px}
 .calkey .ckbox.fade{opacity:.7}
 .cmd .mch.sup{border-left-style:dashed}
+.cmd .mch.un{border-left-style:dotted}
 .cev.sup{border-style:dashed; background:repeating-linear-gradient(135deg, color-mix(in srgb, var(--violet) 10%, var(--surface)) 0 6px, var(--surface) 6px 12px); --c:var(--violet)}
 .cev.flag::after{content:"!"; position:absolute; top:2px; right:4px; width:15px; height:15px; border-radius:50%; background:var(--bad); color:#fff; font-size:10.5px; font-weight:800; display:flex; align-items:center; justify-content:center}
-.cev.pending{opacity:.7; outline:2px dashed var(--primary)}
+.cev.pending{outline:2px dashed var(--primary); outline-offset:1px} /* CAL1b S8: no fade (faded = closed); the outline marks "saving" */
 .cev.lifted{opacity:.35}
 .cev .crs{position:absolute; left:0; right:0; bottom:0; height:9px; cursor:ns-resize; touch-action:none}
 .cev .crs::after{content:""; position:absolute; left:calc(50% - 10px); bottom:3px; width:20px; height:3px; border-radius:2px; background:color-mix(in srgb, var(--c,var(--info)) 60%, transparent)}
@@ -1094,7 +1107,7 @@ const STATUS = {
   en_route:{label:"En route", c:"info", next:"I've arrived"},
   arrived:{label:"On site", c:"violet", next:"Start work"},
   working:{label:"Working", c:"warn", next:"Submit for review"},
-  completion_review:{label:"In review", c:"info", next:"Approve & close"},
+  completion_review:{label:"In review", c:"teal", next:"Approve & close"}, /* CAL1b S9: teal everywhere (same as the calendar) */
   completed:{label:"Closed", c:"ok", next:""},
 };
 const JOB_TYPES = ["inspection","maintenance","repair","installation","replacement","emergency"];
@@ -4092,14 +4105,16 @@ function renderHome(){
     if (next){
       const cv = custView(next);
       const adv = soloCanFinish(next) ? "Finish & close" : can.advance(next) ? STATUS[next.status].next : canResume(next) ? "Resume" : "";
+      const advNo = !adv && ocxAdvBlocked(next);
       const pulseKey = next.id+"|"+next.status, calm = UPNEXT_PULSED===pulseKey; UPNEXT_PULSED = pulseKey;
       const nj = el(`<div class="upnext compact${calm?" nopulse":""}">
         <div class="row" style="gap:8px;min-width:0"><span class="upnext-tag">${icon("nav","sm")} Up next</span><span class="nxmeta">${esc(fmtDate(next.scheduledAt))} · ${esc(jobStatusText(next))}</span>${next.canceled?`<span class="pill bad">Canceled</span>`:""}</div>
         <div class="nxname">${esc(cv.name||next.refNumber||"")}</div>
         <div class="nxaddr">${esc(cv.address)}${next.jobType?" · "+esc(cap(next.jobType)):""}</div>${cv.why?`<div class="hint" data-custwhy>${esc(cv.why)}</div>`:""}
-        <div class="nxact"><button class="btn primary lg" id="nxOpen">Open<span class="nxjob"> job</span> ${icon("chev","sm")}</button>${adv?`<button class="btn go lg" id="nxAdv" ${soloCanFinish(next)||isPaused(next)?"data-online":""}>${esc(adv)}</button>`:""}
+        <div class="nxact"><button class="btn primary lg" id="nxOpen">Open<span class="nxjob"> job</span> ${icon("chev","sm")}</button><span data-nxadvno></span>${adv?`<button class="btn go lg" id="nxAdv" ${soloCanFinish(next)||isPaused(next)?"data-online":""}>${esc(adv)}</button>`:""}
           ${cv.canNav?`<a class="roundbtn" href="${esc(cv.navUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Navigate">${icon("nav")}</a>`:""}
           ${cv.canCall?`<a class="roundbtn" href="${esc(cv.tel)}" aria-label="${esc(cv.phone?"Call "+cv.phone:"Call customer")}">${icon("phone")}</a>`:""}</div></div>`);
+      { const ph = $("[data-nxadvno]", nj); if (advNo) ph.replaceWith(ocxAdvNoEl("The office canceled this job. Open it to answer.")); else ph.remove(); }
       $("#nxOpen", nj).addEventListener("click", ()=>openJob(next.id));
       { const nb = $("#nxAdv", nj); nb?.addEventListener("click", withBusy(nb, ()=> isPaused(next) ? resumeJob(next) : advanceJob(next))); }
       $("#nextJob", hero).appendChild(nj);
@@ -4422,7 +4437,7 @@ function renderJob(id){
     const fin = soloCanFinish(j), label = fin ? "Finish & close" : STATUS[j.status].next;
     const b = el(`<button class="btn ${fin||j.status==="working"?"primary":"go"} lg" ${fin?"data-online":""}>${icon(fin||j.status==="working"?"send":"chev")} ${esc(label)}</button>`);
     b.addEventListener("click", withBusy(b, ()=>advanceJob(j))); bar.appendChild(b);
-  }
+  } else if (ocxAdvBlocked(j)) bar.appendChild(ocxAdvNoEl("The office canceled this job. Answer the cancel above."));
   if (can.sendBack(j)){
     const r = el(`<button class="btn danger lg" data-sendback>${icon("undo")} Send back</button>`); r.addEventListener("click", ()=>sendBackJob(j));
     /* Owner decision (R39c): a G3+ with a number (not G2/G1) sends back but does not approve — told why. */
@@ -4431,7 +4446,7 @@ function renderJob(id){
     else { const a = el(`<button class="btn go lg" data-online>${icon("check")} Approve &amp; close</button>`); a.addEventListener("click", withBusy(a, ()=>approveJob(j))); bar.append(a, r); }
   }
   if (!closed && j.status==="completion_review" && !can.sendBack(j)){
-    bar.appendChild(el(`<span class="pill info">Waiting for a supervisor to review</span>`));
+    bar.appendChild(el(`<span class="pill teal">Waiting for a supervisor to review</span>`));
     /* An owner / supervisor who may not approve or send back this gas job is told why (notes stay open: can.note). */
     if (["owner","supervisor"].includes(S.role) && jobInScope(j) && !sendBackLicOk(me(), j)) bar.appendChild(el(`<span class="hint" data-apprnolic>${esc(sendBackLicMsg(me()))}</span>`));
   }
@@ -10443,6 +10458,10 @@ const OCX_BLOCKED_MSG = "Work was recorded on this job but no technician is assi
 const ocxIsOffice = j=> !!j && !!j.canceled && typeof j.canceled==="object" && j.canceled.office===true;
 /* R39e: the office canceled it and waits for the assigned technician's answer (the job is not closed yet). */
 const ocxPending = j=> ocxIsOffice(j) && j.canceled.state==="awaiting_tech" && !isClosed(j);
+/* CAL1b (owner request): the person who would have the next-step button (can.advance without its ocxIsOffice part) sees it
+   greyed out on an office-canceled, not-closed job. Keep in step with can.advance. Display only: the saves still refuse (OCX_STOP_MSG). */
+const ocxAdvBlocked = j=> ocxIsOffice(j) && !isClosed(j) && j.status!=="completion_review" && !isPaused(j) && fieldOk(me(), j) && soloJobOk(j) && (((S.role==="owner" || S.role==="supervisor") && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j));
+const ocxAdvNoEl = hint=> el(`<div class="ocxadv" data-ocxadvno><button type="button" class="btn lg ocxno" disabled aria-disabled="true">${icon("x","sm")} Canceled — don't start</button><span class="hint">${esc(hint)}</span></div>`);
 const ocxPendLate = j=> ocxPending(j) && Date.now()-ts(j.canceled.at) >= CREQ_REMIND_MS;
 /* R39g (owner answer after review R39f, gap closed): the LAST technician of a job — the one assigned now, else the one it was
    last taken from (j.lastTechId, written on every reassign / unassign), else (older data) the newest techId in its office-cancel /
@@ -12390,22 +12409,29 @@ function calMoveSave(j, target, opts){
 /* CAL1: the ONE status -> colour map for the calendar (boxes, month lines and the colour key), so they cannot disagree.
    Every status has its own colour; the status word (STATUS[..].label) is always shown too, so colour is never the only sign. */
 const CAL_ST_C = {assigned:"slate", en_route:"info", arrived:"violet", working:"warn", completion_review:"teal", completed:"ok"};
-const calStC = s=> CAL_ST_C[s] || "slate";
-const calStLabel = s=> STATUS[s]?.label || String(s||"");
+/* CAL1b W4: own keys only (an old / unknown status, "" or "constructor" is slate + "Unknown status"). */
+const calStC = s=> Object.hasOwn(CAL_ST_C, s) ? CAL_ST_C[s] : "slate";
+const calStLabel = s=> Object.hasOwn(STATUS, s) && STATUS[s].label ? STATUS[s].label : "Unknown status";
+/* CAL1b W2 (owner decision): a job the office canceled that is not closed yet shows "Canceled" in red, not its old status. */
+const calCx = j=> !!j.canceled && !isClosed(j);
+const calJobC = j=> calCx(j) ? "bad" : calStC(j.status);
+const calJobLabel = j=> calCx(j) ? "Canceled" : calStLabel(j.status);
 const CAL_KEY_LS = "sr_calkey_hidden";
-const calStDot = s=> `<span class="cst" data-cst="${esc(s)}"><i class="cdot" aria-hidden="true"></i>${esc(calStLabel(s))}</span>`;
+const calStDot = j=> `<span class="cst" data-cst="${esc(calCx(j) ? "canceled" : j.status)}"><i class="cdot" aria-hidden="true"></i>${esc(calJobLabel(j))}</span>`;
 /* Colour key above Day / Week / Month (List has no colours). Hidden or shown per device (localStorage; works without it). */
-function calKeyEl(c){
+function calKeyEl(c, lanes, phone){
   if (c.view==="list") return null;
-  const off = lsGet(CAL_KEY_LS)==="1", boxes = c.view!=="month";
+  /* CAL1b S5: the choice is also kept in memory, so it survives re-renders when localStorage is blocked. */
+  const off = typeof S.ui.calKeyOff==="boolean" ? S.ui.calKeyOff : lsGet(CAL_KEY_LS)==="1", boxes = c.view!=="month";
+  const un = c.view==="month" && !phone && !lanes.some(l=>l.u.id===c.tech); /* the same test as calMonthEl's "all" */
   const k = el(`<div class="calkey${off?" off":""}" data-calkey>
     <button type="button" class="calkeyh" data-calkeyt aria-expanded="${!off}" aria-controls="calKeyBody">${icon("chev","sm")}Colour key</button>
-    <div class="calkeyb" id="calKeyBody" ${off?"hidden":""}>${STATUSES.map(s=>`<span class="ck" data-ckst="${esc(s)}" style="--c:var(--${calStC(s)})"><i class="cdot" aria-hidden="true"></i>${esc(calStLabel(s))}</span>`).join("")}${boxes?`<span class="ck" data-ckm="flag"><i class="ckflag" aria-hidden="true">!</i>Needs attention</span>`:""}<span class="ck" data-ckm="sup"><i class="ckbox dash" aria-hidden="true"></i>Dashed = you supervise</span>${boxes?`<span class="ck" data-ckm="closed"><i class="ckbox fade" aria-hidden="true"></i>Faded = closed</span>`:""}</div>
+    <div class="calkeyb" id="calKeyBody" ${off?"hidden":""}>${STATUSES.map(s=>`<span class="ck" data-ckst="${esc(s)}" style="--c:var(--${calStC(s)})"><i class="cdot" aria-hidden="true"></i>${esc(calStLabel(s))}</span>`).join("")}<span class="ck" data-ckm="canceled" style="--c:var(--bad)"><i class="cdot" aria-hidden="true"></i>Canceled</span>${un?`<span class="ck" data-ckm="un"><i class="ckbox un" aria-hidden="true"></i>Unassigned (no technician)</span>`:""}${boxes?`<span class="ck" data-ckm="flag"><i class="ckflag" aria-hidden="true">!</i>Needs attention</span>`:""}<span class="ck" data-ckm="sup"><i class="ckbox dash" aria-hidden="true"></i>${phone?"Dashed = supervised":"Dashed = supervised job (can't be moved)"}</span>${boxes?`<span class="ck" data-ckm="closed"><i class="ckbox fade" aria-hidden="true"></i>Faded = closed</span>`:""}</div>
   </div>`);
   $("[data-calkeyt]", k).addEventListener("click", ()=>{
     const hide = !k.classList.contains("off");
     k.classList.toggle("off", hide); $("#calKeyBody", k).hidden = hide; $("[data-calkeyt]", k).setAttribute("aria-expanded", String(!hide));
-    if (hide) lsSet(CAL_KEY_LS, "1"); else lsRemove(CAL_KEY_LS);
+    S.ui.calKeyOff = hide; if (hide) lsSet(CAL_KEY_LS, "1"); else lsRemove(CAL_KEY_LS);
   });
   return k;
 }
@@ -12505,7 +12531,7 @@ function renderCalendar0(){
   const wrap = el(`<div class="calpage" data-view="${esc(c.view)}"></div>`);
   wrap.appendChild(calToolbar(c, lanes, phone));
   wrap.appendChild(el(`<div class="calnote" title="${esc(calScopeText()+" "+PRIVACY_NOTE)}">${icon("lock","sm")}<span>${esc(calScopeText())} ${esc(PRIVACY_NOTE)}</span></div>`));
-  const key = calKeyEl(c); if (key) wrap.appendChild(key);
+  const key = calKeyEl(c, lanes, phone); if (key) wrap.appendChild(key);
   const main = el(`<div class="calmain"></div>`);
   const tray = (c.view==="day" || c.view==="week") ? calTrayEl() : null;
   if (tray) main.appendChild(tray);
@@ -12583,12 +12609,12 @@ function calEvEl(it, place){
   const drag = !it.sup && calCanDrag(j);
   const hz = jobHazards(j).length, miss = supMissing(v);
   const flagWhy = [miss?g3SupIssue(v):"", hz?"open red tag":"", jobTechNoTssa(v)?ASSIGN_NO_TSSA.toLowerCase():""].filter(Boolean).join(", ");
-  const st = calStC(j.status);
+  const st = calJobC(j), pend = CAL_PENDING.has(j.id);
   const end = endIso(v.scheduledAt, durOf(v));
-  const label = `${j.refNumber}, ${pathLabel(jobPath(j))} path, ${fmtTime(v.scheduledAt)} to ${fmtTime(end)}, ${calStLabel(j.status)}, ${cv.name||"no customer"}, ${it.sup ? "you supervise "+(t?.name||"") : (t?.name||"unassigned")}${isPaused(j)?", paused":""}${flagWhy?", "+flagWhy:""}`;
+  const label = `${j.refNumber}, ${pathLabel(jobPath(j))} path, ${fmtTime(v.scheduledAt)} to ${fmtTime(end)}, ${calJobLabel(j)}, ${cv.name||"no customer"}, ${it.sup ? "supervised job (can't be moved), technician "+(t?.name||"not named") : (t?.name||"unassigned")}${isPaused(j)?", paused":""}${flagWhy?", "+flagWhy:""}${pend?", saving":""}`;
   const style = place ? `top:${place.top}px;height:${place.h}px;left:calc(${place.left}% + 2px);width:calc(${place.w}% - 4px);` : "";
-  return el(`<div class="cev${it.sup?" sup":""}${isClosed(j)?" closed":""}${flagWhy?" flag":""}${CAL_PENDING.has(j.id)?" pending":""}" data-id="${esc(j.id)}" ${drag?"data-drag":""} ${it.sup?"data-sup":""} tabindex="0" role="button" aria-label="${esc(label)}" title="${esc(label)}" style="--c:var(--${st});${style}">
-    <span class="cevh"><b>${esc(j.refNumber)}${pathBadge(j)}</b>${calStDot(j.status)}</span><span>${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(end))}${isPaused(j)?" · Paused":""}</span><span>${esc(cv.name)}</span>${jobTechNoTssa(v)?`<span data-technotssa style="color:var(--bad);font-weight:650">No TSSA no. — reassign</span>`:""}${it.sup?`<span>Supervising ${esc(t?.name||"")}</span>`:gasLicRules(j)&&v.supervisorId?`<span>Sup.: ${esc(firstName(userById(v.supervisorId)?.name))}</span>`:""}
+  return el(`<div class="cev${it.sup?" sup":""}${isClosed(j)?" closed":""}${flagWhy?" flag":""}${pend?" pending":""}" data-id="${esc(j.id)}" ${drag?"data-drag":""} ${it.sup?"data-sup":""} tabindex="0" role="button" aria-label="${esc(label)}" title="${esc(label)}" style="--c:var(--${st});${style}">
+    <span class="cevh"><b>${esc(j.refNumber)}${pathBadge(j)}</b>${calStDot(j)}</span><span>${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(end))}${isPaused(j)?" · Paused":""}</span><span>${esc(cv.name)}</span>${jobTechNoTssa(v)?`<span data-technotssa style="color:var(--bad);font-weight:650">No TSSA no. — reassign</span>`:""}${it.sup?`<span>Supervising ${esc(t?.name||"")}</span>`:gasLicRules(j)&&v.supervisorId?`<span>Sup.: ${esc(firstName(userById(v.supervisorId)?.name))}</span>`:""}
     ${drag && place ? `<span class="crs" data-rs aria-hidden="true"></span>` : ""}</div>`);
 }
 /* Side-by-side layout for overlapping jobs in one column. */
@@ -12647,7 +12673,7 @@ function calMonthEl(c, lanes, phone){
   for (let i=0; i<42; i++){
     const dd = addDays(start, i), k = dKey(dd), list = (byDay.get(k)||[]).sort((a,b)=>ts(a.v.scheduledAt)-ts(b.v.scheduledAt));
     const max = phone ? 2 : 3;
-    const cell = el(`<button type="button" class="cmd${dd.getMonth()!==d.getMonth()?" out":""}${k===today?" today":""}" data-day="${k}" aria-label="${esc(dd.toDateString()+", "+list.length+" job(s). Open the day.")}"><span class="dn">${dd.getDate()}</span>${list.slice(0,max).map(it=>`<span class="mch${it.sup?" sup":""}" style="--c:var(--${it.un?"warn":calStC(it.j.status)})" title="${esc(calStLabel(it.j.status)+(it.sup?" · you supervise":it.un?" · unassigned":""))}">${esc(fmtTime(it.v.scheduledAt))} ${esc(it.j.refNumber)} ${pathBadge(it.j)}</span>`).join("")}${list.length>max?`<span class="more">+${list.length-max} more</span>`:""}</button>`);
+    const cell = el(`<button type="button" class="cmd${dd.getMonth()!==d.getMonth()?" out":""}${k===today?" today":""}" data-day="${k}" aria-label="${esc(dd.toDateString()+", "+list.length+" job(s). Open the day.")}"><span class="dn">${dd.getDate()}</span>${list.slice(0,max).map(it=>`<span class="mch${it.sup?" sup":""}${it.un?" un":""}" data-mst="${esc(calCx(it.j) ? "canceled" : it.un ? "unassigned" : it.j.status)}" style="--c:var(--${calCx(it.j) ? "bad" : it.un ? "text-faint" : calStC(it.j.status)})" title="${esc(it.un ? (calCx(it.j) ? "Canceled · Unassigned" : "Unassigned") : calJobLabel(it.j)+(it.sup?" · supervised job":""))}">${esc(fmtTime(it.v.scheduledAt))} ${esc(it.j.refNumber)} ${pathBadge(it.j)}</span>`).join("")}${list.length>max?`<span class="more">+${list.length-max} more</span>`:""}</button>`);
     g.appendChild(cell);
   }
   return g;
