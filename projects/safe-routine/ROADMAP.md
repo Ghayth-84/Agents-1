@@ -387,6 +387,21 @@ show in the office so the management will know."
     Applies to gas-rule jobs ("G2 is a gas technician"). Every path that closes a gas-rule job needs G2/G1 + number.
   - Cancel: "If nobody touched anything, Office can close it. Once the job started, nobody can close it without a
     minimum of G2." Started = on-site status or later, or any field record (en route alone is not started).
+- Office cancel with two-side confirmation (owner, Dec 2026): "The office should be able to cancel when he chooses
+  to cancel. The technician will have a message to accept the cancellation or reject it... there should be a 2 sides
+  confirmation." Owner chose (Claude's recommendations):
+  - Not started (assigned, nothing recorded): the office cancels, the job is canceled at once, and the technician
+    gets a message and taps "OK, received". The office sees whether and when he confirmed (so he does not drive there).
+  - Started: the office sends a cancel REQUEST. The technician answers Accept or Reject.
+    - Accept: a G2/G1 with a number first records the site state (left safe / unsafe; red tag if unsafe), then the job
+      is canceled.
+    - Reject: a written reason is required (e.g. "gas leak, I cannot leave"); the job stays open, the office sees the
+      reason and may ask again later.
+    - A G3 cannot answer alone: the G2/G1 on the job or the supervisor answers.
+  - No answer: never auto-cancel. The office sees "Cancel requested — waiting for technician" and a reminder after
+    30 minutes to phone him.
+  - Unassigned job: the office cancels directly (no technician to confirm).
+  - Build: next fix round, after review R39c.
 
 ## Before publishing
 See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms of Use + lawyer, real login/server).
