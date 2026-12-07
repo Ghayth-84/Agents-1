@@ -205,6 +205,8 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   - Quiet hours with an "Urgent" override: does this fit the "disconnecting from work" policy (ESA Part VII.0.1)?
     The app should help each company follow its own policy, not write it.
   - Legal hold: if a dispute is expected, must the app stop any edit/delete and keep the original messages?
+  - Status dots (available / away / busy / off shift) show co-workers when a person is active in the app. Is this
+    electronic monitoring that the written policy must describe?
 - Claude's recommendation: tell every worker in the app who can see which chats and when; keep messages as long as
   the job's safety records; remind people that a message is not a red tag or safety record.
 - Lawyer's answer:

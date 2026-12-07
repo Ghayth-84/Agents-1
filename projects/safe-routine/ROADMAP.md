@@ -368,21 +368,29 @@ show in the office so the management will know."
   - Private chats (2 people or a group): only the members read them day to day. The owner can open one only through a
     "records request": a written reason, logged, and the members are told. Everyone is told this rule in the app.
   - Job chats: the people on the job + the office in scope (as above).
-  - Joining a group (owner): "anyone request to join and after accept current people, give him accept, he will enter
-    the conversation. And everyone will be notified like Steve joined the chat, and they should press X to close this
-    notification and continue chatting... they cannot chat before they 100% know that guy has entered the chat."
-    So: a join request must be accepted by the current members; when someone joins, every member sees a "Steve
-    joined the chat" notice that must be closed (X) before that member can send again in that chat.
-  - Claude: the same blocking notice when someone leaves or is removed ("Steve left the chat").
+  - Starting and adding people (owner idea, Dec 2026, replaces the earlier "request to join, all accept" rule):
+    - Anyone starts a chat with one person (e.g. owner → dispatcher). Nobody else can enter it.
+    - Only the creator of the chat adds more people. (Claude: if the creator leaves, the member who has been in the
+      chat longest takes over this right.) No join requests, no list of groups to find.
+    - When someone is added, he sees "2 people are in this conversation, you are the third" with the member list, and
+      presses X to start. Every existing member sees "Steve joined the chat" and must press X before sending again.
+      Same blocking notice when someone leaves or is removed ("Steve left the chat").
+  - Contacts panel (owner idea): a contacts list on the side (on phones, a Contacts tab), and a member list in each
+    chat, with a colored status dot: green = available, yellow = away (no activity for a while), red = busy / do not
+    disturb (set by the person), grey = off shift or offline. Claude: keep 4 colors only, each with a word next to it
+    (not color alone, for color-blind users); "off shift" follows the company's working hours (quiet hours above).
+  - NOT adopted (Claude disagreed, owner said "do it only if you agree"): the receiver must ACCEPT a new conversation
+    before it starts. Reason: inside one company it can hide or delay an urgent message ("gas smell at the Smith job")
+    and it breaks the owner's rule "messaging should be always possible". Instead the first message arrives at once;
+    a person can mute a chat (no sound) but cannot block a co-worker. Owner can overrule.
   - Owner chose (Claude's recommendations):
-    - A join request needs ALL current members to accept; if one says no, the person does not join.
     - A new member sees only messages from the moment he joined (job chats: people on the job see the whole chat).
     - After hours: messages always arrive, but with no sound for someone off shift; the sender sees "X is off shift"
       and can tap "Urgent" to alert anyway (logged). Each company sets its working hours.
     - Danger words in a private chat: the app asks the sender ("This sounds like a safety problem") with buttons
       "Send hazard report" / "Share this message with the office". Nothing is shared without the sender's tap.
   - Still to decide when building: photos in messages, "seen" marks, announcement channel, how long messages are kept
-    (lawyer D3), and how a request to join a group is found (invite link vs list of groups).
+    (lawyer D3). Status dots show when a worker is active: listed for the lawyer (D3).
 
 ## TSSA number required for gas technicians (owner, Dec 2026) — build after the Pause fix rounds
 - Owner: "Gas technicians cannot work without TSSA number." See CODE-RULES R39.
