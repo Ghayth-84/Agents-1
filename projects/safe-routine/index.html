@@ -10113,12 +10113,14 @@ function cancelInfoEl(j){
 function cancelJobForm(j, edit, reqOp){
   if (!edit && !cancelLicOk(j)){ toast(CANCEL_G2_MSG, "bad"); return; } /* owner rule R39c */
   if (!edit && reqOp && !(creqAnswerer(j) && j.cancelReq.op===reqOp)){ toast(CREQ_GONE_MSG, "bad"); render(); return; }
+  if (!edit && reqOp && creqAccNo(j)){ toast(creqAccNoMsg(j), "bad"); render(); return; } /* R39h W1 */
   const c0 = edit ? (j.canceled||{}) : {}, lv0 = c0.leave||{};
   /* R39f (owner answer after review R39e): an answerer who was NOT on site (not the technician on the job, no field work on it,
      not the named supervisor — e.g. an office G2/G1 who answers because nobody else can) records the site state "as reported
      by the technician (by phone)" with the technician's name, and never signs the on-site statements. */
   const offSiteNow = ()=> !edit && !!reqOp && j.technicianId!==S.userId && !onSiteOnJob(j, S.userId) && !supOnJob(j);
-  const offSite = offSiteNow(), repTech = userById(j.technicianId)?.name || "the technician";
+  /* R39h W1: the record names the technician who reported it (creqRepTech), not only the one assigned now. */
+  const offSite = offSiteNow(), repId = reqOp ? creqRepTech(j) : (j.technicianId||null), repTech = userById(repId)?.name || "the technician";
   /* Only a person who was on site can make the statements (round 14d). Re-checked after the fresh read on save. */
   let may = !offSite && canStateCancel(j, edit ? c0 : {byId:S.userId});
   /* R39f (owner answer after review R39e): after "I already worked on it" only "Worked on it partly" (+ site state). */
@@ -10212,6 +10214,7 @@ function cancelJobForm(j, edit, reqOp){
       if (!(await freshJob(j, EDITABLE_READING_STATUSES))){ closeOverlay(); return; }
       /* R39d: an Accept of the office's request — the request must still be the open one this form was opened for. */
       if (reqOp && !(creqOpen(j) && j.cancelReq.op===reqOp)){ toast(CREQ_GONE_MSG, "bad"); closeOverlay(); render(); return; }
+      if (reqOp && creqAccNo(j)){ toast(creqAccNoMsg(j), "bad"); closeOverlay(); render(); return; } /* R39h W1 */
       if (!jobGate(j, x=> can2.cancel(x) || (!!reqOp && creqAnswerer(x) && tasksOpenStatus(x) && !x.canceled))) return;
     }
     /* Fresh red tags and job records too: "no work recorded" must be true now, not when the form was opened. */
@@ -10246,7 +10249,7 @@ function cancelJobForm(j, edit, reqOp){
       : {reason, details, by:who?.name||"", byId:who?.id||null, at, status:j.status, leave};
     delete c.noWork; delete c.leftOff;
     if (said && !c.techSaid) c.techSaid = said;
-    if (offSite) c.asReported = {tech:repTech, techId:j.technicianId||null, how:"by phone", by:who?.name||"", byId:who?.id||null, at};
+    if (offSite) c.asReported = {tech:repTech, techId:repId, how:"by phone", by:who?.name||"", byId:who?.id||null, at};
     const stmtNew = {by:who?.name||"", byId:who?.id||null, at};
     if (nwNeeded && (c0.noWork || (may && b.nw.checked))) c.noWork = c0.noWork || stmtNew;
     const offKept = lv0.state==="off" && c0.leftOff;
@@ -10286,6 +10289,7 @@ function cancelJobForm(j, edit, reqOp){
       if ((cur.technicianId||null)!==tech0) return `${cur.refNumber||ref0} was reassigned on another device. Nothing was saved.`;
       const q = cur.cancelReq && typeof cur.cancelReq==="object" ? cur.cancelReq : null;
       if (reqOp && !(creqOpen(cur) && q.op===reqOp)) return CREQ_GONE_MSG;
+      if (reqOp && creqAccNo(Object.assign({}, cur, {id:j.id}))) return creqAccNoMsg(Object.assign({}, cur, {id:j.id})); /* R39h W1 */
       if (!(can2.cancel(cur) || (!!reqOp && creqAnswerer(cur)))) return "You can no longer cancel this job (reassigned, or your role or licence changed). Nothing was saved.";
       if (!cancelLicOk(cur)) return CANCEL_G2_MSG+" Nothing was saved.";
       if ((reqOp || creqOpen(cur)) && gasRules(cur) && jobStarted(cur) && !leave.state) return "This gas job has started — the state the appliance was left in must be recorded. Nothing was saved; open the form again.";
@@ -10388,6 +10392,14 @@ const creqAnswerer = j=>{ if (!creqOpen(j) || !S.userId || !me() || j.cancelReq.
   const tech = isMyJob(j) && fieldOk(me(), j);
   if (!gasRules(j)) return tech;
   return safetyLicOk(me()) && (tech || supOnJob(j) || (ocxOffice(j) && creqNoFirst(j, j.cancelReq.byId))); };
+/* R39h (ROADMAP "Claude's choices after review R39g", R39d rule "the office must assign it first"): "I already worked on it" on
+   an UNASSIGNED job — nobody who was not on site (not the named supervisor, no field work on it) may Accept until the job is
+   assigned. creqRepTech: the technician who reported it — the one who said "I already worked on it" (worked.byId), else the one
+   assigned now, else (unassigned since) the one the request was sent to (techId). Never "the technician" without a name. */
+const creqRepTech = j=>{ const q = j && j.cancelReq && typeof j.cancelReq==="object" ? j.cancelReq : null;
+  return (q && q.worked && typeof q.worked==="object" && q.worked.byId) || (j && j.technicianId) || (q && q.techId) || null; };
+const creqAccNo = j=> creqOpen(j) && !j.technicianId && !!j.cancelReq.worked && !onSiteOnJob(j, S.userId) && !supOnJob(j);
+const creqAccNoMsg = j=> `Work was reported on this job but no technician is assigned — you were not on site, so you can't accept it now. Assign it to ${userById(creqRepTech(j) || ocxLastTech(j))?.name || "the technician"} first. Nothing was saved.`;
 /* Everyone who could answer (the requester left out). */
 const creqAnswerersOf = (j, byId)=> S.users.filter(u=> creqMay(u, j, byId));
 const creqNoneMsg = j=> gasRules(j)
@@ -10673,7 +10685,9 @@ function ocxWorkedForm(j){
    Gas-rule job: a G2/G1 with a number in scope (office) or the named supervisor. Other jobs: any office person in scope (no
    licence). The sender may confirm too (ack.selfConfirm — shown quietly); others who may are named first (ocxForOthers). */
 const ocxForWho = j=> ocxPending(j) && !!S.userId && !!me() && ocxTechId(j)!==S.userId && S.role!=="accountant" && (gasRules(j) ? safetyLicOk(me()) && (ocxOffice(j) || supOnJob(j)) : ocxOffice(j));
-const ocxForOk = j=> ocxForWho(j) && ocxPendLate(j);
+/* R39h S1 (ROADMAP "Claude's choices after review R39g"): the technician's account is turned off (left the company) — no wait. */
+const ocxTechOff = j=> ocxPending(j) && userById(ocxTechId(j))?.active===false;
+const ocxForOk = j=> ocxForWho(j) && (ocxPendLate(j) || ocxTechOff(j));
 /* The OTHER people who could confirm it (not the sender, not the technician) — the same rule for another person. */
 const ocxForOthers = j=> !ocxPending(j) ? [] : S.users.filter(u=> u && u.id && u.active!==false && u.role!=="accountant" && u.id!==j.canceled.byId && u.id!==ocxTechId(j)
   && (gasRules(j) ? safetyLicOk(u) && ((OFFICE_ROLES.includes(u.role) && jobInScopeFor(u, j)) || j.supervisorId===u.id) : OFFICE_ROLES.includes(u.role) && jobInScopeFor(u, j)));
@@ -10696,7 +10710,7 @@ function ocxConfirmForForm(j){
     const how = b.r.value.trim(); if (!how){ fieldErr(b.r, "Write how it was confirmed (e.g. called the customer)."); return; }
     if (!(await freshJob(j))) return;
     if (!ocxPending(j) || j.canceled.op!==op){ toast(OCX_GONE_MSG, "bad"); closeOverlay(); render(); return; }
-    if (!ocxForOk(j)){ toast(ocxForWho(j) && !ocxPendLate(j) ? OCX_FOR_WAIT_MSG : "You can no longer confirm this cancel (reassigned, or your role, teams or licence changed). Nothing was saved.", "bad"); closeOverlay(); render(); return; }
+    if (!ocxForOk(j)){ toast(ocxForWho(j) && !ocxPendLate(j) && !ocxTechOff(j) ? OCX_FOR_WAIT_MSG : "You can no longer confirm this cancel (reassigned, or your role, teams or licence changed). Nothing was saved.", "bad"); closeOverlay(); render(); return; }
     if (!(await freshWork(j)) || !(await jobHzReportsFresh(j))) return;
     if (jobStarted(j)){ toast(OCX_FOR_STARTED_MSG, "bad"); render(); return; }
     const who = me(), tid = ocxTechId(j), tech0 = j.technicianId||null; let at = now(), self = false;
@@ -10704,7 +10718,7 @@ function ocxConfirmForForm(j){
       const c = cur.canceled, x = Object.assign({}, cur, {id:j.id});
       if (!ocxPending(cur) || c.op!==op) return OCX_GONE_MSG;
       if ((cur.technicianId||null)!==tech0 || ocxTechId(x)!==tid) return `${cur.refNumber||j.refNumber} was reassigned on another device. Nothing was saved.`;
-      if (!ocxPendLate(x)) return OCX_FOR_WAIT_MSG;
+      if (!ocxPendLate(x) && !ocxTechOff(x)) return OCX_FOR_WAIT_MSG;
       if (!ocxForOk(x)) return "You can no longer confirm this cancel (your role, teams or licence changed). Nothing was saved.";
       if (jobStarted(x)) return OCX_FOR_STARTED_MSG;
       self = !!c.byId && c.byId===(who?.id||null);
@@ -10764,7 +10778,7 @@ async function ocxAck(j){
 function ocxBox(j){
   const w = el(`<div class="stack tight mt" data-ocxbox></div>`), c = j.canceled||{}, q = j.cancelReq;
   const btn = (txt, cls, fn, data)=>{ const x = el(`<button type="button" class="btn sm ${cls||""}" ${data||""} data-online>${txt}</button>`); x.addEventListener("click", withBusy(x, fn)); return x; };
-  const tName = userById(ocxPending(j) ? ocxTechId(j) : j.technicianId)?.name||"the technician";
+  const tName = (userById(ocxPending(j) ? ocxTechId(j) : j.technicianId)?.name||"the technician")+(ocxTechOff(j) ? " (account turned off)" : "");
   if (ocxPending(j)){
     const office = ocxOffice(j);
     if (!!S.userId && ocxTechId(j)===S.userId){
@@ -10780,12 +10794,13 @@ function ocxBox(j){
       if (office) act.appendChild(btn(`${icon("send","sm")} Send the message again`, "", async ()=>{ const r = await ocxSendTech(j); toast(r.ok ? "Message sent." : "Couldn't send it — phone the technician.", r.ok ? undefined : "bad"); }, "data-ocxresend"));
       if (ocxWithdrawOk(j)) act.appendChild(btn(`${icon("undo","sm")} Withdraw cancel`, "", ()=>ocxWithdraw(j), "data-ocxwd"));
       if (ocxForOk(j)) act.appendChild(btn(`${icon("check","sm")} Confirm for the technician`, "", ()=>ocxConfirmForForm(j), "data-ocxfor"));
-      else if (ocxForWho(j) && !late) box.querySelector(".hint").insertAdjacentHTML("afterend", `<div class="hint" data-ocxforwait>If ${esc(tName)} does not answer within 30 minutes, “Confirm for the technician” appears here.</div>`);
+      else if (ocxForWho(j) && !late) box.querySelector(".hint").insertAdjacentHTML("afterend", `<div class="hint" data-ocxforwait>If ${esc(tName)} does not answer within 30 minutes, open this job again then: “Confirm for the technician” will be here.</div>`); /* R39h S4: the page is not redrawn by a timer */
+      if (ocxTechOff(j)) box.querySelector(".hint").insertAdjacentHTML("afterend", `<div class="hint" data-ocxtechoff>${esc(tName)} can't answer. “Confirm for the technician” is possible now, without the 30-minute wait.</div>`); /* R39h S1 */
       if (!act.children.length) act.remove();
       w.appendChild(box);
     }
   } else if (ocxIsOffice(j)){
-    const mine = !!S.userId && c.techId===S.userId, t = userById(c.techId);
+    const mine = !!S.userId && c.techId===S.userId, t = userById((c.ack && c.ack.techId) || c.techId); /* R39h S3: the person it was confirmed for */
     const box = el(`<div class="callout bad" data-ocxdone>${icon("x","sm")}<div style="flex:1;min-width:0"><b>Job canceled by the office</b> — ${esc(c.by||"")} · ${esc(fmtDate(c.at))}<div>Reason: ${esc(c.details||"")}</div><div data-ocxack></div><div class="actionbar" data-ocxact style="margin-top:6px"></div></div></div>`);
     const ack = $("[data-ocxack]", box), act = $("[data-ocxact]", box);
     if (!c.techId) ack.textContent = "No technician was assigned.";
@@ -10811,7 +10826,8 @@ function ocxBox(j){
     const box = el(`<div class="callout warn" data-creqask>${icon("alert","sm")}<div style="flex:1;min-width:0"><b>The office asks to cancel this job</b> — ${esc(q.by||"")} · ${esc(fmtDate(q.at))}<div>Reason: ${esc(q.reason||"")}</div>${ans && gasRules(j) && jobStarted(j) ? `<div class="hint">Accept records the state the appliance was left in (left safe / OFF / unsafe with a red tag).</div>` : ""}<div class="actionbar" style="margin-top:6px"></div></div></div>`);
     const act = $(".actionbar", box);
     if (ans){
-      act.appendChild(btn(`${icon("check","sm")} Accept`, "danger", ()=>cancelJobForm(j, false, q.op), "data-creqaccept"));
+      if (creqAccNo(j)) act.appendChild(el(`<div class="hint" data-creqassign>${esc(creqAccNoMsg(j).replace(" Nothing was saved.", ""))}</div>`)); /* R39h W1 */
+      else act.appendChild(btn(`${icon("check","sm")} Accept`, "danger", ()=>cancelJobForm(j, false, q.op), "data-creqaccept"));
       act.appendChild(btn(`${icon("x","sm")} Reject`, "", ()=>creqRejectForm(j), "data-creqreject"));
     } else act.appendChild(el(`<div class="hint" data-creqwho>${gasRules(j) && pzCantDecide(t, j)
       ? `A G3 cannot answer this alone — a G2 or G1 with a TSSA number answers it: ${names ? esc(names) : "nobody is available (tell the office)"}. Tell them now.`
@@ -10845,7 +10861,7 @@ const creqPill = j=>{ if (!ocxOffice(j)) return "";
 function ocxHomeItems(){
   const out = [];
   /* R39g: the job's named G2/G1 supervisor (field role) may confirm a waiting cancel for the technician after 30 min. */
-  if (!OFFICE_ROLES.includes(S.role)) S.jobs.filter(j=> ocxForOk(j)).forEach(j=> out.push({c:"warn", ic:"clock", t:`${j.refNumber}: canceled by the office, no answer for 30 min`, s:`${userById(ocxTechId(j))?.name||"The technician"} has not confirmed — you supervise this job and can confirm it for them`, go:()=>openJob(j.id)}));
+  if (!OFFICE_ROLES.includes(S.role)) S.jobs.filter(j=> ocxForOk(j)).forEach(j=> out.push({c:"warn", ic:"clock", t:`${j.refNumber}: canceled by the office, ${ocxPendLate(j) ? "no answer for 30 min" : "technician's account turned off"}`, s:`${userById(ocxTechId(j))?.name||"The technician"} has not confirmed — you supervise this job and can confirm it for them`, go:()=>openJob(j.id)}));
   S.jobs.filter(j=> ocxPending(j) && ocxTechId(j)===S.userId).forEach(j=> out.push({c:"bad", ic:"x", t:`${j.refNumber}: canceled by the office — confirm`, s:`${j.canceled.by||""} · ${fmtDate(j.canceled.at)} — ${j.canceled.details||""}`, go:()=>openJob(j.id)}));
   S.jobs.filter(j=> ocxNeedsAck(j) && j.canceled.techId===S.userId).forEach(j=> out.push({c:"bad", ic:"x", t:`${j.refNumber}: job canceled by the office — tap “OK, received”`, s:`${j.canceled.by||""} · ${fmtDate(j.canceled.at)} — ${j.canceled.details||""}`, go:()=>openJob(j.id)}));
   S.jobs.filter(creqSees).forEach(j=> out.push({c:"warn", ic:"alert", t:`${j.refNumber}: the office asks to cancel`, s:`${j.cancelReq.reason||""} — ${creqAnswerer(j) ? "accept or reject" : "a G2 or G1 must answer"}`, go:()=>openJob(j.id)}));
@@ -10854,9 +10870,9 @@ function ocxHomeItems(){
     const forTxt = j=> ocxForOk(j) && j.canceled.byId!==S.userId ? " · you can confirm it for the technician" : "";
     visibleJobs().filter(j=> ocxPending(j) && ocxOffice(j) && ocxTechId(j)!==S.userId).forEach(j=> out.push(ocxPendLate(j)
       ? {c:"bad", ic:"clock", t:`${j.refNumber}: canceled, no answer for 30 min — phone the technician`, s:`${fmtDate(j.canceled.at)} · ${userById(ocxTechId(j))?.name||""}${forTxt(j)}`, go:()=>openJob(j.id)}
-      : {c:"warn", ic:"clock", t:`${j.refNumber}: canceled — waiting for ${userById(ocxTechId(j))?.name||"the technician"}'s confirmation`, s:`since ${fmtDate(j.canceled.at)} — phone them if they may be driving there`, go:()=>openJob(j.id)}));
+      : {c:"warn", ic:"clock", t:`${j.refNumber}: canceled — waiting for ${userById(ocxTechId(j))?.name||"the technician"}'s confirmation${ocxTechOff(j) ? " (account turned off)" : ""}`, s:`since ${fmtDate(j.canceled.at)} — phone them if they may be driving there${forTxt(j)}`, go:()=>openJob(j.id)}));
     visibleJobs().filter(j=> creqOpen(j) && ocxOffice(j) && !creqSees(j)).forEach(j=>{
-      const none = !creqAnswerersOf(j, j.cancelReq.byId).length, me2 = creqAnswerer(j) ? " · you can accept or reject it" : "";
+      const none = !creqAnswerersOf(j, j.cancelReq.byId).length, me2 = creqAnswerer(j) ? (creqAccNo(j) ? ` · assign it to ${userById(creqRepTech(j) || ocxLastTech(j))?.name || "the technician"} first` : " · you can accept or reject it") : "";
       out.push(none ? {c:"warn", ic:"alert", t:`${j.refNumber}: cancel request — nobody can answer it`, s:`Withdraw it, or reassign the job / name a G2 or G1 supervisor`, go:()=>openJob(j.id)}
         : creqLate(j) ? {c:"bad", ic:"clock", t:`${j.refNumber}: no answer for 30 min — phone the technician`, s:`Cancel requested ${fmtDate(j.cancelReq.at)} · ${userById(j.technicianId)?.name||""}${me2}`, go:()=>openJob(j.id)}
         : {c:"warn", ic:"clock", t:`${j.refNumber}: cancel requested — waiting for an answer`, s:`since ${fmtDate(j.cancelReq.at)} · ${userById(j.technicianId)?.name||""}${me2}`, go:()=>openJob(j.id)}); });
