@@ -4606,14 +4606,14 @@ async function advanceJob(j){
       : "Your role can't move this job — nothing was changed.")) return;
     const idx = STATUSES.indexOf(j.status); const next = STATUSES[idx+1];
     if (!next || next==="completed") return;
-    let skips = {}, skipNote = "";
+    let skips = {}, skipNote = "", reqRefused = false;
     if (next==="completion_review"){
       if (!(await freshHazards({noRender:true}))) return;
       const all = completionItems(j), missing = all.filter(i=>!i.ok && !i.reminder);
       if (missing.length){ toast("Before submitting, add: "+missing.map(m=>m.label).join(", ")+".", "bad"); S.view.jobTab="completion"; render(); return; }
       /* CR1: reminders still open don't block — they are shown in one list first (the clean-up item needs a reason to skip). */
       const remOpen = all.filter(i=>!i.ok && i.reminder && i.crId);
-      if (remOpen.length){ skips = await crOpenBox(remOpen); if (!skips){ S.view.jobTab="completion"; render(); return; } }
+      if (remOpen.length){ skips = await crOpenBox(remOpen, false); if (!skips){ S.view.jobTab="completion"; render(); return; } }
     }
     const patch = {status:next}; if (next==="completion_review"){ patch.submittedAt = now(); patch.submittedById = me()?.id||null; patch.submittedBy = me()?.name||""; }
     if (next==="arrived") patch.arrivedAt = now();
@@ -4633,10 +4633,11 @@ async function advanceJob(j){
       if (next==="completion_review" && cur.cancelReq && typeof cur.cancelReq==="object" && cur.cancelReq.status==="open")
         p.cancelReq = Object.assign({}, cur.cancelReq, {status:"submitted", answer:{by:patch.submittedBy, byId:patch.submittedById, at:patch.submittedAt, submitted:true}});
       /* CR1: skip reasons + the copy of the closing reminders this job keeps (saved in the same step as the status). */
-      if (next==="completion_review"){ skipNote = crSkipNote(cur, skips); Object.assign(p, crSubmitPatch(cur, skips, me())); }
+      if (next==="completion_review"){ const reqOpen = crRequiredOpen(cur); if (reqOpen){ reqRefused = true; return reqOpen; }
+        const cs = crSubmitPatch(cur, skips, me()); skipNote = cs.note; Object.assign(p, cs.patch); }
       return p;
     });
-    if (!r.ok){ if (r.why && r.why!=="gone") toast(r.why, "bad"); render(); return; }
+    if (!r.ok){ if (r.why && r.why!=="gone") toast(r.why, "bad"); if (reqRefused) S.view.jobTab = "completion"; render(); return; }
     await logEvent(j.id, "status", Object.assign({status:next, techId:j.technicianId||null}, skipNote ? {note:skipNote} : {}));
     if (next==="completion_review") await notify(`${me()?.name||"Technician"} submitted ${j.refNumber} for review.`, {toRole:"managers", jobId:j.id});
     if (next==="en_route") await notify(`${me()?.name||"Technician"} is on the way to ${j.refNumber}.`, {toRole:"dispatcher", jobId:j.id});
@@ -4716,7 +4717,7 @@ async function approveJob(j, solo){
     const c1 = await check(false); if (!c1) return;
     /* CR1: Solo "Finish & close" is also the submit — the reminders still open are shown first (same list as Submit for review). */
     let skips = {};
-    if (solo && c1.remOpen.length){ skips = await crOpenBox(c1.remOpen); if (!skips){ S.view.jobTab="completion"; render(); return; } }
+    if (solo && c1.remOpen.length){ skips = await crOpenBox(c1.remOpen, true); if (!skips){ S.view.jobTab="completion"; render(); return; } }
     let reason = null;
     if (c1.missing.length){
       reason = await promptBox("Close with items missing?", "Still missing: "+c1.missing.map(m=>m.label).join(", ")+". Say why you are closing anyway. The reason is saved in the timeline.", "Close anyway");
@@ -4734,8 +4735,8 @@ async function approveJob(j, solo){
     const patch = {status:"completed", closedAt:now(), review};
     if (solo){ patch.submittedAt = review.at; patch.submittedById = approver.id; patch.submittedBy = approver.name||""; }
     /* CR1: Solo — skip reasons + the copy of the closing reminders (j was re-read by check()). */
-    const skipNote = solo ? crSkipNote(j, skips) : "";
-    if (solo) Object.assign(patch, crSubmitPatch(j, skips, approver));
+    const cs = solo ? crSubmitPatch(j, skips, approver) : null, skipNote = cs ? cs.note : "";
+    if (cs) Object.assign(patch, cs.patch);
     if (!(await writeDoc("jobs/"+j.id, patch, true))) return;
     Object.assign(j, patch);
     await logEvent(j.id, "status", {status:"completed", note:(solo?"Finished and closed":"Approved and closed")+(solo?" · self-approved (Solo)":selfApproved?" · self-approved":"")+(reason?` · closed with items missing (${review.overrideItems.join(", ")}). Reason: ${reason}`:"")+(skipNote?" · "+skipNote:""), by:approver.name||"Supervisor", byId:approver.id});
@@ -8651,8 +8652,9 @@ function completionItems(j){
   items.push({label:"help requests answered", ok:s.help.every(h=>h.status==="resolved"), tab:s.help.length?"help":"overview", hint:"Wait for the supervisor's answer."});
   /* CR1: closing reminders. reminder:true items never block (Submit for review / approval); "Required" company items block
      Submit like the other items (not safety items: an approver can still close anyway with a reason). */
-  crDefs(j).forEach(d=>{ const st = crStatus(j, d);
+  crDefs(j).forEach(d=>{ const st = crStatus(j, d), s0 = crState(j, d.id);
     items.push({label:(d.company?"company reminder: ":"reminder: ")+d.text, ok:st!=="open", reminder:d.mode!=="required", company:d.company, crId:d.id, tab:"completion",
+      prevReason:st==="open" && crSentBackSkip(s0) ? String(s0.reason||"") : "",
       hint:d.mode==="required" ? "Company reminder — must be ticked to submit. Tick it here." : `Reminder — tick it, or skip it${d.reasonReq?" with a short reason":""}. It does not block “Submit for review”.`}); });
   return items;
 }
@@ -8702,25 +8704,65 @@ function crDefs(j){
 }
 const crRemOf = j=> j && j.closeRem && typeof j.closeRem==="object" && !Array.isArray(j.closeRem) ? j.closeRem : {};
 const crState = (j, id)=>{ const s = Object.hasOwn(crRemOf(j), id) ? crRemOf(j)[id] : null; return s && typeof s==="object" ? s : null; };
-/* "done" | "skipped" | "open". A "Required" item can't be skipped. The clean-up item needs a reason to count as skipped. */
+/* CR1b W7: a skip given in the reminder box at submit (atSubmit) on a job that is open again (sent back) — the item is shown as
+   open again (in the list and the box, with the old reason filled in); the skip record stays on the entry until it changes. */
+const crSentBackSkip = s=> !!s && s.skipped===true && s.atSubmit===true;
+/* "done" | "skipped" | "open". A "Required" item can't be skipped. The clean-up item needs a reason to count as skipped.
+   CR1b bug 2: states are kept by item id; an owner edit of the text or mode gives the item a new id (crForm), so a tick given
+   for the old wording is never counted for the new one (the old entry stays in j.closeRem, unused — never shown, never blocks). */
 function crStatus(j, d){
   const s = crState(j, d.id);
   if (s && s.done===true) return "done";
+  if (crSentBackSkip(s) && EDITABLE_READING_STATUSES.includes(j?.status)) return "open";
   if (s && s.skipped===true && d.mode!=="required" && (!d.reasonReq || String(s.reason||"").trim())) return "skipped";
   return "open";
 }
-/* Tick / untick / skip one reminder (same checks and save as a to-do task: fresh job, field work, editable status). */
-async function crSave(j, id, mk, note){
+/* CR1b W6: the entry's earlier states (a tick or a skip, with who / when / reason) are kept in a small history (last 10). */
+const CR_HIST_MAX = 10;
+function crHist(s){
+  if (!s || typeof s!=="object") return [];
+  const h = Array.isArray(s.history) ? s.history.filter(x=>x && typeof x==="object") : [];
+  if (s.done===true || s.skipped===true){ const e = {}; ["done","skipped","reason","atSubmit","text","by","byId","at"].forEach(k=>{ if (s[k]!==undefined) e[k] = s[k]; }); h.push(e); }
+  return h.slice(-CR_HIST_MAX);
+}
+const CR_CANCELED_MSG = "This job was canceled — closing reminders are not used on a canceled job. Nothing was saved.";
+const CR_GONE_MSG = "This reminder was changed in the company settings — the list has been refreshed. Nothing was saved.";
+/* Tick / untick / skip one reminder (same checks as a to-do task: fresh job, field work, editable status).
+   CR1b bug 1: act = what the person pressed on the screen ("tick" | "untick" | "skip"); the change is checked against the server
+   copy and refused when it no longer fits (e.g. already ticked on another device). CR1b W4: the save is worked out from the
+   CURRENT server copy in one step (pzTx: a transaction when the database has them), so two people ticking different items at
+   the same time don't erase each other. (A one-key "closeRem.<id>" update is not used: the preview database and the write check
+   treat a dotted key as a plain field name.) The timeline line is built from what was saved.
+   SERVER RULE NEEDED LATER (real backend): only field users allowed on the job (assigned technician / supervisor in scope) write
+   jobs/*.closeRem, only while the job is open (not in review, closed or office-canceled). */
+async function crSave(j, id, act, reason){
   if (!(await freshJob(j, EDITABLE_READING_STATUSES))) return false;
   if (!jobGate(j, can2.tick)) return false;
-  const d = crDefs(j).find(x=>x.id===id);
-  if (!d){ toast("This reminder was changed in the company settings — the list has been refreshed. Nothing was saved.", "bad"); renderMain(); return false; }
-  const v = mk(d, crState(j, id)); if (!v) return false;
-  const next = Object.assign({}, crRemOf(j), {[id]:Object.assign(v, {text:d.text, by:me()?.name||"", byId:S.userId||null, at:now()})});
+  if (j.canceled){ toast(CR_CANCELED_MSG, "bad"); renderMain(); return false; }
+  if (!crDefs(j).some(x=>x.id===id)){ toast(CR_GONE_MSG, "bad"); renderMain(); return false; }
   if (!(await jobWriteOk(j))) return false;
-  if (!(await writeDoc("jobs/"+j.id, {closeRem:next}, true))) return false;
-  j.closeRem = next;
-  await logEvent(j.id, "task", {note:note+d.text});
+  const who = {by:me()?.name||"", byId:S.userId||null, at:now()}; let saved = null;
+  const r = await pzTx(j, cur=>{
+    if (isClosed(cur) || ocxIsOffice(cur)) return ocxIsOffice(cur) && !isClosed(cur) ? OCX_STOP_MSG : "This job was closed on another device — nothing was saved.";
+    if (!EDITABLE_READING_STATUSES.includes(cur.status)) return `${cur.refNumber||j.refNumber} was changed on another device (now ${STATUS[cur.status]?.label||cur.status}). The screen has been refreshed — nothing was saved.`;
+    if (cur.canceled) return CR_CANCELED_MSG;
+    const d = crDefs(cur).find(x=>x.id===id); if (!d) return CR_GONE_MSG;
+    const st = crStatus(cur, d), s = crState(cur, id);
+    let v;
+    if (act==="tick"){ if (st==="done") return "Already ticked on another device — nothing was saved."; v = {done:true}; }
+    else if (act==="untick"){ if (st!=="done") return "Already unticked on another device — nothing was saved."; v = {done:false}; }
+    else if (act==="skip"){ if (st==="done") return "It was ticked on another device — nothing was changed."; if (st==="skipped") return "Already skipped on another device — nothing was saved.";
+      if (d.mode==="required") return CR_GONE_MSG; v = {skipped:true, reason:String(reason||"").trim().slice(0, CR_REASON_MAX)}; }
+    else return "Nothing was saved.";
+    const h = crHist(s);
+    saved = {d, v:Object.assign(v, {text:d.text}, who, h.length ? {history:h} : {})};
+    return {closeRem:Object.assign({}, crRemOf(cur), {[id]:saved.v})};
+  });
+  if (!r.ok){ if (r.why && r.why!=="gone") toast(r.why, "bad"); renderMain(); return false; }
+  if (!saved) return false;
+  const v = saved.v;
+  const note = v.done===true ? "Reminder done: " : v.skipped===true ? "Reminder skipped"+(v.reason?` (reason: ${v.reason})`:"")+": " : "Reminder unticked: ";
+  await logEvent(j.id, "task", {note:note+saved.d.text});
   return true;
 }
 /* A reason box. required=false: the reason may be left empty (resolves ""). null = cancelled. */
@@ -8741,11 +8783,16 @@ function crReasonBox(title, msg, okLabel, required){
 }
 /* Before "Submit for review" / Solo "Finish & close": the reminders still open, in one list. The clean-up item needs a reason;
    company "Reminder only" items may be left without one. Resolves {id: reason} (submit), or null (go back). */
-function crOpenBox(open){
+/* CR1b S8: solo=true (Solo "Finish & close"): the box says close, not submit. CR1b W7: an item skipped at the last submit (job
+   sent back since) is listed again with the old reason filled in (i.prevReason). CR1b S9: the clean-up "Reminder" pill has the
+   same colour as on the checklist row (info). */
+function crOpenBox(open, solo){
   return new Promise(res=>{
-    const b = el(`<form data-cropenbox>${modalHead("Still open — reminders")}<p class="hint">These reminders are not ticked. They don't stop the job from being submitted — check that nothing was forgotten. Go back to tick them, or submit with a reason.</p>
-      <div class="stack tight mt">${open.map((i, n)=>`<div class="field" data-cropen="${esc(i.crId)}"><label>${i.company?`<span class="pill nodot info">Company reminder</span> `:`<span class="pill nodot warn">Reminder</span> `}${esc(cap(i.label.replace(/^(company )?reminder: /, "")))}</label><input name="r${n}" maxlength="${CR_REASON_MAX}" placeholder="${i.company?"Why not done? (optional)":"Why not done? (needed to skip)"}"></div>`).join("")}</div>
-      <div class="mf"><button type="button" class="btn" data-no>Go back</button><button class="btn primary" data-crsubmit>Submit anyway</button></div></form>`);
+    const b = el(`<form data-cropenbox>${modalHead("Still open — reminders")}<p class="hint">${solo
+        ? "These reminders are not ticked. They don't stop the job from being closed — check that nothing was forgotten. Go back to tick them, or finish and close with a reason."
+        : "These reminders are not ticked. They don't stop the job from being submitted — check that nothing was forgotten. Go back to tick them, or submit with a reason."}</p>
+      <div class="stack tight mt">${open.map((i, n)=>`<div class="field" data-cropen="${esc(i.crId)}"><label>${i.company?`<span class="pill nodot info">Company reminder</span> `:`<span class="pill nodot info">Reminder</span> `}${esc(cap(i.label.replace(/^(company )?reminder: /, "")))}</label>${i.prevReason?`<div class="hint" data-crprev>Skipped at the last submit — the job was sent back. Check it again.</div>`:""}<input name="r${n}" maxlength="${CR_REASON_MAX}" value="${esc(i.prevReason||"")}" placeholder="${i.company?"Why not done? (optional)":"Why not done? (needed to skip)"}"></div>`).join("")}</div>
+      <div class="mf"><button type="button" class="btn" data-no>Go back</button><button class="btn primary" data-crsubmit>${solo?"Finish &amp; close anyway":"Submit anyway"}</button></div></form>`);
     const ov = el(`<div class="overlay" role="dialog" aria-modal="true"></div>`); const box = el(`<div class="modal"></div>`);
     box.appendChild(b); ov.appendChild(box);
     let done = false; const finish = v=>{ if (done) return; done = true; ov.remove(); res(v); };
@@ -8764,20 +8811,26 @@ function crOpenBox(open){
   });
 }
 /* The job fields written with the submit (cur = the job as read in the same save): skip reasons given in crOpenBox, and the copy
-   of the item definitions (text + mode) that this job keeps from now on. Never refuses (the status save re-checks the job). */
+   of the item definitions (text + mode) that this job keeps from now on. Never refuses (the status save re-checks the job).
+   CR1b bug 3: returns {patch, note}: note (timeline) lists only the skips actually saved here — an item ticked on another device
+   while the box was open is not saved as skipped and not in the note.
+   SERVER RULE NEEDED LATER (real backend): jobs/*.closeRemSnap is written only together with the status change to "Waiting for
+   review" (or the Solo close), never on its own and never changed afterwards. */
 function crSubmitPatch(cur, skips, who){
-  const defs = crDefs(cur), rem = Object.assign({}, crRemOf(cur)), at = now(); let changed = false;
+  const defs = crDefs(cur), rem = Object.assign({}, crRemOf(cur)), at = now(), done = [];
   defs.forEach(d=>{ if (!skips || !Object.hasOwn(skips, d.id) || d.mode==="required" || crStatus(cur, d)!=="open") return;
     const reason = String(skips[d.id]||"").trim().slice(0, CR_REASON_MAX); if (d.reasonReq && !reason) return;
-    rem[d.id] = {skipped:true, reason, atSubmit:true, text:d.text, by:who?.name||"", byId:who?.id||null, at}; changed = true; });
-  const p = {closeRemSnap:defs.map(d=>({id:d.id, text:d.text, mode:d.mode, company:d.company, reasonReq:d.reasonReq}))};
-  if (changed) p.closeRem = rem;
-  return p;
+    const h = crHist(crState(cur, d.id));
+    rem[d.id] = Object.assign({skipped:true, reason, atSubmit:true, text:d.text, by:who?.name||"", byId:who?.id||null, at}, h.length ? {history:h} : {});
+    done.push(d.text+(reason?` (reason: ${reason})`:"")); });
+  const patch = {closeRemSnap:defs.map(d=>({id:d.id, text:d.text, mode:d.mode, company:d.company, reasonReq:d.reasonReq}))};
+  if (done.length) patch.closeRem = rem;
+  return {patch, note:done.length ? "Reminders not done: "+done.join("; ") : ""};
 }
-/* One line for the timeline: the reminders skipped at submit. */
-function crSkipNote(cur, skips){
-  const defs = crDefs(cur).filter(d=> skips && Object.hasOwn(skips, d.id));
-  return defs.length ? "Reminders not done: "+defs.map(d=>d.text+(String(skips[d.id]||"").trim()?` (reason: ${String(skips[d.id]).trim()})`:"")).join("; ") : "";
+/* CR1b W5: the "Required" company items still open on the job copy read in the same save as the submit (null = none). */
+function crRequiredOpen(cur){
+  const open = crDefs(cur).filter(d=>d.mode==="required" && crStatus(cur, d)==="open");
+  return open.length ? "Before submitting, add: "+open.map(d=>"company reminder: "+d.text).join(", ")+"." : null;
 }
 function jobChecklist(j){
   const items = completionItems(j); const done = items.filter(i=>i.ok).length;
@@ -8806,12 +8859,16 @@ function crRow(j, i, editable){
   const d = crDefs(j).find(x=>x.id===i.crId); if (!d) return el(`<div></div>`);
   const st = crStatus(j, d), s = crState(j, d.id) || {};
   const pill = st==="done" ? `<span class="pill ok">Done</span>` : st==="skipped" ? `<span class="pill slate">Skipped</span>` : d.mode==="required" ? `<span class="pill warn">Needed</span>` : `<span class="pill info">Reminder</span>`;
-  const meta = st==="done" ? `Done by ${esc(s.by||"")} · ${esc(fmtDate(s.at))}` : st==="skipped" ? `Skipped by ${esc(s.by||"")}${String(s.reason||"").trim()?": "+esc(s.reason):" (no reason given)"}` : esc(i.hint);
+  /* CR1b W6/W7: the last earlier skip is shown under a tick; a skip from the last submit (sent back) is shown on the open row. */
+  const skipTxt = x=> `skipped by ${esc(x.by||"")}${String(x.reason||"").trim()?": "+esc(x.reason):" (no reason given)"}`;
+  const lastSkip = Array.isArray(s.history) ? s.history.filter(x=>x && x.skipped===true).slice(-1)[0] : null;
+  const meta = st==="done" ? `Done by ${esc(s.by||"")} · ${esc(fmtDate(s.at))}${lastSkip?` <span data-crhist>· earlier ${skipTxt(lastSkip)}</span>`:""}` : st==="skipped" ? cap(skipTxt(s))
+    : crSentBackSkip(s) ? `<span data-crhist>At the last submit: ${skipTxt(s)}. The job was sent back — check it again.</span> ${esc(i.hint)}` : esc(i.hint);
   const r = el(`<div class="check" style="align-items:center;flex-wrap:wrap" data-cr="${esc(d.id)}" data-crst="${st}">${pill}<div style="flex:1;min-width:min(200px,60%)"><b>${esc(d.text)}</b> ${d.company?`<span class="pill nodot info" data-crcompany>Company reminder</span>`:""}${d.mode==="required"?` <span class="pill nodot warn">Required</span>`:""}<div class="hint">${meta}</div></div>
     ${editable?`<button type="button" class="btn sm ${st==="done"?"":"primary"}" data-crtick>${st==="done"?"Untick":icon("check","sm")+" Tick"}</button>${d.mode!=="required" && st==="open"?`<button type="button" class="btn ghost sm" data-crskip>Skip</button>`:""}`:""}</div>`);
   const tk = $("[data-crtick]", r);
   tk?.addEventListener("click", withBusy(tk, async ()=>{
-    const ok = await crSave(j, d.id, (dd, cur)=> cur && cur.done===true ? {done:false} : {done:true}, st==="done" ? "Reminder unticked: " : "Reminder done: ");
+    const ok = await crSave(j, d.id, st==="done" ? "untick" : "tick");
     if (ok && st!=="done") playChime("tap");
     renderMain();
   }));
@@ -8819,7 +8876,7 @@ function crRow(j, i, editable){
   sk?.addEventListener("click", withBusy(sk, async ()=>{
     const reason = await crReasonBox("Skip reminder", d.text+(d.reasonReq ? " — say why it was not done. The reason is saved on the job." : " — a reason is optional. It is saved on the job."), "Skip", d.reasonReq);
     if (reason===null) return;
-    const ok = await crSave(j, d.id, (dd, cur)=> cur && cur.done===true ? (toast("It was ticked on another device — nothing was changed.", "bad"), false) : {skipped:true, reason}, "Reminder skipped"+(reason?` (reason: ${reason})`:"")+": ");
+    const ok = await crSave(j, d.id, "skip", reason);
     renderMain(); return ok;
   }));
   return r;
@@ -13356,7 +13413,8 @@ function crSettingsCard(){
     const r = el(`<div class="check" style="align-items:center;flex-wrap:wrap" data-critem="${esc(x.id)}"><div style="flex:1;min-width:min(220px,100%)"><b>${esc(x.text)}</b> <span class="pill nodot info">Company reminder</span> <span class="pill nodot ${x.mode==="required"?"warn":"slate"}">${esc(CR_MODES[x.mode])}</span><div class="hint">${esc(crPathsTxt(x))}</div></div>
       ${mine?`<div class="row" style="gap:4px;flex-wrap:wrap"><button type="button" class="btn ghost sm" data-crup data-online aria-label="Move up" ${n===0?"disabled":""}>↑</button><button type="button" class="btn ghost sm" data-crdown data-online aria-label="Move down" ${n===list.length-1?"disabled":""}>↓</button><button type="button" class="btn sm" data-credit data-online>${icon("pencil","sm")} Edit</button><button type="button" class="btn danger sm" data-crdel data-online>${icon("x","sm")} Delete</button></div>`:""}</div>`);
     const up = $("[data-crup]", r), dn = $("[data-crdown]", r), ed = $("[data-credit]", r), dl = $("[data-crdel]", r);
-    const move = d=> crChange(cur=>{ const i = cur.findIndex(y=>y.id===x.id), k = i+d; if (i<0 || k<0 || k>=cur.length) return null; const out = cur.slice(); [out[i], out[k]] = [out[k], out[i]]; return {list:out, what:`Company closing reminder moved ${d<0?"up":"down"}: ${crDesc(cur[i])}`}; });
+    const move = d=> crChange(cur=>{ const i = cur.findIndex(y=>y.id===x.id), k = i+d; if (i<0) return null;
+      if (k<0 || k>=cur.length) return `This reminder is already at the ${d<0?"top":"bottom"} of the list — the list has been refreshed. Nothing was saved.`; const out = cur.slice(); [out[i], out[k]] = [out[k], out[i]]; return {list:out, what:`Company closing reminder moved ${d<0?"up":"down"}: ${crDesc(cur[i])}`}; });
     up?.addEventListener("click", withBusy(up, ()=>move(-1)));
     dn?.addEventListener("click", withBusy(dn, ()=>move(1)));
     ed?.addEventListener("click", ()=>crForm(x));
@@ -13370,20 +13428,24 @@ function crSettingsCard(){
   const add = $("[data-cradd]", c); add?.addEventListener("click", ()=>crForm(null));
   return c;
 }
-/* Change the list on a fresh read of the server copy. fn(list) → {list, what} or null (the item is gone / nothing to do). */
+/* Change the list on a fresh read of the server copy. fn(list) → {list, what}, null (the item is gone) or a message (nothing to
+   do, e.g. already at the end of the list — CR1b S12).
+   SERVER RULE NEEDED LATER (real backend): only the owner writes app/config.closeReminders ("Viewing as" is not security). */
 async function crChange(fn){
   if (!roleGate(can.manage(), SETTINGS_ROLE_MSG)) return false;
   let raw; try{ const snap = await db.doc("app/config").get(); raw = snap.exists ? (snap.data()||{}).closeReminders : undefined; }
   catch(e){ console.error(e); toast("Couldn't check the latest settings. Try again.", "bad"); return false; }
   const cur = crCompanyList(Array.isArray(raw) ? raw : []);
   const r = fn(cur);
-  if (!r){ S.config.closeReminders = cur; toast("This reminder was changed on another device — the list has been refreshed. Nothing was saved.", "bad"); render(); return false; }
+  if (!r || typeof r==="string"){ S.config.closeReminders = cur; toast(r || "This reminder was changed on another device — the list has been refreshed. Nothing was saved.", "bad"); render(); return false; }
   if (!(await writeConfig({closeReminders:r.list}))) return false;
   S.config.closeReminders = r.list;
   const logged = await auditAdd({type:"close_reminder", what:r.what});
   if (logged) toast("Saved and logged.");
   render(); return true;
 }
+/* A new item id not used in the list (crNorm: cr_ + a-z0-9). */
+function crNewId(list){ let id; do { id = uid("cr").toLowerCase().replace(/[^a-z0-9_]/g, ""); } while (!/^cr_[a-z0-9]{1,24}$/.test(id) || list.some(y=>y.id===id)); return id; }
 function crForm(x){
   if (!roleGate(can.manage(), SETTINGS_ROLE_MSG)) return;
   const on = x ? x.paths : enabledPaths();
@@ -13404,7 +13466,10 @@ function crForm(x){
     const ok = await crChange(cur=>{
       if (!x) return {list:cur.concat(item), what:`Company closing reminder added: ${crDesc(item)}`};
       const i = cur.findIndex(y=>y.id===x.id); if (i<0) return null;
-      const out = cur.slice(); out[i] = item; return {list:out, what:`Company closing reminder changed: ${crDesc(cur[i])} → ${crDesc(item)}`};
+      /* CR1b bug 2 (decision: new id): a new text or mode is a new item — open jobs show it as not done; ticks / skips given for
+         the old wording stay on the job under the old id and are no longer used. Only the trade paths changed: same id. */
+      const nu = cur[i].text!==item.text || cur[i].mode!==item.mode ? Object.assign({}, item, {id:crNewId(cur)}) : item;
+      const out = cur.slice(); out[i] = nu; return {list:out, what:`Company closing reminder changed: ${crDesc(cur[i])} → ${crDesc(nu)}`};
     });
     if (ok) closeOverlay();
   });
