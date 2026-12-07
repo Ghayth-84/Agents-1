@@ -597,6 +597,23 @@ show in the office so the management will know."
     (neutral words); unknown status shows "Unknown status"; month view shows colour only (no room for the word).
   - Claude's choice: "Canceled" in the calendar follows the app's existing red pill rule (any j.canceled not closed),
     so a Solo on-site cancel waiting in review also shows red "Canceled", the same as its pill elsewhere.
+- CAL1c (c0df4cd) and CAL1d (82dccff), review fixes. Claude's choices:
+  - Greyed button label: "Canceled — don't start" before arrival (assigned / en route), "Canceled — no next step"
+    after.
+  - The hint under it always matches the office-cancel box on the same screen: technician who must answer →
+    "Answer the cancel"; person allowed to confirm for them → "You can confirm for the technician"; technician's
+    account off → "The technician can't answer"; everyone else → "Waiting for the technician to confirm".
+  - Up next card (dark hero): all hint lines light-coloured, "Canceled" pill solid red with white text (readable in
+    light and dark mode).
+  - can.advance and the greyed button share one check (advBase) so they cannot drift apart.
+- **DONE (Dec 2026):** four review rounds; last review clean (no bugs, no warnings).
+
+## Later list (small UI items found during reviews)
+- Light mode: the small coloured pills across the whole app are below 4.5:1 contrast (older, app-wide). The hero
+  "Canceled" pill was fixed alone, so it now looks different from the others until this is done.
+- Phone 375 px: the Home tile label "Notifications" breaks into "Notification / s".
+- Online-only buttons (e.g. "Confirm for the technician") still say "you can" when there is no signal; the button
+  then does nothing. Same for every online-only button — needs one app-wide pattern.
 
 ## Outside review by Gemini (Dec 2026) — Claude's assessment, owner to approve
 - Gemini did not read the app file (it said so); its answer is general advice. Already in the app: offline storage

@@ -455,7 +455,7 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 /* CAL1b: greyed-out next step on an office-canceled job (real disabled button; red text so it is not read as an action). */
 .ocxadv{flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:3px}
 .ocxadv .hint{font-size:11.5px; line-height:1.25; white-space:normal; color:var(--text)}
-.hero .hint{color:#b9c8e2} /* CAL1c W1 / CAL1d: every hint on the dark hero (Up next card) — same colour as .hero .dim */
+.hero .hint, .hero .ocxadv .hint{color:#b9c8e2} /* CAL1c W1 / CAL1d: every hint on the dark hero (Up next card) — same colour as .hero .dim */
 .hero .pill.bad{background:#c62f1e; border-color:#c62f1e; color:#fff} /* CAL1d: solid red pill with white text on the dark hero (5.5:1 whatever the gradient or glow behind it), same in light and dark mode */
 .btn.ocxno,.btn.ocxno[disabled]{opacity:1; width:100%; background:var(--surface2); color:var(--bad); border:1.5px solid var(--bad); cursor:not-allowed; box-shadow:none; transform:none}
 @media (max-width:600px){ .jobbar .helpbtn{flex:none!important; width:44px; min-width:44px!important; height:44px; padding:0!important; border-radius:50%!important} .jobbar .helpbtn span{display:none} .jobbar .btn.danger{flex:1} }
