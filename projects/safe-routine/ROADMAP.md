@@ -354,8 +354,13 @@ show in the office so the management will know."
 - Rules to keep (Claude, from earlier owner rules):
   - A message is never a safety record: it cannot replace a red tag, hazard report, cancel or sign-off. The chat
     reminds people when it sees words like "unsafe" / "red tag" / "gas leak" and offers the right button.
-  - Technician privacy: a technician sees only the jobs and people he already sees today; the office keeps customer
-    names (warn when a customer phone or address is typed into a direct message).
+  - Owner: "messaging should be always possible. Between any persons." Any active person in the same company can
+    send a direct message to any other active person, any role, any direction (technician ↔ technician too).
+    Messaging is never blocked by licence, TSSA number, job status, pause, cancel or anything else.
+    Not across companies (privacy between businesses). Not with customers (owner to say if he wants that later).
+  - Job chat: open to the people on that job and the office in scope (a technician does not see other jobs' chats).
+  - Customer details: the office keeps customer names; the app warns (never blocks) when a customer phone or address
+    is typed into a direct message.
   - Works offline: messages wait on the phone and send when the signal is back (same rules as other unsent work).
 - Open for the lawyer: D3 in legal/LAWYER-QUESTIONS.md (owner reading messages, how long to keep them).
 - Not decided yet (ask before building): team group chats, photos in messages, read receipts.
