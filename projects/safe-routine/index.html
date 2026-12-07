@@ -10409,6 +10409,7 @@ const creqAccNoMsg = j=> `Work was done or recorded on this job but no technicia
 const creqAnswerersOf = (j, byId)=> S.users.filter(u=> creqMay(u, j, byId));
 const creqNoneMsg = j=> gasRules(j)
   ? "Nobody can answer this request: on a gas job a G2 or G1 with a TSSA number who has this job answers it (the technician, the job's supervisor or an office person), and there is no one besides the person who sends it. Reassign the job to a G2/G1 or name a G2/G1 supervisor."
+  : !j.technicianId ? "Nobody can answer this request: no technician is assigned. Assign the job." /* R39j S3 */
   : "Nobody can answer this request: the assigned technician's licence does not fit this job. Reassign the job.";
 const creqNames = (j, byId)=> creqAnswerersOf(j, byId).map(u=>u.name||"?").join(", ");
 /* Sees the request on the job / Home as a field card (the assigned technician or the named supervisor). */
@@ -10802,12 +10803,13 @@ function ocxBox(j){
       else if (ocxForWho(j) && !late) box.querySelector(".hint").insertAdjacentHTML("afterend", `<div class="hint" data-ocxforwait>If ${esc(tName)} does not answer within 30 minutes, open this job again then: “Confirm for the technician” will be here.</div>`); /* R39h S4: the page is not redrawn by a timer */
       if (ocxTechOff(j)){ const oth = ocxForOthers(j).map(u=>u.name||"?").join(", "); /* R39i S1: "possible now" only to someone who may confirm */
         box.querySelector(".hint").insertAdjacentHTML("afterend", `<div class="hint" data-ocxtechoff>${esc(tName)} can't answer. ${ocxForOk(j) ? "“Confirm for the technician” is possible now, without the 30-minute wait."
-          : gasRules(j) ? `A G2/G1 with a TSSA number in the office${oth ? ` (${esc(oth)})` : ""} can confirm it for them now.` : `Someone in the office${oth ? ` (${esc(oth)})` : ""} can confirm it for them now.`}</div>`); } /* R39h S1 */
+          : gasRules(j) ? `A G2/G1 with a TSSA number${oth ? ` (${esc(oth)})` : ""} can confirm it for them now.` : `Someone in the office${oth ? ` (${esc(oth)})` : ""} can confirm it for them now.`}</div>`); } /* R39h S1 */
       if (!act.children.length) act.remove();
       w.appendChild(box);
     }
   } else if (ocxIsOffice(j)){
-    const mine = !!S.userId && ((c.ack && c.ack.techId) || c.techId)===S.userId, t = userById((c.ack && c.ack.techId) || c.techId); /* R39i: same person as the name */ /* R39h S3: the person it was confirmed for */
+    /* R39h S3 / R39i: the person it was confirmed for — R39j S4: or the technician who confirmed himself (no forTech) */
+    const ackT = (c.ack && (c.ack.techId || (!c.ack.forTech && c.ack.byId))) || c.techId, mine = !!S.userId && ackT===S.userId, t = userById(ackT);
     const box = el(`<div class="callout bad" data-ocxdone>${icon("x","sm")}<div style="flex:1;min-width:0"><b>Job canceled by the office</b> — ${esc(c.by||"")} · ${esc(fmtDate(c.at))}<div>Reason: ${esc(c.details||"")}</div><div data-ocxack></div><div class="actionbar" data-ocxact style="margin-top:6px"></div></div></div>`);
     const ack = $("[data-ocxack]", box), act = $("[data-ocxact]", box);
     if (!c.techId) ack.textContent = "No technician was assigned.";
@@ -10822,7 +10824,8 @@ function ocxBox(j){
   }
   if (creqOpen(j) && ocxOffice(j)){
     const none = !creqAnswerersOf(j, q.byId).length, late = creqLate(j) && !none;
-    const box = el(`<div class="callout ${late?"bad":"warn"}" data-creqwait>${icon("clock","sm")}<div style="flex:1;min-width:0"><b>Cancel requested — waiting for technician</b> (since ${esc(fmtDate(q.at))}, ${esc(q.by||"")})<div>Reason: ${esc(q.reason||"")}</div>${q.worked ? `<div data-creqworked>${esc(q.worked.by||"The technician")} said work was already done: ${esc(q.worked.what||"")}</div>` : ""}${none ? `<div data-creqnone><b>${esc(creqNoneMsg(j))}</b> Withdraw it, or change the job so someone can answer.</div>` : late ? `<div data-creqlate><b>No answer for 30 min — phone the technician</b> (${esc(userById(j.technicianId)?.name||"")}).</div>` : ""}${none ? "" : `<div class="hint" data-creqwho>Who can answer: ${esc(creqNames(j, q.byId))}.</div>`}${creqAccNo(j) && !creqAnswerer(j) ? `<div class="hint" data-creqassignw>No technician is assigned and work was done or recorded on this job, so it can't be accepted by someone who was not on site. Assign it to ${esc(creqAssignTo(j))}.</div>` : ""}<div class="hint">It is never canceled without an answer.</div><div class="actionbar" style="margin-top:6px"></div></div></div>`);
+    const sAns = creqSupFor(j), supAns = sAns && creqAnswerersOf(j, q.byId).some(u=>u.id===sAns.id) ? sAns : null; /* R39j S1: the named supervisor can answer now */
+    const box = el(`<div class="callout ${late?"bad":"warn"}" data-creqwait>${icon("clock","sm")}<div style="flex:1;min-width:0"><b>Cancel requested — waiting for technician</b> (since ${esc(fmtDate(q.at))}, ${esc(q.by||"")})<div>Reason: ${esc(q.reason||"")}</div>${q.worked ? `<div data-creqworked>${esc(q.worked.by||"The technician")} said work was already done: ${esc(q.worked.what||"")}</div>` : ""}${none ? `<div data-creqnone><b>${esc(creqNoneMsg(j))}</b> Withdraw it, or change the job so someone can answer.</div>` : late ? `<div data-creqlate><b>No answer for 30 min — phone the technician</b> (${esc(userById(j.technicianId)?.name||"")}).</div>` : ""}${none ? "" : `<div class="hint" data-creqwho>Who can answer: ${esc(creqNames(j, q.byId))}.</div>`}${creqAccNo(j) && !creqAnswerer(j) ? `<div class="hint" data-creqassignw>${none && !gasRules(j) && !j.technicianId ? "" : "No technician is assigned and work was done or recorded on this job, so it can't be accepted by someone who was not on site. "}Assign it to ${esc(creqAssignTo(j))}${supAns ? `, or ask ${esc(supAns.name||"?")} (the job's supervisor) to answer it` : ""}.</div>` : ""}<div class="hint">It is never canceled without an answer.</div><div class="actionbar" style="margin-top:6px"></div></div></div>`);
     const act = $(".actionbar", box);
     act.appendChild(btn(`${icon("send","sm")} Send the message again`, "", async ()=>{ const r = await creqSendTech(j); toast(r.ok ? "Message sent." : "Couldn't send it — phone the technician.", r.ok ? undefined : "bad"); }, "data-creqresend"));
     if (creqWithdrawOk(j)) act.appendChild(btn(`${icon("undo","sm")} Withdraw request`, "", ()=>creqWithdraw(j), "data-creqwd"));
