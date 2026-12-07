@@ -507,10 +507,23 @@ show in the office so the management will know."
   - When someone else accepts a cancel, the technician gets a notice (fixed id, once).
   - A job waiting for the technician's cancel confirmation is treated as stopped: no customer address window, not
     "active", never "late".
+  - (see also "after review R39f" below)
   - Offline (for OFFLINE-PLAN round 3, not built now): a status tap made offline is queued; on send it is checked
     again on the server. A late "On site" turns a waiting office cancel into a cancel request; a late "On site" on a
     canceled, closed job sends a SAFETY notice to the G2/G1s. Before "OK, I did not work on it", the phone's own
     unsent drafts and hazard reports are checked.
+- Fix round R39f done (commit d093f74). Owner answers after review R39f (Dec 2026):
+  - "Confirm for the technician" (office cancel, technician never answers) appears only after the 30-minute
+    no-answer point (Claude's choice, from the owner's words "never answers"). Checked again when saving.
+  - The person who sent the cancel may confirm it himself (a small company may have one G2/G1), but another
+    G2/G1 in scope is preferred. Owner's extra rule: when the SAME person sent and confirmed, the app makes it
+    visible — the written reason shows, quietly (no sound, no push, no alarm), to the owner and the team on the
+    job record and in a calm list. Purpose: discourage deliberate abuse between people who do not get along.
+  - Non-gas jobs: anyone in the office in scope may "Confirm for the technician" (after 30 minutes, written
+    "how" required). No gas licence needed because the job is not gas.
+  - Gap closed: if a job was ever assigned to a technician (or had a waiting/withdrawn office cancel), a new
+    office cancel still waits for the LAST technician's confirmation (or "Confirm for the technician" after
+    30 minutes), even if the job was unassigned in between. A job never assigned to anyone cancels at once.
 
 ## The app is also a reminder (owner principle, Dec 2026)
 - Owner: "this app should work as a reminder also — when closing a job we need to check the leak test or clean the
