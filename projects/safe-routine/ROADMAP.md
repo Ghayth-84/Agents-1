@@ -478,5 +478,18 @@ show in the office so the management will know."
     review queue is unchanged.
   - A dispatcher counts as "in scope" for hazard reports (owner: any job in their scope).
 
+## Outside review by Gemini (Dec 2026) — Claude's assessment, owner to approve
+- Gemini did not read the app file (it said so); its answer is general advice. Already in the app: offline storage
+  in IndexedDB with a localStorage fallback, photos shrunk before saving (1600 px, JPEG 0.8), unsent-work marks,
+  QR codes, equipment records.
+- Useful points Claude agrees with:
+  - The single HTML file (about 12,400 lines) is right for the prototype but not for the real product. Before the real
+    login/server: split into modules, add a service worker (so the app opens with no signal) and a real backend.
+    Team messages need this too: push alerts when the app is closed, the repeating "Urgent" alert and quiet hours
+    cannot work well in a single page without a server. Proposal: an "Architecture step" before the messaging build.
+  - New idea: show the last reading next to the new one for the same equipment (e.g. last gas pressure vs today).
+  - Watch the scope: the app's strength is fast safety records for gas trades (TSSA rules). Payments, inventory and
+    projects must not make the technician's main screen slower.
+
 ## Before publishing
 See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms of Use + lawyer, real login/server).
