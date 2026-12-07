@@ -199,8 +199,14 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   - How long should messages be kept, and what happens to a worker's messages when they leave the company?
   - Customer details typed into a message (name, address, phone): is that a privacy risk, and should the app warn?
   - Can a job message be used as evidence (e.g. "I told the office the furnace was unsafe")?
-- Claude's recommendation: tell every worker in the app that messages are company records the owner can read; keep
-  them as long as the job's safety records; remind people that a message is not a red tag or safety record.
+  - Owner decision: private chats are read only by their members; the owner can open one through a logged "records
+    request" with a written reason, and the members are told. Is this enough, and does it count as "electronic
+    monitoring" that an employer with 25+ Ontario employees must describe in its written policy (ESA Part XI.1)?
+  - Quiet hours with an "Urgent" override: does this fit the "disconnecting from work" policy (ESA Part VII.0.1)?
+    The app should help each company follow its own policy, not write it.
+  - Legal hold: if a dispute is expected, must the app stop any edit/delete and keep the original messages?
+- Claude's recommendation: tell every worker in the app who can see which chats and when; keep messages as long as
+  the job's safety records; remind people that a message is not a red tag or safety record.
 - Lawyer's answer:
 
 ---
