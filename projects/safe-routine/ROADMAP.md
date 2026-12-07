@@ -524,6 +524,18 @@ show in the office so the management will know."
   - Gap closed: if a job was ever assigned to a technician (or had a waiting/withdrawn office cancel), a new
     office cancel still waits for the LAST technician's confirmation (or "Confirm for the technician" after
     30 minutes), even if the job was unassigned in between. A job never assigned to anyone cancels at once.
+- Fix round R39g done (commit 896a610). Claude's choices after review R39g (owner can change any of them):
+  - The calm "Sent and confirmed by the same person" list is for the office team (owner, dispatcher, supervisor).
+    Technicians see the line on their own job record only; a list for technicians would show other people's jobs.
+  - The sender waits the same 30 minutes as everyone else; visibility is the guard (owner's choice).
+  - "I already worked on it" on an UNASSIGNED job: follows the R39d rule "the office must assign it first".
+    Nobody off site may Accept until the job is assigned; the hint names the last technician. The record always
+    names the technician who reported (never "the technician" without a name).
+  - Last technician's account turned off (left the company): the office box says so, and "Confirm for the
+    technician" is available at once (waiting for a turned-off account makes no sense).
+  - Known gap (accepted): jobs unassigned before R39g have no record of their last technician and cancel at once.
+    The app has no real data yet.
+  - For the real server build: the 30-minute wait must use server time, not phone clocks.
 
 ## The app is also a reminder (owner principle, Dec 2026)
 - Owner: "this app should work as a reminder also — when closing a job we need to check the leak test or clean the
