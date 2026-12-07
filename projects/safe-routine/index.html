@@ -1001,12 +1001,15 @@ const pathOfTrade = t=> typeof t==="string" && Object.hasOwn(TRADE_PATH, t) ? TR
 const jobPath = j=> pathOfTrade(j?.requiredTrade);
 /* Gas rules on this job: gas path — or no path (refrigeration / unknown trade), which keeps the pre-round-18 handling. */
 const pathGasRules = j=>{ const p = jobPath(j); return p==="gas" || p===null; };
-/* C1 (round 18c): the job's OWN gas records keep the gas rules on, whatever the trade — any red tag (any status) or hazard
-   report with this job's id, or the stored flag j.gasRecords (set when the first red tag / hazard report / gas cancel
+/* C1 (round 18c): the job's OWN gas records keep the gas rules on, whatever the trade — any red tag (any status) with this
+   job's id (since R39c W4 a hazard report alone no longer counts), or the stored flag j.gasRecords (set when the first red tag / hazard report / gas cancel
    statement is written for the job). So a red tag on a job never disappears from it. */
 /* Lead decision (R37): a "no red tag needed" record (status "no_tag") alone does not turn the gas rules on. The trade-change
    refusal (toNonGas) still counts it, so a gas job with any safety record can't be switched away. */
-const jobGasOwn = j=> !!j && (j.gasRecords===true || (!!j.id && (S.hazards.some(h=>!!h && h.jobId===j.id && h.status!=="no_tag") || objList(S.hzreports).some(r=>!!r && r.jobId===j.id))));
+/* Review R39c W4 (Claude's choice, ROADMAP): a hazard report alone does NOT turn the gas rules on (it is a warning; it must not
+   block a plumber or electrician on his own job). A G2/G1 red tag still does. On a gas-rule job a report still sets
+   j.gasRecords (markGasRecords), as before. */
+const jobGasOwn = j=> !!j && (j.gasRecords===true || (!!j.id && S.hazards.some(h=>!!h && h.jobId===j.id && h.status!=="no_tag")));
 const gasRules = j=> pathGasRules(j) || jobGasOwn(j);
 const tradeLicPath = p=> p==="electrical" || p==="plumbing";
 const NOLIC_NOTE = "This path is for trades that don't need a licence. Licensed work (gas, electrical, plumbing) must not be done under this path.";
@@ -2786,6 +2789,9 @@ const supOnJob = j=>{ const u = me(); return !!u && !!j && j.supervisorId===S.us
    (company rule tradeLicence "block" never stops a red tag; the save checks only the G2+ gas licence, safetyLicOk). */
 const rtScope = j=> (["owner","supervisor"].includes(S.role) && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j);
 const rtStartAny = j=> !!j && can.redTag() && !isClosed(j) && rtScope(j);
+/* Review R39c S-c (ROADMAP: a dispatcher counts as "in scope" for hazard reports): the hazard report scope = the red tag scope
+   + a dispatcher's jobs in scope. Red tag start (rtStartAny) is unchanged: a dispatcher has no red tag on gas jobs either. */
+const hzScope = j=> rtScope(j) || (S.role==="dispatcher" && jobInScope(j));
 /* R39: a G2/G1 WITHOUT a TSSA number (no red tag) uses the same hazard report path — never blocked by the TSSA rule.
    Review R39b W-A: on a gas-rule job as before (any status; field: own job, office: scope); on a job WITHOUT gas rules the
    jobs a G2/G1 with a number could start a red tag on (D2, the rtStartAny scope, not closed).
@@ -2793,7 +2799,7 @@ const rtStartAny = j=> !!j && can.redTag() && !isClosed(j) && rtScope(j);
    (was gas-rule jobs only, round 18c). A G3 still never starts a red tag or decides anything: the report is a warning only. */
 const g3Reporter = j=>{ const u = me(); if (!u || !j || S.role==="accountant") return false;
   if (!(licOf(u)==="G3" || (hasLic(u, SAFETY_LIC) && !tssaOk(u)))) return false;
-  return gasRules(j) ? (isField() ? j.technicianId===S.userId : jobInScope(j)) : !isClosed(j) && rtScope(j); };
+  return gasRules(j) ? (isField() ? j.technicianId===S.userId : jobInScope(j)) : !isClosed(j) && hzScope(j); };
 /* Round 18b (owner decision 3): on a job without gas rules (no-licence, electrical, plumbing) the job's named supervisor may
    approve without a gas licence (normal approval rules: not an accountant). Gas-rule jobs: G2/G1 named supervisor (R33). */
 const namedSupApprover = (u, j)=> !!u && !!j && j.supervisorId===u.id && u.role!=="accountant" && (gasRules(j) ? hasLic(u, "G2") && tssaOk(u) /* R39 */ : true);
@@ -3050,7 +3056,7 @@ function hzrGoTo(x){
   c.scrollIntoView({block:"center"}); c.setAttribute("tabindex", "-1"); c.focus({preventScroll:true});
 }
 /* W5: open reports of one chain count once (the newest open one is kept); closed / tagged ones are all kept. Counting and
-   banners only — the trade-change guard and jobGasOwn count every report. */
+   banners only — the trade-change guard counts every report (jobGasOwn no longer counts reports — R39c W4). */
 function hzrOnce(list){
   const best = new Map();
   list.forEach(r=>{ if (!hzrOpen(r)) return; const k = hzrRoot(r), b0 = best.get(k); if (!b0 || ts(r.at)>ts(b0.at)) best.set(k, r); });
@@ -3936,7 +3942,7 @@ function jobCard(j){
   const card = el(`<div class="jobcard prio-${esc(j.priority)}" tabindex="0" role="button">
     <div class="t1"><span class="ref">${esc(j.refNumber)}</span><span class="row">${n?`<span class="count" title="New activity">${n} new</span>`:""}${jobPill(j)}</span></div>
     <div><div class="cust">${esc(cv.name||"No customer")}</div><div class="addr">${icon("pin","sm")}<span>${esc(cv.address)} · ${esc(cap(j.jobType))}</span></div></div>
-    <div class="row wrap">${j.canceled?`<span class="pill bad">Canceled</span>`:""}${["high","emergency"].includes(j.priority)?prioPill(j.priority):""}${isLate(j)?`<span class="pill bad">Late</span>`:""}${hz?`<span class="pill bad">${icon("tag","sm")} Red tag</span>`:""}${techNoTssaPill(j)}</div>
+    <div class="row wrap">${j.canceled?`<span class="pill bad">Canceled</span>`:""}${["high","emergency"].includes(j.priority)?prioPill(j.priority):""}${isLate(j)?`<span class="pill bad">Late</span>`:""}${hz?`<span class="pill bad">${icon("tag","sm")} Red tag</span>`:""}${techNoTssaPill(j)}${creqPill(j)}</div>
     <div class="t3"><span class="row small dim">${icon("clock","sm")} ${esc(fmtDate(j.scheduledAt))}</span><span class="row small">${t?avatar(t,"sm")+`<span class="dim">${esc(firstName(t.name))}</span>`:`<span class="pill warn">Unassigned</span>`}</span></div>
   </div>`);
   card.addEventListener("click", ()=>openJob(j.id));
@@ -3951,7 +3957,7 @@ function jobTable(list, emptyMsg){
   if (!list.length) return el(`<div class="card">${emptyState("wrench", emptyMsg||"No jobs.")}</div>`);
   const t = el(`<div class="card pad0"><div class="tablewrap"><table><thead><tr><th>Ref</th><th>When</th><th>Customer</th><th>Technician</th><th>Type</th><th>Status</th></tr></thead><tbody></tbody></table></div></div>`);
   list.forEach(j=>{
-    const tr = el(`<tr class="click"><td class="mono">${esc(j.refNumber)}</td><td>${esc(fmtDate(j.scheduledAt))}</td><td>${esc(custView(j).name||"—")}</td><td>${esc(userById(j.technicianId)?.name||"Unassigned")}${jobTechNoTssa(j)?" "+techNoTssaPill(j):""}</td><td>${esc(cap(j.jobType))}</td><td>${jobPill(j)}</td></tr>`);
+    const tr = el(`<tr class="click"><td class="mono">${esc(j.refNumber)}</td><td>${esc(fmtDate(j.scheduledAt))}</td><td>${esc(custView(j).name||"—")}</td><td>${esc(userById(j.technicianId)?.name||"Unassigned")}${jobTechNoTssa(j)?" "+techNoTssaPill(j):""}${creqPill(j)?" "+creqPill(j):""}</td><td>${esc(cap(j.jobType))}</td><td>${jobPill(j)}</td></tr>`);
     tr.addEventListener("click", ()=>openJob(j.id)); $("tbody", t).appendChild(tr);
   });
   return t;
@@ -3998,6 +4004,8 @@ function homeAlerts(){
   }
   /* Pause build: office — jobs paused more than 3 days (also listed under Paused). Field — work still on this phone. */
   if (["owner","supervisor","dispatcher"].includes(S.role)) pausedJobs().filter(j=>pauseLate(j.paused)).forEach(j=> out.push({c:"warn", ic:"clock", t:`${j.refNumber} paused ${pauseDays(j.paused)} days`, s:`${userById(j.technicianId)?.name||"unassigned"} · ${pauseReasonText(j.paused)}`, go:()=>openJob(j.id)}));
+  /* R39d: office cancel — the technician's "OK, received", the request to answer, the office's waiting / 30-min reminders. */
+  out.push(...ocxHomeItems());
   if (isField()) visibleJobs().filter(j=>!isClosed(j) && unsentMine(j.unsentOn)).forEach(j=> out.push({c:"warn", ic:"alert", t:`${j.refNumber}: work on this phone not sent yet`, s:pzUnsentText(pzUnsent(j)), go:()=>openJob(j.id)}));
   const rank = {bad:0, warn:1, info:2, ok:3};
   return out.sort((a,b)=>(rank[a.c]??2)-(rank[b.c]??2));
@@ -4148,7 +4156,7 @@ function listRows(list, rowFn, show){
 function jobRow(j, withNav){
   const cv = custView(j); const n = jobUnseen(j.id); const hz = jobHazards(j).length;
   const r = el(`<button type="button" class="jrow"><span class="jt"><b class="mono">${esc(fmtTime(j.scheduledAt))}</b><span>${esc(fmtDay(j.scheduledAt))}</span></span>
-    <span class="ltx"><b>${esc(cv.name||j.refNumber)}${j.priority==="emergency"?` <span class="pill bad">Emergency</span>`:""}${j.canceled?` <span class="pill bad">Canceled</span>`:""}${hz?` <span class="pill bad">Red tag</span>`:""}${jobTechNoTssa(j)?" "+techNoTssaPill(j):""}</b><span>${pathBadge(j)} ${esc(j.refNumber)} · ${esc(cv.address)}</span></span>
+    <span class="ltx"><b>${esc(cv.name||j.refNumber)}${j.priority==="emergency"?` <span class="pill bad">Emergency</span>`:""}${j.canceled?` <span class="pill bad">Canceled</span>`:""}${hz?` <span class="pill bad">Red tag</span>`:""}${jobTechNoTssa(j)?" "+techNoTssaPill(j):""}${creqPill(j)?" "+creqPill(j):""}</b><span>${pathBadge(j)} ${esc(j.refNumber)} · ${esc(cv.address)}</span></span>
     ${n?`<span class="count">${n}</span>`:""}${jobPill(j)}</button>`);
   r.addEventListener("click", ()=>openJob(j.id));
   if (!withNav || !cv.canNav) return r;
@@ -4351,7 +4359,7 @@ function renderJob(id){
   if (can.editJob(j) && !closed){ const b = el(`<button class="btn sm" aria-label="Edit job" title="Edit job">${icon("pencil","sm")}<span class="edl"> Edit</span></button>`); b.addEventListener("click", ()=>openJobForm(j)); ha.appendChild(b); }
   wrap.appendChild(head);
 
-  if (closed) wrap.appendChild(el(`<div class="lock">${icon("lock")}<span><b>Closed and read-only.</b> Approved by ${esc(j.review?.by||"supervisor")}${j.closedAt?" on "+esc(fmtDateOnly(j.closedAt)):""}. Nothing can be added or changed. Everything in this job stays private to the trade team.</span></div>`));
+  if (closed) wrap.appendChild(el(`<div class="lock">${icon("lock")}<span><b>Closed and read-only.</b> ${ocxIsOffice(j) ? `Canceled by the office (${esc(j.canceled.by||"office")})` : `Approved by ${esc(j.review?.by||"supervisor")}`}${j.closedAt?" on "+esc(fmtDateOnly(j.closedAt)):""}. Nothing can be added or changed. Everything in this job stays private to the trade team.</span></div>`));
   if (!closed && j.review?.decision==="sent_back" && j.status==="working") wrap.appendChild(el(`<div class="callout bad mt">${icon("undo")}<div><b>Sent back by ${esc(j.review.by)} · ${esc(ago(j.review.at))}</b><div>${esc(j.review.reason||"")}</div></div></div>`));
   /* Pause build: the handover note and "left in this state" first; who forwarded it; work still on a phone. */
   if (!closed){ const pb = pauseBox(j); if (pb) wrap.appendChild(pb); const fb = forwardBox(j); if (fb) wrap.appendChild(fb); const ub = unsentBanner(j); if (ub) wrap.appendChild(ub); }
@@ -4370,6 +4378,8 @@ function renderJob(id){
      plus this info for nearby reports / red tags (same customer + address, or address) not already in those banners. */
   { const gi = gasInfoEl({jobId:j.id, equipmentId:j.equipmentId, customerId:j.customerId, address:j.siteAddress}, gasR ? {tags:new Set(bTags.map(h=>h.id)), reps:new Set(bReps.map(r=>r.id))} : null); if (gi) wrap.appendChild(gi); }
 
+  /* R39d: office cancel / cancel request / "OK, received" (ocxBox). */
+  { const ob = ocxBox(j); if (ob) wrap.appendChild(ob); }
   // primary action bar
   const bar = el(`<div class="actionbar mt mobile-sticky jobbar"></div>`);
   if (soloCanFinish(j) || can.advance(j)){
@@ -4533,6 +4543,8 @@ async function advanceJob(j){
     }
     const patch = {status:next}; if (next==="completion_review"){ patch.submittedAt = now(); patch.submittedById = me()?.id||null; patch.submittedBy = me()?.name||""; }
     if (next==="arrived") patch.arrivedAt = now();
+    /* Review R39c S-a: the first time the job reaches On site is kept (an Undo never clears it) — jobStarted. */
+    if (next==="arrived" && !j.onSiteAt) patch.onSiteAt = patch.arrivedAt;
     if (!(await writeDoc("jobs/"+j.id, patch, true))) return;
     Object.assign(j, patch);
     await logEvent(j.id, "status", {status:next, techId:j.technicianId||null});
@@ -5947,6 +5959,19 @@ async function freshHzReports(){
   try{ const snap = await db.collection("hzreports").get(); S.hzreports = snap.docs.filter(d=>SAFE_ID.test(String(d.id))).map(d=>Object.assign({id:d.id}, d.data())); return true; }
   catch(e){ console.error(e); toast("Couldn't check the latest hazard reports. Try again — nothing was saved.", "bad"); return false; }
 }
+/* Review R39c S-d: re-read only THIS job's hazard reports (a query by jobId) — for the cancel checks. The rest of S.hzreports is
+   kept as loaded. A database without queries (the in-memory preview) reads the collection and keeps only this job's reports
+   from it (the others are not replaced). false (with a toast) = couldn't read. */
+async function jobHzReportsFresh(j){
+  if (!j || !j.id) return true;
+  try{
+    const col = db.collection("hzreports"), q = typeof col.where==="function" ? col.where("jobId","==",j.id) : col;
+    const snap = await q.get();
+    const mine = (snap.docs||[]).filter(d=>SAFE_ID.test(String(d.id))).map(d=>Object.assign({id:d.id}, d.data())).filter(r=>r && r.jobId===j.id);
+    S.hzreports = objList(S.hzreports).filter(r=>r.jobId!==j.id).concat(mine);
+    return true;
+  }catch(e){ console.error(e); toast("Couldn't check the latest hazard reports for this job. Try again — nothing was saved.", "bad"); return false; }
+}
 /* Waiting Add-bar items as data URLs small enough to keep on the phone. {list, dropped} */
 async function draftItems(items){
   const list = []; let dropped = 0;
@@ -6133,7 +6158,8 @@ function hazardReportForm(j, draft){
     }
     if (!objList(S.hzreports).some(x=>x && x.id===id)) S.hzreports.push(Object.assign({id}, rec));
     if (!newer.length){ ov._keep = false; bar.stop(); }
-    await markGasRecords(j);
+    /* R39c W4: only on a job that already has gas rules (a report on a plumbing / electrical job does not switch them on). */
+    if (gasRules(j)) await markGasRecords(j);
     if (!newer.length){ if (draft?.key) lsRemove(draft.key); if (keepKey && keepKey!==draft?.key) lsRemove(keepKey); }
     const nAtt = objList(rec.attachments).length, upd = rec.followUpOf ? ` (update of an earlier report)` : "";
     await logEvent(j.id, "hazard", {note:`Hazard reported by ${rec.by} (${rec.byLic}${rec.reporterNoTssa?", no TSSA number on file":""})${upd} — ${rec.immediate?"immediate":"not immediate"}: ${rec.description||""}${nAtt?` · ${nAtt} attachment(s)`:""}${rec.savedOnPhoneAt?` · saved on the phone ${fmtDate(rec.savedOnPhoneAt)}${rec.fromRedTagDraft?" (as a red tag draft)":""}, sent later`:""} · waiting for a G2/G1 to write the red tag`, hzReportId:id});
@@ -8425,20 +8451,40 @@ function noWorkRecorded(j){
   return !readings && !leak && !tag && !partial && !files && !other;
 }
 /* Owner rule (R39c, Dec 2026): "Nobody can close a gas job without a minimum of G2." Cancel: if nobody touched anything the job
-   can be canceled as before; once a gas-rule job has STARTED only a G2/G1 with a TSSA number may cancel it. Started (Claude's
-   choice of the details) = the status is "On site" or later, or a field record exists: work recorded (noWorkRecorded: readings
-   and their statements, a leak test, a red tag, Work done, materials, finished tasks, files after work started), any photo or
-   file, a note by a field person, a pause (now or earlier), or a hazard report. "En route" alone is not started. Uses the loaded
-   records — call freshWork() and freshHzReports() first when saving. */
+   can be canceled as before; once a gas-rule job has STARTED only a G2/G1 with a TSSA number may cancel it.
+   Started (Claude's definition after review R39c, ROADMAP, safety first):
+   - the job ever reached On site: the status now is On site or later, OR it was On site before and the step was undone
+     (j.onSiteAt, set the first time; for older jobs j.arrivedAt or an On site / Working step in the loaded timeline);
+   - or any field record: work recorded (noWorkRecorded: readings, a leak test, a red tag, Work done, materials, finished tasks,
+     files after work started), any photo or file, a help request ("Ask supervisor"), a hazard report on the job;
+   - or a note — except a note by a known office person (owner / supervisor / dispatcher / accountant) who is neither the job's
+     technician nor its named supervisor (a note with no known author counts; a G2 supervisor doing field work counts);
+   - or a pause (now or earlier) set by the technician — a pause set by the office for a G3 (g3Proxy) does not count alone.
+   "En route" alone is not started. Uses the loaded records — call freshWork() and jobHzReportsFresh() first when saving. */
 const JOB_STARTED_STATUSES = ["arrived","working","completion_review","completed"];
+const STARTED_STEPS = new Set(["arrived","working"]); /* a cancel also logs a review step — that is not "on site" */
 function jobStarted(j){
   if (!j) return false;
-  if (JOB_STARTED_STATUSES.includes(j.status) || !noWorkRecorded(j)) return true;
-  const s = sub(j.id), fieldBy = id=>{ const u = id ? userById(id) : null; return !!id && (id===j.technicianId || (!!u && fieldRoles.includes(u.role))); };
-  return objList(s.media).length>0 || liveNotes(s).some(n=>fieldBy(n.byId)) || !!j.paused || !!j.lastPause || objList(S.hzreports).some(r=>r.jobId===j.id);
+  if (JOB_STARTED_STATUSES.includes(j.status) || !!j.onSiteAt || !!j.arrivedAt || !noWorkRecorded(j)) return true;
+  const s = sub(j.id);
+  if (objList(s.events).some(e=> e.type==="status" && STARTED_STEPS.has(e.status))) return true;
+  if (objList(s.media).length>0 || objList(s.help).length>0) return true;
+  const officeOnly = id=>{ const u = id ? userById(id) : null; return !!u && !fieldRoles.includes(u.role) && id!==j.technicianId && id!==j.supervisorId; };
+  if (liveNotes(s).some(n=> !officeOnly(n.byId))) return true;
+  /* a pause by someone acting for the technician (office, or the named supervisor — g3Proxy) is not field work */
+  const pzSelf = p=>{ if (!p || typeof p!=="object") return false; const id = p.byId;
+    if (!id || id===j.technicianId || id===(j.forwarded||{}).fromId) return true;
+    const u = userById(id); return !u || (fieldRoles.includes(u.role) && id!==j.supervisorId); };
+  if (pzSelf(j.paused) || pzSelf(j.lastPause)) return true;
+  return objList(S.hzreports).some(r=>r && r.jobId===j.id);
 }
 const cancelLicOk = j=> !gasRules(j) || !jobStarted(j) || safetyLicOk(me());
-const CANCEL_G2_MSG = "This gas job has started — only a G2 or G1 gas technician with a TSSA certificate number can cancel it now (owner rule: nobody closes a started gas job below G2). Tell your supervisor or the office.";
+const CANCEL_G2_MSG = "This gas job has started — only a G2 or G1 gas technician with a TSSA certificate number can cancel it now (owner rule: nobody closes a started gas job below G2). The office can send a cancel request; a G2 or G1 (the job's supervisor) answers it.";
+/* Review R39c W1 (Claude's choice, ROADMAP): on a gas-rule job "Worked on it partly" (and with it the state the appliance was
+   left in) is recorded only by a G2/G1 with a TSSA number — new cancel and change of a cancel record. This also covers S-e: an
+   office person without a gas licence can't change the "state left in" of a gas cancel record. */
+const cancelPartialOk = j=> !gasRules(j) || safetyLicOk(me());
+const CANCEL_PARTIAL_MSG = "“Worked on it partly” on a gas job: only a G2 or G1 with a TSSA certificate number can record or change it (owner rule: a started gas job is canceled by a G2 or G1)";
 /* Fresh red tags and fresh job records (photos, materials, timeline) before deciding "no work recorded". */
 async function freshWork(j){
   if (!(await freshHazards({noRender:true}))) return false;
@@ -9132,12 +9178,18 @@ function credsMerge(fresh, stored, form){
   const st = objList(stored), sk = credKeys(st), fk = credKeys(out), base = new Map(), where = new Map(), used = new Set();
   st.forEach((c, i)=> base.set(sk[i], cmp(c)));
   st.forEach((c, i)=>{ const f = out.findIndex((x, j)=> !used.has(j) && credKey(x)===credKey(c) && cmp(x)===base.get(sk[i])); if (f>=0){ used.add(f); where.set(sk[i], f); } });
-  sk.forEach(k=>{ if (where.has(k)) return; const f = fk.indexOf(k); if (f>=0 && !used.has(f)){ used.add(f); where.set(k, f); } });
+  /* Review R39c W3: a row found only by its key was changed on another device since the form was opened (moved). */
+  const moved = new Set();
+  sk.forEach(k=>{ if (where.has(k)) return; const f = fk.indexOf(k); if (f>=0 && !used.has(f)){ used.add(f); where.set(k, f); moved.add(k); } });
   const kept = new Set(form.filter(c=>c._k && String(c.name||"").trim()).map(c=>c._k)), drop = new Set(), repl = new Map(), adds = [];
   let lost = 0;
   sk.forEach(k=>{ if (!kept.has(k) && where.has(k)) drop.add(where.get(k)); });
   form.forEach(c=>{ const o = credsOut([c])[0]; if (!o) return; const s = JSON.stringify(o);
-    if (c._k){ if (s===base.get(c._k)) return; if (where.has(c._k)) repl.set(where.get(c._k), o); else lost++; }
+    if (c._k){ if (s===base.get(c._k)) return;
+      /* R39c W3: changed here AND on another device — never written over the other device's change (lost, the form says so);
+         the same values already on the server (an earlier try of this save arrived late) = nothing to do. */
+      if (where.has(c._k) && moved.has(c._k)){ if (cmp(out[where.get(c._k)])!==s) lost++; return; }
+      if (where.has(c._k)) repl.set(where.get(c._k), o); else lost++; }
     else { /* added here: not again if the same row is already there (an earlier try of this save arrived late) */
       const f = out.findIndex((x, j)=> !used.has(j) && cmp(x)===s); if (f>=0) used.add(f); else adds.push(o); } });
   return {list: out.flatMap((x, j)=> drop.has(j) ? [] : [repl.get(j) || x]).concat(adds), lost};
@@ -9766,13 +9818,15 @@ function tasksCard(j, compact){
   if (j.canceled) list.appendChild(cancelInfoEl(j));
   if (!todo.length) list.appendChild(el(`<div class="tempty">${can.editJob(j)?"Add tasks below or pick a template.":isTech&&techCanAddTasks()?"Nothing from the office. Add your own tasks below, or record what you did under “Work done”.":"Nothing from the office. Record what you did under “Work done”."}</div>`));
   /* Owner rule R39c: a started gas job — the cancel button is replaced by the reason for someone below G2 (or without a number). */
-  if (can2.cancel(j) && !cancelLicOk(j)) list.appendChild(el(`<div class="hint" data-cancelg2 style="margin-bottom:6px">${icon("lock","sm")} ${esc(CANCEL_G2_MSG)}</div>`));
-  else if (!todo.length && can2.cancel(j)){
-    const two = el(`<div class="twobtn"><button type="button" class="btn primary" id="adw">${icon("pencil","sm")} Add work details</button><button type="button" class="btn danger" id="jcx">${icon("x","sm")} Job canceled</button></div>`);
+  /* Review R39c S-b: only the cancel button is replaced by the reason — "Add work details" stays. */
+  const cxNo = can2.cancel(j) && !cancelLicOk(j);
+  if (cxNo) list.appendChild(el(`<div class="hint" data-cancelg2 style="margin-bottom:6px">${icon("lock","sm")} ${esc(CANCEL_G2_MSG)}</div>`));
+  if (!todo.length && can2.cancel(j)){
+    const two = el(`<div class="twobtn"><button type="button" class="btn primary" id="adw">${icon("pencil","sm")} Add work details</button>${cxNo?"":`<button type="button" class="btn danger" id="jcx">${icon("x","sm")} Job canceled</button>`}</div>`);
     $("#adw", two).addEventListener("click", ()=>{ const i = $(".worklog input", card); if (i){ i.scrollIntoView({block:"center"}); i.focus({preventScroll:true}); } });
-    $("#jcx", two).addEventListener("click", ()=>cancelJobForm(j));
+    $("#jcx", two)?.addEventListener("click", ()=>cancelJobForm(j));
     list.appendChild(two);
-  } else if (can2.cancel(j)){
+  } else if (can2.cancel(j) && !cxNo){
     /* With a to-do list too: canceling / leaving the job is always possible (owner decision round 14b). */
     const one = el(`<div class="row" style="justify-content:flex-end;margin-bottom:6px"><button type="button" class="btn danger sm" id="jcx">${icon("x","sm")} Job canceled / leave the job</button></div>`);
     $("#jcx", one).addEventListener("click", ()=>cancelJobForm(j));
@@ -9886,7 +9940,8 @@ const STMT_STATUSES = EDITABLE_READING_STATUSES.concat("completion_review");
    "Change details" is not offered then (cancelUnsafeLocked: the reason is shown instead). */
 const cancelUnsafeLocked = j=>{ const lv = ((j && j.canceled)||{}).leave||{}; return lv.kind==="partial" && lv.state==="unsafe" && !safetyLicOk(me()); };
 const canEditCancel0 = j=> !!j.canceled && !isClosed(j) && (j.canceled.byId===S.userId || ["owner","supervisor"].includes(S.role));
-const canEditCancel = j=> canEditCancel0(j) && !cancelUnsafeLocked(j);
+const cancelPartialLocked = j=>{ const lv = ((j && j.canceled)||{}).leave||{}; return lv.kind==="partial" && !cancelPartialOk(j); }; /* R39c W1 / S-e */
+const canEditCancel = j=> canEditCancel0(j) && !cancelUnsafeLocked(j) && !cancelPartialLocked(j);
 /* Round 2b W3: a cancel notice is level 2 when the record itself says unsafe (reason "Unsafe to work" or "Left unsafe") —
    from the chosen fields, never from typed text. */
 const cancelLevel = c=> c && (c.reason==="Unsafe to work" || (c.leave||{}).state==="unsafe") ? "safety" : "none";
@@ -9912,6 +9967,7 @@ function cancelInfoEl(j){
   const act = $("[data-cact]", x);
   if (canEditCancel(j)){ const e = el(`<button type="button" class="btn sm">${icon("pencil","sm")} Change details</button>`); e.addEventListener("click", ()=>cancelJobForm(j, true)); act.appendChild(e); }
   else if (canEditCancel0(j) && cancelUnsafeLocked(j)) act.appendChild(el(`<div class="hint" data-cunsafelock>Change details: ${esc(PZ_G2_MSG)} — this record says “Left unsafe”; only a G2 or G1 can change it.</div>`));
+  else if (canEditCancel0(j) && cancelPartialLocked(j)) act.appendChild(el(`<div class="hint" data-cpartlock>Change details: ${esc(CANCEL_PARTIAL_MSG)}.</div>`));
   if (gasRules(j) && lv.state==="unsafe" && !unsafeTagOk(j) && (can.redTag() || g3Reporter(j))){ const r = el(`<button type="button" class="btn sm danger solid">${icon("tag","sm")} ${can.redTag()?"Record the red tag":"Report hazard to my supervisor"}</button>`); r.addEventListener("click", ()=>hazardForm(j)); act.appendChild(r); }
   /* The on-site statements (round 14d): only the person who recorded the cancel or someone with field work on the job, while
      the job is open or in review. Each save re-reads the job, the person, red tags and the job records; it is logged. */
@@ -9951,9 +10007,12 @@ function cancelInfoEl(j){
   if (!act.children.length) act.remove();
   return x;
 }
-/* edit=true: change the saved cancel record (status is not changed; the earlier version goes to history). */
-function cancelJobForm(j, edit){
+/* edit=true: change the saved cancel record (status is not changed; the earlier version goes to history).
+   reqOp (R39d, office cancel with two-side confirmation): "Accept" of the office's cancel request with this operation id — the
+   same form and save as a cancel today; the job's named G2/G1 supervisor may use it too (creqAnswerer). */
+function cancelJobForm(j, edit, reqOp){
   if (!edit && !cancelLicOk(j)){ toast(CANCEL_G2_MSG, "bad"); return; } /* owner rule R39c */
+  if (!edit && reqOp && !(creqAnswerer(j) && j.cancelReq.op===reqOp)){ toast(CREQ_GONE_MSG, "bad"); render(); return; }
   const c0 = edit ? (j.canceled||{}) : {}, lv0 = c0.leave||{};
   /* Only a person who was on site can make the statements (round 14d). Re-checked after the fresh read on save. */
   let may = canStateCancel(j, edit ? c0 : {byId:S.userId});
@@ -9962,24 +10021,28 @@ function cancelJobForm(j, edit){
      (safetyLicOk). An older record that says "unsafe", edited by someone below G2: shown read-only, and it can't be saved
      (A G2 or higher must decide this) — never changed to another state by them either. */
   const unsafeOk = ()=> safetyLicOk(me());
-  const unsafeLock = !!edit && lv0.kind==="partial" && lv0.state==="unsafe" && !unsafeOk();
+  /* R39c W1 / S-e: "Worked on it partly" on a gas-rule job needs G2/G1 + number; an older "partly" record is read-only then. */
+  const partialLock = !!edit && lv0.kind==="partial" && !cancelPartialOk(j);
+  const unsafeLock0 = !!edit && lv0.kind==="partial" && lv0.state==="unsafe" && !unsafeOk(), unsafeLock = unsafeLock0 || partialLock;
+  const kinds = Object.entries(LEAVE_KINDS).filter(([k])=> k!=="partial" || cancelPartialOk(j) || partialLock);
   const gasR = gasRules(j), states = Object.entries(LEAVE_STATES).filter(([k])=> k!=="unsafe" || ((gasR || lv0.state==="unsafe") && (unsafeOk() || unsafeLock)));
   const opt = (name, v, label, on)=> `<label class="check"><input type="radio" name="${name}" value="${v}" ${on?"checked":""}><span>${esc(label)}</span></label>`;
   const b = el(`<form>${modalHead(edit?"Change cancel details":"Job canceled / leaving the job", j.refNumber)}
     <div class="field"><label>Reason *</label><select name="r"><option value="">Choose…</option>${CANCEL_REASONS.map(r=>`<option ${c0.reason===r?"selected":""}>${esc(r)}</option>`).join("")}</select></div>
     <div class="callout bad mt" data-unsafe hidden>${icon("tag","sm")}<div>If you found an unsafe condition, record it on the <b>Safety</b> tab (red tag) as well. Canceling the job does not record a red tag.</div></div>
     <div class="field mt"><label>The appliance *</label>
-      ${Object.entries(LEAVE_KINDS).map(([k,l])=>opt("ap", k, l, lv0.kind===k)).join("")}</div>
+      ${kinds.map(([k,l])=>opt("ap", k, l, lv0.kind===k)).join("")}${partialLock ? `<div class="hint" data-partlock>${esc(CANCEL_PARTIAL_MSG)}.</div>` : !cancelPartialOk(j) ? `<div class="hint" data-partg2>${esc(CANCEL_PARTIAL_MSG)}. If you worked on the appliance, do not cancel here — tell the office and your supervisor.</div>` : ""}</div>
     <div class="field mt" data-nwf hidden><label class="check"><input type="checkbox" name="nw" ${c0.noWork?"checked":""}><span><b>I did not work on or change the appliance *</b><div class="hint">Saved with your name and the time. It replaces “left in safe operating condition” on the closing checklist.</div></span></label><div class="hint" data-nwno hidden>${esc(WORK_MSG)} — choose “Worked on it partly”.</div>${may?"":`<div class="hint">${esc(stmtWho(j))}</div>`}</div>
     <div data-k="partial" hidden>
       <div class="field mt"><label>What was done *</label><textarea name="did" maxlength="600">${esc(lv0.did||"")}</textarea></div>
-      <div class="field mt"><label>State the appliance was left in *</label>${states.map(([k,l])=>opt("st", k, l, lv0.state===k)).join("")}${unsafeLock ? `<div class="hint" data-unsafelock>${esc(PZ_G2_MSG)} — this record says “Left unsafe”; only a G2 or G1 can change or re-save it.</div>` : gasR && !unsafeOk() ? `<div class="hint" data-unsafeg2>“Left unsafe”: ${esc(PZ_G2_MSG)}.${S.role==="technician" ? " If the appliance is unsafe, report the hazard to your supervisor now." : ""}</div>` : ""}</div>
+      <div class="field mt"><label>State the appliance was left in *</label>${states.map(([k,l])=>opt("st", k, l, lv0.state===k)).join("")}${unsafeLock0 ? `<div class="hint" data-unsafelock>${esc(PZ_G2_MSG)} — this record says “Left unsafe”; only a G2 or G1 can change or re-save it.</div>` : gasR && !unsafeOk() ? `<div class="hint" data-unsafeg2>“Left unsafe”: ${esc(PZ_G2_MSG)}.${S.role==="technician" ? " If the appliance is unsafe, report the hazard to your supervisor now." : ""}</div>` : ""}</div>
       <div class="field mt" data-stoff hidden><label class="check"><input type="checkbox" name="lo" ${c0.leftOff?"checked":""}><span><b>I left the appliance OFF and not operating *</b><div class="hint">Saved with your name and the time. A safety item on the closing checklist.</div></span></label>${may?"":`<div class="hint">${esc(stmtWho(j))}</div>`}</div>
       <div class="callout bad mt" data-stun hidden>${icon("tag","sm")}<div>Left unsafe: a red tag must be recorded. The red tag page opens after saving (the usual red tag rules apply). The job can't be closed until it is recorded.</div></div>
       <div class="hint mt" data-stsafe hidden>“Left in safe operating condition” must then be confirmed in Readings before the job can be closed.</div></div>
     <div class="field mt" data-k="other" hidden><label>Reason *</label><textarea name="oth" maxlength="600">${esc(lv0.other||"")}</textarea></div>
     <div class="field mt"><label>Details — what happened *</label><textarea name="d" maxlength="600" placeholder="What happened? Who did you speak to? e.g. Called customer twice, no answer, left a card.">${esc(c0.details||"")}</textarea></div>
     <div class="field mt" data-bar><label>Photos, audio or files (optional)</label></div>
+    ${!edit && reqOp ? `<div class="callout mt" data-creqacc>${icon("check","sm")}<div>You are accepting the office's cancel request${j.cancelReq?.by?` (${esc(j.cancelReq.by)})`:""}. Record what happened on site as for any cancel.</div></div>` : ""}
     <div class="hint mt">${edit?"The earlier version is kept in the history.":isSolo()?"You close it yourself with “Finish & close” — the closing checklist still applies and safety items can't be skipped.":"The job goes to your supervisor to confirm."}</div>
     <div class="mf"><button type="button" class="btn" data-close>Back</button><button class="btn danger solid">${edit?"Save changes":"Cancel job"}</button></div></form>`);
   const bar = addBar({textarea:b.d}); $("[data-bar]", b).appendChild(bar.node);
@@ -10004,6 +10067,8 @@ function cancelJobForm(j, edit){
   onSubmit(b, ()=> once("status:"+j.id, async ()=>{
     const reason = b.r.value; if (!CANCEL_REASONS.includes(reason)){ fieldErr(b.r, "Choose a reason."); return; }
     const kind = b.ap.value; if (!Object.hasOwn(LEAVE_KINDS, kind)){ fieldErr($("input[name=ap]", b), "Choose what happened with the appliance."); return; }
+    /* R39c W1: checked before (after the "Left unsafe" check, which keeps its own message) and again on the fresh job. */
+    const partialNo = ()=> !cancelPartialOk(j) && (kind==="partial" || (edit && ((j.canceled||{}).leave||{}).kind==="partial"));
     const leave = {kind};
     if (kind==="partial"){
       leave.did = b.did.value.trim(); if (!leave.did){ fieldErr(b.did, "Write what was done."); return; }
@@ -10013,20 +10078,24 @@ function cancelJobForm(j, edit){
     const details = b.d.value.trim(); if (!details){ fieldErr(b.d, "Write what happened."); return; }
     /* PZ3: "Left unsafe" needs G2 or higher — also an older "unsafe" record can't be re-saved (or changed) by someone below G2. */
     const unsafeNo = ()=> !unsafeOk() && ((kind==="partial" && leave.state==="unsafe") || (edit && ((j.canceled||{}).leave||{}).kind==="partial" && ((j.canceled||{}).leave||{}).state==="unsafe"));
-    if (unsafeLock || unsafeNo()){ toast(`“Left unsafe”: ${PZ_G2_MSG} — nothing was saved.`, "bad"); return; }
+    if (unsafeLock0 || unsafeNo()){ toast(`“Left unsafe”: ${PZ_G2_MSG} — nothing was saved.`, "bad"); return; }
+    if (partialLock || partialNo()){ toast(CANCEL_PARTIAL_MSG+" — nothing was saved.", "bad"); return; }
     if (edit){
       if (!(await freshJob(j, OPEN_STATUSES))){ closeOverlay(); return; }
       if (!roleGate(canEditCancel(j), "You can't change this cancel record — nothing was saved.")) return;
     } else {
       if (!(await freshJob(j, EDITABLE_READING_STATUSES))){ closeOverlay(); return; }
-      if (!jobGate(j, can2.cancel)) return;
+      /* R39d: an Accept of the office's request — the request must still be the open one this form was opened for. */
+      if (reqOp && !(creqOpen(j) && j.cancelReq.op===reqOp)){ toast(CREQ_GONE_MSG, "bad"); closeOverlay(); render(); return; }
+      if (!jobGate(j, x=> can2.cancel(x) || (!!reqOp && creqAnswerer(x) && tasksOpenStatus(x) && !x.canceled))) return;
     }
     /* Fresh red tags and job records too: "no work recorded" must be true now, not when the form was opened. */
     if (!(await freshWork(j))) return;
     /* Owner rule R39c: the job may have started since the form was opened — checked on the fresh job, records and person. */
-    if (!edit){ if (!(await freshHzReports())) return; if (!cancelLicOk(j)){ toast(CANCEL_G2_MSG+" Nothing was saved.", "bad"); return; } }
+    if (!edit){ if (!(await jobHzReportsFresh(j))) return; if (!cancelLicOk(j)){ toast(CANCEL_G2_MSG+" Nothing was saved.", "bad"); return; } }
     /* PZ3: checked again on the fresh job (and the person re-read at the start of the save — requireMe). */
     if (unsafeNo()){ sync(); toast(`“Left unsafe”: ${PZ_G2_MSG} — nothing was saved.`, "bad"); return; }
+    if (partialNo()){ sync(); toast(CANCEL_PARTIAL_MSG+" — nothing was saved.", "bad"); return; }
     { const mayBefore = may; may = canStateCancel(j, edit ? j.canceled : {byId:S.userId});
       if (mayBefore && !may && (((kind==="none" || kind==="other") && b.nw.checked && !c0.noWork) || (kind==="partial" && leave.state==="off" && b.lo.checked && !c0.leftOff))){ sync(); toast(stmtWho(j)+" Nothing was saved.", "bad"); return; } }
     if (kind==="none" && !noWorkRecorded(j)){ sync(); fieldErr($("input[name=ap]", b), WORK_MSG+" — choose “Worked on it partly” and say what state it was left in."); return; }
@@ -10071,10 +10140,16 @@ function cancelJobForm(j, edit){
     /* Solo: no supervisor — the job stays open and is closed with "Finish & close" (self-approval, same checklist). */
     /* Pause build: a paused flag is cleared on cancel (kept as lastPause; isPaused already ignores it on a canceled job). */
     const pzClr = j.paused ? {paused:null, lastPause:Object.assign({}, j.paused, {clearedAt:at, clearedBy:who?.name||"", clearedWhy:"canceled"})} : {};
+    /* R39d: an open office cancel request is answered by this cancel (Accept, or the technician canceled on their own). */
+    const reqAns = creqOpen(j) ? j.cancelReq : null;
+    if (reqAns) pzClr.cancelReq = Object.assign({}, reqAns, {status:"accepted", answer:{by:who?.name||"", byId:who?.id||null, at}});
+    const reqTell = async ()=>{ if (!reqAns) return; const nid = "creqacc_"+j.id+"_"+String(reqAns.op||"");
+      if (SAFE_ID.test(nid)) await notifyOnce(nid, `${who?.name||"The technician"} accepted the cancel request for ${j.refNumber} and recorded the cancel.`, {toRole:"office", jobId:j.id, fromId:who?.id||null}); };
     if (who?.role==="solo"){
       if (!(await writeDoc("jobs/"+j.id, Object.assign({canceled:c}, pzClr), true))) return;
       j.canceled = c; Object.assign(j, pzClr);
       await logEvent(j.id, "edited", {note:"Job canceled on site (Solo, status "+(STATUS[c.status]?.label||c.status)+"): "+sumNote});
+      await reqTell();
       draftDone(b); closeOverlay(); playChime("alert"); toast("Recorded as canceled. Close it with “Finish & close” when the checklist allows."); render(); afterSave(); return;
     }
     const patch = Object.assign({canceled:c, status:"completion_review", submittedAt:at, submittedById:who?.id||null, submittedBy:who?.name||""}, pzClr);
@@ -10082,8 +10157,237 @@ function cancelJobForm(j, edit){
     Object.assign(j, patch);
     await logEvent(j.id, "status", {status:"completion_review", note:"Job canceled (was "+(STATUS[c.status]?.label||c.status)+"): "+sumNote});
     await notify(`${c.by} marked ${j.refNumber} as canceled: ${cancelSummary(c)}.`, {toRole:"managers", jobId:j.id, level:cLevel});
+    await reqTell();
     draftDone(b); closeOverlay(); playChime("alert"); toast("Sent to your supervisor as canceled."); render(); afterSave();
   }));
+}
+/* ------------------------------ OFFICE CANCEL WITH TWO-SIDE CONFIRMATION (owner, Dec 2026 — ROADMAP) ------------------------------
+   Office = owner, supervisor, dispatcher, for jobs in their scope; every job (gas or not) that is open and not in review.
+   - Unassigned job: the office cancels it directly (reason required). Assigned and NOT started (jobStarted — checked again on
+     fresh data at save): canceled at once; the assigned technician gets a notice (fixed id) and taps "OK, received"; the
+     office sees "Technician confirmed at …" or "Not confirmed yet". "Canceled at once" = the job is closed with the cancel
+     record (owner: "If nobody touched anything, Office can close it") — no review, nothing was done on site.
+     j.canceled = {office:true, op, reason:"Canceled by the office", details, by, byId, at, status, techId, ack:{by, byId, at}|null}.
+   - Assigned and STARTED: the office sends a cancel REQUEST — j.cancelReq = {op, by, byId, at, reason, techId, status:"open"|
+     "accepted"|"rejected", answer:{by, byId, at, reason?}}; earlier ones go to j.cancelReqHist. The job stays open.
+     Accept = the existing cancel form (cancelJobForm with the request's op; on a gas-rule job only a G2/G1 with a number — the
+     technician or the job's named supervisor; the site state as the form records it), then today's flow (to review).
+     Reject = a written reason; the job stays open; the office is told and may send a new request.
+     A G3 (or a technician with no valid gas licence) on a gas-rule job cannot answer alone: the job's named G2/G1 supervisor does.
+   - No answer: never canceled by itself. The office sees "Cancel requested — waiting for technician" and after 30 minutes
+     "No answer for 30 min — phone the technician" (worked out when the screen is drawn; no timer writes anything).
+   Every save re-reads the job from the server and writes in one step (pzTx) with an operation id (a re-tap after "result
+   unknown" finds the earlier write); notices and timeline lines have fixed ids (never twice). Notices name the job ref, the
+   visit time, the office person and the office's reason only (the form asks for no customer details). */
+const CREQ_REMIND_MS = 30*60000;
+const CREQ_GONE_MSG = "This cancel request was already answered or withdrawn, or the job changed on another device — nothing was saved. The screen has been refreshed.";
+const creqOpen = j=> !!j && !!j.cancelReq && typeof j.cancelReq==="object" && j.cancelReq.status==="open" && !j.canceled && !isClosed(j);
+/* Who may Accept / Reject: on a gas-rule job a G2/G1 with a number who is the assigned technician (field licence fits) or the
+   job's named supervisor (supOnJob); on other jobs the assigned technician. Never the person who sent the request. */
+const creqAnswerer = j=>{ if (!creqOpen(j) || !S.userId || !me() || j.cancelReq.byId===S.userId) return false;
+  if (gasRules(j)) return safetyLicOk(me()) && ((isMyJob(j) && fieldOk(me(), j)) || supOnJob(j));
+  return isMyJob(j); };
+/* Sees the request on the job / Home (the assigned technician or the named supervisor). */
+const creqSees = j=> creqOpen(j) && !!S.userId && j.cancelReq.byId!==S.userId && (j.technicianId===S.userId || (!!j.supervisorId && j.supervisorId===S.userId));
+const creqLate = j=> creqOpen(j) && Date.now()-ts(j.cancelReq.at) >= CREQ_REMIND_MS;
+const ocxOffice = j=> !!j && OFFICE_ROLES.includes(S.role) && !!me() && jobInScope(j);
+/* The office may cancel / ask now: open (not in review, not closed), not canceled, no open request. */
+const ocxCan = j=> ocxOffice(j) && !isClosed(j) && !j.canceled && EDITABLE_READING_STATUSES.includes(j.status) && !creqOpen(j);
+/* "direct" (unassigned, or assigned and not started), "request" (assigned and started), "blocked" (unassigned and started:
+   assign it first — see the report) — from the loaded records; the save works it out again on fresh data. */
+const ocxMode = j=> jobStarted(j) ? (j.technicianId ? "request" : "blocked") : "direct";
+const OCX_BLOCKED_MSG = "Work was recorded on this job but no technician is assigned. Assign it to a technician (on a gas job a G2 or G1 with a TSSA number) and send a cancel request — a started job is not canceled without the person on site.";
+const ocxIsOffice = j=> !!j && !!j.canceled && j.canceled.office===true;
+const ocxNeedsAck = j=> ocxIsOffice(j) && !!j.canceled.techId && j.canceled.techId!==j.canceled.byId && !j.canceled.ack;
+const ocxTechMsg = (j, c)=> `${j.refNumber} (${fmtDate(j.scheduledAt)}) was canceled by the office (${c.by||"office"}). Do not go to this job. Reason: ${c.details||""}. Open it and tap “OK, received”.`;
+const creqTechMsg = (j, q)=> `The office (${q.by||"office"}) asks to cancel ${j.refNumber}: ${q.reason||""}. Open the job to accept or reject.`;
+const creqSupMsg = (j, q, t)=> `The office (${q.by||"office"}) asks to cancel ${j.refNumber}, which you supervise (${t?.name||"the technician"} cannot answer alone): ${q.reason||""}. Open the job to accept or reject.`;
+/* The named supervisor who answers for a G3 (or a technician with no valid gas licence) on a gas-rule job — active G2/G1 + number. */
+const creqSupFor = j=>{ const s = j && j.supervisorId ? userById(j.supervisorId) : null; return s && s.active!==false && safetyLicOk(s) ? s : null; };
+async function ocxSendTech(j){
+  const c = j.canceled||{}; if (!c.techId || c.techId===c.byId) return {ok:true};
+  const nid = "ocx_"+j.id+"_"+String(c.op||""); if (!SAFE_ID.test(nid)) return {ok:false};
+  return notifyOnce(nid, ocxTechMsg(j, c), {toUser:c.techId, jobId:j.id, fromId:c.byId||null, kind:"ocx"});
+}
+async function creqSendTech(j){
+  /* To the technician assigned NOW (reassigned since the request: their own id, so they get it too). */
+  const q = j.cancelReq||{}, tid = j.technicianId||null, nid = "creq_"+j.id+"_"+String(q.op||"")+(tid && q.techId && tid!==q.techId ? "_"+tid : ""); if (!SAFE_ID.test(nid)) return {ok:false};
+  const r = tid ? await notifyOnce(nid, creqTechMsg(j, q), {toUser:tid, jobId:j.id, fromId:q.byId||null, kind:"creq"}) : {ok:true};
+  const t = userById(tid), sup = gasRules(j) && pzCantDecide(t, j) ? creqSupFor(j) : null;
+  if (sup && sup.id!==tid && sup.id!==q.byId){ const r2 = await notifyOnce(nid+"_sup", creqSupMsg(j, q, t), {toUser:sup.id, jobId:j.id, fromId:q.byId||null, kind:"creq"}); return {ok:r.ok && r2.ok}; }
+  return r;
+}
+/* The office form: cancel now (direct) or send the request. One form; what it does is shown and checked again at save. */
+function officeCancelForm(j){
+  if (!ocxCan(j) || needSignal()) return;
+  const mode0 = ocxMode(j); if (mode0==="blocked"){ toast(OCX_BLOCKED_MSG, "bad"); return; }
+  const tech = userById(j.technicianId), again = j.cancelReq && j.cancelReq.status==="rejected";
+  const b = el(`<form class="pzform" data-online data-ocx="${mode0}">${modalHead(mode0==="direct" ? "Cancel job (office)" : again ? "Send a new cancel request" : "Ask the technician to cancel", j.refNumber+(tech?" · "+tech.name:" · unassigned"))}
+    <div class="callout mt">${icon("info","sm")}<div>${mode0==="direct"
+      ? (tech ? `Nothing was recorded on this job yet, so it is canceled now and closed. ${esc(tech.name)} gets a message and confirms with “OK, received” — you see when.` : "No technician is assigned and nothing was recorded, so it is canceled now and closed.")
+      : `This job has started (${esc(tech?.name||"the technician")} reached the site or recorded something), so it is not canceled now. ${esc(tech?.name||"The technician")} gets your request and accepts or rejects it${gasRules(j) && pzCantDecide(tech, j) ? " — on this gas job a G2 or G1 (the job's supervisor) answers for them" : ""}. It is never canceled without an answer; phone them if there is no answer.`}</div></div>
+    <div class="field mt"><label for="ocxR">Reason *</label><textarea id="ocxR" name="r" maxlength="400" placeholder="e.g. Customer called the office and canceled."></textarea>
+      <div class="hint">The technician reads this. No customer phone numbers or gate codes here.</div></div>
+    <div class="mf"><button type="button" class="btn" data-close>Back</button><button class="btn danger solid" data-ocxsave data-online>${icon("x","sm")} ${mode0==="direct" ? "Cancel job now" : "Send cancel request"}</button></div></form>`);
+  showModal(b);
+  autoDraft(b, {jobId:j.id, name:"ocx", noConflict:true});
+  onSubmit(b, ()=> once("status:"+j.id, async ()=>{
+    const reason = b.r.value.trim(); if (!reason){ fieldErr(b.r, "Write the reason."); return; }
+    const tech0 = j.technicianId||null;
+    /* Fresh job, red tags, job records and this job's hazard reports — "started" is worked out on them now. */
+    if (!(await freshJob(j, EDITABLE_READING_STATUSES))){ closeOverlay(); return; }
+    if (!(await freshWork(j)) || !(await jobHzReportsFresh(j))) return;
+    if (!ocxCan(j) || (j.technicianId||null)!==tech0){ toast(`${j.refNumber} was changed on another device (${j.canceled ? "canceled" : creqOpen(j) ? "a cancel request is already open" : (j.technicianId||null)!==tech0 ? "reassigned" : "it can no longer be canceled by you"}). Nothing was saved.`, "bad"); closeOverlay(); render(); return; }
+    const mode = ocxMode(j);
+    if (mode!==mode0){ toast(mode==="blocked" ? OCX_BLOCKED_MSG+" Nothing was saved." : mode==="request" ? `${j.refNumber} has started since you opened this form — it can't be canceled directly now. Nothing was saved; open it again to send a cancel request.` : `${j.refNumber} has changed since you opened this form. Nothing was saved; open it again.`, "bad"); closeOverlay(); render(); return; }
+    const who = me(), op = pzFormOp(b); let at = now(), out = null;
+    const r = await pzTx(j, cur=>{
+      out = null;
+      const c = Object.assign({}, cur, {id:j.id});
+      if (c.canceled || isClosed(c) || !EDITABLE_READING_STATUSES.includes(c.status)) return `${c.refNumber||j.refNumber} was changed on another device (now ${STATUS[c.status]?.label||c.status}${c.canceled?", canceled":""}). Nothing was saved.`;
+      if ((c.technicianId||null)!==tech0) return `${c.refNumber||j.refNumber} was reassigned on another device. Nothing was saved.`;
+      if (creqOpen(c)) return `A cancel request for ${c.refNumber||j.refNumber} is already waiting (sent by ${c.cancelReq.by||"someone"}). Nothing was saved.`;
+      if (!ocxOffice(c)) return "You can no longer cancel this job (role or teams changed). Nothing was saved.";
+      if (ocxMode(c)!==mode) return `${c.refNumber||j.refNumber} has changed (it has started) — nothing was saved. Open it again.`;
+      if (mode==="direct"){
+        const pz = c.paused && typeof c.paused==="object" ? {paused:null, lastPause:Object.assign({}, c.paused, {clearedAt:at, clearedBy:who?.name||"", clearedWhy:"canceled"})} : {};
+        out = {canceled:{office:true, op, reason:"Canceled by the office", details:reason, by:who?.name||"", byId:who?.id||null, at, status:c.status, techId:tech0, ack:null, leave:{}}, status:"completed", closedAt:at};
+        return Object.assign({}, out, pz);
+      }
+      const hist = c.cancelReq && typeof c.cancelReq==="object" ? objList(c.cancelReqHist).concat([c.cancelReq]).slice(-20) : objList(c.cancelReqHist);
+      out = {cancelReq:{op, by:who?.name||"", byId:who?.id||null, at, reason, techId:tech0, status:"open"}, cancelReqHist:hist};
+      return out;
+    }, false, cur=>{
+      const hit = mode==="direct" ? (!!cur.canceled && cur.canceled.op===op && cur.canceled.byId===(who?.id||null)) : (!!cur.cancelReq && cur.cancelReq.op===op && cur.cancelReq.byId===(who?.id||null));
+      if (hit) at = mode==="direct" ? cur.canceled.at : cur.cancelReq.at; return hit; });
+    if (!r.ok){ if (r.why && r.why!=="gone") toast(r.why, "bad"); render(); return; }
+    b._pzOp = null;
+    draftDone(b); closeOverlay();
+    let sent;
+    if (mode==="direct"){
+      await pzLineOnce(j.id, "ocx_"+op, "status", {status:"completed", eventAt:at, note:`Canceled by the office (was ${STATUS[j.canceled?.status]?.label||j.canceled?.status||"?"}${tech0?", assigned to "+(userById(tech0)?.name||"?"):", unassigned"}): ${reason}`});
+      sent = await ocxSendTech(j);
+      toast(`${j.refNumber} canceled and closed.${tech0 && tech0!==who?.id ? (sent.ok ? " The technician was told — you see here when they confirm." : " The technician's message could not be sent yet — phone them, then tap “Send the message again”.") : ""}`, sent.ok ? undefined : "bad");
+    } else {
+      await pzLineOnce(j.id, "creq_"+op, "edited", {eventAt:at, note:`Cancel requested by the office (${who?.name||"?"}): ${reason} — waiting for the technician's answer`});
+      sent = await creqSendTech(j);
+      toast(`Cancel request sent for ${j.refNumber}. The job stays open until the technician answers.${sent.ok ? "" : " The message could not be sent yet — phone the technician, then tap “Send the message again”."}`, sent.ok ? undefined : "bad");
+    }
+    render();
+  }));
+}
+/* Reject: a written reason; the job stays open. */
+function creqRejectForm(j){
+  if (!creqAnswerer(j) || needSignal()) return;
+  const op = j.cancelReq.op;
+  const b = el(`<form class="pzform" data-online data-creqrej>${modalHead("Reject the cancel request", j.refNumber)}
+    <div class="hint">The office asked: ${esc(j.cancelReq.reason||"")} (${esc(j.cancelReq.by||"")}, ${esc(fmtDate(j.cancelReq.at))})</div>
+    <div class="field mt"><label for="crR">Why can't the job be canceled now? *</label><textarea id="crR" name="r" maxlength="400" placeholder="e.g. Gas leak found — I can't leave the site."></textarea></div>
+    <div class="mf"><button type="button" class="btn" data-close>Back</button><button class="btn primary" data-creqrejsave data-online>Reject request</button></div></form>`);
+  showModal(b);
+  autoDraft(b, {jobId:j.id, name:"creqrej", noConflict:true});
+  onSubmit(b, ()=> once("status:"+j.id, async ()=>{
+    const why = b.r.value.trim(); if (!why){ fieldErr(b.r, "Write why the job can't be canceled now."); return; }
+    const who = me(); let at = now();
+    const r = await pzTx(j, cur=>{
+      const c = Object.assign({}, cur, {id:j.id});
+      if (!creqOpen(c) || c.cancelReq.op!==op) return CREQ_GONE_MSG;
+      if (!creqAnswerer(c)) return gasRules(c) ? "Only a G2 or G1 with a TSSA certificate number on this job (the technician or the job's supervisor) can answer this request. Nothing was saved." : "You can no longer answer this request (reassigned, or your role changed). Nothing was saved.";
+      return {cancelReq:Object.assign({}, c.cancelReq, {status:"rejected", answer:{by:who?.name||"", byId:who?.id||null, at, reason:why}})};
+    }, false, cur=>{ const q = cur.cancelReq; const hit = !!q && q.op===op && q.status==="rejected" && (q.answer||{}).byId===(who?.id||null); if (hit) at = q.answer.at; return hit; });
+    if (!r.ok){ if (r.why && r.why!=="gone") toast(r.why, "bad"); closeOverlay(); render(); return; }
+    draftDone(b); closeOverlay();
+    await pzLineOnce(j.id, "creqrej_"+op, "edited", {eventAt:at, note:`Cancel request rejected by ${who?.name||"?"}: ${why}`});
+    const nid = "creqrej_"+j.id+"_"+op;
+    const n = SAFE_ID.test(nid) ? await notifyOnce(nid, `${who?.name||"The technician"} rejected the cancel request for ${j.refNumber}: ${why}. The job stays open.`, {toRole:"office", jobId:j.id, fromId:who?.id||null, kind:"creq"}) : {ok:false};
+    toast(`Rejected — ${j.refNumber} stays open.${n.ok ? " The office was told." : " The office's message could not be sent — phone the office."}`, n.ok ? undefined : "bad"); render();
+  }));
+}
+/* "OK, received": the technician confirms the office's cancel. */
+async function ocxAck(j){
+  return once("status:"+j.id, async ()=>{
+    if (needSignal()) return;
+    const who = me(), op = j.canceled?.op; let at = now();
+    const r = await pzTx(j, cur=>{
+      const c = cur.canceled;
+      if (!c || c.office!==true || c.op!==op) return "This cancel was changed on another device. The screen has been refreshed — nothing was saved.";
+      if (c.techId!==S.userId) return "This cancel is not addressed to you — nothing was saved.";
+      if (c.ack) return `Already confirmed (${c.ack.by||""}, ${fmtDate(c.ack.at)}).`;
+      return {canceled:Object.assign({}, c, {ack:{by:who?.name||"", byId:who?.id||null, at}})};
+    }, false, cur=>{ const a = cur.canceled && cur.canceled.op===op && cur.canceled.ack; const hit = !!a && a.byId===(who?.id||null); if (hit) at = a.at; return hit; });
+    if (!r.ok){ if (r.why && r.why!=="gone") toast(r.why, r.why.startsWith("Already") ? undefined : "bad"); render(); return; }
+    await pzLineOnce(j.id, "ocxack_"+String(op||""), "edited", {eventAt:at, note:`${who?.name||"The technician"} confirmed the office's cancel (OK, received)`});
+    const nid = "ocxack_"+j.id+"_"+String(op||"");
+    if (SAFE_ID.test(nid)) await notifyOnce(nid, `${who?.name||"The technician"} confirmed: ${j.refNumber} canceled — OK, received.`, {toRole:"office", jobId:j.id, fromId:who?.id||null, kind:"ocx"});
+    toast("Confirmed. The office sees it."); render();
+  });
+}
+/* The job page: what the office, the technician and the job's supervisor see (null when nothing). */
+function ocxBox(j){
+  const w = el(`<div class="stack tight mt" data-ocxbox></div>`), c = j.canceled||{}, q = j.cancelReq;
+  const btn = (txt, cls, fn, data)=>{ const x = el(`<button type="button" class="btn sm ${cls||""}" ${data||""} data-online>${txt}</button>`); x.addEventListener("click", withBusy(x, fn)); return x; };
+  if (ocxIsOffice(j)){
+    const mine = !!S.userId && c.techId===S.userId, t = userById(c.techId);
+    const box = el(`<div class="callout bad" data-ocxdone>${icon("x","sm")}<div style="flex:1;min-width:0"><b>Job canceled by the office</b> — ${esc(c.by||"")} · ${esc(fmtDate(c.at))}<div>Reason: ${esc(c.details||"")}</div><div data-ocxack></div><div class="actionbar" data-ocxact style="margin-top:6px"></div></div></div>`);
+    const ack = $("[data-ocxack]", box), act = $("[data-ocxact]", box);
+    if (!c.techId) ack.textContent = "No technician was assigned.";
+    else if (c.ack) ack.innerHTML = `<b data-ocxacked>${mine ? "You confirmed" : "Technician confirmed"} at ${esc(fmtDate(c.ack.at))}</b>${mine ? "" : ` (${esc(c.ack.by||t?.name||"")})`}.`;
+    else if (c.techId===c.byId) ack.textContent = "You were the assigned technician.";
+    else if (mine) act.appendChild(btn(`${icon("check","sm")} OK, received`, "primary", ()=>ocxAck(j), "data-ocxok"));
+    else { ack.innerHTML = `<b data-ocxnoack>Not confirmed yet</b> by ${esc(t?.name||"the technician")} — phone them if they may be driving there.`;
+      if (ocxOffice(j)) act.appendChild(btn(`${icon("send","sm")} Send the message again`, "", async ()=>{ const r = await ocxSendTech(j); toast(r.ok ? "Message sent." : "Couldn't send it — phone the technician.", r.ok ? undefined : "bad"); }, "data-ocxresend")); }
+    if (!act.children.length) act.remove();
+    if (mine || ocxOffice(j)) w.appendChild(box);
+  }
+  if (creqOpen(j) && ocxOffice(j) && !creqSees(j)){
+    const late = creqLate(j);
+    const box = el(`<div class="callout ${late?"bad":"warn"}" data-creqwait>${icon("clock","sm")}<div style="flex:1;min-width:0"><b>Cancel requested — waiting for technician</b> (since ${esc(fmtDate(q.at))}, ${esc(q.by||"")})<div>Reason: ${esc(q.reason||"")}</div>${late?`<div data-creqlate><b>No answer for 30 min — phone the technician</b> (${esc(userById(j.technicianId)?.name||"")}).</div>`:""}<div class="hint">It is never canceled without an answer.</div><div class="actionbar" style="margin-top:6px"></div></div></div>`);
+    $(".actionbar", box).appendChild(btn(`${icon("send","sm")} Send the message again`, "", async ()=>{ const r = await creqSendTech(j); toast(r.ok ? "Message sent." : "Couldn't send it — phone the technician.", r.ok ? undefined : "bad"); }, "data-creqresend"));
+    w.appendChild(box);
+  }
+  if (creqSees(j)){
+    const ans = creqAnswerer(j), t = userById(j.technicianId), sup = creqSupFor(j);
+    const box = el(`<div class="callout warn" data-creqask>${icon("alert","sm")}<div style="flex:1;min-width:0"><b>The office asks to cancel this job</b> — ${esc(q.by||"")} · ${esc(fmtDate(q.at))}<div>Reason: ${esc(q.reason||"")}</div><div class="actionbar" style="margin-top:6px"></div></div></div>`);
+    const act = $(".actionbar", box);
+    if (ans){
+      act.appendChild(btn(`${icon("check","sm")} Accept`, "danger", ()=>cancelJobForm(j, false, q.op), "data-creqaccept"));
+      act.appendChild(btn(`${icon("x","sm")} Reject`, "", ()=>creqRejectForm(j), "data-creqreject"));
+    } else act.appendChild(el(`<div class="hint" data-creqwho>${gasRules(j) && pzCantDecide(t, j)
+      ? `A G3 cannot answer this alone — a G2 or G1 with a TSSA number answers it: ${sup ? "your supervisor "+esc(sup.name) : "the job's supervisor (none is named — tell the office)"}. Tell them now.`
+      : gasRules(j) && !safetyLicOk(me()) ? esc(CANCEL_G2_MSG) : "You can't answer this request on this job (your licence does not fit it) — tell the office."}</div>`));
+    w.appendChild(box);
+  }
+  if (q && q.status==="rejected" && ocxOffice(j) && !j.canceled && !isClosed(j)){
+    const a = q.answer||{};
+    w.appendChild(el(`<div class="callout warn" data-creqrejected>${icon("x","sm")}<div><b>Cancel request rejected</b> by ${esc(a.by||"")} · ${esc(fmtDate(a.at))}<div>Their reason: ${esc(a.reason||"")}</div><div class="hint">The job stays open. You may send a new request.</div></div></div>`));
+  }
+  if (ocxCan(j)){
+    const m = ocxMode(j);
+    if (m==="blocked") w.appendChild(el(`<div class="hint" data-ocxblocked>${esc(OCX_BLOCKED_MSG)}</div>`));
+    else { const row = el(`<div class="actionbar pzbar"></div>`);
+      row.appendChild(btn(`${icon("x","sm")} ${m==="direct" ? "Cancel job" : q && q.status==="rejected" ? "Send a new cancel request" : "Ask the technician to cancel"}`, "danger", ()=>officeCancelForm(j), `data-ocxbtn="${m}"`));
+      w.appendChild(row); }
+  }
+  return w.children.length ? w : null;
+}
+const creqPill = j=>{ if (!ocxOffice(j)) return "";
+  if (creqOpen(j)) return creqLate(j) ? `<span class="pill bad" data-creqpill>No answer 30 min — phone</span>` : `<span class="pill warn" data-creqpill>Cancel requested</span>`;
+  if (j.cancelReq && j.cancelReq.status==="rejected" && !j.canceled && !isClosed(j)) return `<span class="pill warn" data-creqpill>Cancel rejected</span>`;
+  if (ocxNeedsAck(j)) return `<span class="pill warn" data-creqpill>Cancel not confirmed</span>`;
+  return ""; };
+/* Home: the technician's / supervisor's cards and the office's reminders (worked out when drawn). */
+function ocxHomeItems(){
+  const out = [];
+  S.jobs.filter(j=> ocxNeedsAck(j) && j.canceled.techId===S.userId).forEach(j=> out.push({c:"bad", ic:"x", t:`${j.refNumber}: job canceled by the office — tap “OK, received”`, s:`${j.canceled.by||""} · ${fmtDate(j.canceled.at)} — ${j.canceled.details||""}`, go:()=>openJob(j.id)}));
+  S.jobs.filter(creqSees).forEach(j=> out.push({c:"warn", ic:"alert", t:`${j.refNumber}: the office asks to cancel`, s:`${j.cancelReq.reason||""} — ${creqAnswerer(j) ? "accept or reject" : "a G2 or G1 must answer"}`, go:()=>openJob(j.id)}));
+  if (OFFICE_ROLES.includes(S.role)){
+    visibleJobs().filter(j=> creqOpen(j) && ocxOffice(j) && !creqSees(j)).forEach(j=> out.push(creqLate(j)
+      ? {c:"bad", ic:"clock", t:`${j.refNumber}: no answer for 30 min — phone the technician`, s:`Cancel requested ${fmtDate(j.cancelReq.at)} · ${userById(j.technicianId)?.name||""}`, go:()=>openJob(j.id)}
+      : {c:"warn", ic:"clock", t:`${j.refNumber}: cancel requested — waiting for technician`, s:`since ${fmtDate(j.cancelReq.at)} · ${userById(j.technicianId)?.name||""}`, go:()=>openJob(j.id)}));
+    visibleJobs().filter(j=> ocxOffice(j) && j.cancelReq && j.cancelReq.status==="rejected" && !j.canceled && !isClosed(j) && Date.now()-ts((j.cancelReq.answer||{}).at) < DAY).forEach(j=> out.push({c:"warn", ic:"x", t:`${j.refNumber}: cancel request rejected`, s:`${(j.cancelReq.answer||{}).by||""}: ${(j.cancelReq.answer||{}).reason||""}`, go:()=>openJob(j.id)}));
+    visibleJobs().filter(j=> ocxOffice(j) && ocxNeedsAck(j) && Date.now()-ts(j.canceled.at) < DAY).forEach(j=> out.push({c:"warn", ic:"x", t:`${j.refNumber}: canceled — not confirmed yet by ${userById(j.canceled.techId)?.name||"the technician"}`, s:`${fmtDate(j.canceled.at)} — phone them if they may be driving there`, go:()=>openJob(j.id)}));
+  }
+  return out;
 }
 </script>
 <script>
