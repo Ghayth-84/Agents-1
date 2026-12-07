@@ -492,6 +492,25 @@ show in the office so the management will know."
   - A started request is not answerable once the job is in review; the office sees "submitted for review instead".
   - Status changes by the technician (On site, readings) are refused on a job that is canceled or closed.
   - Unassigned job that has started (rare): the office must assign it first (gas and non-gas), as built.
+- Fix round R39e done (commit c1f4f10). Owner answers after review R39e (Claude's recommendations, Dec 2026):
+  - An answerer who was NOT on site (e.g. an office G2/G1) does not sign the first-person statements ("I did not work
+    on the appliance", "I left it OFF") in his own name. He records the site state "as reported by the technician
+    (by phone)", with the technician's name. Only the person who was on site, or the named supervisor, signs them.
+  - After the technician answered "I already worked on it", nobody may choose "did not touch the appliance".
+    "Worked on it partly" + site state is required, and the technician's own text shows in the cancel record.
+  - The technician never answers a waiting office cancel (left the company, lost phone): a G2/G1 with a number
+    may confirm it (after calling the technician or the customer), must write how it was confirmed, and closes it
+    under his own name.
+- Claude's choices after review R39e:
+  - Who may answer a cancel request follows the R39d answer exactly: the technician on the job, or the named
+    supervisor. Another office G2/G1 may answer only when nobody else can (the requester is the only G2/G1).
+  - When someone else accepts a cancel, the technician gets a notice (fixed id, once).
+  - A job waiting for the technician's cancel confirmation is treated as stopped: no customer address window, not
+    "active", never "late".
+  - Offline (for OFFLINE-PLAN round 3, not built now): a status tap made offline is queued; on send it is checked
+    again on the server. A late "On site" turns a waiting office cancel into a cancel request; a late "On site" on a
+    canceled, closed job sends a SAFETY notice to the G2/G1s. Before "OK, I did not work on it", the phone's own
+    unsent drafts and hazard reports are checked.
 
 ## The app is also a reminder (owner principle, Dec 2026)
 - Owner: "this app should work as a reminder also — when closing a job we need to check the leak test or clean the
