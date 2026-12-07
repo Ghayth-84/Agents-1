@@ -536,6 +536,18 @@ show in the office so the management will know."
   - Known gap (accepted): jobs unassigned before R39g have no record of their last technician and cancel at once.
     The app has no real data yet.
   - For the real server build: the 30-minute wait must use server time, not phone clocks.
+- Fix round R39h done (commit 30bb463). Claude's choices after review R39h (owner can change any of them):
+  - "Assign it first" now applies to EVERY open cancel request on an unassigned job, with or without
+    "I already worked on it" (an open request always means a started job, so the R39d rule already covers it).
+    The named G2/G1 supervisor can still answer.
+  - Name on the record when nobody said "I already worked on it": the technician assigned now (unchanged).
+  - Notices, hints and the office box say "assign it first" when the job has no technician, and say who can
+    confirm when the account is turned off (people without the right are not shown a button that does not exist).
+  - An early confirm because the account was turned off is marked "(account turned off)" on the record, so a
+    reader can see why the 30 minutes did not apply.
+  - Open point for the owner (later, not blocking): if the job is reassigned to another G2 after the first
+    technician said "I already worked on it", the new G2 answers and signs "I left it OFF" in his own name, though
+    he was not the one on site. This may conflict with "only the person who was on site signs".
 
 ## The app is also a reminder (owner principle, Dec 2026)
 - Owner: "this app should work as a reminder also — when closing a job we need to check the leak test or clean the
