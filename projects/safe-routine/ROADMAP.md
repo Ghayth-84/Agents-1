@@ -510,8 +510,18 @@ show in the office so the management will know."
 - Backend: Claude recommends Firebase (Firestore region in Montréal or Toronto, offline saving and push built in,
   security rules for company separation and add-only records). Second choice Supabase (Canada region, Postgres) but
   it needs extra services for offline sync and push. Rejected: AWS Amplify DataStore (end of life 2027), PocketBase
-  (not production-ready before v1.0). Owner decisions pending (asked Dec 2026): budget, Firebase vs Supabase, App
-  Store timing, data in Canada (lawyer).
+  (not production-ready before v1.0).
+- Owner answers (Dec 2026):
+  - Budget: "what is needed for the best result at the lowest possible price, even for one company". Claude: start on
+    the free tier / pay-as-you-go, set billing alerts and a hard monthly cap before the pilot; report real costs.
+  - Backend: "follow the recommendation, Firebase with a Canada server, Toronto, and arrange the data in a way that
+    makes moving later easy". So: Firestore region Toronto (northamerica-northeast2; cannot be changed later). Keep all
+    app code talking to ONE storage layer of our own (no Firebase calls spread through the screens), plain data
+    shapes (no Firebase-only types in stored records), and a tested export of every collection, so a move to another
+    backend (e.g. Supabase/Postgres) means rewriting only that layer.
+  - App stores: web first (installable PWA pilot with one company), then App Store / Google Play (Capacitor, same
+    code) before team messages.
+  - Still open: which data must stay in Canada (login data, photos) — lawyer question.
 
 ## Before publishing
 See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms of Use + lawyer, real login/server).

@@ -140,6 +140,14 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   need written limits on its own access to the businesses' data?
 - Lawyer's answer:
 
+**B9b. Data stored in Canada (Firebase, Toronto)**
+- Q: The owner chose Firebase (Google) with the database in Toronto. Some parts (login accounts, push service, maybe
+  photo storage) may be processed outside Canada. Is that allowed for customer and worker data, and must customers or
+  workers be told or asked? Must all customer data stay in Canada?
+- Claude's recommendation: keep the database and photos in Canada where the service allows it; tell customers and
+  workers in the privacy notice which parts may be processed outside Canada.
+- Lawyer's answer:
+
 **B10. New federal privacy law**
 - Q: Bill C-36 (tabled 2026-06-15) may replace PIPEDA Part 1. What is its status, and what would change for the app?
 - Lawyer's answer:
@@ -321,6 +329,7 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-07: B9b added (data in Canada, Firebase).
 - 2026-12-07: D3 added (team messages).
 - 2026-12-06: G1–G7 added (inventory and refrigerant records, from the inventory research).
 - 2026-12-06: F2 added (taking payments).
