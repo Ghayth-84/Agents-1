@@ -491,5 +491,27 @@ show in the office so the management will know."
   - Watch the scope: the app's strength is fast safety records for gas trades (TSSA rules). Payments, inventory and
     projects must not make the technician's main screen slower.
 
+## Architecture step (Claude's decision after research, Dec 2026; owner: "do what you see fit after research")
+- Research (search summaries only, see session scratchpad architecture_research.md): on iPhone a web app (PWA) gets
+  push alerts only after "Add to Home Screen" (iOS 16.4+), has no background sync, no custom/repeating alarm sound,
+  and its stored data can be deleted by iOS. The main field-service apps (ServiceM8, Jobber, Housecall Pro) have
+  native App Store apps. Building chat and payments on the prototype would mean building them twice.
+- Plan: keep our web code (no rewrite in React Native/Flutter). Move step by step, never a big rewrite.
+- New order:
+  1. Finish R39 (TSSA rounds + office cancel with two-side confirmation).
+  2. Architecture part 1 (no change in behaviour): build tool (Vite, still one HTML file out), automatic tests on
+     GitHub (CI), move pure logic, then storage, then screens into modules. All existing tests must keep passing.
+  3. Projects (built in the new module structure).
+  4. Architecture part 2: data model on paper (owner approves) → real backend in a test copy ("staging") with
+     company separation and add-only safety records, tested → installable web app (PWA) → pilot with one company.
+  5. App Store / Google Play wrapper (Capacitor, same code) + push alerts. Needed for the repeating "Urgent" alert.
+  6. Team messages. 7. Payments step 1 (Stripe Checkout/Elements: card numbers never touch our server).
+  8. Inventory step 1.
+- Backend: Claude recommends Firebase (Firestore region in Montréal or Toronto, offline saving and push built in,
+  security rules for company separation and add-only records). Second choice Supabase (Canada region, Postgres) but
+  it needs extra services for offline sync and push. Rejected: AWS Amplify DataStore (end of life 2027), PocketBase
+  (not production-ready before v1.0). Owner decisions pending (asked Dec 2026): budget, Firebase vs Supabase, App
+  Store timing, data in Canada (lawyer).
+
 ## Before publishing
 See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms of Use + lawyer, real login/server).
