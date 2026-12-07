@@ -569,6 +569,19 @@ show in the office so the management will know."
      "Explain the work to the customer", "Thermostat set back"), and choose for each one: reminder only, or must be
      ticked to submit. These are company habits, never presented as TSSA/CSA rules.
   3. The closing screen shows what is still open in one list before "Submit for review", so nothing is forgotten.
+- Built in CR1 (0e7f49d); review fixes in CR1b. Decisions:
+  - Owner (Dec 2026), option (c): on no-licence trades the one item "Work area left clean and safe" is split in two:
+    "Work area cleaned up" (the same reminder as every other trade) and "Work area left safe" (keeps today's R34
+    behaviour: blocks the technician's submit; an approver can close with a typed reason). CODE-RULES G5 note
+    updated; its status stays "Not checked".
+  - Claude's choices: canceled jobs get no closing reminders; an owner/supervisor (and Solo at "Finish & close")
+    can still close with a "Required" company item open by typing a reason (company habit, not a safety rule);
+    anyone allowed to do the field work may tick reminders (G3 on gas jobs too — not safety statements);
+    company items are set per trade path (Gas, Electrical, Plumbing, No-licence; refrigeration uses Gas);
+    "Reminder only" items can be skipped with no reason, the clean-up item needs a reason; only the owner edits
+    company items; editing an item's text or mode makes it a new item (old ticks do not count for it);
+    after a send-back, items skipped at the last submit are asked again (old reason prefilled); ticking a skipped
+    item keeps the skip in its history; submitted jobs keep a copy of their items so history never changes.
 - Safety items that come from the codes stay as they are and keep their "Not checked" status in CODE-RULES until the
   owner approves them. No new code rule is invented here.
 
