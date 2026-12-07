@@ -191,6 +191,18 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   - Who owns these records?
 - Lawyer's answer:
 
+**D3. Team messages (job chat and direct messages)**
+- Q: The app will have messages inside each job and direct messages between workers and the office (owner decision,
+  Dec 2026). Messages are never deleted; an edit shows "edited" and the old text is kept for the owner.
+  - May the owner read all messages, including direct messages between two workers? Does this need Ontario's written
+    electronic-monitoring policy, and what must workers be told?
+  - How long should messages be kept, and what happens to a worker's messages when they leave the company?
+  - Customer details typed into a message (name, address, phone): is that a privacy risk, and should the app warn?
+  - Can a job message be used as evidence (e.g. "I told the office the furnace was unsafe")?
+- Claude's recommendation: tell every worker in the app that messages are company records the owner can read; keep
+  them as long as the job's safety records; remind people that a message is not a red tag or safety record.
+- Lawyer's answer:
+
 ---
 
 ## E. Records as evidence
@@ -296,6 +308,7 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-07: D3 added (team messages).
 - 2026-12-06: G1–G7 added (inventory and refrigerant records, from the inventory research).
 - 2026-12-06: F2 added (taking payments).
 - 2026-12-05: B4 and B5 updated (address 24 h before the visit; red tag by photo).

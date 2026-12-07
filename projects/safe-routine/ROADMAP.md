@@ -329,7 +329,7 @@ show in the office so the management will know."
     with its own address and an optional resident contact for that unit.
   - Billing: the office chooses per project: one invoice for the whole project (default) or one invoice per job.
     It must stay editable later (can be changed while nothing is invoiced yet; a later change is a Payments question).
-  - Order: Pause fix rounds → R39 TSSA number → Projects → Payments step 1.
+  - Order: Pause fix rounds → R39 TSSA number → Projects → Team messages → Payments step 1.
 - Claude's build choices:
   - A project has: name, paying customer, site address (optional), status (open / closed), billing choice, notes.
   - "New job" asks "Job or part of a project?". Jobs inside a project keep every job rule (licences, red tags,
@@ -341,6 +341,24 @@ show in the office so the management will know."
   - A red tag or "left unsafe" on any unit shows on the project card for the office.
   - A project can close only when every job in it is closed or canceled.
   - Not in this step: project budgets/quotes, Gantt/time planning.
+
+## Team messages (owner request, Dec 2026) — build after Projects, BEFORE Payments step 1
+- Owner: "I am not able to see messages ability between the team, like owner or dispatcher or technician, office."
+  Today the app has only automatic notices, job notes and help requests.
+- Owner chose (Claude's recommendations):
+  - Job chat: a chat inside each job (and later each project) for the people on the job + the office in scope.
+    It stays with the job record.
+  - Direct messages person to person, for things not about one job.
+  - Never delete. A sender can fix a message; the app shows "edited" and keeps the old text for the owner.
+  - Order: TSSA rounds → Projects → Team messages → Payments step 1 → Inventory step 1.
+- Rules to keep (Claude, from earlier owner rules):
+  - A message is never a safety record: it cannot replace a red tag, hazard report, cancel or sign-off. The chat
+    reminds people when it sees words like "unsafe" / "red tag" / "gas leak" and offers the right button.
+  - Technician privacy: a technician sees only the jobs and people he already sees today; the office keeps customer
+    names (warn when a customer phone or address is typed into a direct message).
+  - Works offline: messages wait on the phone and send when the signal is back (same rules as other unsent work).
+- Open for the lawyer: D3 in legal/LAWYER-QUESTIONS.md (owner reading messages, how long to keep them).
+- Not decided yet (ask before building): team group chats, photos in messages, read receipts.
 
 ## TSSA number required for gas technicians (owner, Dec 2026) — build after the Pause fix rounds
 - Owner: "Gas technicians cannot work without TSSA number." See CODE-RULES R39.
