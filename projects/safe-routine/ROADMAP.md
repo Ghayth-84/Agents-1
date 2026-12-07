@@ -363,6 +363,17 @@ show in the office so the management will know."
     is typed into a direct message.
   - Works offline: messages wait on the phone and send when the signal is back (same rules as other unsent work).
 - Open for the lawyer: D3 in legal/LAWYER-QUESTIONS.md (owner reading messages, how long to keep them).
+- Visibility (owner, after research Dec 2026 — research notes in the session scratchpad, sources mostly search
+  summaries, not verified page by page):
+  - Private chats (2 people or a group): only the members read them day to day. The owner can open one only through a
+    "records request": a written reason, logged, and the members are told. Everyone is told this rule in the app.
+  - Job chats: the people on the job + the office in scope (as above).
+  - Joining a group (owner): "anyone request to join and after accept current people, give him accept, he will enter
+    the conversation. And everyone will be notified like Steve joined the chat, and they should press X to close this
+    notification and continue chatting... they cannot chat before they 100% know that guy has entered the chat."
+    So: a join request must be accepted by the current members; when someone joins, every member sees a "Steve
+    joined the chat" notice that must be closed (X) before that member can send again in that chat.
+  - Claude: the same blocking notice when someone leaves or is removed ("Steve left the chat").
 - Not decided yet (ask before building): team group chats, photos in messages, read receipts.
 
 ## TSSA number required for gas technicians (owner, Dec 2026) — build after the Pause fix rounds
