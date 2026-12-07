@@ -2510,7 +2510,7 @@ function jobGate(j, pred){
   return roleGate(ok, isClosed(j) ? "This job is closed — nothing was saved." : soloGasBlocked(me(), j) ? SOLO_REFUSE+" "+soloWhy(me()) : (isField() && j.technicianId!==S.userId) ? "This job is no longer assigned to you."
     : !jobInScope(j) ? "This job is outside your teams — nothing was saved."
     : tradeLicBlockIssue(me(), j) && (!pred || pred===can.fieldWork || pred===can.advance) ? tradeLicBlockMsg(me(), j)
-    : (!fieldOk(me(), j) && (!pred || pred===can.fieldWork || pred===can.advance)) ? (fieldLicOk(me()) && !tssaOk(me()) ? TSSA_MSG+" Nothing was saved." : FIELD_LIC_MSG) : "Your role can't make this change on this job.");
+    : (!fieldOk(me(), j) && (!pred || pred===can.fieldWork || pred===can.advance)) ? (fieldLicOk(me()) && !tssaOk(me()) ? tssaMsg(me())+" Nothing was saved." : FIELD_LIC_MSG) : "Your role can't make this change on this job.");
 }
 const fieldRoles = ["technician","solo"];
 /* R29 (owner decision): G3 is the minimum for GAS field work — technician, Solo, or a supervisor / owner doing field work.
@@ -2762,6 +2762,9 @@ const tssaClean = x=> String(x??"").replace(/[\u200B-\u200D\uFEFF]/g, "").trim()
 const hasTssa = u=> !!tssaClean(u?.tssaCertNumber);
 const tssaOk = u=> !!u && (licOf(u)==="none" || hasTssa(u));
 const TSSA_MSG = "No TSSA certificate number recorded (R39): with a gas licence, no gas jobs and no gas safety records (red tag, removal, approval) until it is added. The owner adds it under Team.";
+/* Review R39b S2: a G3 never records gas safety records (R32), so their message does not list them (like rtLicMsg, W4). */
+const TSSA_MSG_G3 = "No TSSA certificate number recorded (R39): with a gas licence, no gas jobs (no assignment, no field work) until it is added. The owner adds it under Team.";
+const tssaMsg = u=> licOf(u)==="G3" ? TSSA_MSG_G3 : TSSA_MSG;
 const safetyLicOk = u=> !!u && hasLic(u, SAFETY_LIC) && tssaOk(u);
 const RT_LIC_MSG = "Only a G2 or G1 gas technician can record red tags, their steps or on-site safety statements (R32). A G3 reports the hazard to the supervisor.";
 /* R39: the reason shown — the missing TSSA number when that is what stops a G2/G1 (a G3 keeps the R32 reason). */
@@ -2779,11 +2782,18 @@ const supOnJob = j=>{ const u = me(); return !!u && !!j && j.supervisorId===S.us
 /* A G3 who may send a hazard report on this job (never blocked by job status: it is a safety alert). */
 /* Owner decision D2: a G2/G1 (red tag role, field work on the job) may start a red tag from ANY job, also a job without gas
    rules. The saved red tag gives the job gas records (markGasRecords), so from then on the gas rules apply (jobGasOwn).
-   A G3 keeps the hazard report path (g3Reporter) on gas-rule jobs only. R37: the job scope only — no trade-licence check
+   A G3 keeps the hazard report path (g3Reporter) — since R39c on any job in their scope (owner decision). R37: the job scope only — no trade-licence check
    (company rule tradeLicence "block" never stops a red tag; the save checks only the G2+ gas licence, safetyLicOk). */
-const rtStartAny = j=> !!j && can.redTag() && !isClosed(j) && ((["owner","supervisor"].includes(S.role) && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j));
-/* R39: a G2/G1 WITHOUT a TSSA number (no red tag) uses the same hazard report path — never blocked by the TSSA rule. */
-const g3Reporter = j=>{ const u = me(); return !!u && !!j && gasRules(j) && (licOf(u)==="G3" || (hasLic(u, SAFETY_LIC) && !tssaOk(u))) && S.role!=="accountant" && (isField() ? j.technicianId===S.userId : jobInScope(j)); };
+const rtScope = j=> (["owner","supervisor"].includes(S.role) && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j);
+const rtStartAny = j=> !!j && can.redTag() && !isClosed(j) && rtScope(j);
+/* R39: a G2/G1 WITHOUT a TSSA number (no red tag) uses the same hazard report path — never blocked by the TSSA rule.
+   Review R39b W-A: on a gas-rule job as before (any status; field: own job, office: scope); on a job WITHOUT gas rules the
+   jobs a G2/G1 with a number could start a red tag on (D2, the rtStartAny scope, not closed).
+   Owner decision (R39c, Dec 2026): a G3 has the SAME scope — a hazard report on any job in their scope, also without gas rules
+   (was gas-rule jobs only, round 18c). A G3 still never starts a red tag or decides anything: the report is a warning only. */
+const g3Reporter = j=>{ const u = me(); if (!u || !j || S.role==="accountant") return false;
+  if (!(licOf(u)==="G3" || (hasLic(u, SAFETY_LIC) && !tssaOk(u)))) return false;
+  return gasRules(j) ? (isField() ? j.technicianId===S.userId : jobInScope(j)) : !isClosed(j) && rtScope(j); };
 /* Round 18b (owner decision 3): on a job without gas rules (no-licence, electrical, plumbing) the job's named supervisor may
    approve without a gas licence (normal approval rules: not an accountant). Gas-rule jobs: G2/G1 named supervisor (R33). */
 const namedSupApprover = (u, j)=> !!u && !!j && j.supervisorId===u.id && u.role!=="accountant" && (gasRules(j) ? hasLic(u, "G2") && tssaOk(u) /* R39 */ : true);
@@ -2791,6 +2801,13 @@ const namedSupApprover = (u, j)=> !!u && !!j && j.supervisorId===u.id && u.role!
    TSSA number — for everyone, office roles too (an owner / supervisor with no gas licence no longer approves gas work). */
 const approveLicOk = (u, j)=> !gasRules(j) || (!!u && hasLic(u, "G2") && tssaOk(u));
 const approveLicMsg = u=> !!u && hasLic(u, "G2") && !tssaOk(u) ? TSSA_MSG : "Approving a gas job needs a G2 or G1 gas licence and a TSSA certificate number recorded — a licensed supervisor approves it.";
+/* Owner decision (R39c, Dec 2026): sending a gas-rule job BACK is a safety decision — minimum G3 AND a TSSA number (any role).
+   Office people without a gas licence can't send it back (they can still add notes — can.note). Jobs without gas rules: unchanged. */
+const sendBackLicOk = (u, j)=> !gasRules(j) || (!!u && hasLic(u, "G3") && tssaOk(u));
+const sendBackLicMsg = u=> !!u && hasLic(u, "G3") && !tssaOk(u) ? tssaMsg(u) : "Approving a gas job needs a G2 or G1 gas licence and a TSSA certificate number recorded; sending it back needs a G3 or higher and the number. Without a gas licence you can still add notes.";
+/* Who may review (approve / send back) this job, before the licence checks: an owner / supervisor in scope, the named G2/G1
+   supervisor (R33), or on a job without gas rules its named supervisor (round 18b). */
+const reviewWho = j=> (["owner","supervisor"].includes(S.role) && jobInScope(j)) || supOnJob(j) || (!gasRules(j) && namedSupApprover(me(), j));
 const can = {
   /* Solo edits only their own jobs (j given), and creates jobs for themselves. Office: only jobs in their teams (A-3). */
   editJob: j=> (["owner","dispatcher","supervisor"].includes(S.role) && (!j || jobInTeamScope(j))) || (isSolo() && (!j || (j.technicianId===S.userId && soloJobOk(j)))),
@@ -2802,8 +2819,10 @@ const can = {
   note: j=> !isClosed(j) && S.role!=="accountant" && soloJobOk(j) && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j)),
   advance: j=> !isClosed(j) && j.status!=="completion_review" && !isPaused(j) && fieldOk(me(), j) && soloJobOk(j) && (((S.role==="owner" || S.role==="supervisor") && jobInScope(j)) || (isField() && j.technicianId===S.userId) || supOnJob(j)),
   /* R33: the job's named supervisor may approve / send back that job too (approveJob still refuses self-approval below G2 on gas-rule jobs). */
-  /* R39 + Claude's choice after review R39: a gas-rule job is approved / sent back only by a G2/G1 with a TSSA number (approveLicOk). */
-  approve: j=> j.status==="completion_review" && approveLicOk(me(), j) &&((["owner","supervisor"].includes(S.role) && jobInScope(j)) || supOnJob(j) || (!gasRules(j) && namedSupApprover(me(), j))),
+  /* R39 + owner decision 4 (confirmed): a gas-rule job is approved only by a G2/G1 with a TSSA number (approveLicOk). */
+  approve: j=> j.status==="completion_review" && approveLicOk(me(), j) && reviewWho(j),
+  /* Owner decision (R39c): sent back by a G3 or higher with a TSSA number (sendBackLicOk); the same people otherwise. */
+  sendBack: j=> j.status==="completion_review" && sendBackLicOk(me(), j) && reviewWho(j),
   qr: ()=> S.role!=="accountant",
   manage: ()=> S.role==="owner",
   /* Same roles the screens already show these to: Customers tab (owner, dispatcher); equipment and red-tag buttons (not accountant). */
@@ -3053,6 +3072,13 @@ function g3SupProblems(){
 }
 const g3SupTitle = x=> x.kind==="old" ? `${x.j.refNumber}: old indirect supervision needs task type + sign-off` : `${x.j.refNumber}: G3 on gas job without valid supervisor`;
 function g3SupFix(j){ openJob(j.id); if (can.editJob(j) && !isClosed(j)) openJobForm(j); }
+/* Review R39b S4 (Claude's choice): office warning — an open gas-rule job (not closed or canceled) assigned to a technician with
+   a gas licence but no TSSA number (e.g. assigned before R39, or the number removed later: schedCheck blocks only a new
+   assignment or an edit). Office roles only (owner, dispatcher, supervisor) — a technician never sees another person's warning. */
+const ASSIGN_NO_TSSA = "Assigned tech has no TSSA number — reassign";
+const jobTechNoTssa = j=>{ if (!j || !["owner","dispatcher","supervisor"].includes(S.role) || isClosed(j) || j.canceled || !j.technicianId || !gasRules(j)) return false;
+  const t = userById(j.technicianId); return !!t && !tssaOk(t); };
+const techNoTssaPill = j=> jobTechNoTssa(j) ? `<span class="pill bad" data-technotssa>${esc(ASSIGN_NO_TSSA)}</span>` : "";
 /* Big banner: "Hazard reported — waiting for G2/G1" (one per open report). null if none. */
 function hzReportBanners(list){
   const open = list.filter(hzrOpen);
@@ -3430,7 +3456,7 @@ function renderBanner(){
      Review R39 W1 / S-f: a short line on phones; the office list names at most 3 people ("and N more"); the owner sees
      everyone, a supervisor / dispatcher only people in the teams they manage (techInScope). */
   const meU = S.userId ? me() : null, own = S.role==="owner", go1 = own ? ` <button type="button" class="btn sm" data-tssago>Open Team</button>` : "";
-  if (meU && !tssaOk(meU)) rows.push(`${icon("alert","sm")}<span data-tssaban="self"><span class="long"><b>Add your TSSA certificate number.</b> ${own ? "Team → your card → TSSA certificate number." : "Ask the owner to add it under Team."} Until then: no gas jobs and no gas safety records (R39).</span><span class="short"><b>Add your TSSA number</b> — no gas jobs until then.</span>${go1}</span>`);
+  if (meU && !tssaOk(meU)) rows.push(`${icon("alert","sm")}<span data-tssaban="self"><span class="long"><b>Add your TSSA certificate number.</b> ${own ? "Team → your card → TSSA certificate number." : "Ask the owner to add it under Team."} Until then: no gas jobs${licOf(meU)==="G3" ? "" : " and no gas safety records"} (R39).</span><span class="short"><b>Add your TSSA number</b> — no gas jobs until then.</span>${go1}</span>`);
   const miss = meU && OFFICE_ROLES.includes(S.role) ? activeUsers().filter(x=>x.id!==meU.id && !tssaOk(x) && (own || techInScope(x.id))) : [];
   if (miss.length){ const names = miss.slice(0, 3).map(x=>x.name).join(", ")+(miss.length>3 ? ` and ${miss.length-3} more` : "");
     rows.push(`${icon("alert","sm")}<span data-tssaban="office"><span class="long"><b>TSSA certificate number missing:</b> ${esc(names)} — no gas jobs or gas safety records until it is added${own ? " under Team" : " (the owner adds it under Team)"} (R39).</span><span class="short"><b>TSSA number missing: ${miss.length} ${miss.length===1?"person":"people"}</b></span>${meU && !tssaOk(meU) ? "" : go1}</span>`); }
@@ -3910,7 +3936,7 @@ function jobCard(j){
   const card = el(`<div class="jobcard prio-${esc(j.priority)}" tabindex="0" role="button">
     <div class="t1"><span class="ref">${esc(j.refNumber)}</span><span class="row">${n?`<span class="count" title="New activity">${n} new</span>`:""}${jobPill(j)}</span></div>
     <div><div class="cust">${esc(cv.name||"No customer")}</div><div class="addr">${icon("pin","sm")}<span>${esc(cv.address)} · ${esc(cap(j.jobType))}</span></div></div>
-    <div class="row wrap">${j.canceled?`<span class="pill bad">Canceled</span>`:""}${["high","emergency"].includes(j.priority)?prioPill(j.priority):""}${isLate(j)?`<span class="pill bad">Late</span>`:""}${hz?`<span class="pill bad">${icon("tag","sm")} Red tag</span>`:""}</div>
+    <div class="row wrap">${j.canceled?`<span class="pill bad">Canceled</span>`:""}${["high","emergency"].includes(j.priority)?prioPill(j.priority):""}${isLate(j)?`<span class="pill bad">Late</span>`:""}${hz?`<span class="pill bad">${icon("tag","sm")} Red tag</span>`:""}${techNoTssaPill(j)}</div>
     <div class="t3"><span class="row small dim">${icon("clock","sm")} ${esc(fmtDate(j.scheduledAt))}</span><span class="row small">${t?avatar(t,"sm")+`<span class="dim">${esc(firstName(t.name))}</span>`:`<span class="pill warn">Unassigned</span>`}</span></div>
   </div>`);
   card.addEventListener("click", ()=>openJob(j.id));
@@ -3925,7 +3951,7 @@ function jobTable(list, emptyMsg){
   if (!list.length) return el(`<div class="card">${emptyState("wrench", emptyMsg||"No jobs.")}</div>`);
   const t = el(`<div class="card pad0"><div class="tablewrap"><table><thead><tr><th>Ref</th><th>When</th><th>Customer</th><th>Technician</th><th>Type</th><th>Status</th></tr></thead><tbody></tbody></table></div></div>`);
   list.forEach(j=>{
-    const tr = el(`<tr class="click"><td class="mono">${esc(j.refNumber)}</td><td>${esc(fmtDate(j.scheduledAt))}</td><td>${esc(custView(j).name||"—")}</td><td>${esc(userById(j.technicianId)?.name||"Unassigned")}</td><td>${esc(cap(j.jobType))}</td><td>${jobPill(j)}</td></tr>`);
+    const tr = el(`<tr class="click"><td class="mono">${esc(j.refNumber)}</td><td>${esc(fmtDate(j.scheduledAt))}</td><td>${esc(custView(j).name||"—")}</td><td>${esc(userById(j.technicianId)?.name||"Unassigned")}${jobTechNoTssa(j)?" "+techNoTssaPill(j):""}</td><td>${esc(cap(j.jobType))}</td><td>${jobPill(j)}</td></tr>`);
     tr.addEventListener("click", ()=>openJob(j.id)); $("tbody", t).appendChild(tr);
   });
   return t;
@@ -3950,6 +3976,8 @@ function homeAlerts(){
     t:`Hazard reported${r.immediate?" — IMMEDIATE":""} · ${jobById(r.jobId)?.refNumber||"job"} — waiting for G2/G1`, s:`${r.description||""} — ${r.by||"?"} · ${fmtDate(r.at)}`, go:()=>openJob(r.jobId, "safety")}));
   /* W-8: owner — open jobs that fail the G3 supervision safety item, each with a link to fix it. */
   if (S.role==="owner") g3SupProblems().forEach(x=> out.push({c:"bad", ic:"shield", t:g3SupTitle(x), s:x.issue+" — tap to fix the supervision.", go:()=>g3SupFix(x.j)}));
+  /* Review R39b S4: open gas jobs whose assigned technician has no TSSA number (office roles, jobs in scope). */
+  S.jobs.filter(j=>jobInScope(j) && jobTechNoTssa(j)).sort(byTime).forEach(j=> out.push({c:"bad", ic:"user", t:`${j.refNumber}: ${ASSIGN_NO_TSSA}`, s:`${userById(j.technicianId)?.name||"?"} · ${fmtDate(j.scheduledAt)} — no gas jobs without a TSSA certificate number (R39).`, go:()=>g3SupFix(j)}));
   if (isField()){
     const mine = visibleJobs().filter(j=>!isClosed(j));
     const myHelp = S.jobs.flatMap(j=>sub(j.id).help.map(h=>Object.assign({job:j},h))).filter(h=>h.byId===u.id || h.by===u.name);
@@ -4120,7 +4148,7 @@ function listRows(list, rowFn, show){
 function jobRow(j, withNav){
   const cv = custView(j); const n = jobUnseen(j.id); const hz = jobHazards(j).length;
   const r = el(`<button type="button" class="jrow"><span class="jt"><b class="mono">${esc(fmtTime(j.scheduledAt))}</b><span>${esc(fmtDay(j.scheduledAt))}</span></span>
-    <span class="ltx"><b>${esc(cv.name||j.refNumber)}${j.priority==="emergency"?` <span class="pill bad">Emergency</span>`:""}${j.canceled?` <span class="pill bad">Canceled</span>`:""}${hz?` <span class="pill bad">Red tag</span>`:""}</b><span>${pathBadge(j)} ${esc(j.refNumber)} · ${esc(cv.address)}</span></span>
+    <span class="ltx"><b>${esc(cv.name||j.refNumber)}${j.priority==="emergency"?` <span class="pill bad">Emergency</span>`:""}${j.canceled?` <span class="pill bad">Canceled</span>`:""}${hz?` <span class="pill bad">Red tag</span>`:""}${jobTechNoTssa(j)?" "+techNoTssaPill(j):""}</b><span>${pathBadge(j)} ${esc(j.refNumber)} · ${esc(cv.address)}</span></span>
     ${n?`<span class="count">${n}</span>`:""}${jobPill(j)}</button>`);
   r.addEventListener("click", ()=>openJob(j.id));
   if (!withNav || !cv.canNav) return r;
@@ -4235,7 +4263,7 @@ function renderReview(){
       <div style="font-weight:750;font-size:16px;margin-top:3px">${esc(customerById(j.customerId)?.name||"")}</div><div class="hint">${esc(j.siteAddress)} · ${esc(cap(j.jobType))} · ${esc(userById(j.technicianId)?.name||"")}</div></div>
       <div class="ring" style="--p:${Math.round(done/items.length*100)}"><span>${done}/${items.length}</span></div></div>
       <div class="row wrap small dim mt">${icon("pencil","sm")} ${liveNotes(s).length} note(s) · ${icon("image","sm")} ${s.media.length} photo(s) · ${icon("gauge","sm")} ${Object.keys(j.readings||{}).filter(k=>!READING_META.has(k)).length} reading(s) · ${icon("receipt","sm")} ${s.materials.length} expense(s)</div>
-      <div class="actionbar mt"><button class="btn" data-open>${icon("eye","sm")} Open job</button>${!approveLicOk(me(), j)?`<span class="hint" data-apprnolic>${esc(approveLicMsg(me()))}</span>`:cantSelfApprove(j)?`<span class="hint">${esc(SELF_APPROVE_MSG)}</span>`:`<button class="btn go" data-ok data-online>${icon("check","sm")} Approve &amp; close</button>`}${approveLicOk(me(), j)?`<button class="btn danger" data-back>${icon("undo","sm")} Send back</button>`:""}</div></div>`);
+      <div class="actionbar mt"><button class="btn" data-open>${icon("eye","sm")} Open job</button>${!sendBackLicOk(me(), j)?`<span class="hint" data-apprnolic>${esc(sendBackLicMsg(me()))}</span>`:!approveLicOk(me(), j)?`<span class="hint" data-apprnolic>${esc(approveLicMsg(me()))}</span>`:cantSelfApprove(j)?`<span class="hint">${esc(SELF_APPROVE_MSG)}</span>`:`<button class="btn go" data-ok data-online>${icon("check","sm")} Approve &amp; close</button>`}${sendBackLicOk(me(), j)?`<button class="btn danger" data-back>${icon("undo","sm")} Send back</button>`:""}</div></div>`);
     $("[data-open]", c).addEventListener("click", ()=>openJob(j.id, "completion"));
     { const ok = $("[data-ok]", c); if (ok) ok.addEventListener("click", withBusy(ok, ()=>approveJob(j))); }
     $("[data-back]", c)?.addEventListener("click", ()=>sendBackJob(j));
@@ -4350,15 +4378,17 @@ function renderJob(id){
     const b = el(`<button class="btn ${fin||j.status==="working"?"primary":"go"} lg" ${fin?"data-online":""}>${icon(fin||j.status==="working"?"send":"chev")} ${esc(label)}</button>`);
     b.addEventListener("click", withBusy(b, ()=>advanceJob(j))); bar.appendChild(b);
   }
-  if (can.approve(j)){
-    const r = el(`<button class="btn danger lg">${icon("undo")} Send back</button>`); r.addEventListener("click", ()=>sendBackJob(j));
-    if (cantSelfApprove(j)) bar.append(el(`<span class="hint selfhint" title="${esc(SELF_APPROVE_MSG)}"><span class="long">${esc(SELF_APPROVE_MSG)}</span><span class="short">${esc(SELF_APPROVE_SHORT)}</span></span>`), r);
+  if (can.sendBack(j)){
+    const r = el(`<button class="btn danger lg" data-sendback>${icon("undo")} Send back</button>`); r.addEventListener("click", ()=>sendBackJob(j));
+    /* Owner decision (R39c): a G3+ with a number (not G2/G1) sends back but does not approve — told why. */
+    if (!can.approve(j)) bar.append(el(`<span class="hint" data-apprnolic>${esc(approveLicMsg(me()))}</span>`), r);
+    else if (cantSelfApprove(j)) bar.append(el(`<span class="hint selfhint" title="${esc(SELF_APPROVE_MSG)}"><span class="long">${esc(SELF_APPROVE_MSG)}</span><span class="short">${esc(SELF_APPROVE_SHORT)}</span></span>`), r);
     else { const a = el(`<button class="btn go lg" data-online>${icon("check")} Approve &amp; close</button>`); a.addEventListener("click", withBusy(a, ()=>approveJob(j))); bar.append(a, r); }
   }
-  if (!closed && j.status==="completion_review" && !can.approve(j)){
+  if (!closed && j.status==="completion_review" && !can.sendBack(j)){
     bar.appendChild(el(`<span class="pill info">Waiting for a supervisor to review</span>`));
-    /* Claude's choice after review R39: an owner / supervisor who may not approve this gas job is told why. */
-    if (["owner","supervisor"].includes(S.role) && jobInScope(j) && !approveLicOk(me(), j)) bar.appendChild(el(`<span class="hint" data-apprnolic>${esc(approveLicMsg(me()))}</span>`));
+    /* An owner / supervisor who may not approve or send back this gas job is told why (notes stay open: can.note). */
+    if (["owner","supervisor"].includes(S.role) && jobInScope(j) && !sendBackLicOk(me(), j)) bar.appendChild(el(`<span class="hint" data-apprnolic>${esc(sendBackLicMsg(me()))}</span>`));
   }
   if (canResume(j)){ const b = el(`<button class="btn primary lg" data-resume data-online>${icon("chev")} Resume</button>`); b.addEventListener("click", withBusy(b, ()=>resumeJob(j))); bar.appendChild(b); }
   if (!closed && isField() && !isSolo() && j.technicianId===S.userId){ const h = el(`<button class="btn lg helpbtn" aria-label="Ask supervisor" title="Ask supervisor">${icon("lifebuoy")}<span>Ask supervisor</span></button>`); h.addEventListener("click", ()=>openHelpForm(j)); bar.appendChild(h); }
@@ -4386,7 +4416,7 @@ function renderJob(id){
   const leakOn = leakTabOn(j); /* a failed result stays reachable for a re-test */
   const tabs = [["overview","Overview","home"],["tasks","To-do","list"],["readings",jobPath(j)==="nolicence"?"Checks":"Readings","gauge"],["notes","Notes","pencil","notes"],["media","Photos","image","media"]]
     .concat(leakOn?[["leak","Leak test","droplet"]]:[])
-    .concat([["materials","Materials","receipt","materials"]]).concat(gasR || jobGasDraft(j) || rtStartAny(j)?[["safety","Red tag / Safety","tag"]]:[]).concat([["completion","Checklist","clipboard"]])
+    .concat([["materials","Materials","receipt","materials"]]).concat(gasR || jobGasDraft(j) || rtStartAny(j) || g3Reporter(j)?[["safety","Red tag / Safety","tag"]]:[]).concat([["completion","Checklist","clipboard"]])
     .concat(s.help.length?[["help","Help","lifebuoy"]]:[])
     .concat([["timeline","Timeline","history"]]);
   if (!tabs.some(t=>t[0]===S.view.jobTab)) S.view.jobTab = "overview";
@@ -4613,8 +4643,8 @@ function sendBackJob(j){
     const reason = b.r.value.trim(); if (!reason){ fieldErr(b.r, "Say what needs fixing."); return; }
     if (!roleGate(["owner","supervisor"].includes(me()?.role) || supOnJob(j) || (!gasRules(j) && namedSupApprover(me(), j)), gasRules(j) ? "Only an owner, a supervisor or the job's named G2/G1 supervisor can send a gas job back." : "Only an owner, a supervisor or the job's named supervisor can send a job back.")) return;
     if (!(await freshJob(j, ["completion_review"]))){ closeOverlay(); return; }
-    if (!roleGate(approveLicOk(me(), j), approveLicMsg(me())+" Nothing was saved.")) return;
-    if (!jobGate(j, can.approve)) return;
+    if (!roleGate(sendBackLicOk(me(), j), sendBackLicMsg(me())+" Nothing was saved.")) return; /* owner decision R39c: G3+ and the number */
+    if (!jobGate(j, can.sendBack)) return;
     const patch = {status:"working", review:{decision:"sent_back", reason, by:me()?.name||"Supervisor", at:now()}, sendBacks:(j.sendBacks||0)+1};
     if (!(await writeDoc("jobs/"+j.id, patch, true))) return;
     Object.assign(j, patch);
@@ -4641,7 +4671,7 @@ async function uniqueRef(wanted){
   while (refs.has("JOB-"+n)) n++;
   return "JOB-"+n;
 }
-const credNum = x=> String(x||"").replace(/[\s-]+/g, "").toUpperCase();
+const credNum = x=> String(x||"").replace(/[\s\u200B-\u200D\uFEFF-]+/g, "").toUpperCase(); /* review R39b S1: zero-width characters too */
 /* R39 round: each credential has a type, set by the owner in the team member form: "gas" → "credgas", "trade" → "credtrade",
    "other" → "cred". credGuess is ONLY the fallback for an untyped (older) credential (PZ5): "credgas" (its number = the TSSA
    number, spaces / dashes ignored; or its name says gas / TSSA / G1–G3), "cred" (the name says "driver", e.g. "Driver's
@@ -7303,7 +7333,9 @@ async function clearForm(h, audit, tagName){
       const r = clearRule(h); if (!r.ok){ toast(redraw() || r.why,"bad"); return; }
       /* Review R39 S-b: the number is the one on the (fresh) profile, never typed here. */
       removerName = b.rname.value.trim(); removerAddress = b.raddr.value.trim(); removerTssaCert = tssaClean(me()?.tssaCertNumber); b.rcert.value = removerTssaCert;
-      if (!removerName || !removerAddress || !removerTssaCert){ fieldErr([b.rname, b.raddr, b.rcert].find(x=>!x.value.trim()), "Enter your name, address and TSSA certificate number."); return; }
+      /* Review R39b S5: the number field is read-only (from the profile) — it is added in the Team card, not typed here. */
+      if (!removerName || !removerAddress){ fieldErr(!removerName ? b.rname : b.raddr, "Enter your name and address."); return; }
+      if (!removerTssaCert){ fieldErr(b.rcert, `Add your TSSA certificate number in your Team card${S.role==="owner"?"":" (the owner edits Team)"} — it is taken from your profile (R39).`); return; }
     } else {
       removerName = b.inspector.value.trim(); if (!removerName){ fieldErr(b.inspector, "Enter the inspector's name."); return; }
     }
@@ -8392,6 +8424,21 @@ function noWorkRecorded(j){
   const other = objList(s.materials).length>0 || workLog(j).length>0 || todoTasks(j).some(t=>t.done);
   return !readings && !leak && !tag && !partial && !files && !other;
 }
+/* Owner rule (R39c, Dec 2026): "Nobody can close a gas job without a minimum of G2." Cancel: if nobody touched anything the job
+   can be canceled as before; once a gas-rule job has STARTED only a G2/G1 with a TSSA number may cancel it. Started (Claude's
+   choice of the details) = the status is "On site" or later, or a field record exists: work recorded (noWorkRecorded: readings
+   and their statements, a leak test, a red tag, Work done, materials, finished tasks, files after work started), any photo or
+   file, a note by a field person, a pause (now or earlier), or a hazard report. "En route" alone is not started. Uses the loaded
+   records — call freshWork() and freshHzReports() first when saving. */
+const JOB_STARTED_STATUSES = ["arrived","working","completion_review","completed"];
+function jobStarted(j){
+  if (!j) return false;
+  if (JOB_STARTED_STATUSES.includes(j.status) || !noWorkRecorded(j)) return true;
+  const s = sub(j.id), fieldBy = id=>{ const u = id ? userById(id) : null; return !!id && (id===j.technicianId || (!!u && fieldRoles.includes(u.role))); };
+  return objList(s.media).length>0 || liveNotes(s).some(n=>fieldBy(n.byId)) || !!j.paused || !!j.lastPause || objList(S.hzreports).some(r=>r.jobId===j.id);
+}
+const cancelLicOk = j=> !gasRules(j) || !jobStarted(j) || safetyLicOk(me());
+const CANCEL_G2_MSG = "This gas job has started — only a G2 or G1 gas technician with a TSSA certificate number can cancel it now (owner rule: nobody closes a started gas job below G2). Tell your supervisor or the office.";
 /* Fresh red tags and fresh job records (photos, materials, timeline) before deciding "no work recorded". */
 async function freshWork(j){
   if (!(await freshHazards({noRender:true}))) return false;
@@ -9055,10 +9102,10 @@ function renderTeam(){
   $("#add", wrap).addEventListener("click", ()=>userForm());
   S.users.slice().sort((a,b)=>(b.active!==false)-(a.active!==false) || String(a.name).localeCompare(b.name)).forEach(u=>{
     const creds = (u.credentials||[]).map(c=>{ const d = c.expires?Math.ceil((ts(c.expires)-Date.now())/DAY):null; return `<span class="pill ${d===null?"slate":d<0?"bad":d<=60?"warn":"ok"}" title="${esc(c.number||"")}">${esc(c.name)}${d!==null?` · ${d<0?"expired":"exp. "+fmtDateOnly(c.expires)}`:""}</span>`; }).join(" ");
-    const c = el(`<div class="card" style="${u.active===false?"opacity:.55":""}"><div class="row">${avatar(u,"lg")}<div style="flex:1;min-width:0"><b>${esc(u.name)}</b><div class="hint">${esc(ROLE_LABELS[u.role]||u.role)} · ${esc(THEMES[u.trade]?.label||"—")}</div></div><span class="pill nodot ${licOf(u)==="none"?"slate":"info"}" title="${esc(u.tssaCertNumber?"TSSA cert "+u.tssaCertNumber:"")}">${licOf(u)==="none"?"No gas licence":esc(licOf(u))}</span><button class="btn ghost sm" aria-label="Edit">${icon("pencil","sm")}</button></div>
+    const c = el(`<div class="card" style="${u.active===false?"opacity:.55":""}"><div class="row">${avatar(u,"lg")}<div style="flex:1;min-width:0"><b>${esc(u.name)}</b><div class="hint">${esc(ROLE_LABELS[u.role]||u.role)} · ${esc(THEMES[u.trade]?.label||"—")}</div></div><span class="pill nodot ${licOf(u)==="none"?"slate":"info"}" title="${esc(hasTssa(u)?"TSSA cert "+tssaClean(u.tssaCertNumber):"")}">${licOf(u)==="none"?"No gas licence":esc(licOf(u))}</span><button class="btn ghost sm" aria-label="Edit">${icon("pencil","sm")}</button></div>
       ${[["electrical","Electrical"],["plumbing","Plumbing"]].map(([p,l])=>{ const x = tradeLicOf(u,p); return x?`<div class="hint mt" data-tradelic="${p}">${esc(l)} licence: ${esc(x.type||"—")} · ${esc(x.number||"—")}${x.expires?" · exp. "+esc(x.expires):""}${tradeLicIssue(u,p)?` <span class="pill bad">${esc(tradeLicIssue(u,p))}</span>`:""}</div>`:""; }).join("")}
       ${noFieldFlag(u)?`<div class="mt"><span class="pill ${[null,"gas"].includes(pathOfTrade(u.trade))?"bad":"slate"} incpill" data-nofieldpill>${esc(NO_FIELD_TXT)}${u.wasApprentice?" (was Apprentice)":""}</span></div>`:""}
-      ${!tssaOk(u)?`<div class="mt"><span class="pill bad incpill" data-notssa>TSSA certificate number missing — no gas jobs or gas safety records (R39)</span></div>`:""}
+      ${!tssaOk(u)?`<div class="mt"><span class="pill bad incpill" data-notssa>TSSA certificate number missing — no gas jobs${licOf(u)==="G3" ? "" : " or gas safety records"} (R39)</span></div>`:""}
       ${licOf(u)==="G3"?`<div class="hint mt" data-signoffs>G3 skills sign-offs (general supervision): ${esc(signOffText(u))}${legacySignOff(u)?` · <span style="color:var(--bad)">${esc(legacySignOff(u))}</span>`:""}</div>`:""}
       ${u.role==="solo"?`<div class="hint mt">Contractor registration: ${esc(u.contractorProvince||"—")} · ${esc(u.contractorRegNumber||"—")}</div>${soloEligible(u)?"":`<div class="mt"><span class="pill bad incpill">Solo gas work not allowed (R27): ${esc(soloWhy(u))}</span></div>`}`:""}
       <div class="row wrap mt">${creds||`<span class="hint">No licences on file.</span>`}</div>${u.active===false?`<div class="mt"><span class="pill slate">Deactivated</span></div>`:""}</div>`);
@@ -9071,26 +9118,36 @@ function renderTeam(){
 const credsOut = list=> list.filter(c=>c && String(c.name||"").trim()).map(c=>{ const o = Object.assign({}, c, {name:String(c.name).trim()}); delete o._g; delete o._k; if (!credType(o)) delete o.type; return o; });
 /* Review R39 W3: a credential is matched by the name + number it had when the form was opened. */
 const credKey = c=> String(c?.name||"").trim().toLowerCase()+"|"+credNum(c?.number);
+/* Review R39b W-C: the key of each row of a list = name + number + "#" + its place among the rows with that same name + number
+   (two rows with the same name and number are two keys, so removing one of them removes one). */
+const credKeys = list=>{ const n = {}; return list.map(c=>{ const k = credKey(c); n[k] = (n[k]||0)+1; return k+"#"+(n[k]-1); }); };
 /* Review R39 W3 (lost update): the form's credential changes are merged into the LATEST saved list (fresh) instead of replacing
    it — a credential added or changed on another device since the form was opened is kept. stored = the list when the form was
    opened; form = the form rows (_k = their key when opened; none = added in this form). Only rows changed, removed or added in
-   this form are written; the others stay as they are on the server. */
+   this form are written; the others stay as they are on the server. Each opened row is found in the latest list as the same row
+   unchanged, else by the same key. Review R39b W-B: a row changed in this form whose row is no longer on the server (removed or
+   renamed on another device) is NOT written back — it is counted in "lost" (the form says so). Returns {list, lost}. */
 function credsMerge(fresh, stored, form){
-  const out = objList(fresh).map(c=>Object.assign({}, c)), at = k=> out.findIndex(c=>credKey(c)===k);
-  const base = new Map(objList(stored).map(c=>[credKey(c), credsOut([Object.assign({}, c)])[0]]));
-  const kept = new Set(form.filter(c=>c._k && String(c.name||"").trim()).map(c=>c._k));
-  base.forEach((v, k)=>{ if (!kept.has(k)){ const i = at(k); if (i>=0) out.splice(i, 1); } });
-  form.forEach(c=>{ const o = credsOut([c])[0]; if (!o) return;
-    if (c._k){ if (JSON.stringify(o)===JSON.stringify(base.get(c._k))) return; const i = at(c._k); if (i>=0) out[i] = o; else out.push(o); }
-    else if (at(credKey(o))<0) out.push(o); });
-  return out;
+  const out = objList(fresh).map(c=>Object.assign({}, c)), cmp = c=> JSON.stringify(credsOut([Object.assign({}, c)])[0]||null);
+  const st = objList(stored), sk = credKeys(st), fk = credKeys(out), base = new Map(), where = new Map(), used = new Set();
+  st.forEach((c, i)=> base.set(sk[i], cmp(c)));
+  st.forEach((c, i)=>{ const f = out.findIndex((x, j)=> !used.has(j) && credKey(x)===credKey(c) && cmp(x)===base.get(sk[i])); if (f>=0){ used.add(f); where.set(sk[i], f); } });
+  sk.forEach(k=>{ if (where.has(k)) return; const f = fk.indexOf(k); if (f>=0 && !used.has(f)){ used.add(f); where.set(k, f); } });
+  const kept = new Set(form.filter(c=>c._k && String(c.name||"").trim()).map(c=>c._k)), drop = new Set(), repl = new Map(), adds = [];
+  let lost = 0;
+  sk.forEach(k=>{ if (!kept.has(k) && where.has(k)) drop.add(where.get(k)); });
+  form.forEach(c=>{ const o = credsOut([c])[0]; if (!o) return; const s = JSON.stringify(o);
+    if (c._k){ if (s===base.get(c._k)) return; if (where.has(c._k)) repl.set(where.get(c._k), o); else lost++; }
+    else { /* added here: not again if the same row is already there (an earlier try of this save arrived late) */
+      const f = out.findIndex((x, j)=> !used.has(j) && cmp(x)===s); if (f>=0) used.add(f); else adds.push(o); } });
+  return {list: out.flatMap((x, j)=> drop.has(j) ? [] : [repl.get(j) || x]).concat(adds), lost};
 }
 function userForm(u){
   /* R39 round: an older credential with no type gets the name guess pre-selected, marked "please check" (_g). Review R39 W3:
      the guess is saved only if the owner opened the credentials step (credsSeen) and saved. _k: see credsMerge. */
   const creds0 = objList(u?.credentials).map(c=>Object.assign({}, c));
-  const creds = creds0.map(c=>{ const x = Object.assign({}, c); /* deep copy: typing must not change the saved user until Save succeeds */
-    x._k = credKey(c); if (!credType(x)){ x.type = credGuessType(u, x); x._g = true; } return x; });
+  const k0 = credKeys(creds0), creds = creds0.map((c, i)=>{ const x = Object.assign({}, c); /* deep copy: typing must not change the saved user until Save succeeds */
+    x._k = k0[i]; if (!credType(x)){ x.type = credGuessType(u, x); x._g = true; } return x; });
   const fid = uid("uf"); let credsSeen = false;
   const b = el(`<form data-online>${modalHead(u?"Edit "+u.name:"Add person", u?"":"In the real app this sends a sign-in invite.")}
     <div class="fstep" data-title="Person and role"><div class="grid g2">
@@ -9122,7 +9179,8 @@ function userForm(u){
   drawC();
   $("#ac", b).addEventListener("click", ()=>{ creds.push({name:"", number:"", expires:""}); drawC(); });
   /* Round 17 (owner decision 5): sign-offs per task type {taskType, at, byId, byName}. Rows: all three filled, or empty. */
-  const soffs = objList(u?.skillsSignOffs).map(x=>({taskType:x.taskType||"", at:x.at||"", byId:x.byId||""}));
+  /* _o: the row as stored (review R39b S3: a kept row whose signer is not offered stays valid only while it is unchanged). */
+  const soffs = objList(u?.skillsSignOffs).map(x=>({taskType:x.taskType||"", at:x.at||"", byId:x.byId||"", _o:{taskType:x.taskType||"", at:x.at||"", byId:x.byId||""}}));
   const signers = activeUsers().filter(x=>hasLic(x,"G2") && tssaOk(x) /* R39 */ && x.id!==u?.id);
   const drawS = ()=>{ const box = $("[data-soffs]", b); box.innerHTML = ""; if (!soffs.length) box.innerHTML = `<div class="hint">None recorded.</div>`;
     soffs.forEach((x,i)=>{ const r = el(`<div class="grid g3" style="align-items:end" data-soff><div class="field"><label>Task type</label><select data-k="taskType"><option value="">Choose…</option>${Object.entries(G3_TASKS).map(([k,l])=>`<option value="${k}" ${x.taskType===k?"selected":""}>${esc(l)}</option>`).join("")}</select></div><div class="field"><label>Date signed</label><input type="date" data-k="at" value="${esc(x.at)}"></div><div class="field"><label>Signed by (G2 / G1)</label><div class="row"><select data-k="byId"><option value="">Choose…</option>${x.byId && !signers.some(y=>y.id===x.byId)?`<option value="${esc(x.byId)}" selected>${esc(userById(x.byId)?.name||x.byId)} — ${signerNoTssa(x) && userById(x.byId).active!==false && hasLic(userById(x.byId),"G2") ? SIGNER_NO_TSSA+" (kept: signed before R39)" : "not an active G2/G1"}</option>`:""}${signers.map(y=>`<option value="${esc(y.id)}" ${x.byId===y.id?"selected":""}>${esc(userLabel(y))}</option>`).join("")}</select><button type="button" class="btn ghost sm" aria-label="Remove sign-off">${icon("x","sm")}</button></div></div></div>`);
@@ -9163,6 +9221,10 @@ function userForm(u){
     if (b.gasLicence.value==="G3"){
       const rows = $$("[data-soff]", b), badI = soffs.findIndex(x=> (x.taskType||x.at||x.byId) && !(g3TaskOk(x.taskType) && dFromKey(x.at) && x.byId));
       if (badI>=0){ const r = rows[badI], x = soffs[badI]; fieldErr($(`[data-k="${!g3TaskOk(x.taskType)?"taskType":!dFromKey(x.at)?"at":"byId"}"]`, r), "Skills sign-off: choose the task type, the date and who signed it — or remove the row."); return; }
+      /* Review R39b S3 (Claude's choice): a changed row (task type, date or signer) is a NEW sign-off — its signer must be an
+         active G2/G1 with a TSSA number (signers). Only an unchanged kept row may keep a signer who is not offered now. */
+      const newBad = soffs.findIndex(x=> x.byId && !signers.some(y=>y.id===x.byId) && !(x._o && x._o.taskType===x.taskType && x._o.at===x.at && x._o.byId===x.byId));
+      if (newBad>=0){ fieldErr($('[data-k="byId"]', rows[newBad]), `Skills sign-off: this row was changed, so it counts as a new sign-off — choose who signed it from the list (an active G2 or G1 with a TSSA number, R39), or undo the change.`); return; }
       const dup = soffs.filter(x=>g3TaskOk(x.taskType)).map(x=>x.taskType).find((k,i,a)=>a.indexOf(k)!==i);
       if (dup){ fieldErr(rows.map(r=>$('[data-k="taskType"]', r)).filter(x=>x.value===dup)[1], `Skills sign-off: “${G3_TASKS[dup]}” is listed twice. Keep one row per task type.`); return; }
     }
@@ -9177,6 +9239,9 @@ function userForm(u){
       return false;
     };
     if (!(await soloCheck(d))) return;
+    /* Review R39b W-B: rows changed here but removed / renamed on another device (not written back). */
+    let credLost = 0;
+    const savedMsg = ()=> credLost ? toast(`Saved. ${credLost>1?credLost+" credentials were":"A credential was"} changed or removed on another device — open the form again and check it.`, "bad", 8000) : toast("Saved.");
     if (u){
       const base0 = Object.assign({}, open0, {credentials: credsSeen ? stored0 : open0.credentials});
       const touched = Object.keys(d).filter(k=> JSON.stringify(d[k])!==JSON.stringify(base0[k]));
@@ -9187,7 +9252,7 @@ function userForm(u){
       if (!snap || !snap.exists){ toast("This person's record no longer exists.","bad"); return; }
       const fresh = snap.data() || {};
       const patch = {}; touched.forEach(k=> patch[k] = d[k]);
-      if ("credentials" in patch) patch.credentials = credsMerge(fresh.credentials, creds0, creds); /* W3: merge, never replace */
+      if ("credentials" in patch){ const m = credsMerge(fresh.credentials, creds0, creds); patch.credentials = m.list; credLost = m.lost; } /* W3: merge, never replace */
       /* R29: an old apprentice record is saved with its new role (technician) and licence. */
       if (u.wasApprentice){ patch.role = d.role; patch.gasLicence = d.gasLicence; }
       /* Turning an account back on also clears the "duplicate setup owner" marker. */
@@ -9199,14 +9264,14 @@ function userForm(u){
       Object.keys(u).forEach(k=>{ if (k!=="id") delete u[k]; });
       Object.assign(u, fresh, patch); normalizeUser(u);
       /* If you edited the person you're viewing as, keep the role in step (or pick someone else if deactivated). */
-      if (u.id===S.userId){ closeOverlay(); toast("Saved."); if (u.active===false || !ROLE_LABELS[u.role]) restoreUser(); else { S.role = u.role; lsSet("sr_role", u.role); render(); } return; }
+      if (u.id===S.userId){ closeOverlay(); savedMsg(); if (u.active===false || !ROLE_LABELS[u.role]) restoreUser(); else { S.role = u.role; lsSet("sr_role", u.role); render(); } return; }
     }
     else { d.active = true; d.createdAt = now();
       /* W4: one id per form, kept across retries (a late first try is found, never a second person). */
       const cr = await createOnce(b, "user", "user", "users", d, false, true, {newerMsg:lateAdminMsg("person")}); if (!cr.ok) return;
       if (!userById(cr.id)){ const nu = Object.assign({id:cr.id}, cr.existed && cr.data ? cr.data : d); normalizeUser(nu); S.users.push(nu); }
       if (cr.diff?.length) return; }
-    closeOverlay(); toast("Saved."); render();
+    closeOverlay(); savedMsg(); render();
   });
 }
 
@@ -9700,7 +9765,9 @@ function tasksCard(j, compact){
   const list = $(".tlist", card);
   if (j.canceled) list.appendChild(cancelInfoEl(j));
   if (!todo.length) list.appendChild(el(`<div class="tempty">${can.editJob(j)?"Add tasks below or pick a template.":isTech&&techCanAddTasks()?"Nothing from the office. Add your own tasks below, or record what you did under “Work done”.":"Nothing from the office. Record what you did under “Work done”."}</div>`));
-  if (!todo.length && can2.cancel(j)){
+  /* Owner rule R39c: a started gas job — the cancel button is replaced by the reason for someone below G2 (or without a number). */
+  if (can2.cancel(j) && !cancelLicOk(j)) list.appendChild(el(`<div class="hint" data-cancelg2 style="margin-bottom:6px">${icon("lock","sm")} ${esc(CANCEL_G2_MSG)}</div>`));
+  else if (!todo.length && can2.cancel(j)){
     const two = el(`<div class="twobtn"><button type="button" class="btn primary" id="adw">${icon("pencil","sm")} Add work details</button><button type="button" class="btn danger" id="jcx">${icon("x","sm")} Job canceled</button></div>`);
     $("#adw", two).addEventListener("click", ()=>{ const i = $(".worklog input", card); if (i){ i.scrollIntoView({block:"center"}); i.focus({preventScroll:true}); } });
     $("#jcx", two).addEventListener("click", ()=>cancelJobForm(j));
@@ -9886,6 +9953,7 @@ function cancelInfoEl(j){
 }
 /* edit=true: change the saved cancel record (status is not changed; the earlier version goes to history). */
 function cancelJobForm(j, edit){
+  if (!edit && !cancelLicOk(j)){ toast(CANCEL_G2_MSG, "bad"); return; } /* owner rule R39c */
   const c0 = edit ? (j.canceled||{}) : {}, lv0 = c0.leave||{};
   /* Only a person who was on site can make the statements (round 14d). Re-checked after the fresh read on save. */
   let may = canStateCancel(j, edit ? c0 : {byId:S.userId});
@@ -9955,6 +10023,8 @@ function cancelJobForm(j, edit){
     }
     /* Fresh red tags and job records too: "no work recorded" must be true now, not when the form was opened. */
     if (!(await freshWork(j))) return;
+    /* Owner rule R39c: the job may have started since the form was opened — checked on the fresh job, records and person. */
+    if (!edit){ if (!(await freshHzReports())) return; if (!cancelLicOk(j)){ toast(CANCEL_G2_MSG+" Nothing was saved.", "bad"); return; } }
     /* PZ3: checked again on the fresh job (and the person re-read at the start of the save — requireMe). */
     if (unsafeNo()){ sync(); toast(`“Left unsafe”: ${PZ_G2_MSG} — nothing was saved.`, "bad"); return; }
     { const mayBefore = may; may = canStateCancel(j, edit ? j.canceled : {byId:S.userId});
@@ -10249,7 +10319,7 @@ function pauseBox(j){
     <div><b>Left in this state:</b> ${esc(PAUSE_SITES[p.site]||"not recorded")}${noTag?` — <b data-pznotag>open red tag not recorded yet</b>`:""}</div>
     <div style="white-space:pre-wrap"><b>Handover note:</b> ${esc(p.note||"—")}</div>
     <div class="tiny faint">${esc(p.by||"")} · paused ${esc(fmtDate(p.at))} (${pauseDays(p)} day(s))${p.handAt?` · handed over ${esc(fmtDate(p.handAt))}`:""}${pauseLate(p)?` · paused more than ${PZ_LATE_DAYS} days (the office gets a notice)`:""}</div></div></div>`);
-    if (noTag && (can.redTag() || g3Reporter(j)) && (gasRules(j) || rtStartAny(j))){
+    if (noTag && ((can.redTag() && (gasRules(j) || rtStartAny(j))) || g3Reporter(j))){
       const r = el(`<button type="button" class="btn sm danger solid" data-pztag>${icon("tag","sm")} ${can.redTag()?"Record the red tag":"Report hazard to my supervisor"}</button>`);
       r.addEventListener("click", ()=>hazardForm(j)); $("div", x).appendChild(el(`<div class="actionbar" style="margin-top:6px"></div>`)).appendChild(r);
     }
@@ -10380,7 +10450,7 @@ function pauseJobForm(j){
       if (isPaused(cur)) return `${cur.refNumber||j.refNumber} is already paused (by ${cur.paused.by||"someone"}, ${fmtDate(cur.paused.at)}). Nothing was changed.`;
       if (!pzOpen(cur)) return `${cur.refNumber||j.refNumber} was changed on another device (now ${STATUS[cur.status]?.label||cur.status}${cur.canceled?", canceled":""}). Nothing was saved.`;
       if (!canPause(cur)) return g3NoDecide(cur) ? PZ_G2_MSG+" — nothing was saved." : "This job can no longer be paused by you (reassigned, or your role changed). Nothing was saved.";
-      if (site0 && !pzSiteOk(cur)) return gasRules(cur) && !tssaOk(me()) ? TSSA_MSG+" Nothing was saved." : `The site state needs a licence that fits this job (yours no longer does). Nothing was saved.`;
+      if (site0 && !pzSiteOk(cur)) return gasRules(cur) && !tssaOk(me()) ? tssaMsg(me())+" Nothing was saved." : `The site state needs a licence that fits this job (yours no longer does). Nothing was saved.`;
       st0 = cur.status;
       /* S3 (review PZ5): st = the status at the pause (shown in a "paused" line written later). */
       paused = {at, op, by:who?.name||"", byId:who?.id||null, reason, reasonNote, note:note0, site:site0, schedAt:cur.scheduledAt||null, tab, handAt:null, nv:PZ_NOTE_V, st:cur.status};
@@ -10403,7 +10473,7 @@ function pauseJobForm(j){
     toast(`Paused. ${j.refNumber} stays ${forOther ? "assigned to "+(tech?.name||"the technician") : "yours"} — tap “Resume” to continue.`+(left.length?` Not sent yet: ${pzUnsentText(left)} — it shows on the job until it arrives.`:"")+(pn.ok?"":" The office notice is not sent yet — it is tried again."), left.length||!pn.ok?"bad":undefined);
     render();
     /* Red tag / left unsafe: the existing red tag page (G2+) or hazard report (G3) — their own rules and notices. */
-    if ((site==="redtag" || site==="unsafe") && !pauseTagOpen(j) && (can.redTag() || g3Reporter(j)) && (gasRules(j) || rtStartAny(j))) hazardForm(j);
+    if ((site==="redtag" || site==="unsafe") && !pauseTagOpen(j) && ((can.redTag() && (gasRules(j) || rtStartAny(j))) || g3Reporter(j))) hazardForm(j);
     else if (site==="redtag" || site==="unsafe") toast(pauseTagOpen(j) ? "An open red tag on this job / appliance is already recorded." : "A G2 or G1 must record the red tag — tell your supervisor now.", pauseTagOpen(j)?undefined:"bad");
   }));
 }
@@ -11662,13 +11732,13 @@ function calEvEl(it, place){
   const j = it.j, v = it.v, t = userById(v.technicianId), cv = custView(j);
   const drag = !it.sup && calCanDrag(j);
   const hz = jobHazards(j).length, miss = supMissing(v);
-  const flagWhy = [miss?g3SupIssue(v):"", hz?"open red tag":""].filter(Boolean).join(", ");
+  const flagWhy = [miss?g3SupIssue(v):"", hz?"open red tag":"", jobTechNoTssa(v)?ASSIGN_NO_TSSA.toLowerCase():""].filter(Boolean).join(", ");
   const st = isClosed(j) ? "slate" : (STATUS[j.status]?.c || "info");
   const end = endIso(v.scheduledAt, durOf(v));
   const label = `${j.refNumber}, ${pathLabel(jobPath(j))} path, ${fmtTime(v.scheduledAt)} to ${fmtTime(end)}, ${cv.name||"no customer"}, ${it.sup ? "you supervise "+(t?.name||"") : (t?.name||"unassigned")}${isPaused(j)?", paused":""}${flagWhy?", "+flagWhy:""}`;
   const style = place ? `top:${place.top}px;height:${place.h}px;left:calc(${place.left}% + 2px);width:calc(${place.w}% - 4px);` : "";
   return el(`<div class="cev${it.sup?" sup":""}${isClosed(j)?" closed":""}${flagWhy?" flag":""}${CAL_PENDING.has(j.id)?" pending":""}" data-id="${esc(j.id)}" ${drag?"data-drag":""} ${it.sup?"data-sup":""} tabindex="0" role="button" aria-label="${esc(label)}" title="${esc(label)}" style="--c:var(--${st});${style}">
-    <b>${esc(j.refNumber)}${pathBadge(j)}</b><span>${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(end))}${isPaused(j)?" · Paused":""}</span><span>${esc(cv.name)}</span>${it.sup?`<span>Supervising ${esc(t?.name||"")}</span>`:gasLicRules(j)&&v.supervisorId?`<span>Sup.: ${esc(firstName(userById(v.supervisorId)?.name))}</span>`:""}
+    <b>${esc(j.refNumber)}${pathBadge(j)}</b><span>${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(end))}${isPaused(j)?" · Paused":""}</span><span>${esc(cv.name)}</span>${jobTechNoTssa(v)?`<span data-technotssa style="color:var(--bad);font-weight:650">No TSSA no. — reassign</span>`:""}${it.sup?`<span>Supervising ${esc(t?.name||"")}</span>`:gasLicRules(j)&&v.supervisorId?`<span>Sup.: ${esc(firstName(userById(v.supervisorId)?.name))}</span>`:""}
     ${drag && place ? `<span class="crs" data-rs aria-hidden="true"></span>` : ""}</div>`);
 }
 /* Side-by-side layout for overlapping jobs in one column. */
