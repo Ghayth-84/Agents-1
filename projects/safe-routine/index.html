@@ -19,6 +19,7 @@
   --bg:#f3f5f9; --surface:#ffffff; --surface2:#eef1f6; --surface3:#e5e9f1;
   --border:#dde2ec; --text:#0f1b2e; --text-dim:#5a6579; --text-faint:#8a94a7;
   --ok:#14804a; --warn:#b26a00; --bad:#c62f1e; --info:#1f74db; --violet:#6d4fd8; --slate:#5a6579;
+  --teal:#0b7f86; /* CAL1: calendar "In review" colour (CAL_ST_C) */
   --shadow:0 1px 2px rgba(15,27,46,.06), 0 4px 16px rgba(15,27,46,.06);
   --shadow-lg:0 12px 40px rgba(8,16,34,.22);
   --radius:14px; --radius-sm:10px;
@@ -29,7 +30,7 @@
   :root:not([data-theme="light"]){
     --bg:#0a111e; --surface:#111a2b; --surface2:#162236; --surface3:#1c2a42;
     --border:#243350; --text:#e9eef7; --text-dim:#9aa7bf; --text-faint:#6f7d97;
-    --ok:#3ccf8a; --warn:#f0a83c; --bad:#ff6b57; --info:#5aa9ff; --violet:#a28bff; --slate:#9aa7bf;
+    --ok:#3ccf8a; --warn:#f0a83c; --bad:#ff6b57; --info:#5aa9ff; --violet:#a28bff; --slate:#9aa7bf; --teal:#2cc4c9;
     --shadow:0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.25);
     color-scheme:dark;
   }
@@ -37,7 +38,7 @@
 :root[data-theme="dark"]{
   --bg:#0a111e; --surface:#111a2b; --surface2:#162236; --surface3:#1c2a42;
   --border:#243350; --text:#e9eef7; --text-dim:#9aa7bf; --text-faint:#6f7d97;
-  --ok:#3ccf8a; --warn:#f0a83c; --bad:#ff6b57; --info:#5aa9ff; --violet:#a28bff; --slate:#9aa7bf;
+  --ok:#3ccf8a; --warn:#f0a83c; --bad:#ff6b57; --info:#5aa9ff; --violet:#a28bff; --slate:#9aa7bf; --teal:#2cc4c9;
   --shadow:0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.25);
   color-scheme:dark;
 }
@@ -649,7 +650,23 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 .cev{position:absolute; z-index:1; border-radius:8px; padding:3px 6px; font-size:11.5px; line-height:1.25; overflow:hidden; background:color-mix(in srgb, var(--c,var(--info)) 16%, var(--surface)); border:1px solid color-mix(in srgb, var(--c,var(--info)) 45%, transparent); border-left:4px solid var(--c,var(--info)); color:var(--text); cursor:pointer; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; box-sizing:border-box}
 .cev b{font-family:"JetBrains Mono",monospace; font-size:11px}
 .cev span{display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
-.cev.closed{opacity:.55}
+.cev.closed{opacity:.7} /* CAL1: was .55 — the text on a closed box was below 4.5:1 */
+/* CAL1: status word with a coloured dot on the first line of each box (ellipsis, never wider than the box). */
+.cev .cst{display:inline; margin-left:5px; font-weight:650; font-size:10.5px}
+.cdot{display:inline-block; flex:none; width:7px; height:7px; border-radius:50%; background:var(--c,var(--info)); margin-right:3px; vertical-align:1px}
+.cev.flag .cevh{padding-right:14px}
+/* CAL1: colour key above the calendar (tap the header to hide / show). */
+.calkey{flex:none; font-size:11.5px; color:var(--text-dim); display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; min-width:0}
+.calkeyh{border:0; background:none; padding:2px 0; font:inherit; font-weight:700; color:var(--text-dim); cursor:pointer; display:inline-flex; align-items:center; gap:3px}
+.calkeyh svg{transition:none; transform:rotate(90deg)}
+.calkey.off .calkeyh svg{transform:none}
+.calkeyb{display:contents}
+.calkey .ck{display:inline-flex; align-items:center; white-space:nowrap; color:var(--text)}
+.calkey .ckflag{display:inline-flex; align-items:center; justify-content:center; width:14px; height:14px; border-radius:50%; background:var(--bad); color:#fff; font-size:10px; font-weight:800; font-style:normal; margin-right:4px}
+.calkey .ckbox{display:inline-block; width:16px; height:11px; border-radius:3px; margin-right:4px; border:1px solid var(--slate); background:color-mix(in srgb, var(--slate) 16%, var(--surface))}
+.calkey .ckbox.dash{border-style:dashed; border-color:var(--violet)}
+.calkey .ckbox.fade{opacity:.7}
+.cmd .mch.sup{border-left-style:dashed}
 .cev.sup{border-style:dashed; background:repeating-linear-gradient(135deg, color-mix(in srgb, var(--violet) 10%, var(--surface)) 0 6px, var(--surface) 6px 12px); --c:var(--violet)}
 .cev.flag::after{content:"!"; position:absolute; top:2px; right:4px; width:15px; height:15px; border-radius:50%; background:var(--bad); color:#fff; font-size:10.5px; font-weight:800; display:flex; align-items:center; justify-content:center}
 .cev.pending{opacity:.7; outline:2px dashed var(--primary)}
@@ -12370,6 +12387,28 @@ function calMoveSave(j, target, opts){
 }
 
 /* ---- calendar screen ---- */
+/* CAL1: the ONE status -> colour map for the calendar (boxes, month lines and the colour key), so they cannot disagree.
+   Every status has its own colour; the status word (STATUS[..].label) is always shown too, so colour is never the only sign. */
+const CAL_ST_C = {assigned:"slate", en_route:"info", arrived:"violet", working:"warn", completion_review:"teal", completed:"ok"};
+const calStC = s=> CAL_ST_C[s] || "slate";
+const calStLabel = s=> STATUS[s]?.label || String(s||"");
+const CAL_KEY_LS = "sr_calkey_hidden";
+const calStDot = s=> `<span class="cst" data-cst="${esc(s)}"><i class="cdot" aria-hidden="true"></i>${esc(calStLabel(s))}</span>`;
+/* Colour key above Day / Week / Month (List has no colours). Hidden or shown per device (localStorage; works without it). */
+function calKeyEl(c){
+  if (c.view==="list") return null;
+  const off = lsGet(CAL_KEY_LS)==="1", boxes = c.view!=="month";
+  const k = el(`<div class="calkey${off?" off":""}" data-calkey>
+    <button type="button" class="calkeyh" data-calkeyt aria-expanded="${!off}" aria-controls="calKeyBody">${icon("chev","sm")}Colour key</button>
+    <div class="calkeyb" id="calKeyBody" ${off?"hidden":""}>${STATUSES.map(s=>`<span class="ck" data-ckst="${esc(s)}" style="--c:var(--${calStC(s)})"><i class="cdot" aria-hidden="true"></i>${esc(calStLabel(s))}</span>`).join("")}${boxes?`<span class="ck" data-ckm="flag"><i class="ckflag" aria-hidden="true">!</i>Needs attention</span>`:""}<span class="ck" data-ckm="sup"><i class="ckbox dash" aria-hidden="true"></i>Dashed = you supervise</span>${boxes?`<span class="ck" data-ckm="closed"><i class="ckbox fade" aria-hidden="true"></i>Faded = closed</span>`:""}</div>
+  </div>`);
+  $("[data-calkeyt]", k).addEventListener("click", ()=>{
+    const hide = !k.classList.contains("off");
+    k.classList.toggle("off", hide); $("#calKeyBody", k).hidden = hide; $("[data-calkeyt]", k).setAttribute("aria-expanded", String(!hide));
+    if (hide) lsSet(CAL_KEY_LS, "1"); else lsRemove(CAL_KEY_LS);
+  });
+  return k;
+}
 const calIsPhone = ()=> !!window.matchMedia && matchMedia("(max-width:860px)").matches;
 const calPph = ()=> calIsPhone() ? 44 : 48;
 function calState(){
@@ -12466,6 +12505,7 @@ function renderCalendar0(){
   const wrap = el(`<div class="calpage" data-view="${esc(c.view)}"></div>`);
   wrap.appendChild(calToolbar(c, lanes, phone));
   wrap.appendChild(el(`<div class="calnote" title="${esc(calScopeText()+" "+PRIVACY_NOTE)}">${icon("lock","sm")}<span>${esc(calScopeText())} ${esc(PRIVACY_NOTE)}</span></div>`));
+  const key = calKeyEl(c); if (key) wrap.appendChild(key);
   const main = el(`<div class="calmain"></div>`);
   const tray = (c.view==="day" || c.view==="week") ? calTrayEl() : null;
   if (tray) main.appendChild(tray);
@@ -12543,12 +12583,12 @@ function calEvEl(it, place){
   const drag = !it.sup && calCanDrag(j);
   const hz = jobHazards(j).length, miss = supMissing(v);
   const flagWhy = [miss?g3SupIssue(v):"", hz?"open red tag":"", jobTechNoTssa(v)?ASSIGN_NO_TSSA.toLowerCase():""].filter(Boolean).join(", ");
-  const st = isClosed(j) ? "slate" : (STATUS[j.status]?.c || "info");
+  const st = calStC(j.status);
   const end = endIso(v.scheduledAt, durOf(v));
-  const label = `${j.refNumber}, ${pathLabel(jobPath(j))} path, ${fmtTime(v.scheduledAt)} to ${fmtTime(end)}, ${cv.name||"no customer"}, ${it.sup ? "you supervise "+(t?.name||"") : (t?.name||"unassigned")}${isPaused(j)?", paused":""}${flagWhy?", "+flagWhy:""}`;
+  const label = `${j.refNumber}, ${pathLabel(jobPath(j))} path, ${fmtTime(v.scheduledAt)} to ${fmtTime(end)}, ${calStLabel(j.status)}, ${cv.name||"no customer"}, ${it.sup ? "you supervise "+(t?.name||"") : (t?.name||"unassigned")}${isPaused(j)?", paused":""}${flagWhy?", "+flagWhy:""}`;
   const style = place ? `top:${place.top}px;height:${place.h}px;left:calc(${place.left}% + 2px);width:calc(${place.w}% - 4px);` : "";
   return el(`<div class="cev${it.sup?" sup":""}${isClosed(j)?" closed":""}${flagWhy?" flag":""}${CAL_PENDING.has(j.id)?" pending":""}" data-id="${esc(j.id)}" ${drag?"data-drag":""} ${it.sup?"data-sup":""} tabindex="0" role="button" aria-label="${esc(label)}" title="${esc(label)}" style="--c:var(--${st});${style}">
-    <b>${esc(j.refNumber)}${pathBadge(j)}</b><span>${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(end))}${isPaused(j)?" · Paused":""}</span><span>${esc(cv.name)}</span>${jobTechNoTssa(v)?`<span data-technotssa style="color:var(--bad);font-weight:650">No TSSA no. — reassign</span>`:""}${it.sup?`<span>Supervising ${esc(t?.name||"")}</span>`:gasLicRules(j)&&v.supervisorId?`<span>Sup.: ${esc(firstName(userById(v.supervisorId)?.name))}</span>`:""}
+    <span class="cevh"><b>${esc(j.refNumber)}${pathBadge(j)}</b>${calStDot(j.status)}</span><span>${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(end))}${isPaused(j)?" · Paused":""}</span><span>${esc(cv.name)}</span>${jobTechNoTssa(v)?`<span data-technotssa style="color:var(--bad);font-weight:650">No TSSA no. — reassign</span>`:""}${it.sup?`<span>Supervising ${esc(t?.name||"")}</span>`:gasLicRules(j)&&v.supervisorId?`<span>Sup.: ${esc(firstName(userById(v.supervisorId)?.name))}</span>`:""}
     ${drag && place ? `<span class="crs" data-rs aria-hidden="true"></span>` : ""}</div>`);
 }
 /* Side-by-side layout for overlapping jobs in one column. */
@@ -12607,7 +12647,7 @@ function calMonthEl(c, lanes, phone){
   for (let i=0; i<42; i++){
     const dd = addDays(start, i), k = dKey(dd), list = (byDay.get(k)||[]).sort((a,b)=>ts(a.v.scheduledAt)-ts(b.v.scheduledAt));
     const max = phone ? 2 : 3;
-    const cell = el(`<button type="button" class="cmd${dd.getMonth()!==d.getMonth()?" out":""}${k===today?" today":""}" data-day="${k}" aria-label="${esc(dd.toDateString()+", "+list.length+" job(s). Open the day.")}"><span class="dn">${dd.getDate()}</span>${list.slice(0,max).map(it=>`<span class="mch" style="--c:var(--${it.un?"warn":it.sup?"violet":STATUS[it.j.status]?.c||"info"})">${esc(fmtTime(it.v.scheduledAt))} ${esc(it.j.refNumber)} ${pathBadge(it.j)}</span>`).join("")}${list.length>max?`<span class="more">+${list.length-max} more</span>`:""}</button>`);
+    const cell = el(`<button type="button" class="cmd${dd.getMonth()!==d.getMonth()?" out":""}${k===today?" today":""}" data-day="${k}" aria-label="${esc(dd.toDateString()+", "+list.length+" job(s). Open the day.")}"><span class="dn">${dd.getDate()}</span>${list.slice(0,max).map(it=>`<span class="mch${it.sup?" sup":""}" style="--c:var(--${it.un?"warn":calStC(it.j.status)})" title="${esc(calStLabel(it.j.status)+(it.sup?" · you supervise":it.un?" · unassigned":""))}">${esc(fmtTime(it.v.scheduledAt))} ${esc(it.j.refNumber)} ${pathBadge(it.j)}</span>`).join("")}${list.length>max?`<span class="more">+${list.length-max} more</span>`:""}</button>`);
     g.appendChild(cell);
   }
   return g;
