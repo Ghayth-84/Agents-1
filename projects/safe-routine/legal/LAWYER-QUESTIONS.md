@@ -65,6 +65,12 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   a contract for "comparable" protection (PIPEDA Sch. 1, 4.1.3).
 - Lawyer's answer:
 
+**A7. App name and icon (trademark)**
+- Q: Before publishing in the app stores, is the name "SafeRoutine" and the new app icon free to use in Canada (and the
+  US, if the app is offered there)? Should the owner do a trademark search and register the name/icon?
+- What we know: nothing checked yet. The icon is our own design (no TSSA/CSA or other company logos).
+- Lawyer's answer:
+
 ---
 
 ## B. Customer privacy (PIPEDA)
@@ -329,6 +335,7 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-07: A7 added (app name and icon, trademark).
 - 2026-12-07: B9b added (data in Canada, Firebase).
 - 2026-12-07: D3 added (team messages).
 - 2026-12-06: G1–G7 added (inventory and refrigerant records, from the inventory research).
