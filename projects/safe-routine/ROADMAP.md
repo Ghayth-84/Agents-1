@@ -493,6 +493,23 @@ show in the office so the management will know."
   - Status changes by the technician (On site, readings) are refused on a job that is canceled or closed.
   - Unassigned job that has started (rare): the office must assign it first (gas and non-gas), as built.
 
+## The app is also a reminder (owner principle, Dec 2026)
+- Owner: "this app should work as a reminder also — when closing a job we need to check the leak test or clean the
+  place, etc."
+- Today (checked in the code): each trade has a closing checklist (gas: safety limits, venting/combustion air,
+  CO alarm, "left in safe operating condition"; plumbing: no leaks; electrical: polarity, GFCI/AFCI). The leak test
+  is its own step on gas jobs. "Work area left clean" exists ONLY for no-licence trades — gas, plumbing and electrical
+  jobs have no clean-up reminder.
+- Plan (small, after the calendar fix):
+  1. Add "Work area cleaned up" to every trade's closing checklist (a reminder: it can be skipped with a reason; it
+     is not a code rule).
+  2. Company reminders: the owner can add his own closing items per trade (e.g. "Photos after the work",
+     "Explain the work to the customer", "Thermostat set back"), and choose for each one: reminder only, or must be
+     ticked to submit. These are company habits, never presented as TSSA/CSA rules.
+  3. The closing screen shows what is still open in one list before "Submit for review", so nothing is forgotten.
+- Safety items that come from the codes stay as they are and keep their "Not checked" status in CODE-RULES until the
+  owner approves them. No new code rule is invented here.
+
 ## Calendar colours are not clear (owner, Dec 2026) — small fix right after R39d
 - Owner: when he opens the calendar for a technician he sees colours (orange, grey, blue...) and does not know what
   they mean. His idea: every 5 seconds the box changes to show the status ("in progress" etc.).
