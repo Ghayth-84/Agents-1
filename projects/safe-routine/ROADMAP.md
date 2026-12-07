@@ -374,7 +374,15 @@ show in the office so the management will know."
     So: a join request must be accepted by the current members; when someone joins, every member sees a "Steve
     joined the chat" notice that must be closed (X) before that member can send again in that chat.
   - Claude: the same blocking notice when someone leaves or is removed ("Steve left the chat").
-- Not decided yet (ask before building): team group chats, photos in messages, read receipts.
+  - Owner chose (Claude's recommendations):
+    - A join request needs ALL current members to accept; if one says no, the person does not join.
+    - A new member sees only messages from the moment he joined (job chats: people on the job see the whole chat).
+    - After hours: messages always arrive, but with no sound for someone off shift; the sender sees "X is off shift"
+      and can tap "Urgent" to alert anyway (logged). Each company sets its working hours.
+    - Danger words in a private chat: the app asks the sender ("This sounds like a safety problem") with buttons
+      "Send hazard report" / "Share this message with the office". Nothing is shared without the sender's tap.
+  - Still to decide when building: photos in messages, "seen" marks, announcement channel, how long messages are kept
+    (lawyer D3), and how a request to join a group is found (invite link vs list of groups).
 
 ## TSSA number required for gas technicians (owner, Dec 2026) — build after the Pause fix rounds
 - Owner: "Gas technicians cannot work without TSSA number." See CODE-RULES R39.
