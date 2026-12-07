@@ -402,6 +402,18 @@ show in the office so the management will know."
     30 minutes to phone him.
   - Unassigned job: the office cancels directly (no technician to confirm).
   - Build: next fix round, after review R39c.
+- Fix round R39c done (commit 4a5bdaf). Claude's choices after review R39c (follow the owner's answers above):
+  - Who cancels a started gas job assigned to a G3: through the office cancel request; the G2/G1 on the job or the
+    supervisor answers (owner answer above). A G3 cannot pick "worked on it partly" on a gas job (new or edit).
+  - "Started" (Claude's definition, safety first): the job ever reached On site (an undone On site still counts), or
+    any field record, note, help request or photo; a note with unknown author counts. A pause set by the office on
+    a job nobody touched does not count.
+  - A hazard report alone does NOT switch gas rules on for a job without gas rules (it is a warning; it must not
+    block a plumber or electrician on his own job). A G2/G1 red tag still does.
+  - An office person without a gas licence cannot change the "state left in" of a gas cancel record.
+  - "Any role" in the approve / send back rules means the licence rule applies to office roles too; who may see the
+    review queue is unchanged.
+  - A dispatcher counts as "in scope" for hazard reports (owner: any job in their scope).
 
 ## Before publishing
 See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms of Use + lawyer, real login/server).
