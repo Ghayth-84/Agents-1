@@ -675,3 +675,10 @@ show in the office so the management will know."
 
 ## Before publishing
 See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms of Use + lawyer, real login/server).
+
+## App icon (owner, Dec 2026)
+- Owner: the icon must show, in this order: 1) the technician's personal safety (most important), 2) safety of the
+  equipment, the company and the management, 3) the app is also a reminder (checklists, closing reminders).
+- Claude: one small icon can carry 2 ideas at most. Shield = protection (technician, equipment, company);
+  checklist / tick = routine and reminders. Concepts in `icon/` (SVG). Not final until the owner picks one.
+- Before publishing: name and icon trademark check (LAWYER-QUESTIONS A7). No TSSA/CSA or other logos.
