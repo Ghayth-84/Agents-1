@@ -391,6 +391,19 @@ show in the office so the management will know."
       "Send hazard report" / "Share this message with the office". Nothing is shared without the sender's tap.
   - Still to decide when building: photos in messages, "seen" marks, announcement channel, how long messages are kept
     (lawyer D3). Status dots show when a worker is active: listed for the lawyer (D3).
+  - Best-chat research (Dec 2026, search summaries only, many claims vendor marketing; report in session scratchpad
+    chat_best_features.md). Claude's proposal — OWNER TO APPROVE:
+    - First version: send-status ticks with a "waiting" clock (offline queue visible); voice notes with a big
+      hold-to-talk button; photo/video with simple drawing (arrow, circle); Urgent message that repeats the alert until
+      read (only owner/supervisor/dispatcher may send it, every use logged); "Acknowledge required" messages ("I read
+      and understood" + who has not); reply/quote and @mention; pin in job chats (address notes, gate code, shut-off);
+      search.
+    - Next version: voice-note transcription + translation (always show the original, "machine translated" mark;
+      Arabic support to check; lawyer first); push-to-talk channel; scheduled and silent send; SOS / lone-worker alert
+      with location (lawyer and owner rules first).
+    - Avoid: disappearing messages and unsend; end-to-end encryption (would block the records request; use normal
+      encryption in transit and at rest instead); forwarding/sharing to outside apps (forward inside the app only,
+      labelled "Forwarded"); a thumbs-up reaction counting as an acknowledgement.
 
 ## TSSA number required for gas technicians (owner, Dec 2026) — build after the Pause fix rounds
 - Owner: "Gas technicians cannot work without TSSA number." See CODE-RULES R39.
