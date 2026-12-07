@@ -548,6 +548,12 @@ show in the office so the management will know."
   - Open point for the owner (later, not blocking): if the job is reassigned to another G2 after the first
     technician said "I already worked on it", the new G2 answers and signs "I left it OFF" in his own name, though
     he was not the one on site. This may conflict with "only the person who was on site signs".
+- Fix rounds R39i (commit 53926ec) and R39j (commit 0b48eb8, wording polish) done. Review of R39j: no critical,
+  no warning. **R39 round DONE (Dec 2026).** Left as small wording notes (not bugs, not blocking):
+  - The "assign it first" hint says "can't be accepted by someone who was not on site" and then offers the job's
+    supervisor, who usually was not on site either (the rule allows the supervisor; only the words are odd).
+  - On an unassigned gas job where nobody can answer, the text still says "Reassign the job to a G2/G1".
+  - Still open for the owner: the "reassigned G2 signs in own name" point above.
 
 ## The app is also a reminder (owner principle, Dec 2026)
 - Owner: "this app should work as a reminder also — when closing a job we need to check the leak test or clean the
