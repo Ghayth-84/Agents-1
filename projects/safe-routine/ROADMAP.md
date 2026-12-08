@@ -359,6 +359,8 @@ show in the office so the management will know."
     Technicians always see their own unit only (not a setting).
   - Q1, Q2, Q6, Q7, Q9, Q10, Q12–Q18: owner approved Claude's recommendations (Dec 2026), as written in
     reports/PROJECTS-PLAN.md. Q1 now: owner, manager (when built), dispatcher, Team Leader; Solo for own projects.
+- Project with NO team (owner decision, Dec 2026: "I follow your idea"): it follows the existing company rule
+  "Who sees unassigned jobs" (same as jobs with no technician). Owner, accountant and the creator always see it.
 - SERVER RULES (before the real server, from the P1 review): today every device downloads every project, notes
   included; hiding from technicians is on screen only (same as customers today). The server must send technicians
   no project records, send project notes to office roles only, and limit Team Leaders/dispatchers to their scope.
