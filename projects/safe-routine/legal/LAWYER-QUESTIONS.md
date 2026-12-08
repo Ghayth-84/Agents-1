@@ -272,6 +272,20 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   the original time kept, and the worker sees their own record.
 - Lawyer's answer:
 
+**D5. Recording screenshots**
+- Q: In the phone app (App Store / Google Play) we plan: when a worker takes a screenshot of a screen with customer or
+  resident data, the app records it (who, when, which screen) for the owner and manager, and tells the worker
+  "Screenshot recorded". On Android we may block screenshots on those screens. Is this "electronic monitoring" that
+  must be in the employer's written policy (ESA Part XI.1)? Must workers be told in advance? How long to keep the log?
+- Lawyer's answer:
+
+**D6. Confidentiality pledge at sign-up**
+- Q: Each worker must accept, at first sign-up, a pledge not to take or share job, customer, resident or company
+  information, and not to take screenshots of it. The app stores who accepted which version and when. Is a click
+  acceptance in the app enough, or is a signed paper/agreement needed? What should the text say, and what can the
+  company do if it is broken? Please write or correct the text (Claude will draft a first version).
+- Lawyer's answer:
+
 ---
 
 ## E. Records as evidence
@@ -379,6 +393,7 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-08: D5 (screenshots) and D6 (confidentiality pledge) added.
 - 2026-12-08: D4 added (punch in / punch out, timesheets).
 - 2026-12-08: B14 added (team managers on shared projects).
 - 2026-12-08: B11–B13 added (Projects: resident contacts); TSSA "who to tell" question added to the owner list.

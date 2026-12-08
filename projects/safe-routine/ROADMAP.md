@@ -399,6 +399,21 @@ show in the office so the management will know."
   - Hours are payroll records: stored on the server (needs Architecture part 2).
 - Lawyer: D4 (records, location, corrections, travel time pay).
 
+## Screenshots and confidentiality (owner, Dec 2026)
+- Facts: a web page cannot detect or block screenshots. Nobody can stop a photo taken with a second phone.
+  Native app (Capacitor, step "App Store / Google Play"): Android can block screenshots (FLAG_SECURE) and detect
+  them on Android 14+; iPhone cannot block, but can detect after the screenshot is taken.
+- Owner decided (Claude's recommendation (a)): when the native app detects a screenshot of customer/resident data,
+  it is LOGGED (owner + manager see the log) and the worker sees "Screenshot recorded". No instant alert to others.
+  Build with the native app step. Lawyer: D5.
+- Build soon (small round after Projects, Claude's recommendation, owner "follow your recommendation"):
+  - Watermark: the viewer's name + date, faint, on screens that show customer/resident data.
+  - Access log: who opened which customer's full details, and when (office can read it).
+- Confidentiality pledge (owner): at first sign-up each worker must accept a pledge: never take or share job
+  information, customer/resident information, company information, and no screenshots of them. The acceptance is
+  stored (who, when, which version of the text); a new version must be accepted again. Build with the real login
+  (Architecture part 2). The pledge TEXT must be written/approved by the lawyer (D6) — Claude drafts, lawyer fixes.
+
 ## One person, several roles (owner idea, Dec 2026) — build with the real login (Architecture part 2)
 - Owner: in small companies one person may do two jobs (e.g. dispatcher + accountant) to save salary costs.
 - Decided (owner: "I'll follow your preference"): one account per person. Only the owner gives an extra role
