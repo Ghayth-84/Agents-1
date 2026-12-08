@@ -341,6 +341,25 @@ show in the office so the management will know."
   - A red tag or "left unsafe" on any unit shows on the project card for the office.
   - A project can close only when every job in it is closed or canceled.
   - Not in this step: project budgets/quotes, Gantt/time planning.
+- Owner decisions on the plan (Dec 2026, see reports/PROJECTS-PLAN.md):
+  - Q3: no delete. A project can be made "inactive" (hidden under an "Inactive" filter, no new jobs/units). Its open
+    jobs keep working with every safety rule. Making inactive and reactivating need a reason and are logged.
+  - Q4: reopen a closed project: owner or dispatcher, with a reason; when the dispatcher reopens, a clear mark shows
+    for the owner (on the project and in the owner's notices).
+  - Q5: add units = start time + spacing. Several technicians allowed: units split in consecutive blocks (A gets
+    1-10, B gets 11-20, all from the same start time); a preview table lets the office edit any row before saving;
+    every unit passes its technician's checks (licence, TSSA, supervision, overlap) or nothing is saved.
+    (Multi-technician detail: proposed by Claude, waiting for the owner's OK.)
+  - Q8: billing choice changed by owner or accountant; other office roles only see it.
+  - Still waiting: owner OK on Q5 multi-technician detail and Q11; owner reviewing the rest.
+
+## One person, several roles (owner idea, Dec 2026) — build with the real login (Architecture part 2)
+- Owner: in small companies one person may do two jobs (e.g. dispatcher + accountant) to save salary costs.
+- Decided (owner: "I'll follow your preference"): one account per person. Only the owner gives an extra role
+  (logged). The person SWITCHES between roles, one active at a time, never all powers together (stops one person
+  creating a job and approving its invoice unseen). Each role has its own colour at the top of the screen.
+  Every action is recorded with the role it was done in.
+- Until then (no real login yet) nothing changes; a person who needs two roles could use a separate account per role.
 
 ## Team messages (owner request, Dec 2026) — build after Projects, BEFORE Payments step 1
 - Owner: "I am not able to see messages ability between the team, like owner or dispatcher or technician, office."
