@@ -690,6 +690,12 @@ show in the office so the management will know."
   - App stores: web first (installable PWA pilot with one company), then App Store / Google Play (Capacitor, same
     code) before team messages.
   - Still open: which data must stay in Canada (login data, photos) — lawyer question.
+- Architecture part 1 — DONE (Dec 2026): A1 tests in repo + GitHub CI (50 tests, 4 shards); B1 index.html built
+  from src/ by a dependency-free build.js (byte-identical, CI checks it); B2 big files split into topic parts.
+  Claude's decision: the move to real ES modules / Vite and the single storage layer is moved into Architecture
+  part 2 (done together with the Firebase storage layer). Reason: today the scripts share global names and HTML
+  onclick handlers, so modules mean changing code with no user benefit yet, and the storage layer must be designed
+  for Firebase anyway. Doing both once avoids a second rewrite.
 
 ## Before publishing
 See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms of Use + lawyer, real login/server).
