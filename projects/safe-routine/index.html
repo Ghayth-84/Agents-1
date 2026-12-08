@@ -1093,11 +1093,13 @@ const READINGS = {
   plumbing:{
     fields:[["staticPsi","Static pressure","psi"],["flow","Flow","gpm"],["waterTemp","Hot water temperature","°F"]],
     checks:[["noLeaks","No leaks at connections"],["leftSafe","System left in safe working order", true]]},
-  handyman:{ fields:[["measure","Key measurement","in"]], checks:[["leftSafe","Work area left clean and safe", true]] },
-  gc:{ fields:[["measure","Key measurement","ft"]], checks:[["leftSafe","Work area left clean and safe", true]] },
-  /* R34: no-licence trades — one generic, non-blocking "work area left clean and safe" item (a reason can override it). */
-  painting:{ fields:[["measure","Key measurement","sq ft"]], checks:[["leftSafe","Work area left clean and safe", true]] },
-  carpentry:{ fields:[["measure","Key measurement","in"]], checks:[["leftSafe","Work area left clean and safe", true]] },
+  handyman:{ fields:[["measure","Key measurement","in"]], checks:[["leftSafe","Work area left safe", true]] },
+  gc:{ fields:[["measure","Key measurement","ft"]], checks:[["leftSafe","Work area left safe", true]] },
+  /* R34: no-licence trades — one generic "work area left safe" item: blocks the technician's submit, an approver can close with a
+     reason (not a safety item). CR1c (owner decision, option c): the clean-up part is the built-in "Work area cleaned up" reminder
+     (CR_CLEAN), the same as every other trade. The key stays leftSafe (old jobs keep their tick; only the label changed). */
+  painting:{ fields:[["measure","Key measurement","sq ft"]], checks:[["leftSafe","Work area left safe", true]] },
+  carpentry:{ fields:[["measure","Key measurement","in"]], checks:[["leftSafe","Work area left safe", true]] },
 };
 /* R29 (owner decision): no apprentice role. A saved "apprentice" user is read as a technician with no gas licence (normalizeUser). */
 const ROLE_LABELS = {owner:"Owner / Admin", dispatcher:"Dispatcher", supervisor:"Supervisor", solo:"Self-employed (Solo)", technician:"Technician", accountant:"Accountant"};
@@ -4756,6 +4758,12 @@ function sendBackJob(j){
     if (!roleGate(sendBackLicOk(me(), j), sendBackLicMsg(me())+" Nothing was saved.")) return; /* owner decision R39c: G3+ and the number */
     if (!jobGate(j, can.sendBack)) return;
     const patch = {status:"working", review:{decision:"sent_back", reason, by:me()?.name||"Supervisor", at:now()}, sendBacks:(j.sendBacks||0)+1};
+    /* CR1c (owner decision, review question A): after a send-back EVERY skipped closing reminder is asked again — skipped in the
+       reminder box at submit, or earlier with the row's Skip button. Each skip is marked atSubmit (crSentBackSkip: shown open
+       again, old reason filled in). Ticked items stay ticked. The job is in review here, so no technician writes closeRem now. */
+    const rem0 = crRemOf(j), remSb = {}; let sbMark = false;
+    Object.keys(rem0).forEach(k=>{ const x = rem0[k]; if (x && typeof x==="object" && x.skipped===true && x.done!==true && x.atSubmit!==true){ remSb[k] = Object.assign({}, x, {atSubmit:true}); sbMark = true; } else remSb[k] = x; });
+    if (sbMark) patch.closeRem = remSb;
     if (!(await writeDoc("jobs/"+j.id, patch, true))) return;
     Object.assign(j, patch);
     await logEvent(j.id, "sent_back", {status:"working", note:patch.review.reason});
@@ -5215,7 +5223,7 @@ function jobReadings(j, s){
   /* The removed-tag state this form was drawn with. A "left safe" tick only saves if it is still the same at save time. */
   let drawnRm = removalState(j);
   const sameRm = (a, b)=> (a.value??null)===(b.value??null) && a.ids===b.ids;
-  /* R34: on the no-licence path the "work area left clean and safe" item is not a safety block (a reason can override it). */
+  /* R34: on the no-licence path the "work area left safe" item is not a safety block (a reason can override it). */
   const noLic = jobPath(j)==="nolicence" && !gasRules(j);
   const reqPill = noLic ? ` <span class="pill nodot warn" data-nolicreq>Needed to close (or give a reason)</span>` : ` <span class="pill nodot warn">Required to close</span>`;
   const checkRow = ([k,label,req])=> tagged(k)
@@ -8627,7 +8635,7 @@ function completionItems(j){
     else items.push({label:"leak test recorded or skipped", ok:["completed","skipped"].includes(j.leakTest?.status), tab:"leak", hint:leakRelevant(j)?"Recommended for this job.":"Optional — record or skip."});
   }
   const def = readingDef(j); const req = def.checks.filter(c=>c[2]);
-  /* R34 (owner decision): on the no-licence path "work area left clean and safe" is NOT a safety item — it can be closed with a
+  /* R34 (owner decision): on the no-licence path "work area left safe" is NOT a safety item — it can be closed with a
      reason (the "Close anyway" reason). Electrical / plumbing keep it as a safety item (G5). */
   const noLic = jobPath(j)==="nolicence" && !gasRules(j);
   req.forEach(([k,label])=>{
@@ -8654,14 +8662,15 @@ function completionItems(j){
      Submit like the other items (not safety items: an approver can still close anyway with a reason). */
   crDefs(j).forEach(d=>{ const st = crStatus(j, d), s0 = crState(j, d.id);
     items.push({label:(d.company?"company reminder: ":"reminder: ")+d.text, ok:st!=="open", reminder:d.mode!=="required", company:d.company, crId:d.id, tab:"completion",
-      prevReason:st==="open" && crSentBackSkip(s0) ? String(s0.reason||"") : "",
+      prevReason:st==="open" && crSentBackSkip(s0) ? String(s0.reason||"") : "", sentBack:st==="open" && crSentBackSkip(s0),
       hint:d.mode==="required" ? "Company reminder — must be ticked to submit. Tick it here." : `Reminder — tick it, or skip it${d.reasonReq?" with a short reason":""}. It does not block “Submit for review”.`}); });
   return items;
 }
 /* ---- CR1: closing reminders (owner principle, ROADMAP "The app is also a reminder", Dec 2026) ----
-   1. "Work area cleaned up" on every trade's closing checklist (gas, electrical, plumbing, refrigeration). A reminder, NOT a code
-      rule: it can be skipped, but skipping needs a short reason (saved on the job). No-licence trades already have "Work area left
-      clean and safe" (leftSafe, R34) — that item is reused there, no second clean-up item.
+   1. "Work area cleaned up" on every trade's closing checklist (gas, electrical, plumbing, refrigeration, no-licence). A reminder,
+      NOT a code rule: it can be skipped, but skipping needs a short reason (saved on the job). CR1c (owner decision, option c):
+      no-licence trades get it too; their old item "Work area left clean and safe" is now "Work area left safe" (leftSafe, R34 —
+      unchanged behaviour: blocks the technician's submit, an approver can close with a reason).
    2. Company reminders (S.config.closeReminders): the owner's own closing items per trade path, "Reminder only" (can be skipped,
       reason optional) or "Required" (must be ticked to submit). Always labelled "Company reminder", never with a code reference.
    3. Job record: j.closeRem = {id: {done | skipped+reason, text, by, byId, at}}. At "Submit for review" (and Solo "Finish & close")
@@ -8696,7 +8705,7 @@ function crDefs(j){
   if (!j || j.canceled) return [];
   if (!EDITABLE_READING_STATUSES.includes(j.status)) return Array.isArray(j.closeRemSnap) ? j.closeRemSnap.map(crSnapNorm).filter(Boolean) : [];
   const path = jobPath(j), out = [];
-  if (path!=="nolicence") out.push(Object.assign({}, CR_CLEAN));
+  out.push(Object.assign({}, CR_CLEAN));
   /* A job with no path (refrigeration) gets the gas items — the same handling as pathGasRules. */
   const p = path || "gas";
   crCompanyList().filter(c=>c.paths.includes(p)).forEach(c=>out.push({id:c.id, text:c.text, mode:c.mode, company:true, reasonReq:false}));
@@ -8705,7 +8714,8 @@ function crDefs(j){
 const crRemOf = j=> j && j.closeRem && typeof j.closeRem==="object" && !Array.isArray(j.closeRem) ? j.closeRem : {};
 const crState = (j, id)=>{ const s = Object.hasOwn(crRemOf(j), id) ? crRemOf(j)[id] : null; return s && typeof s==="object" ? s : null; };
 /* CR1b W7: a skip given in the reminder box at submit (atSubmit) on a job that is open again (sent back) — the item is shown as
-   open again (in the list and the box, with the old reason filled in); the skip record stays on the entry until it changes. */
+   open again (in the list and the box, with the old reason filled in); the skip record stays on the entry until it changes.
+   CR1c: sendBackJob also marks the skips made with the row's Skip button (atSubmit), so every skipped item is asked again. */
 const crSentBackSkip = s=> !!s && s.skipped===true && s.atSubmit===true;
 /* "done" | "skipped" | "open". A "Required" item can't be skipped. The clean-up item needs a reason to count as skipped.
    CR1b bug 2: states are kept by item id; an owner edit of the text or mode gives the item a new id (crForm), so a tick given
@@ -8717,12 +8727,13 @@ function crStatus(j, d){
   if (s && s.skipped===true && d.mode!=="required" && (!d.reasonReq || String(s.reason||"").trim())) return "skipped";
   return "open";
 }
-/* CR1b W6: the entry's earlier states (a tick or a skip, with who / when / reason) are kept in a small history (last 10). */
+/* CR1b W6: the entry's earlier states (a tick or a skip, with who / when / reason) are kept in a small history (last 10).
+   CR1c (review S3): an untick (done:false, who / when) is kept too. */
 const CR_HIST_MAX = 10;
 function crHist(s){
   if (!s || typeof s!=="object") return [];
   const h = Array.isArray(s.history) ? s.history.filter(x=>x && typeof x==="object") : [];
-  if (s.done===true || s.skipped===true){ const e = {}; ["done","skipped","reason","atSubmit","text","by","byId","at"].forEach(k=>{ if (s[k]!==undefined) e[k] = s[k]; }); h.push(e); }
+  if (s.done===true || s.done===false || s.skipped===true){ const e = {}; ["done","skipped","reason","atSubmit","text","by","byId","at"].forEach(k=>{ if (s[k]!==undefined) e[k] = s[k]; }); h.push(e); }
   return h.slice(-CR_HIST_MAX);
 }
 const CR_CANCELED_MSG = "This job was canceled — closing reminders are not used on a canceled job. Nothing was saved.";
@@ -8740,8 +8751,12 @@ async function crSave(j, id, act, reason){
   if (!jobGate(j, can2.tick)) return false;
   if (j.canceled){ toast(CR_CANCELED_MSG, "bad"); renderMain(); return false; }
   if (!crDefs(j).some(x=>x.id===id)){ toast(CR_GONE_MSG, "bad"); renderMain(); return false; }
-  if (!(await jobWriteOk(j))) return false;
-  const who = {by:me()?.name||"", byId:S.userId||null, at:now()}; let saved = null;
+  /* CR1c (review S4): no separate jobWriteOk read here — the "closed / office-canceled / gone" checks it did are made by mk on the
+     copy read inside pzTx (same messages; pzTx refreshes the job). */
+  const who = {by:me()?.name||"", byId:S.userId||null, at:now()}; let saved = null, lateV = null;
+  /* CR1c (review W1): pzTx's late check — the server copy already has THIS press (same who.at + byId, unique to this tap): a
+     transaction that timed out but did arrive (or a retry run after it arrived) counts as saved and gets its timeline line. */
+  const late = c=>{ const s = crState(c, id); if (s && s.at===who.at && s.byId===who.byId){ lateV = s; return true; } return false; };
   const r = await pzTx(j, cur=>{
     if (isClosed(cur) || ocxIsOffice(cur)) return ocxIsOffice(cur) && !isClosed(cur) ? OCX_STOP_MSG : "This job was closed on another device — nothing was saved.";
     if (!EDITABLE_READING_STATUSES.includes(cur.status)) return `${cur.refNumber||j.refNumber} was changed on another device (now ${STATUS[cur.status]?.label||cur.status}). The screen has been refreshed — nothing was saved.`;
@@ -8757,12 +8772,12 @@ async function crSave(j, id, act, reason){
     const h = crHist(s);
     saved = {d, v:Object.assign(v, {text:d.text}, who, h.length ? {history:h} : {})};
     return {closeRem:Object.assign({}, crRemOf(cur), {[id]:saved.v})};
-  });
+  }, false, late);
   if (!r.ok){ if (r.why && r.why!=="gone") toast(r.why, "bad"); renderMain(); return false; }
-  if (!saved) return false;
-  const v = saved.v;
+  const v = r.late && lateV ? lateV : saved ? saved.v : null;
+  if (!v) return false;
   const note = v.done===true ? "Reminder done: " : v.skipped===true ? "Reminder skipped"+(v.reason?` (reason: ${v.reason})`:"")+": " : "Reminder unticked: ";
-  await logEvent(j.id, "task", {note:note+saved.d.text});
+  await logEvent(j.id, "task", {note:note+(v.text||saved?.d.text||"")});
   return true;
 }
 /* A reason box. required=false: the reason may be left empty (resolves ""). null = cancelled. */
@@ -8784,14 +8799,15 @@ function crReasonBox(title, msg, okLabel, required){
 /* Before "Submit for review" / Solo "Finish & close": the reminders still open, in one list. The clean-up item needs a reason;
    company "Reminder only" items may be left without one. Resolves {id: reason} (submit), or null (go back). */
 /* CR1b S8: solo=true (Solo "Finish & close"): the box says close, not submit. CR1b W7: an item skipped at the last submit (job
-   sent back since) is listed again with the old reason filled in (i.prevReason). CR1b S9: the clean-up "Reminder" pill has the
+   sent back since) is listed again with the old reason filled in (i.prevReason; CR1c S2: the hint uses i.sentBack, so it is shown
+   also when the old reason is empty). CR1b S9: the clean-up "Reminder" pill has the
    same colour as on the checklist row (info). */
 function crOpenBox(open, solo){
   return new Promise(res=>{
     const b = el(`<form data-cropenbox>${modalHead("Still open — reminders")}<p class="hint">${solo
         ? "These reminders are not ticked. They don't stop the job from being closed — check that nothing was forgotten. Go back to tick them, or finish and close with a reason."
         : "These reminders are not ticked. They don't stop the job from being submitted — check that nothing was forgotten. Go back to tick them, or submit with a reason."}</p>
-      <div class="stack tight mt">${open.map((i, n)=>`<div class="field" data-cropen="${esc(i.crId)}"><label>${i.company?`<span class="pill nodot info">Company reminder</span> `:`<span class="pill nodot info">Reminder</span> `}${esc(cap(i.label.replace(/^(company )?reminder: /, "")))}</label>${i.prevReason?`<div class="hint" data-crprev>Skipped at the last submit — the job was sent back. Check it again.</div>`:""}<input name="r${n}" maxlength="${CR_REASON_MAX}" value="${esc(i.prevReason||"")}" placeholder="${i.company?"Why not done? (optional)":"Why not done? (needed to skip)"}"></div>`).join("")}</div>
+      <div class="stack tight mt">${open.map((i, n)=>`<div class="field" data-cropen="${esc(i.crId)}"><label>${i.company?`<span class="pill nodot info">Company reminder</span> `:`<span class="pill nodot info">Reminder</span> `}${esc(cap(i.label.replace(/^(company )?reminder: /, "")))}</label>${i.sentBack?`<div class="hint" data-crprev>Skipped at the last submit — the job was sent back. Check it again.</div>`:""}<input name="r${n}" maxlength="${CR_REASON_MAX}" value="${esc(i.prevReason||"")}" placeholder="${i.company?"Why not done? (optional)":"Why not done? (needed to skip)"}"></div>`).join("")}</div>
       <div class="mf"><button type="button" class="btn" data-no>Go back</button><button class="btn primary" data-crsubmit>${solo?"Finish &amp; close anyway":"Submit anyway"}</button></div></form>`);
     const ov = el(`<div class="overlay" role="dialog" aria-modal="true"></div>`); const box = el(`<div class="modal"></div>`);
     box.appendChild(b); ov.appendChild(box);
@@ -13402,7 +13418,7 @@ const crPathsTxt = c=> c.paths.length===PATH_KEYS.length ? "All trade paths" : c
 const crDesc = c=> `“${c.text}” (${crPathsTxt(c)} · ${CR_MODES[c.mode]})`;
 function crSettingsCard(){
   const list = crCompanyList(), mine = can.manage();
-  const c = el(`<div class="card mt" style="max-width:760px" data-crsettings><h3>Company closing reminders</h3><div class="hint" style="margin-top:4px">Your own items on the closing checklist, per trade path. “Reminder only”: can be skipped (reason optional). “Required”: must be ticked to submit the job for review. Every trade (except no-licence trades, which already have “Work area left clean and safe”) also gets the built-in reminder “${esc(CR_CLEAN.text)}”.</div>
+  const c = el(`<div class="card mt" style="max-width:760px" data-crsettings><h3>Company closing reminders</h3><div class="hint" style="margin-top:4px">Your own items on the closing checklist, per trade path. “Reminder only”: can be skipped (reason optional). “Required”: must be ticked to submit the job for review. Every trade also gets the built-in reminder “${esc(CR_CLEAN.text)}”.</div>
     <div class="callout warn mt">${icon("alert","sm")}<div>${esc(CR_NOTE)} Changes apply to jobs not yet submitted; a job already submitted keeps the items it was submitted with.</div></div>
     ${mine?"":`<div class="hint mt" data-crnotowner>${esc(SETTINGS_ROLE_MSG)}</div>`}
     <div class="stack tight mt" data-crlist></div>
