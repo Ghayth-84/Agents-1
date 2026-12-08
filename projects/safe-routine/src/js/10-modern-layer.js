@@ -312,7 +312,7 @@ const quietPage = ()=> !BUSY_N && !CAL_DRAG && !CAL_PTR && !$("#overlays").child
 const withTimeout = (p, ms)=> new Promise((res, rej)=>{ const t = setTimeout(()=>rej(new Error("timed out")), ms); p.then(v=>{ clearTimeout(t); res(v); }, e=>{ clearTimeout(t); rej(e); }); });
 /* All reads of one sync. Nothing is stored here. */
 async function syncRead(full){
-  const names = ["jobs","hazards","equipment","customers","feedback","teams","hzreports"].concat(full?["users","consent","auditlog"]:[]);
+  const names = ["jobs","hazards","equipment","customers","feedback","teams","hzreports","projects"].concat(full?["users","consent","auditlog"]:[]);
   const snaps = await Promise.all(names.map(n=>db.collection(n).get().catch(e=>{ console.error("sync read", n, e); return null; })));
   const vs = await db.collection("vanstock").get().catch(()=>null);
   const cfg = await db.doc("app/config").get().catch(()=>null);

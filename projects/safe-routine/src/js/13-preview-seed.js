@@ -69,6 +69,11 @@ async function seedPreview(){
   await put("teams", "t_north", {name:"North crew (example)", memberIds:["u_tech1","u_appr"], managerIds:["u_super","u_dispatch"], active:true, createdAt:at(-30), createdBy:"Dana Whitfield"});
   await put("teams", "t_elec", {name:"Electrical crew (example)", memberIds:["u_tech2"], managerIds:["u_dispatch"], active:true, createdAt:at(-30), createdBy:"Dana Whitfield"});
   await put("teams", "t_maint", {name:"Maintenance crew (example)", memberIds:["u_handy"], managerIds:["u_dispatch"], active:true, createdAt:at(-30), createdBy:"Dana Whitfield"});
+  /* Projects round P1: two example projects (one open, one closed). No example job is in a project (j.projectId comes in P2). */
+  await put("projects", "pj1", {name:"Richmond Towers (example)", customerId:"c3", siteAddress:"310 Richmond St, London, ON", status:"open", active:true, billing:"project", billingAt:null, billingBy:null, billingById:null,
+    notes:"Book the boiler room visit with the front desk a week ahead.", teamId:"t_north", createdAt:at(-5), createdBy:"Dana Whitfield", createdById:"u_owner", closedAt:null, closedBy:null, closedById:null});
+  await put("projects", "pj2", {name:"Oxford St townhomes (example)", customerId:"c3", siteAddress:"Oxford St E, London, ON", status:"closed", active:true, billing:"job", billingAt:at(-40), billingBy:"Dana Whitfield", billingById:"u_owner",
+    notes:"", teamId:"t_elec", createdAt:at(-45), createdBy:"Dana Whitfield", createdById:"u_owner", closedAt:at(-10), closedBy:"Dana Whitfield", closedById:"u_owner"});
   await add("jobs/j9/notes", {text:"Kitchen cabinet install. Cabinets delivered to the garage. Customer home after 9.", by:"Marcus Ibe", byId:"u_dispatch", at:at(-1)});
   await add("jobs/j10/notes", {text:"Kitchen faucet leaking at the base — replace the faucet.", by:"Marcus Ibe", byId:"u_dispatch", at:at(-1)});
   for (const id of ["j3","j5","j6","j7","j8","j9","j10"]) await ev(id, [{type:"created", at:jobs[id].createdAt, by:"Marcus Ibe"}]);
@@ -117,7 +122,7 @@ async function resetExampleData(){
   const pvJobs = new Set(S.jobs.map(x=>x.id)), pvHz = new Set(S.hazards.map(x=>x.id));
   db = new MemDB();
   S.config = JSON.parse(JSON.stringify(CONFIG0));
-  Object.assign(S, {users:[], customers:[], equipment:[], jobs:[], feedback:[], notifications:[], consent:[], hazards:[], hzreports:[], teams:[], auditlog:[], jobSub:{}, van:{}, loadErrors:[]});
+  Object.assign(S, {users:[], customers:[], equipment:[], jobs:[], feedback:[], notifications:[], consent:[], hazards:[], hzreports:[], teams:[], auditlog:[], projects:[], jobSub:{}, van:{}, loadErrors:[]});
   await seedPreview(); await loadAll();
   clearOverlays();
   /* Red tags kept on this phone for the old example data (preview drafts only): remove them too. Start again on the home screen. */

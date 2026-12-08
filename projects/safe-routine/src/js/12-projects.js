@@ -1,0 +1,222 @@
+/* ------------------------------ PROJECTS (round P1) ------------------------------
+   ROADMAP "Jobs and Projects" + reports/PROJECTS-PLAN.md. A project groups jobs at many addresses / units for ONE paying
+   customer. Record projects/{id}, flat top-level fields only (verifyWrite / MemDB update are shallow):
+   name, customerId, siteAddress|null, status "open"|"closed", active true|false (owner Q3: no delete — "inactive" instead;
+   the inactive / reactivate action with a reason is round P4), billing "project"|"job" (default "project") + billingAt /
+   billingBy / billingById (null until someone changes the billing choice — round P4, owner or accountant only, Q8),
+   notes (office only, Q9), teamId|null, createdAt / createdBy / createdById, closedAt / closedBy / closedById (null).
+   No job-id lists: a job belongs to a project by its own j.projectId (round P2); every count is computed, never stored.
+   P1 = the list, "New project", the project page and Edit. Jobs in projects, units, close / reopen / billing: later rounds.
+   Technicians see nothing of this (no menu item, no page). */
+const PROJ_BILLING = {project:"One invoice for the whole project", job:"One invoice per job"};
+const PROJ_OFFICE = ["owner","dispatcher","supervisor"];
+/* Who may open the Projects screen: the office roles, Solo (own projects) and the accountant (read only). */
+const projSeeRole = ()=> PROJ_OFFICE.includes(S.role) || isSolo() || S.role==="accountant";
+/* Q1 (owner approved): owner, dispatcher, Team Leader (role key "supervisor"); Solo for own projects. No "manager" role yet. */
+can.createProject = ()=> PROJ_OFFICE.includes(S.role) || isSolo();
+/* In the teams this person manages (team scope, like jobInTeamScope): a project of one of their teams; a project with no team
+   only for the person who created it. */
+function projInTeamScope(p){
+  if (!p) return false;
+  if (S.role==="owner") return true;
+  if (S.role==="dispatcher" || S.role==="supervisor") return p.teamId ? managedTeams(S.userId).some(t=>t.id===p.teamId) : (!!S.userId && p.createdById===S.userId);
+  if (isSolo()) return !!S.userId && p.createdById===S.userId;
+  return false;
+}
+can.editProject = p=> !!p && can.createProject() && projInTeamScope(p);
+/* Edit only while the project is open and active (close / reopen / inactive are round P4). */
+const projEditable = p=> !!p && p.status!=="closed" && p.active!==false;
+const projJobs = p=> objList(S.jobs).filter(j=>j.projectId===p.id);
+/* Q11 option (a), the default: a Team Leader / dispatcher sees a project of their own teams (or one they created with no
+   team), or any project with a job in their scope. Owner and accountant: all. Solo: own projects, or with one of their jobs. */
+function projVisible(p){
+  if (!p || !S.userId || !projSeeRole()) return false;
+  if (S.role==="owner" || S.role==="accountant") return true;
+  if (projInTeamScope(p)) return true;
+  const mine = new Set(visibleJobs().map(j=>j.id));
+  return projJobs(p).some(j=>mine.has(j.id));
+}
+const projectsVisible = ()=> objList(S.projects).filter(projVisible);
+const projectById = id=> objList(S.projects).find(p=>p.id===id);
+/* "Left unsafe" (plan): a paused job left unsafe, or a cancel that left the appliance unsafe. Q17: open jobs only. */
+const jobLeftUnsafe = j=> !isClosed(j) && ((isPaused(j) && j.paused.site==="unsafe") || (!!j.canceled && !!j.canceled.leave && j.canceled.leave.state==="unsafe"));
+/* Counts over the project's jobs this person may see (Q11 a). outside = the project's jobs outside their scope (number only). */
+function projCounts(p){
+  const all = projJobs(p), seen = new Set(visibleJobs().map(j=>j.id)), mine = all.filter(j=>seen.has(j.id));
+  const c = {total:mine.length, outside:all.length-mine.length, done:0, open:0, canceled:0, redtag:0, paused:0, unsafe:0};
+  mine.forEach(j=>{
+    try{
+      if (j.canceled) c.canceled++; else if (isClosed(j)) c.done++; else c.open++;
+      if (jobHazards(j).length) c.redtag++;
+      if (isPaused(j)) c.paused++;
+      if (jobLeftUnsafe(j)) c.unsafe++;
+    }catch(e){ console.error("project count", j.id, e); }
+  });
+  return c;
+}
+const PROJ_PILLS = [["done","done","ok"],["open","open","info"],["canceled","canceled","slate"],["redtag","red tag","bad"],["paused","paused","bad"],["unsafe","left unsafe","bad"]];
+/* Count pills; a zero count is not shown (like the other lists). */
+function projPillsHtml(c){
+  const pills = PROJ_PILLS.filter(([k])=>c[k]>0).map(([k,l,col])=>`<span class="pill nodot ${col}" data-pc="${k}">${c[k]} ${esc(l)}</span>`);
+  if (c.outside>0) pills.push(`<span class="pill nodot slate" data-pc="outside">${c.outside} outside your teams</span>`);
+  return pills.length ? pills.join("") : `<span class="hint" data-pc="none">No jobs yet</span>`;
+}
+const projStatusPill = p=> p.active===false ? `<span class="pill warn" data-pst="inactive">Inactive</span>` : p.status==="closed" ? `<span class="pill slate" data-pst="closed">Closed</span>` : `<span class="pill info" data-pst="open">Open</span>`;
+const projTeamName = p=> p.teamId ? (objList(S.teams).find(t=>t.id===p.teamId)?.name || "Team not found") : "";
+const PROJ_FILTERS = {open:p=>p.active!==false && p.status!=="closed", closed:p=>p.active!==false && p.status==="closed", inactive:p=>p.active===false, all:()=>true};
+function openProject(id){ S.view = {tab:"projects", jobId:null, jobTab:"overview", equipmentId:null, customerId:null, projectId:id}; closeOverlay(); render(); scrollMainTop(); }
+function renderProjects(){
+  if (!projSeeRole()) return renderDashboard();
+  if (S.view.projectId) return renderProjectPage(S.view.projectId);
+  const f = Object.hasOwn(PROJ_FILTERS, S.ui.projF) ? S.ui.projF : "open";
+  const vis = projectsVisible();
+  const ro = !can.createProject();
+  const wrap = el(`<div class="lpage" data-projlist><div class="pagehead"><div><h1>Projects</h1><div class="sub">Groups of jobs at many addresses or units for one paying customer.${ro?" Read-only for your role.":""}</div></div>${ro?"":`<button class="btn primary" id="addProj">${icon("plus","sm")} New project</button>`}</div>
+    <input class="in lsearch" id="q" data-nodraft="1" placeholder="Search project, customer, address…" value="${esc(S.ui.projQ||"")}" aria-label="Search projects">
+    <div class="seg lchips">${[["open","Open"],["closed","Closed"],["inactive","Inactive"],["all","All"]].map(([k,l])=>`<button data-f="${k}" class="${f===k?"active":""}">${esc(l)} <span class="faint">${vis.filter(PROJ_FILTERS[k]).length}</span></button>`).join("")}</div>
+    <div id="list"></div></div>`);
+  $("#addProj", wrap)?.addEventListener("click", ()=>projectForm());
+  $$("[data-f]", wrap).forEach(b=>b.addEventListener("click", ()=>{ S.ui.projF = b.dataset.f; render(); }));
+  const draw = ()=>{
+    const q = String(S.ui.projQ||"").trim().toLowerCase();
+    const counts = new Map(vis.map(p=>[p.id, projCounts(p)]));
+    const warn = p=>{ const c = counts.get(p.id); return c.unsafe+c.paused+c.redtag > 0 ? 1 : 0; };
+    const list = vis.filter(PROJ_FILTERS[f]).filter(p=>!q || [p.name, customerById(p.customerId)?.name, p.siteAddress].filter(Boolean).some(v=>String(v).toLowerCase().includes(q)))
+      .sort((a,b)=> (warn(b)-warn(a)) || String(a.name||"").localeCompare(String(b.name||"")));
+    const box = $("#list", wrap); box.innerHTML = "";
+    if (!list.length){ box.appendChild(el(`<div class="card" data-projempty>${emptyState("clipboard", vis.length ? "No projects match." : ro ? "No projects yet." : "No projects yet. Use “New project” to make the first one.")}</div>`)); return; }
+    box.appendChild(listRows(list, p=>{
+      const site = p.siteAddress ? streetCity(p.siteAddress) : "";
+      const r = el(`<button type="button" class="lrow" data-proj="${esc(p.id)}"><span class="lic">${icon("clipboard","sm")}</span><span class="ltx"><b>${esc(p.name||"(no name)")}</b><span>${esc(customerById(p.customerId)?.name||"Customer not found")}${site?" · "+esc(site):""}</span><span class="pjpills">${projPillsHtml(counts.get(p.id))}</span></span>${f==="open"?"":projStatusPill(p)}${icon("chev","sm")}</button>`);
+      r.addEventListener("click", ()=>openProject(p.id)); return r;
+    }));
+  };
+  $("#q", wrap).addEventListener("input", e=>{ S.ui.projQ = e.target.value; draw(); });
+  draw(); return wrap;
+}
+function renderProjectPage(id){
+  const p = projectById(id);
+  if (!p || !projVisible(p)){ S.view.projectId = null; return renderProjects(); }
+  const c = projCounts(p), cust = customerById(p.customerId), team = projTeamName(p), office = S.role!=="accountant";
+  const ed = can.editProject(p) && projEditable(p);
+  const row = (k, v)=> `<div class="row" style="gap:8px;align-items:baseline"><span class="hint" style="min-width:120px">${esc(k)}</span><span style="min-width:0;overflow-wrap:anywhere">${v}</span></div>`;
+  const wrap = el(`<div class="lpage" data-projpage="${esc(p.id)}"><div class="pagehead"><div style="min-width:0"><h1 style="overflow-wrap:anywhere">${esc(p.name||"(no name)")}</h1><div class="sub">${esc(cust?.name||"Customer not found")}</div></div>
+      ${ed?`<button class="btn" id="edProj">${icon("pencil","sm")} Edit</button>`:""}</div>
+    <div class="stack">
+      <div class="card"><div class="card-h"><h3>Project</h3>${projStatusPill(p)}</div><div class="stack tight" data-projinfo>
+        ${row("Paying customer", esc(cust?.name||"Customer not found"))}
+        ${row("Site address", p.siteAddress ? esc(p.siteAddress) : `<span class="faint">Not given</span>`)}
+        ${row("Billing", esc(PROJ_BILLING[p.billing]||PROJ_BILLING.project)+`<div class="hint">Only the owner or the accountant can change this (in a later step).</div>`)}
+        ${isSolo() && !p.teamId ? "" : row("Team", team ? esc(team) : `<span class="faint">No team</span>`)}
+        ${office ? row("Notes (office only)", p.notes ? `<span style="white-space:pre-wrap">${esc(p.notes)}</span>` : `<span class="faint">None</span>`) : ""}
+        ${row("Created", esc((p.createdBy||"?")+" · "+fmtDate(p.createdAt)))}
+        ${p.status==="closed" && p.closedAt ? row("Closed", esc((p.closedBy||"?")+" · "+fmtDate(p.closedAt))) : ""}
+      </div></div>
+      <div class="card"><div class="card-h"><h3>Progress</h3></div><div class="pjpills" data-projcounts>${projPillsHtml(c)}</div></div>
+      <div class="card" data-projunits><div class="card-h"><h3>Units / jobs</h3></div>${emptyState("wrench", c.total ? `${c.total} job(s) in this project. The unit list comes in a later step.` : "No jobs in this project yet. Adding jobs and units comes in a later step.")}</div>
+    </div></div>`);
+  $("#edProj", wrap)?.addEventListener("click", ()=>projectForm(p));
+  return wrap;
+}
+/* Teams this person may put a project in: owner — every team in use; dispatcher / Team Leader — the teams they manage;
+   Solo — none. The project's current team is kept as a choice when editing. */
+function projTeamChoices(p){
+  const list = S.role==="owner" ? teamList() : (S.role==="dispatcher" || S.role==="supervisor") ? managedTeams(S.userId) : [];
+  const cur = p && p.teamId ? objList(S.teams).find(t=>t.id===p.teamId) : null;
+  return cur && !list.some(t=>t.id===cur.id) ? list.concat(cur) : list;
+}
+/* Read-modify-write of projects/{id} from its CURRENT server copy (like noticeMergeWrite; pzTx stays for jobs only).
+   mk(cur) → {patch} | {stop:"message"} | {} (nothing to write). A transaction when the database has them; else a fresh read,
+   then the write. Returns {ok, patch, cur} / {ok:false, gone} / {ok:false, stop, cur} / {ok:false} (a toast was shown). */
+async function projTx(id, mk){
+  const path = "projects/"+id;
+  if (!SAFE_ID.test(String(id))) return {ok:false};
+  if (typeof db.runTransaction==="function"){
+    let out = null;
+    try{ await writeLimit(db.runTransaction(async t=>{ out = null; const ref = db.doc(path), snap = await t.get(ref);
+        if (!snap || !snap.exists){ out = {gone:true}; return; }
+        const cur = (typeof snap.data==="function" ? snap.data() : null) || {}, r = mk(cur) || {};
+        out = Object.assign({cur}, r); if (r.patch && !r.stop) t.update(ref, r.patch); }));
+      writeNote(true, null, path); }
+    catch(e){ console.error("project update failed", path, e); const k = writeFailKind(e); writeNote(false, k, path, !!e?.srTimeout);
+      toast(writeFailMsg(e, {kind:k, timedOut:!!e?.srTimeout}), "bad"); return {ok:false}; }
+    if (!out || out.gone) return {ok:false, gone:true};
+    if (out.stop) return {ok:false, stop:out.stop, cur:out.cur};
+    return {ok:true, patch:out.patch||null, cur:out.cur};
+  }
+  const chk = await createCheck(path);
+  if (chk.state==="no") return {ok:false, gone:true};
+  if (chk.state!=="yes"){ createUnknown(path, chk); return {ok:false}; }
+  const cur = chk.data||{}, r = mk(cur) || {};
+  if (r.stop) return {ok:false, stop:r.stop, cur};
+  if (!r.patch) return {ok:true, patch:null, cur};
+  const w = await writeDocR(path, r.patch, true);
+  return w.ok ? {ok:true, patch:r.patch, cur} : {ok:false};
+}
+const PROJ_NAME_HINT = "Use the building or site name only. No resident names or unit numbers: the technicians on its jobs will see this name.";
+/* New project (p undefined) or Edit. Online only (office work, like teams and company rules). Every save is in the Audit log. */
+function projectForm(p){
+  const teams = projTeamChoices(p);
+  const custs = objList(S.customers).slice().sort((a,b)=>String(a.name||"").localeCompare(String(b.name||"")));
+  const hasJobs = !!p && projJobs(p).length>0;
+  const b = el(`<form data-online data-projform>${modalHead(p?"Edit project":"New project", p?"Every change is saved to the Audit log.":"One paying customer; each job in the project is one address or unit.")}
+    <div class="stack">
+    <div class="field"><label for="pjName">Project name *</label><input id="pjName" name="name" maxlength="120" value="${esc(p?.name||"")}"><div class="hint">${esc(PROJ_NAME_HINT)}</div></div>
+    <div class="field"><label for="pjCust">Paying customer *</label><select id="pjCust" name="cust" ${hasJobs?"disabled":""}><option value="">Choose a customer…</option>${custs.map(c=>`<option value="${esc(c.id)}" ${p?.customerId===c.id?"selected":""}>${esc(c.name||"(no name)")}</option>`).join("")}</select>
+      <div class="hint">${hasJobs ? "The paying customer can't be changed once the project has jobs." : custs.length ? "The condo corporation, property manager or company that pays." : "No customers yet — add the paying customer under Customers first."}</div></div>
+    <div class="field"><label for="pjSite">Site address (optional)</label><input id="pjSite" name="site" maxlength="300" value="${esc(p?.siteAddress||"")}"><div class="hint">The building or site. Each job keeps its own full address.</div></div>
+    ${isSolo() ? "" : `<div class="field"><label for="pjTeam">Team (optional)</label><select id="pjTeam" name="team"><option value="">No team</option>${teams.map(t=>`<option value="${esc(t.id)}" ${p?.teamId===t.id?"selected":""}>${esc(t.name||t.id)}</option>`).join("")}</select><div class="hint">The dispatchers and Team Leaders of this team see the project.</div></div>`}
+    <div class="field"><label>Billing</label><div data-projbilling>${esc(PROJ_BILLING[p?.billing]||PROJ_BILLING.project)}${p?"":" (default)"}</div><div class="hint">Only the owner or the accountant can change this (in a later step).</div></div>
+    <div class="field"><label for="pjNotes">Notes</label><textarea id="pjNotes" name="notes" maxlength="2000">${esc(p?.notes||"")}</textarea><div class="hint">Office only. Technicians never see these.</div></div>
+    </div>
+    <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" data-online>Save</button></div></form>`);
+  showModal(b);
+  const custName = id=> customerById(id)?.name || id || "—";
+  const teamName = id=> id ? (objList(S.teams).find(t=>t.id===id)?.name || id) : "no team";
+  onSubmit(b, async ()=>{
+    if (!roleGate(p ? can.editProject(p) : can.createProject(), "Your role can't change this project.")) return;
+    const name = b.name.value.trim(); if (!name){ fieldErr(b.name, "Give the project a name."); return; }
+    const customerId = hasJobs ? p.customerId : b.cust.value;
+    if (!customerId || !customerById(customerId)){ fieldErr(b.cust, "Choose the paying customer."); return; }
+    const siteAddress = b.site.value.trim() || null, notes = b.notes.value.trim();
+    const teamId = b.team ? (b.team.value || null) : (p ? p.teamId||null : null);
+    if (teamId && !projTeamChoices(p).some(t=>t.id===teamId)){ fieldErr(b.team, "Choose one of your teams, or no team."); return; }
+    const who = me();
+    if (!p){
+      /* One id per form, kept across retries (createOnce): a late first try is found, never a second project. */
+      const rec = {name, customerId, siteAddress, status:"open", active:true, billing:"project", billingAt:null, billingBy:null, billingById:null,
+        notes, teamId, createdAt:now(), createdBy:who?.name||"", createdById:S.userId||null, closedAt:null, closedBy:null, closedById:null};
+      const cr = await createOnce(b, "proj", "proj", "projects", rec, false, true, {keys:["name","customerId","siteAddress","teamId","notes"], newerMsg:lateAdminMsg("project")}); if (!cr.ok) return;
+      const id = cr.id, st = cr.existed && cr.data ? cr.data : rec;
+      if (!projectById(id)) S.projects.push(Object.assign({id}, st));
+      if (!b._audited){ b._audited = true; await auditAdd({type:"project", projectId:id, what:`Project created — ${st.name}. Paying customer: ${custName(st.customerId)}. Team: ${teamName(st.teamId)}.`}); }
+      if (cr.diff?.length) return;
+      closeOverlay(); if (!cr.existed) toast("Project created."); openProject(id); return;
+    }
+    /* Edit: only the fields changed in this form are written, on the latest copy of the project. */
+    const want = {name, customerId, siteAddress, teamId, notes};
+    const was = {name:p.name||"", customerId:p.customerId||"", siteAddress:p.siteAddress||null, teamId:p.teamId||null, notes:p.notes||""};
+    const keys = Object.keys(want).filter(k=> want[k]!==was[k]);
+    if (!keys.length){ closeOverlay(); return; }
+    const r = await projTx(p.id, cur=>{
+      const fresh = Object.assign({}, cur, {id:p.id});
+      if (!can.editProject(fresh)) return {stop:"This project is no longer in your teams — nothing was saved."};
+      if (!projEditable(fresh)) return {stop:"This project was closed or made inactive meanwhile — nothing was saved."};
+      if (keys.includes("customerId") && projJobs(p).length) return {stop:"The paying customer can't be changed once the project has jobs — nothing was saved."};
+      const patch = {}; keys.forEach(k=>{ patch[k] = want[k]; }); return {patch};
+    });
+    if (r.gone){ toast("This project no longer exists.", "bad"); return; }
+    if (r.stop){ toast(r.stop, "bad"); return; }
+    if (!r.ok) return;
+    const cur = r.cur||{}, patch = r.patch||{};
+    Object.keys(p).forEach(k=>{ if (k!=="id") delete p[k]; }); Object.assign(p, cur, patch);
+    const parts = [];
+    if ("name" in patch) parts.push(`name ${cur.name||"—"} → ${patch.name}`);
+    if ("customerId" in patch) parts.push(`paying customer ${custName(cur.customerId)} → ${custName(patch.customerId)}`);
+    if ("teamId" in patch) parts.push(`team ${teamName(cur.teamId)} → ${teamName(patch.teamId)}`);
+    if ("siteAddress" in patch) parts.push("site address changed");
+    if ("notes" in patch) parts.push("notes changed");
+    await auditAdd({type:"project", projectId:p.id, what:`Project changed — ${p.name}: ${parts.join("; ")}.`});
+    closeOverlay(); toast("Project saved."); render();
+  });
+}

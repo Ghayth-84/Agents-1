@@ -1,12 +1,12 @@
 /* ------------------------------ NAVIGATION ------------------------------ */
 function navFor(role){
   const N = {
-    owner:[["dashboard","Home","home"],["schedule","Dispatch","board"],["review","Review","checkcircle"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["paused","Paused","clock"],["customers","Customers","contact"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["users","Team","users"],["settings","Settings","settings"],["audit","Audit log","file"],["launch","Launch readiness","flag"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
-    dispatcher:[["dashboard","Home","home"],["schedule","Dispatch","board"],["customers","Customers","contact"],["equipment","Equipment","box"],["calendar","Calendar","calendar"],["paused","Paused","clock"],["archive","Archive","archive"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
-    supervisor:[["dashboard","Home","home"],["review","Review","checkcircle"],["help","Help requests","lifebuoy"],["schedule","Dispatch","board"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["paused","Paused","clock"],["customers","Customers","contact"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
-    solo:[["dashboard","Home","home"],["jobs","My jobs","list"],["customers","Customers","contact"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["van","Van stock","box"],["equipment","Equipment","box"],["expenses","Expenses","receipt"],["archive","My archive","archive"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    owner:[["dashboard","Home","home"],["schedule","Dispatch","board"],["review","Review","checkcircle"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["paused","Paused","clock"],["projects","Projects","clipboard"],["customers","Customers","contact"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["users","Team","users"],["settings","Settings","settings"],["audit","Audit log","file"],["launch","Launch readiness","flag"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    dispatcher:[["dashboard","Home","home"],["schedule","Dispatch","board"],["customers","Customers","contact"],["equipment","Equipment","box"],["calendar","Calendar","calendar"],["paused","Paused","clock"],["projects","Projects","clipboard"],["archive","Archive","archive"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    supervisor:[["dashboard","Home","home"],["review","Review","checkcircle"],["help","Help requests","lifebuoy"],["schedule","Dispatch","board"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["paused","Paused","clock"],["projects","Projects","clipboard"],["customers","Customers","contact"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    solo:[["dashboard","Home","home"],["jobs","My jobs","list"],["customers","Customers","contact"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["projects","Projects","clipboard"],["van","Van stock","box"],["equipment","Equipment","box"],["expenses","Expenses","receipt"],["archive","My archive","archive"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
     technician:[["dashboard","Today","home"],["jobs","My jobs","list"],["van","Van stock","box"],["archive","My archive","archive"],["calendar","My calendar","calendar"],["redtags","Red tags","tag"],["equipment","Equipment","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
-    accountant:[["dashboard","Home","home"],["expenses","Expenses","receipt"],["archive","Archive","archive"],["reports","Reports","chart"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    accountant:[["dashboard","Home","home"],["expenses","Expenses","receipt"],["archive","Archive","archive"],["reports","Reports","chart"],["projects","Projects","clipboard"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
   }[role] || [];
   return N;
 }
@@ -172,7 +172,7 @@ function drawTop(){
   const unr = myNotifs().filter(n=>!isRead(n)), bellLv = unr.some(n=>noticeLevel(n)==="immediate") ? "immediate" : unr.some(n=>noticeLevel(n)==="safety" && !noticeMine(n)) ? "safety" : "";
   const dark = isDark();
   top.innerHTML = `
-    ${S.view.jobId||S.view.equipmentId||S.view.customerId ? `<button class="iconbtn" id="topBack" aria-label="Back">${icon("back")}</button>` : ""}
+    ${S.view.jobId||S.view.equipmentId||S.view.customerId||S.view.projectId ? `<button class="iconbtn" id="topBack" aria-label="Back">${icon("back")}</button>` : ""}
     <div class="crumb">${esc(pageTitle())}</div>
     ${netChipHtml()}
     <div class="spacer"></div>
@@ -199,6 +199,7 @@ function goBack(){
   if (S.view.jobId){ S.view.jobId = null; }
   else if (S.view.equipmentId){ S.view.equipmentId = null; }
   else if (S.view.customerId){ S.view.customerId = null; }
+  else if (S.view.projectId){ S.view.projectId = null; }
   render(); scrollMainTop();
 }
 /* Keeps the CSS sizes in step with the real layout: --banner-h (room above the first-start setup screen). */
@@ -303,7 +304,7 @@ function renderMain(){
     else {
       const map = { dashboard:renderDashboard, schedule:renderDispatch, review:renderReview, help:renderHelp, customers:renderCustomers,
         equipment:renderEquipment, archive:renderArchive, reports:renderReports, users:renderTeam, settings:renderSettings,
-        audit:renderAudit, launch:renderLaunch, jobs:renderJobsList, paused:renderPaused, redtags:renderRedTags, knowledge:renderKnowledge, van:renderVan, feedback:renderFeedback, expenses:renderExpenses, calendar:renderCalendar };
+        audit:renderAudit, launch:renderLaunch, jobs:renderJobsList, paused:renderPaused, redtags:renderRedTags, knowledge:renderKnowledge, van:renderVan, feedback:renderFeedback, expenses:renderExpenses, calendar:renderCalendar, projects:renderProjects };
       const allowed = navFor(S.role).some(([k])=>k===S.view.tab);
       node = (allowed && map[S.view.tab] ? map[S.view.tab] : renderDashboard)();
     }
@@ -695,9 +696,12 @@ function openPalette(){
       .forEach(j=> items.push({g:"Jobs", ic:isClosed(j)?"archive":"wrench", t:`${j.refNumber} · ${custView(j).name}`, s:`${jobStatusText(j)} · ${fmtDay(j.scheduledAt)}`, go:()=>openJob(j.id)}));
     if ((!isField() || isSolo()) && S.role!=="accountant") S.customers.filter(c=>match(c.name, c.address, c.phone)).slice(0,6)
       .forEach(c=> items.push({g:"Customers", ic:"contact", t:c.name, s:c.address||"", go:()=>openCustomer(c.id)}));
+    /* Projects (round P1, Q15): office, Solo and accountant — the projects this person may see; only while typing. */
+    projectsVisible().filter(p=>match(p.name, customerById(p.customerId)?.name)).slice(0,6)
+      .forEach(p=> items.push({g:"Projects", ic:"clipboard", t:p.name||"(no name)", s:customerById(p.customerId)?.name||"", go:()=>openProject(p.id)}));
     if (S.role!=="accountant") myEquipment().filter(e=>match(e.manufacturer, e.model, e.serial, e.type)).slice(0,6)
       .forEach(e=> items.push({g:"Equipment", ic:"box", t:`${e.manufacturer||""} ${e.model||""}`, s:`${e.type||""} · S/N ${e.serial||"—"}`, go:()=>openEquipment(e.id)}));
-    if (!q) items = items.filter(i=>i.g!=="Customers" && i.g!=="Equipment").slice(0,12);
+    if (!q) items = items.filter(i=>i.g!=="Customers" && i.g!=="Equipment" && i.g!=="Projects").slice(0,12);
     sel = Math.min(sel, Math.max(items.length-1,0));
     res.innerHTML = ""; let lastG = "";
     if (!items.length) res.innerHTML = `<div class="empty">No matches for “${esc(input.value)}”.</div>`;

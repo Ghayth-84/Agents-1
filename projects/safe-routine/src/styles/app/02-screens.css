@@ -183,6 +183,8 @@
 .lmore{margin:0 0 8px; font-size:13.5px}
 .lmore summary{cursor:pointer; color:var(--text-dim); font-weight:650; padding:2px 4px}
 .lrow > .pill{flex:none}
+/* Projects (P1): count pills under a project row and on the project page; they wrap instead of being cut. */
+.pjpills{display:flex; flex-wrap:wrap; gap:4px} .ltx .pjpills{margin-top:4px; white-space:normal; overflow:visible} .ltx .pjpills .pill{color:var(--c,var(--slate)); font-size:12px; overflow:visible}
 .lrow.old .ltx b{color:var(--text-faint); font-weight:500}
 .kbrow .pill{white-space:normal; text-align:center; max-width:170px}
 /* Job page: compact header; key facts on the Overview; the tab row stays at the top while a long tab scrolls (#main scrolls). */

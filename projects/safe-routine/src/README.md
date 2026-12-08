@@ -20,9 +20,9 @@ Commit the changed `src/` files **and** the rebuilt `index.html` together.
 |---|---|
 | `template.html` | The page without the CSS and JS bodies (head, fonts, the qrcode CDN script, the app's HTML frame). |
 | `styles/app/` | The one `<style>` block, in 3 parts: `01-base.css`, `02-screens.css`, `03-calendar-overlays-responsive.css`. |
-| `js/01-…` to `js/12-…` | The 12 inline `<script>` blocks, in page order. A small block is one file (`js/02-navigation.js`). A big block is a **folder of parts** (`js/04-job-detail/`). |
+| `js/01-…` to `js/13-…` | The 13 inline `<script>` blocks, in page order. A small block is one file (`js/02-navigation.js`). A big block is a **folder of parts** (`js/04-job-detail/`). |
 
-The 12 script blocks:
+The 13 script blocks:
 
 ```
 js/01-core-data/                         one <script> block, 5 parts
@@ -53,7 +53,8 @@ js/11-calendar-teams/                    one <script> block, 3 parts
   01-scheduling-rules-save.js              dates, jobs, teams, the one scheduling check, saving a move
   02-calendar-screen-drag.js               the calendar screen, drag with mouse / finger
   03-move-form-supervision-settings.js     Move / Reassign form, supervision log, Settings → Teams and Company rules
-js/12-preview-seed.js
+js/12-projects.js                        Projects: list, New project form, project page (round P1)
+js/13-preview-seed.js                    example data for preview mode; ends with boot(), so it must stay the LAST block
 ```
 
 In `template.html`, each body is one or more placeholder lines, exactly:

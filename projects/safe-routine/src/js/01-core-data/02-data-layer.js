@@ -43,7 +43,7 @@ let S = {
   config:{ companyName:"Your Company", activeTheme:"hvac", trades:["hvac"], theme:"system",
     modules:{leakTest:true, gps:false, skillPassport:true, techTasks:true},
     gpsPolicy:{enabled:false, scope:"Company service area only", activeJobOnly:true, notes:"Location is off. When turned on, it is only visible while a technician is actively on a scheduled job — never outside job hours, never as background tracking."} },
-  users:[], customers:[], equipment:[], jobs:[], feedback:[], notifications:[], consent:[], hazards:[], hzreports:[], teams:[], auditlog:[],
+  users:[], customers:[], equipment:[], jobs:[], feedback:[], notifications:[], consent:[], hazards:[], hzreports:[], teams:[], auditlog:[], projects:[],
   jobSub:{}, van:{},
   role:"technician", userId:null, loadErrors:[], configExists:false,
   view:{tab:"dashboard", jobId:null, jobTab:"overview", equipmentId:null, customerId:null},
@@ -111,7 +111,7 @@ async function loadAll(){
     const cfg = await db.doc("app/config").get();
     S.configExists = !!cfg.exists;
     if (cfg.exists){ const c = cfg.data(); S.config = Object.assign({}, S.config, c, {modules:Object.assign({}, S.config.modules, c.modules||{}), gpsPolicy:Object.assign({}, S.config.gpsPolicy, c.gpsPolicy||{})}); }
-    const names = ["users","customers","equipment","jobs","feedback","consent","hazards","hzreports","teams","auditlog"];
+    const names = ["users","customers","equipment","jobs","feedback","consent","hazards","hzreports","teams","auditlog","projects"];
     const snaps = await Promise.all(names.map(n=>tryGet(n, db.collection(n).get())));
     /* A failed read keeps what was already loaded instead of replacing it with an empty list. */
     names.forEach((n,i)=>{ if (snaps[i]) S[n] = keepSafe(snaps[i].docs).map(d=>Object.assign({id:d.id}, d.data())); });
