@@ -68,9 +68,25 @@ function openJobForm(j, pre){
   const custOpts = (j?.customerId && !customerById(j.customerId) ? unknownOpt(j.customerId) : "")+S.customers.slice().sort((a,b)=>String(a.name).localeCompare(b.name)).map(c=>`<option value="${esc(c.id)}" ${j?.customerId===c.id?"selected":""}>${esc(c.name)}</option>`).join("");
   /* Solo: every job is their own — the technician is always the Solo user (fixed). */
   const soloMe = isSolo() ? me() : null;
+  /* Projects round P2 (PROJECTS-PLAN "Job form"): a NEW job may be "Part of a project" — only an open + active project this
+     person may edit. The customer is then locked to the project's paying customer; the site address stays the unit's own full
+     address; every job rule is unchanged. An existing project job keeps its project; only the office (and Solo, own jobs) sees and
+     changes its unit label / resident fields (technicians see nothing of this in P2 — the technician view is round P5). */
+  const projPick = !editing && can.createProject() && can.createJob() ? objList(S.projects).filter(p=>can.editProject(p) && projEditable(p)).sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""))) : [];
+  const preProj = pv.projectId && projPick.some(p=>p.id===pv.projectId) ? pv.projectId : "";
+  const projOfJob = editing && j.projectId && can.createProject() ? j.projectId : null;
+  const projUnitHtml = x=> `<div class="field"><label>Unit label</label><input name="unitLabel" maxlength="60" value="${esc(x?.unitLabel||"")}" placeholder="e.g. Unit 12"></div>
+      <div class="field"><label>Resident name (optional)</label><input name="residentName" maxlength="120" value="${esc(x?.residentName||"")}"></div>
+      <div class="field"><label>Resident phone (optional)</label><input name="residentPhone" type="tel" maxlength="40" value="${esc(x?.residentPhone||"")}"></div>
+      <div class="hint" style="grid-column:1/-1">Unit label and resident: office only for now. The service address below is the unit's own full address.</div>`;
+  const projHtml = projPick.length ? `<div class="field" style="grid-column:1/-1" data-jobkind><label>Job or part of a project?</label><select name="projKind"><option value="">A single job (default)</option><option value="project">Part of a project</option></select></div>
+    <div class="grid g2" style="grid-column:1/-1" data-projfields hidden><div class="field" style="grid-column:1/-1"><label>Project *</label><select name="projectId"><option value="">Choose a project…</option>${projPick.map(p=>`<option value="${esc(p.id)}">${esc(p.name||"(no name)")}</option>`).join("")}</select><div class="hint">Open projects you can add jobs to. The customer is the project's paying customer.</div></div>${projUnitHtml(null)}</div>`
+    : projOfJob ? `<div class="field" style="grid-column:1/-1" data-jobproj><label>Project</label><div>${esc(projectById(projOfJob)?.name||"Project not found")}</div><div class="hint">Part of a project: the customer is the project's paying customer.</div></div>
+    <div class="grid g2" style="grid-column:1/-1" data-projfields>${projUnitHtml(j)}</div>` : "";
   const techOpts = soloMe ? `<option value="${esc(soloMe.id)}" selected>${esc(userLabel(soloMe))}</option>` : `<option value="">Unassigned</option>`+(curTech?`<option value="${esc(curTech.id)}" selected>${esc(userLabel(curTech))}</option>`:j?.technicianId && !userById(j.technicianId)?unknownOpt(j.technicianId):"")+pickT.map(u=>`<option value="${esc(u.id)}" ${tech0===u.id?"selected":""}>${esc(techOptLabel(u))}</option>`).join("");
   const b = el(`<form data-online>${modalHead(editing?"Edit "+j.refNumber:"New job", editing?"Changes are recorded in the job timeline.":"Fields marked * are required.")}
     <div class="fstep" data-title="Customer and address"><div class="grid g2">
+      ${projHtml}
       <div class="field"><label>Customer *</label><select name="customerId" required ${eqLocked?"disabled":""}><option value="">Choose…</option>${custOpts}<option value="__new">+ New customer</option></select>${eqLocked?`<div class="hint">${esc(lockWhy)}</div>`:""}</div>
       <div class="field"><label>Reference #</label><input name="refNumber" value="${esc(j?.refNumber||nextRef())}" ${editing?"readonly":""}></div>
       <div class="field newc" hidden><label>New customer name *</label><input name="newName"></div>
@@ -130,14 +146,39 @@ function openJobForm(j, pre){
     fillEquip(); warn();
   });
   ["technicianId","scheduledAt","requiredTrade","equipmentId","siteAddress","durationMin","requiredLicence","supervisorId","supervisionType","firstActivation","g3Task"].forEach(n=> f[n].addEventListener("change", warn));
+  /* Projects P2: "Part of a project" locks the customer to the chosen project's paying customer (a single job: unlocked). The
+     project's site address is only a starting point for the unit's own address (filled in only when the address is empty). */
+  const custHint = ()=>{ let h = $("[data-projcust]", b); if (!h){ h = el(`<div class="hint" data-projcust></div>`); f.customerId.closest(".field").appendChild(h); } return h; };
+  function applyProj(){
+    if (projOfJob){ f.customerId.disabled = true; custHint().textContent = "Locked: the project's paying customer."; return; }
+    if (!f.projKind) return;
+    const on = f.projKind.value==="project", p = on ? projectById(f.projectId.value) : null;
+    $("[data-projfields]", b).hidden = !on;
+    $("[data-projcust]", b)?.remove();
+    if (!on){ f.customerId.disabled = eqLocked; return; }
+    f.customerId.disabled = true; $$(".newc", b).forEach(n=>n.hidden=true);
+    custHint().textContent = p ? "Locked: the project's paying customer." : "Choose the project first.";
+    if (p){
+      if (![...f.customerId.options].some(o=>o.value===p.customerId)) f.customerId.insertBefore(el(`<option value="${esc(p.customerId)}">(unknown — ${esc(p.customerId)})</option>`), f.customerId.lastElementChild);
+      f.customerId.value = p.customerId;
+      if (!f.siteAddress.value.trim() && p.siteAddress) f.siteAddress.value = p.siteAddress;
+    }
+    fillEquip(); warn();
+  }
+  f.projKind?.addEventListener("change", applyProj); f.projectId?.addEventListener("change", applyProj);
   f.tpl?.addEventListener("change", ()=>{ const k = f.tpl.value; if (k && Object.hasOwn(TASK_TEMPLATES, k)) f.tasks.value = TASK_TEMPLATES[k].join("\n"); });
   fillEquip(); warn();
   const preFixed = [];
   if (!editing && pv.customerId && customerById(pv.customerId)){ f.customerId.value = pv.customerId; f.customerId.dispatchEvent(new Event("change")); preFixed.push("customerId"); }
   if (!editing && pv.equipmentId && [...f.equipmentId.options].some(o=>o.value===pv.equipmentId)){ f.equipmentId.value = pv.equipmentId; f.equipmentId.dispatchEvent(new Event("change")); preFixed.push("equipmentId"); }
+  /* Projects P2: "Add job" on a project page opens the form preset to "Part of a project" with that project chosen. */
+  if (preProj){ f.projKind.value = "project"; f.projectId.value = preProj; preFixed.push("projKind","projectId"); }
+  applyProj();
   /* Values when the form was opened. On save only the fields the user changed are written, so a stale form
      doesn't undo changes made on another device meanwhile. (Time is compared at minute precision, as the form shows it.) */
-  const FIELDS = ["customerId","siteAddress","scheduledAt","technicianId","requiredTrade","jobType","priority","equipmentId","durationMin","requiredLicence","supervisorId","supervisionType","firstActivation","g3Task"];
+  /* Projects P2: an existing project job — its unit label / resident fields (office only, shown only then) are compared too. */
+  const PJF = editing && f.unitLabel ? ["unitLabel","residentName","residentPhone"] : [];
+  const FIELDS = ["customerId","siteAddress","scheduledAt","technicianId","requiredTrade","jobType","priority","equipmentId","durationMin","requiredLicence","supervisorId","supervisionType","firstActivation","g3Task"].concat(PJF);
   /* Fields that change who / when / what licence: a change to any of them runs the scheduling check again after fresh reads. */
   const SCHED_F = ["scheduledAt","technicianId","durationMin","requiredLicence","supervisorId","supervisionType","requiredTrade","equipmentId","firstActivation","g3Task"];
   const formVal = k=> k==="siteAddress" ? f.siteAddress.value.trim() : k==="firstActivation" ? f.firstActivation.checked : f[k].value;
@@ -145,7 +186,7 @@ function openJobForm(j, pre){
   /* Offline round 1: kept on this phone (draft only — saving needs signal). A new job has no record to compare with. */
   /* W2: a new job's draft is kept per prefill (customer / equipment / calendar slot), so a draft (and the job id it tried)
      is only offered back to a form opened the same way — never into a new job for another customer. */
-  const preTag = editing ? "" : ["customerId","equipmentId","technicianId","scheduledAt","durationMin"].map(k=> pv[k]==null ? "" : String(pv[k])).join(",").replace(/^,+$/, "");
+  const preTag = editing ? "" : ["customerId","equipmentId","technicianId","scheduledAt","durationMin"].map(k=> pv[k]==null ? "" : String(pv[k])).join(",").replace(/^,+$/, "")+(preProj ? "~p"+preProj : "");
   autoDraft(b, {jobId:j?.id||null, name:editing?"jobEdit":"jobNew"+(preTag?"~"+preTag:""), skip:["refNumber","tpl"], noConflict:!editing, fixed:preFixed,
     noOffer:editing && !!pre?.lateFill}); /* filled in after a late create: an older Edit draft is kept, not offered over it */
   /* Owner decision D1: a job without gas rules can't be linked to an appliance with an open red tag. Checked on red tags just
@@ -160,6 +201,14 @@ function openJobForm(j, pre){
     /* R27 per job path (round 18b): a Solo user without R27 can't create (or change a job into) a gas-rule job. */
     if (isSolo() && soloGasBlocked(me(), {requiredTrade:f.requiredTrade.value})){ fieldErr(f.requiredTrade, SOLO_REFUSE+" "+soloWhy(me())); return; }
     let customerId = f.customerId.value;
+    /* Projects P2: part of a project — an open + active project this person may edit; the customer is its paying customer. */
+    const inProj = !editing && f.projKind?.value==="project";
+    const proj = inProj ? projectById(f.projectId.value) : null;
+    if (inProj){
+      if (!proj || !can.editProject(proj) || !projEditable(proj)){ fieldErr(f.projectId, "Choose an open project you can add jobs to."); return; }
+      customerId = proj.customerId;
+      if (!customerById(customerId)){ fieldErr(f.projectId, "The project's paying customer was not found. Check the project first."); return; }
+    }
     const siteAddress = f.siteAddress.value.trim();
     if (!customerId && !f.customerId.disabled){ fieldErr(f.customerId, "Choose a customer."); return; }
     if (!siteAddress){ fieldErr(f.siteAddress, "Enter the service address."); return; }
@@ -181,6 +230,9 @@ function openJobForm(j, pre){
     const all = {customerId, siteAddress, scheduledAt:when.toISOString(), technicianId:isSolo() ? S.userId : (f.technicianId.value||null),
       requiredTrade:f.requiredTrade.value, jobType:f.jobType.value, priority:f.priority.value, equipmentId:f.equipmentId.value||null,
       durationMin:Number(f.durationMin.value), requiredLicence:f.requiredLicence.value, supervisorId:f.supervisorId.value||null, supervisionType:f.supervisionType.value||null, firstActivation:f.firstActivation.checked, g3Task:g3TaskOk(f.g3Task.value) ? f.g3Task.value : null};
+    /* Projects P2: flat optional fields (verifyWrite / MemDB update are shallow). Only on project jobs. */
+    if (inProj) Object.assign(all, {projectId:proj.id});
+    if (inProj || PJF.length) ["unitLabel","residentName","residentPhone"].forEach(k=>{ all[k] = String(f[k].value||"").trim() || null; });
     if (!Number.isInteger(all.durationMin) || all.durationMin<CAL_SNAP || all.durationMin>1440){ fieldErr(f.durationMin, "Choose the length of the job."); return; }
     if (!LIC_NEED.includes(all.requiredLicence)) all.requiredLicence = "G3";
     /* R34: a new job (or a changed trade) only in a path the company turned on. */
@@ -298,7 +350,10 @@ function openJobForm(j, pre){
         await logEvent(j.id, "edited", {note:`Site address changed by ${who}`, addrFrom:oldAddr||"(empty)", addrTo:siteAddress});
         if (tagLock(j)) await notify(`Site address of red-tagged job ${j.refNumber} was changed by ${who}. Open the job to see the new address.`, {toRole:"managers", jobId:j.id, level:"safety"});
       }
-      const otherChanges = changes.filter(k=>k!=="siteAddress");
+      /* Projects P2: unit label / resident changes go to the Audit log (office), never into the job timeline (technicians read it). */
+      const pjCh = changes.filter(k=>PJF.includes(k));
+      if (pjCh.length) await auditAdd({type:"project", projectId:j.projectId||null, jobId:j.id, what:`${j.refNumber}: ${pjCh.map(k=>({unitLabel:"unit label",residentName:"resident name",residentPhone:"resident phone"}[k])).join(", ")} changed.`});
+      const otherChanges = changes.filter(k=>k!=="siteAddress" && !PJF.includes(k));
       if (otherChanges.length) await logEvent(j.id, "edited", {note:"Changed: "+otherChanges.map(k=>({customerId:"customer",siteAddress:"address",scheduledAt:"time",technicianId:"technician",requiredTrade:"trade",jobType:"type",priority:"priority",equipmentId:"equipment",durationMin:"length",requiredLicence:"required licence",supervisorId:"supervisor",supervisionType:"supervision type",firstActivation:"first activation flag",g3Task:"G3 task type"}[k])).join(", ")});
       if (changed("supervisorId") || changed("supervisionType")) await logSupervision(j, supBefore);
       if (toNonGas){ await logEvent(j.id, "edited", {note:`Gas rules switched off — trade changed to ${THEMES[j.requiredTrade]?.label||j.requiredTrade} (no gas records on the job).`}); toast("Gas rules switched off for this job (no gas records on it)."); }
@@ -324,7 +379,7 @@ function openJobForm(j, pre){
     all.tz = "America/Toronto";
     /* One job id per form (kept across retries and in the draft). A retry first reads that id: if the earlier try arrived
        late, it is that job (same JOB number) — nothing is written again and the follow-up steps below run once. */
-    const JOB_CMP = ["siteAddress","scheduledAt","technicianId","requiredTrade","jobType","priority","equipmentId","durationMin","requiredLicence","supervisorId","supervisionType","firstActivation","g3Task"];
+    const JOB_CMP = ["siteAddress","scheduledAt","technicianId","requiredTrade","jobType","priority","equipmentId","durationMin","requiredLicence","supervisorId","supervisionType","firstActivation","g3Task","projectId","unitLabel","residentName","residentPhone"];
     let jc = formCid(b, "job", "job");
     let job = null, ghost = false;
     if (jc.tried){
@@ -343,6 +398,16 @@ function openJobForm(j, pre){
     const lateKeys = job ? (ghost ? ["customerId"] : []).concat(lateDiff(all, job, JOB_CMP)) : [];
     const lateTasks = job && canonW(parseTasks(f.tasks.value, "office").map(t=>t.text))!==canonW(objList(job.tasks).map(t=>t.text));
     if (!job){
+      /* Projects P2: a fresh read of the project right before the job is written — it must still be open, active, and this
+         person's to add jobs to, with the same paying customer. Otherwise nothing is written. */
+      if (inProj){
+        const pc = await createCheck("projects/"+proj.id);
+        if (pc.state==="unknown"){ createUnknown("projects/"+proj.id, pc); return; }
+        const fp = pc.state==="yes" ? Object.assign({}, pc.data||{}, {id:proj.id}) : null;
+        if (fp){ const loc = projectById(proj.id); if (loc){ Object.keys(loc).forEach(k=>{ if (k!=="id") delete loc[k]; }); Object.assign(loc, fp); } }
+        if (!fp || !projEditable(fp) || !can.editProject(fp) || !projVisible(fp)){ toast("This project was closed, made inactive, removed or moved out of your teams meanwhile — the job was not created.", "bad"); return; }
+        if (fp.customerId!==all.customerId){ toast("The project's paying customer was changed meanwhile — the job was not created. Close the form and start again.", "bad"); return; }
+      }
       /* The number tried before is reused when still free (never a second JOB number for the same job). */
       const ref = await uniqueRef(jc.ref || f.refNumber.value.trim()); if (!ref) return;
       jc.ref = ref;
@@ -361,6 +426,8 @@ function openJobForm(j, pre){
       if (nr.ok && nr.diff?.length){ const n2 = await createOnce(b, "note2", "n", "jobs/"+id+"/notes", n, true);
         if (n2.ok && !n2.existed) sub(id).notes.unshift(Object.assign({id:n2.id}, n));
         toast(n2.ok && !(n2.existed && n2.diff?.length) ? "An earlier try already saved a different note on this job — your newer note was added as a second note." : `An earlier try saved an older note on ${job.refNumber}. Your newer note was NOT saved — add it on the job.`, "bad"); } }
+    /* Projects P2: the Audit log line (job ref + project name only; no unit or resident data). Notices carry the job ref only (Q10). */
+    if (job.projectId && !b._pjAudited){ b._pjAudited = true; await auditAdd({type:"project", projectId:job.projectId, jobId:id, what:`Job ${job.refNumber} added to the project ${projectById(job.projectId)?.name||job.projectId}.`}); }
     if (job.technicianId) await notify(`New job ${job.refNumber} for you · ${fmtDate(job.scheduledAt)}.`, {toUser:job.technicianId, jobId:id});
     if (job.supervisorId) await logSupervision(jobById(id), {});
     draftDone(b); closeOverlay();
@@ -368,7 +435,7 @@ function openJobForm(j, pre){
     /* W1: the job from the earlier try is stored; the newer values of this try are filled into the normal Edit form (fresh
        checks on save). Nothing is saved until the person presses Save changes. */
     openJob(id);
-    const names = {customerId:"customer", siteAddress:"address", scheduledAt:"time", technicianId:"technician", requiredTrade:"trade", jobType:"type", priority:"priority", equipmentId:"equipment", durationMin:"length", requiredLicence:"required licence", supervisorId:"supervisor", supervisionType:"supervision type", firstActivation:"first activation flag", g3Task:"G3 task type"};
+    const names = {projectId:"project", unitLabel:"unit label", residentName:"resident name", residentPhone:"resident phone", customerId:"customer", siteAddress:"address", scheduledAt:"time", technicianId:"technician", requiredTrade:"trade", jobType:"type", priority:"priority", equipmentId:"equipment", durationMin:"length", requiredLicence:"required licence", supervisorId:"supervisor", supervisionType:"supervision type", firstActivation:"first activation flag", g3Task:"G3 task type"};
     const notFilled = lateKeys.slice(); let custLocked = false;
     if (lateKeys.length && jobById(id) && can.editJob(jobById(id))){
       openJobForm(jobById(id), {lateFill:true});

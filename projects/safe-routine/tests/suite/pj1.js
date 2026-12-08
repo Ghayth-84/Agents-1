@@ -64,8 +64,9 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     const c0 = await chips(p); const r0 = await rows(p);
     check(`${vn} B1 owner list: default filter Open; chip counts Open 1 / Closed 1 / Inactive 0 / All 2`, c0 === 'open:1*,closed:1,inactive:0,all:2', c0);
     // P1 review: office roles see the FULL site address in the list (as on the project page). Technicians never see projects.
-    check(`${vn} B2 Open shows the open example project: name, paying customer, full site address, "No jobs yet"`,
-      r0.length === 1 && r0[0].id === 'pj1' && /Richmond Towers \(example\)/.test(r0[0].t) && /Whitmore Property Group/.test(r0[0].t) && /310 Richmond St, London, ON/.test(r0[0].t) && /No jobs yet/.test(r0[0].t), r0);
+    // P2: the example project pj1 has 3 example jobs (j11-j13, all open).
+    check(`${vn} B2 Open shows the open example project: name, paying customer, full site address, "3 open" (P2 example jobs)`,
+      r0.length === 1 && r0[0].id === 'pj1' && /Richmond Towers \(example\)/.test(r0[0].t) && /Whitmore Property Group/.test(r0[0].t) && /310 Richmond St, London, ON/.test(r0[0].t) && /3 open/.test(r0[0].t) && r0[0].pills.join() === 'open', r0);
     await chip(p, 'closed'); const r1 = await rows(p);
     await chip(p, 'all'); const r2 = await rows(p);
     await chip(p, 'inactive'); const r3 = await rows(p); const e3 = await safe(p, () => document.querySelector('#main [data-projempty]')?.textContent.trim());
@@ -79,7 +80,7 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     const lay = await noHScroll(p);
     check(`${vn} B5 list: no horizontal scroll`, lay.ok, lay);
     await chip(p, 'open');
-    // ======================= C. Count pills (computed from j.projectId; no seed job is in a project) =======================
+    // ======================= C. Count pills (computed from j.projectId; P2: the 3 example jobs of pj1 are open) =======================
     const cnt = await safe(p, () => {
       const seed = S.projects.map(x => projCounts(x));
       const base = { customerId: 'c3', siteAddress: '310 Richmond St, London, ON', requiredTrade: 'hvac', jobType: 'repair', priority: 'normal', scheduledAt: new Date().toISOString(), leakTest: { status: 'not_set' }, projectId: 'pj1' };
@@ -100,13 +101,16 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     await W(p, 300);
     cnt.supPills = await safe(p, () => [...document.querySelectorAll('#main [data-proj="pj1"] [data-pc]')].map(x => x.dataset.pc));
     await safe(p, () => { S.jobs = S.jobs.filter(j => !/^tpj_/.test(j.id)); setUser('u_owner', true); }); await W(p, 200);
-    check(`${vn} C1 seed projects: every count 0 (no example job is in a project in P1)`, Array.isArray(cnt.seed) && cnt.seed.length === 2 && cnt.seed.every(c => c.total === 0 && c.outside === 0 && c.done + c.open + c.canceled + c.redtag + c.paused + c.unsafe === 0), cnt.seed);
-    check(`${vn} C2 owner counts: done 1, open 4, canceled 1, red tag 1, paused 1, left unsafe 2 (paused unsafe + cancel left unsafe)`,
-      cnt.own && cnt.own.total === 6 && cnt.own.done === 1 && cnt.own.open === 4 && cnt.own.canceled === 1 && cnt.own.redtag === 1 && cnt.own.paused === 1 && cnt.own.unsafe === 2 && cnt.own.outside === 0, cnt.own);
+    const seedOk = Array.isArray(cnt.seed) && cnt.seed.length === 2 && cnt.seed[0].total === 3 && cnt.seed[0].open === 3 && cnt.seed[0].outside === 0 && cnt.seed[0].done + cnt.seed[0].canceled + cnt.seed[0].redtag + cnt.seed[0].paused + cnt.seed[0].unsafe === 0
+      && cnt.seed[1].total === 0 && cnt.seed[1].outside === 0 && cnt.seed[1].done + cnt.seed[1].open + cnt.seed[1].canceled + cnt.seed[1].redtag + cnt.seed[1].paused + cnt.seed[1].unsafe === 0;
+    check(`${vn} C1 seed projects: pj1 = 3 open example jobs (P2), pj2 = every count 0`, seedOk, cnt.seed);
+    check(`${vn} C2 owner counts (6 test jobs + 3 example jobs): done 1, open 7, canceled 1, red tag 1, paused 1, left unsafe 2 (paused unsafe + cancel left unsafe)`,
+      cnt.own && cnt.own.total === 9 && cnt.own.done === 1 && cnt.own.open === 7 && cnt.own.canceled === 1 && cnt.own.redtag === 1 && cnt.own.paused === 1 && cnt.own.unsafe === 2 && cnt.own.outside === 0, cnt.own);
     check(`${vn} C3 row pills: zero counts hidden; paused, left unsafe (and red tag) in red`,
-      Array.isArray(cnt.pills) && cnt.pills.join('|') === 'done=1 done|open=4 open|canceled=1 canceled|redtag=1 red tag(red)|paused=1 paused(red)|unsafe=2 left unsafe(red)', cnt.pills);
+      Array.isArray(cnt.pills) && cnt.pills.join('|') === 'done=1 done|open=7 open|canceled=1 canceled|redtag=1 red tag(red)|paused=1 paused(red)|unsafe=2 left unsafe(red)', cnt.pills);
+    // P2: the 3 example jobs of pj1 are Sam Reyes's (Electrical crew), so for the North crew Team Leader they are "outside" (1 + 3).
     check(`${vn} C4 Team Leader (Q11 a): counts only jobs in own teams + "N outside your teams"`,
-      cnt.sup && cnt.sup.total === 5 && cnt.sup.outside === 1 && Array.isArray(cnt.supPills) && cnt.supPills.includes('outside'), { sup: cnt.sup, supPills: cnt.supPills });
+      cnt.sup && cnt.sup.total === 5 && cnt.sup.outside === 4 && Array.isArray(cnt.supPills) && cnt.supPills.includes('outside'), { sup: cnt.sup, supPills: cnt.supPills });
     // ======================= D. New project (owner) =======================
     await as(p, 'u_owner'); await safe(p, () => go('projects')); await W(p, 200); await clearToasts(p);
     const before = (await allProj(p)).length;
@@ -132,8 +136,9 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
       /Project created/.test(t3) && created.length === 1 && /^proj_/.test(d.id) && flat && d.customerId === 'c1' && d.siteAddress === '500 Maple Ct, London, ON' && d.teamId === 't_north' && d.notes === 'Gate code at the office.' && d.status === 'open' && d.active === true && d.billing === 'project' && d.billingAt === null && d.billingBy === null && d.billingById === null && d.createdById === 'u_owner' && d.createdBy === 'Dana Whitfield' && !!d.createdAt && d.closedAt === null && d.closedBy === null && d.closedById === null && !('jobIds' in d),
       { t3, n: created.length, d });
     const pg = await safe(p, () => { const w = document.querySelector('#main [data-projpage]'); return w && { id: w.dataset.projpage, t: w.textContent.replace(/\s+/g, ' '), ed: !!w.querySelector('#edProj'), back: !!document.querySelector('#topBack') }; });
-    check(`${vn} D5 project page opens: name, paying customer, site, billing (read-only), team, office notes, empty "Units / jobs" (later step), Edit, Back`,
-      pg && pg.id === d.id && /Maple Court condos/.test(pg.t) && /Nadia Ferreira/.test(pg.t) && /500 Maple Ct/.test(pg.t) && /One invoice for the whole project/.test(pg.t) && /North crew/.test(pg.t) && /Gate code at the office/.test(pg.t) && /No jobs in this project yet/.test(pg.t) && /later step/.test(pg.t) && pg.ed && pg.back && !/Add units|Add job/i.test(pg.t), pg);
+    // P2: the empty "Units / jobs" card now has "Add job" (bulk "Add units" is round P3).
+    check(`${vn} D5 project page opens: name, paying customer, site, billing (read-only), team, office notes, empty "Units / jobs" with "Add job" (P2), Edit, Back`,
+      pg && pg.id === d.id && /Maple Court condos/.test(pg.t) && /Nadia Ferreira/.test(pg.t) && /500 Maple Ct/.test(pg.t) && /One invoice for the whole project/.test(pg.t) && /North crew/.test(pg.t) && /Gate code at the office/.test(pg.t) && /No jobs in this project yet/.test(pg.t) && pg.ed && pg.back && /Add job/.test(pg.t) && !/Add units/i.test(pg.t), pg);
     const crumb = await safe(p, () => document.querySelector('#top .crumb')?.textContent);
     check(`${vn} D5b top bar title on the project page = the project name`, crumb === 'Maple Court condos', crumb);
     const layP = await noHScroll(p);
@@ -163,11 +168,24 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     await p.fill('#pjName', 'Maple Court'); await p.fill('#pjNotes', 'Gate code at the office. Park on the street.');
     // someone else changes the site address while the form is open: only the fields changed in THIS form may be written
     const eSet = await dbSet(p, 'projects/' + d.id, { siteAddress: 'X' });
+    // P1 review (missing test): S.projects replaced with COPIES (as loadAll / a refresh does) while the form is open
+    await safe(p, () => { S.projects = S.projects.map(x => ({ ...x })); });
     await p.click('#overlays [data-projform] button.primary'); await W(p, 800);
+    const e1Local = await safe(p, i => projectById(i)?.name, d.id);
     const te = await toasts(p); const d2 = await projDoc(p, d.id); const au2 = (await audits(p)).filter(a => a.projectId === d.id);
     const pg2 = await safe(p, () => document.querySelector('#main [data-projpage] h1')?.textContent);
     check(`${vn} E1 Edit saved: only the changed fields (a site address changed in the db meanwhile survives); other fields kept; page shows the new name`, eSet === true && d2.siteAddress === 'X' && /Project saved/.test(te) && d2.name === 'Maple Court' && d2.notes === 'Gate code at the office. Park on the street.' && d2.customerId === 'c1' && d2.teamId === 't_north' && d2.createdById === 'u_owner' && d2.status === 'open' && pg2 === 'Maple Court', { te, d2, pg2 });
-    check(`${vn} E2 Edit logged in the audit log: "Project changed — Maple Court: name Maple Court condos → Maple Court; notes changed."`, au2.length === 2 && au2.some(a => a.what === 'Project changed — Maple Court: name Maple Court condos → Maple Court; notes changed.' && a.byId === 'u_owner'), au2);
+    check(`${vn} E1b S.projects replaced with copies before the save: projectById(id) has the new name right after "Project saved"`, /Project saved/.test(te) && e1Local === 'Maple Court', { te, e1Local });
+    // the project removed from S.projects before the save (the push path): it is put back with the saved name
+    await editForm(p, d.id); await p.fill('#pjName', 'Maple Court tmp');
+    await safe(p, i => { S.projects = S.projects.filter(x => x.id !== i); }, d.id);
+    await p.click(SAVE); await W(p, 800);
+    const e1c = { t: await toasts(p), local: await safe(p, i => ({ n: S.projects.filter(x => x.id === i).length, name: projectById(i)?.name, cust: projectById(i)?.customerId }), d.id), db: (await projDoc(p, d.id)).name };
+    await editForm(p, d.id); await p.fill('#pjName', 'Maple Court'); await p.click(SAVE); await W(p, 800); await clearToasts(p);
+    check(`${vn} E1c project removed from S.projects before the save: saved, and put back once with the new name and its other fields`,
+      /Project saved/.test(e1c.t) && e1c.local && e1c.local.n === 1 && e1c.local.name === 'Maple Court tmp' && e1c.local.cust === 'c1' && e1c.db === 'Maple Court tmp', e1c);
+    const au2b = (await audits(p)).filter(a => a.projectId === d.id);
+    check(`${vn} E2 Edit logged in the audit log: "Project changed — Maple Court: name Maple Court condos → Maple Court; notes changed."`, au2.length === 2 && au2.some(a => a.what === 'Project changed — Maple Court: name Maple Court condos → Maple Court; notes changed.' && a.byId === 'u_owner') && au2b.length === 4, { au2, n: au2b.length });
     await safe(p, () => openProject('pj2')); await W(p, 200);
     const cl = await safe(p, () => ({ pg: !!document.querySelector('#main [data-projpage="pj2"]'), ed: !!document.querySelector('#edProj'), t: document.querySelector('#main [data-projpage]')?.textContent.replace(/\s+/g, ' ') }));
     check(`${vn} E3 closed project page: shown with Closed status and per-job billing, no Edit (close / reopen is a later round)`, cl.pg && !cl.ed && /Closed/.test(cl.t) && /One invoice per job/.test(cl.t), cl);
@@ -178,16 +196,21 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     const sv2 = await safe(p, () => ({ page: !!document.querySelector('#main [data-projpage]'), list: !!document.querySelector('#main [data-projlist]') }));
     await safe(p, () => openProject('pj1')); await W(p, 200);
     const sv3 = await safe(p, () => ({ ed: !!document.querySelector('#edProj'), team: (() => { projectForm(); const t = [...document.querySelectorAll('#overlays select[name=team] option')].map(o => o.value).join(','); closeOverlay(); return t; })() }));
-    check(`${vn} F1 Team Leader: sees only projects of the teams they manage (pj1 + the new North project), not pj2 (Electrical crew); direct open of pj2 shows the list`,
-      sv.map(r => r.id).sort().join() === [d.id, 'pj1'].sort().join() && sv2.page === false && sv2.list === true, { sv, sv2 });
+    // P2 (owner decision): the "Retry test" project has NO team (made by the owner) — it follows the company rule "Who sees
+    // unassigned jobs" (default: owner + team dispatchers / Team Leaders), so this Team Leader (manages North crew) sees it too.
+    const retryId = (await allProj(p)).find(x => x.name === 'Retry test')?.id;
+    check(`${vn} F1 Team Leader: sees projects of the teams they manage (pj1 + the new North project) and the no-team project (unassigned rule), not pj2 (Electrical crew); direct open of pj2 shows the list`,
+      sv.map(r => r.id).sort().join() === [d.id, 'pj1', retryId].sort().join() && sv2.page === false && sv2.list === true, { sv, sv2 });
     check(`${vn} F2 Team Leader: may edit pj1 (own team); team choices = own teams only`, sv3.ed && sv3.team === ',t_north', sv3);
     await as(p, 'u_dispatch'); await safe(p, () => go('projects')); await W(p, 200); await chip(p, 'all');
     const dv = await rows(p);
-    check(`${vn} F3 dispatcher (manages all three teams): sees all three projects`, dv.map(r => r.id).sort().join() === [d.id, 'pj1', 'pj2'].sort().join(), dv);
+    check(`${vn} F3 dispatcher (manages all three teams): sees all three team projects and the no-team project`, dv.map(r => r.id).sort().join() === [d.id, 'pj1', 'pj2', retryId].sort().join(), dv);
     // negative: the dispatcher no longer manages the Electrical crew → pj2 (Electrical crew, no jobs, made by the owner) is hidden
-    await safe(p, () => { S.teams.find(t => t.id === 't_elec').managerIds = []; go('projects'); }); await W(p, 200); await chip(p, 'all');
-    const dvN = await rows(p); const dpN = await palProj(p, 'Oxford');
-    await safe(p, () => { S.teams.find(t => t.id === 't_elec').managerIds = ['u_dispatch']; render(); }); await W(p, 200);
+    let dvN, dpN;
+    try {
+      await safe(p, () => { S.teams.find(t => t.id === 't_elec').managerIds = []; go('projects'); }); await W(p, 200); await chip(p, 'all');
+      dvN = await rows(p); dpN = await palProj(p, 'Oxford');
+    } finally { await safe(p, () => { S.teams.find(t => t.id === 't_elec').managerIds = ['u_dispatch']; render(); }); await W(p, 200); }
     check(`${vn} F3b dispatcher NOT managing Electrical crew: pj2 hidden from the list and from the search palette`,
       Array.isArray(dvN) && !dvN.some(r => r.id === 'pj2') && dvN.some(r => r.id === 'pj1') && dpN.items && !dpN.items.some(t => /Oxford St townhomes/.test(t)), { dvN, dpN });
     await as(p, 'u_acct'); await safe(p, () => go('projects')); await W(p, 200); await chip(p, 'all');
@@ -230,16 +253,25 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     check(`${vn} G4 search palette, accountant: sees all projects (pj1 and pj2) and opens them read-only (no Edit)`,
       palC.items && palC.items.some(t => /Richmond Towers/.test(t)) && palC.items.some(t => /Oxford St townhomes/.test(t)) && accOpen.hit && accOpen.page === 'pj2' && !accOpen.ed, { palC, accOpen });
     // ======================= H. Team change guard (P1 review, interim), stop paths, XSS =======================
+    // P2 (owner decision): a project with no team follows "Who sees unassigned jobs" — with the default rule a Team Leader who
+    // manages a team still sees it, so "No team" is allowed now (the interim guard does not fire); then put back.
     await as(p, 'u_super'); await editForm(p, 'pj1'); await setTeam(p, ''); await p.click(SAVE); await W(p, 600);
-    const h1t = await toasts(p); const h1d = await projDoc(p, 'pj1'); const h1f = await safe(p, () => !!document.querySelector('#overlays form[data-projform]'));
-    check(`${vn} H1 Team Leader may not set "No team" on a project they did not create (they would lose it): clear message, nothing saved`,
-      /you would no longer see the project/.test(h1t) && h1d && h1d.teamId === 't_north' && h1f, { h1t, teamId: h1d && h1d.teamId, h1f });
-    // the same check inside the transaction: the local copy is stale (says the Team Leader made it), the db copy says the owner did
-    await safe(p, () => { projectById('pj1').createdById = 'u_super'; }); await editForm(p, 'pj1'); await setTeam(p, ''); await p.click(SAVE); await W(p, 800);
-    const h2t = await toasts(p); const h2d = await projDoc(p, 'pj1');
-    await safe(p, () => { projectById('pj1').createdById = 'u_owner'; });
-    check(`${vn} H2 the same guard in the save transaction (latest db copy): refused with the message, nothing written`,
-      /you would no longer see the project/.test(h2t) && h2d && h2d.teamId === 't_north' && h2d.createdById === 'u_owner', { h2t, h2d });
+    const h1t = await toasts(p); const h1d = await projDoc(p, 'pj1'); const h1v = await safe(p, () => projVisible(projectById('pj1')));
+    await editForm(p, 'pj1'); await setTeam(p, 't_north'); await p.click(SAVE); await W(p, 600);
+    const h1b = await projDoc(p, 'pj1');
+    check(`${vn} H1 Team Leader may set "No team" (still sees it under the unassigned rule), and set the team back`,
+      /Project saved/.test(h1t) && h1d && h1d.teamId === null && h1v === true && h1b && h1b.teamId === 't_north', { h1t, teamId: h1d && h1d.teamId, h1v, back: h1b && h1b.teamId });
+    // the interim guard (projTeamLosesMe) still works where the rule hides a no-team project: the db copy says a SOLO user made
+    // it (a Solo no-team project stays theirs) while the local copy says the owner did → refused inside the save transaction
+    // (on the new North project d — no jobs, so only the team decides who sees it)
+    await clearToasts(p); await dbSet(p, 'projects/' + d.id, { createdById: 'u_solo' });
+    await editForm(p, d.id); await setTeam(p, ''); await p.click(SAVE); await W(p, 800);
+    const h2t = await toasts(p); const h2d = await projDoc(p, d.id);
+    await dbSet(p, 'projects/' + d.id, { createdById: 'u_owner' });
+    const h2g = await safe(p, i => ({ solo: projTeamLosesMe(Object.assign({}, projectById(i), { createdById: 'u_solo' }), null), own: projTeamLosesMe(projectById(i), null) }), d.id);
+    await safe(p, () => { while (document.querySelector('#overlays').children.length) closeOverlay(); });
+    check(`${vn} H2 the guard in the save transaction (latest db copy: Solo-made project): refused with the message, nothing written; projTeamLosesMe true only where the project would be hidden`,
+      /you would no longer see the project/.test(h2t) && h2d && h2d.teamId === 't_north' && h2g.solo === true && h2g.own === false, { h2t, h2d: h2d && h2d.teamId, h2g });
     await as(p, 'u_dispatch'); await editForm(p, 'pj1'); await setTeam(p, 't_maint'); await p.click(SAVE); await W(p, 800);
     const h3t = await toasts(p); const h3d = await projDoc(p, 'pj1');
     await editForm(p, 'pj1'); await setTeam(p, 't_north'); await p.click(SAVE); await W(p, 800);
@@ -274,6 +306,44 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     await safe(p, async () => { delete db.cols.projects.pjx; S.projects = S.projects.filter(x => x.id !== 'pjx'); go('projects'); });
     check(`${vn} H7 XSS: an HTML project name shows as text on the list, the page, the top bar and the search palette; no script ran`,
       xl && xl.t.includes(XN) && !xl.img && xp.h1 === XN && xp.crumb === XN && !xp.img && xq.items && xq.items.some(t => t.includes('<img src=x')) && !xq.img && xw === undefined, { xl, xp, xq, xw });
+    // ======================= I. No-team project and the company rule "Who sees unassigned jobs" (P2, owner decision) =======================
+    // pjn: no team, made by the owner; pjc: no team, made by the Team Leader; pjs: no team, made by the Solo user (stays theirs).
+    const NOTEAM = { pjn: 'u_owner', pjc: 'u_super', pjs: 'u_solo' };
+    await safe(p, async m => { for (const [id, by] of Object.entries(m)) { const rec = { name: 'No-team ' + id, customerId: 'c3', siteAddress: null, status: 'open', active: true, billing: 'project', billingAt: null, billingBy: null, billingById: null, notes: '', teamId: null, createdAt: new Date().toISOString(), createdBy: 'Test', createdById: by, closedAt: null, closedBy: null, closedById: null };
+      await db.doc('projects/' + id).set(rec); S.projects.push(Object.assign({ id }, rec)); } }, NOTEAM);
+    // who sees / may edit each no-team project, per rule value; u_super0 = the Team Leader while managing NO team
+    const matrix = async rule => safe(p, r => {
+      const keep = S.config.companyRules, keepM = S.teams.find(t => t.id === 't_north').managerIds.slice(), keepU = S.userId, out = {};
+      try {
+        S.config.companyRules = Object.assign({}, keep || {}, { unassigned: r });
+        for (const u of ['u_owner', 'u_acct', 'u_dispatch', 'u_super', 'u_super0', 'u_solo', 'u_tech1']) {
+          if (u === 'u_super0') S.teams.find(t => t.id === 't_north').managerIds = keepM.filter(x => x !== 'u_super');
+          setUser(u === 'u_super0' ? 'u_super' : u, true);
+          out[u] = ['pjn', 'pjc', 'pjs'].map(id => { const x = projectById(id); return (projVisible(x) ? 'V' : '-') + (can.editProject(x) ? 'E' : '-'); }).join(' ');
+          if (u === 'u_super0') S.teams.find(t => t.id === 't_north').managerIds = keepM.slice();
+        }
+      } finally { S.config.companyRules = keep; S.teams.find(t => t.id === 't_north').managerIds = keepM; setUser(keepU, true); }
+      return out;
+    }, rule);
+    const mT = await matrix('team'), mO = await matrix('office');
+    // order of each cell: pjn (owner's) pjc (Team Leader's) pjs (Solo's); V = sees, E = may edit
+    const wantT = { u_owner: 'VE VE VE', u_acct: 'V- V- V-', u_dispatch: 'VE VE --', u_super: 'VE VE --', u_super0: '-- VE --', u_solo: '-- -- VE', u_tech1: '-- -- --' };
+    const wantO = Object.assign({}, wantT, { u_super0: 'VE VE --' });
+    check(`${vn} I1 rule "team" (default: owner + team dispatchers / Team Leaders): a Team Leader / dispatcher with a team sees and edits a no-team project; one managing NO team only their own; Solo-made stays Solo's; owner, accountant (read) always; technician never`,
+      JSON.stringify(mT) === JSON.stringify(wantT), { got: mT, want: wantT });
+    check(`${vn} I2 rule "office" (everyone in the office): a Team Leader managing no team sees and edits a no-team project too; Solo-made still Solo's; technician never`,
+      JSON.stringify(mO) === JSON.stringify(wantO), { got: mO, want: wantO });
+    // the list follows the same rule (UI): Team Leader managing NO team, rule "team" → pjn not listed; rule "office" → listed
+    const listRule = async rule => { let r;
+      try {
+        await safe(p, x => { S.config.companyRules = Object.assign({}, S.config.companyRules || {}, { unassigned: x }); S.teams.find(t => t.id === 't_north').managerIds = ['u_dispatch']; }, rule);
+        await as(p, 'u_super'); await safe(p, () => go('projects')); await W(p, 200); await chip(p, 'all'); r = (await rows(p)).map(x => x.id);
+      } finally { await safe(p, () => { S.config.companyRules = Object.assign({}, S.config.companyRules || {}, { unassigned: 'team' }); S.teams.find(t => t.id === 't_north').managerIds = ['u_super', 'u_dispatch']; }); }
+      return r; };
+    const lT = await listRule('team'), lO = await listRule('office');
+    check(`${vn} I3 Projects list, Team Leader managing no team: rule "team" → only their own no-team project; rule "office" → the owner's no-team project too (never the Solo one)`,
+      Array.isArray(lT) && lT.includes('pjc') && !lT.includes('pjn') && !lT.includes('pjs') && Array.isArray(lO) && lO.includes('pjc') && lO.includes('pjn') && !lO.includes('pjs'), { lT, lO });
+    await safe(p, () => { ['pjn', 'pjc', 'pjs'].forEach(id => delete db.cols.projects[id]); S.projects = S.projects.filter(x => !['pjn', 'pjc', 'pjs'].includes(x.id)); setUser('u_owner', true); });
     const errs = log.filter(l => /pageerror|TypeError|ReferenceError/.test(l));
     check(`${vn} no page errors`, !errs.length, errs.slice(0, 5));
     await ctx.close();

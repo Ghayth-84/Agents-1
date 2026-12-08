@@ -6,7 +6,9 @@
    billingBy / billingById (null until someone changes the billing choice — round P4, owner or accountant only, Q8),
    notes (office only, Q9), teamId|null, createdAt / createdBy / createdById, closedAt / closedBy / closedById (null).
    No job-id lists: a job belongs to a project by its own j.projectId (round P2); every count is computed, never stored.
-   P1 = the list, "New project", the project page and Edit. Jobs in projects, units, close / reopen / billing: later rounds.
+   P1 = the list, "New project", the project page and Edit. P2 = a job in a project (job form "Part of a project", flat job fields
+   projectId / unitLabel / residentName / residentPhone), the project page's job list and "Add job", the no-team visibility rule.
+   Units in bulk, close / reopen / billing: later rounds.
    Technicians see nothing of this (no menu item, no page). */
 const PROJ_BILLING = {project:"One invoice for the whole project", job:"One invoice per job"};
 const PROJ_OFFICE = ["owner","dispatcher","supervisor"];
@@ -14,13 +16,17 @@ const PROJ_OFFICE = ["owner","dispatcher","supervisor"];
 const projSeeRole = ()=> PROJ_OFFICE.includes(S.role) || isSolo() || S.role==="accountant";
 /* Q1 (owner approved): owner, dispatcher, Team Leader (role key "supervisor"); Solo for own projects. No "manager" role yet. */
 can.createProject = ()=> PROJ_OFFICE.includes(S.role) || isSolo();
-/* In the teams this person manages (team scope, like jobInTeamScope): a project of one of their teams; a project with no team
-   only for the person who created it. */
+/* In the teams this person manages (team scope, like jobInTeamScope): a project of one of their teams. A project with NO team
+   (owner decision, Dec 2026): the person who created it, plus whoever the company rule "Who sees unassigned jobs" lets see an
+   unassigned job with no team (unassignedInScope — the same rule as jobs with no technician). Round P2 (Claude's safe choice,
+   owner question): a no-team project made by a Solo user stays that Solo user's own (Solo jobs are never in a team's scope). */
+const projBySolo = p=> userById(p.createdById)?.role==="solo";
 function projInTeamScope(p){
   if (!p) return false;
   if (S.role==="owner") return true;
-  if (S.role==="dispatcher" || S.role==="supervisor") return p.teamId ? managedTeams(S.userId).some(t=>t.id===p.teamId) : (!!S.userId && p.createdById===S.userId);
-  if (isSolo()) return !!S.userId && p.createdById===S.userId;
+  const mine = !!S.userId && p.createdById===S.userId;
+  if (S.role==="dispatcher" || S.role==="supervisor") return p.teamId ? managedTeams(S.userId).some(t=>t.id===p.teamId) : (mine || (!projBySolo(p) && unassignedInScope({teamId:null})));
+  if (isSolo()) return mine;
   return false;
 }
 can.editProject = p=> !!p && can.createProject() && projInTeamScope(p);
@@ -106,7 +112,9 @@ function renderProjectPage(id){
   const ctx = projCtx();
   if (!p || !projVisible(p, ctx)){ S.view.projectId = null; return renderProjects(); }
   const c = projCounts(p, ctx), cust = customerById(p.customerId), team = projTeamName(p), office = S.role!=="accountant";
-  const ed = can.editProject(p) && projEditable(p);
+  const ed = can.editProject(p) && projEditable(p), addJob = ed && can.createJob();
+  /* P2: the project's jobs this person may see (Q11 a); the others are only counted ("N outside your teams"). Open jobs first. */
+  const pjobs = (ctx.byProj.get(p.id)||[]).filter(j=>ctx.seen.has(j.id)).sort((a,b)=> (isClosed(a)-isClosed(b)) || byTime(a,b));
   const row = (k, v)=> `<div class="row" style="gap:8px;align-items:baseline"><span class="hint" style="min-width:120px">${esc(k)}</span><span style="min-width:0;overflow-wrap:anywhere">${v}</span></div>`;
   const wrap = el(`<div class="lpage" data-projpage="${esc(p.id)}"><div class="pagehead"><div style="min-width:0"><h1 style="overflow-wrap:anywhere">${esc(p.name||"(no name)")}</h1><div class="sub">${esc(cust?.name||"Customer not found")}</div></div>
       ${ed?`<button class="btn" id="edProj">${icon("pencil","sm")} Edit</button>`:""}</div>
@@ -121,9 +129,14 @@ function renderProjectPage(id){
         ${p.status==="closed" && p.closedAt ? row("Closed", esc((p.closedBy||"?")+" · "+fmtDate(p.closedAt))) : ""}
       </div></div>
       <div class="card"><div class="card-h"><h3>Progress</h3></div><div class="pjpills" data-projcounts>${projPillsHtml(c)}</div></div>
-      <div class="card" data-projunits><div class="card-h"><h3>Units / jobs</h3></div>${emptyState("wrench", c.total ? `${c.total} job(s) in this project. The unit list comes in a later step.` : "No jobs in this project yet. Adding jobs and units comes in a later step.")}</div>
+      <div class="card" data-projunits><div class="card-h"><h3>Units / jobs</h3>${addJob?`<button class="btn sm" id="pjAddJob">${icon("plus","sm")} Add job</button>`:""}</div><div data-projjobs></div>${c.outside>0?`<div class="hint" data-projoutside>${c.outside} more job(s) outside your teams.</div>`:""}</div>
     </div></div>`);
   $("#edProj", wrap)?.addEventListener("click", ()=>projectForm(p));
+  $("#pjAddJob", wrap)?.addEventListener("click", ()=>openJobForm(null, {projectId:p.id}));
+  const jb = $("[data-projjobs]", wrap);
+  if (!pjobs.length) jb.appendChild(el(`<div>${emptyState("wrench", c.outside ? "No jobs of this project in your teams." : addJob ? "No jobs in this project yet. Use “Add job” to add one." : "No jobs in this project yet.")}</div>`));
+  /* The office page only (technicians never open it): the unit label is shown under each job row. */
+  else jb.appendChild(listRows(pjobs, j=>{ const r = jobRow(j); r.dataset.pjob = j.id; if (j.unitLabel) $(".ltx", r)?.appendChild(el(`<span class="faint" data-unitlabel>${esc(j.unitLabel)}</span>`)); return r; }));
   return wrap;
 }
 /* Teams this person may put a project in: owner — every team in use; dispatcher / Team Leader — the teams they manage;
@@ -211,12 +224,18 @@ function projectForm(p){
     const was = {name:p.name||"", customerId:p.customerId||"", siteAddress:p.siteAddress||null, teamId:p.teamId||null, notes:p.notes||""};
     const keys = Object.keys(want).filter(k=> want[k]!==was[k]);
     if (!keys.length){ closeOverlay(); return; }
+    /* P2 (plan): the paying customer lock uses a FRESH read of the jobs at save time (a job added on another device counts). */
+    let freshJobs = false;
+    if (keys.includes("customerId")){
+      try{ const js = await writeLimit(db.collection("jobs").get()); freshJobs = js.docs.some(d=>{ const x = (typeof d.data==="function" ? d.data() : null)||{}; return x.projectId===p.id; }); }
+      catch(e){ console.error("project jobs read failed", e); toast("Couldn't check the project's jobs. Nothing was saved.", "bad"); return; }
+    }
     const r = await projTx(p.id, cur=>{
       const fresh = Object.assign({}, cur, {id:p.id});
       if (!can.editProject(fresh)) return {stop:"This project is no longer in your teams — nothing was saved."};
       if (!projEditable(fresh)) return {stop:"This project was closed or made inactive meanwhile — nothing was saved."};
       if (keys.includes("teamId") && projTeamLosesMe(fresh, teamId)) return {stop:PROJ_TEAM_LOSE};
-      if (keys.includes("customerId") && projJobs(p).length) return {stop:"The paying customer can't be changed once the project has jobs — nothing was saved."};
+      if (keys.includes("customerId") && (freshJobs || projJobs(p).length)) return {stop:"The paying customer can't be changed once the project has jobs — nothing was saved."};
       const patch = {}; keys.forEach(k=>{ patch[k] = want[k]; }); return {patch};
     });
     if (r.gone){ toast("This project no longer exists.", "bad"); return; }

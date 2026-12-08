@@ -4,7 +4,7 @@ function fakePhoto(label, hue){
   return "data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg);
 }
 /* The fixed example job ids (seedPreview). Real jobs get "job…" ids (uid("job")), so these never name a real job. */
-const PV_SEED_JOB_IDS = new Set(["j1","j2","j3","j4","j5","j6","j7","j8","j9","j10"]);
+const PV_SEED_JOB_IDS = new Set(["j1","j2","j3","j4","j5","j6","j7","j8","j9","j10","j11","j12","j13"]);
 async function seedPreview(){
   const at = (days, hours)=> new Date(Date.now()+days*DAY+(hours||0)*3600000).toISOString();
   const todayAt = h=>{ const d = new Date(); d.setHours(h, h%1?30:0, 0, 0); return d.toISOString(); };
@@ -59,6 +59,16 @@ async function seedPreview(){
     j10:{refNumber:"JOB-1010", customerId:"c2", siteAddress:custs.c2.address, scheduledAt:at(2,1), createdAt:at(-1), technicianId:"u_tech1", teamId:"t_north", priority:"normal", requiredTrade:"plumbing", jobType:"repair", status:"assigned", leakTest:{status:"not_set"}},
     j8:{refNumber:"JOB-1008", customerId:"c4", siteAddress:custs.c4.address, scheduledAt:at(-27,-5), createdAt:at(-29), closedAt:at(-26), technicianId:"u_appr", supervisorId:"u_super", supervisionType:"direct", priority:"low", requiredTrade:"hvac", jobType:"inspection", status:"completed", sendBacks:1, equipmentId:"e4", leakTest:{status:"skipped", reason:"Inspection only", at:at(-27), by:"Alex Kim"}, readings:{leftSafe:true}, review:{decision:"approved", by:"Priya Nandan", at:at(-26)}},
   };
+  /* Projects round P2: three example jobs in the open example project pj1 (units with made-up resident data). Electrical
+     inspections by Sam Reyes (309A licence on file, Electrical crew), 8–9 days ahead, no overlap with his other example jobs.
+     pj1 belongs to the North crew, so its Team Leader sees them only as "outside your teams" (Q11 a). A technician who already
+     has example jobs this week is not used, so their "Up next" stays as before. */
+  const dayAt = (d, h)=>{ const x = new Date(); x.setDate(x.getDate()+d); x.setHours(h, 0, 0, 0); return x.toISOString(); };
+  const pjJob = (ref, unit, extra)=> Object.assign({refNumber:ref, customerId:"c3", siteAddress:`310 Richmond St, ${unit}, London, ON`, createdAt:at(-3), technicianId:"u_tech2", teamId:"t_elec", priority:"normal", requiredTrade:"electrical", jobType:"inspection", status:"assigned", leakTest:{status:"not_set"},
+    projectId:"pj1", unitLabel:unit, residentName:null, residentPhone:null}, extra);
+  jobs.j11 = pjJob("JOB-1011", "Unit 101", {scheduledAt:dayAt(8, 10), residentName:"Hana Okafor (example)", residentPhone:"519-555-0301"});
+  jobs.j12 = pjJob("JOB-1012", "Unit 102", {scheduledAt:dayAt(8, 13), residentName:"Victor Lindqvist (example)", residentPhone:"519-555-0302"});
+  jobs.j13 = pjJob("JOB-1013", "Unit 201", {scheduledAt:dayAt(9, 10)});
   for (const [id,j] of Object.entries(jobs)) await put("jobs", id, j);
   const add = (p, d)=> db.collection(p).add(d);
   const ev = async (id, list)=>{ for (const e of list) await add(`jobs/${id}/events`, e); };
@@ -69,14 +79,14 @@ async function seedPreview(){
   await put("teams", "t_north", {name:"North crew (example)", memberIds:["u_tech1","u_appr"], managerIds:["u_super","u_dispatch"], active:true, createdAt:at(-30), createdBy:"Dana Whitfield"});
   await put("teams", "t_elec", {name:"Electrical crew (example)", memberIds:["u_tech2"], managerIds:["u_dispatch"], active:true, createdAt:at(-30), createdBy:"Dana Whitfield"});
   await put("teams", "t_maint", {name:"Maintenance crew (example)", memberIds:["u_handy"], managerIds:["u_dispatch"], active:true, createdAt:at(-30), createdBy:"Dana Whitfield"});
-  /* Projects round P1: two example projects (one open, one closed). No example job is in a project (j.projectId comes in P2). */
+  /* Projects round P1: two example projects (one open, one closed). Round P2: jobs j11–j13 are in pj1 (j.projectId). */
   await put("projects", "pj1", {name:"Richmond Towers (example)", customerId:"c3", siteAddress:"310 Richmond St, London, ON", status:"open", active:true, billing:"project", billingAt:null, billingBy:null, billingById:null,
     notes:"Book the boiler room visit with the front desk a week ahead.", teamId:"t_north", createdAt:at(-5), createdBy:"Dana Whitfield", createdById:"u_owner", closedAt:null, closedBy:null, closedById:null});
   await put("projects", "pj2", {name:"Oxford St townhomes (example)", customerId:"c3", siteAddress:"Oxford St E, London, ON", status:"closed", active:true, billing:"job", billingAt:at(-40), billingBy:"Dana Whitfield", billingById:"u_owner",
     notes:"", teamId:"t_elec", createdAt:at(-45), createdBy:"Dana Whitfield", createdById:"u_owner", closedAt:at(-10), closedBy:"Dana Whitfield", closedById:"u_owner"});
   await add("jobs/j9/notes", {text:"Kitchen cabinet install. Cabinets delivered to the garage. Customer home after 9.", by:"Marcus Ibe", byId:"u_dispatch", at:at(-1)});
   await add("jobs/j10/notes", {text:"Kitchen faucet leaking at the base — replace the faucet.", by:"Marcus Ibe", byId:"u_dispatch", at:at(-1)});
-  for (const id of ["j3","j5","j6","j7","j8","j9","j10"]) await ev(id, [{type:"created", at:jobs[id].createdAt, by:"Marcus Ibe"}]);
+  for (const id of ["j3","j5","j6","j7","j8","j9","j10","j11","j12","j13"]) await ev(id, [{type:"created", at:jobs[id].createdAt, by:"Marcus Ibe"}]);
   await add("jobs/j1/notes", {text:"Annual maintenance. Cleaned flame sensor, replaced filter, combustion within spec.", by:"Jordan Cole", byId:"u_tech1", at:at(-14,-1.5)});
   await add("jobs/j1/media", {url:fakePhoto("Furnace — after", 210), category:"After", by:"Jordan Cole", byId:"u_tech1", at:at(-14,-1.4)});
   await add("jobs/j2/notes", {text:"Customer wants the outdoor unit on the east side, away from the bedroom window.", by:"Marcus Ibe", byId:"u_dispatch", at:at(-2)});
