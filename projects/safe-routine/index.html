@@ -1102,7 +1102,7 @@ const READINGS = {
   carpentry:{ fields:[["measure","Key measurement","in"]], checks:[["leftSafe","Work area left safe", true]] },
 };
 /* R29 (owner decision): no apprentice role. A saved "apprentice" user is read as a technician with no gas licence (normalizeUser). */
-const ROLE_LABELS = {owner:"Owner / Admin", dispatcher:"Dispatcher", supervisor:"Supervisor", solo:"Self-employed (Solo)", technician:"Technician", accountant:"Accountant"};
+const ROLE_LABELS = {owner:"Owner / Admin", dispatcher:"Dispatcher", supervisor:"Team Leader", solo:"Self-employed (Solo)", technician:"Technician", accountant:"Accountant"};
 /* Contractor registration (Solo role, rule R27): province or territory where the contractor is registered. */
 const PROVINCES = ["Ontario","Alberta","British Columbia","Manitoba","New Brunswick","Newfoundland and Labrador","Nova Scotia","Prince Edward Island","Quebec","Saskatchewan","Northwest Territories","Nunavut","Yukon"];
 const STATUSES = ["assigned","en_route","arrived","working","completion_review","completed"];
@@ -2842,7 +2842,7 @@ const namedSupApprover = (u, j)=> !!u && !!j && j.supervisorId===u.id && u.role!
 /* Claude's choice after review R39 (owner to confirm): approving (or a Solo finishing) a gas-rule job needs a G2 or G1 AND a
    TSSA number — for everyone, office roles too (an owner / supervisor with no gas licence no longer approves gas work). */
 const approveLicOk = (u, j)=> !gasRules(j) || (!!u && hasLic(u, "G2") && tssaOk(u));
-const approveLicMsg = u=> !!u && hasLic(u, "G2") && !tssaOk(u) ? TSSA_MSG : "Approving a gas job needs a G2 or G1 gas licence and a TSSA certificate number recorded — a licensed supervisor approves it.";
+const approveLicMsg = u=> !!u && hasLic(u, "G2") && !tssaOk(u) ? TSSA_MSG : "Approving a gas job needs a G2 or G1 gas licence and a TSSA certificate number recorded — a licensed owner, Team Leader or the job's named supervisor approves it.";
 /* Owner decision (R39c, Dec 2026): sending a gas-rule job BACK is a safety decision — minimum G3 AND a TSSA number (any role).
    Office people without a gas licence can't send it back (they can still add notes — can.note). Jobs without gas rules: unchanged. */
 const sendBackLicOk = (u, j)=> !gasRules(j) || (!!u && hasLic(u, "G3") && tssaOk(u));
@@ -3034,7 +3034,7 @@ function openTag(h){
   if (j && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j))) openJob(j.id, "safety");
   else if (h.equipmentId && equipmentById(h.equipmentId)) openEquipment(h.equipmentId);
   else if (canSeeCustomers() && tagCustomer(h) && customerById(tagCustomer(h))) openCustomer(tagCustomer(h));
-  else toast("This red tag is on a job you can't open. Ask a supervisor.", "bad");
+  else toast("This red tag is on a job you can't open. Ask your Team Leader or the owner.", "bad");
 }
 /* Big banners: MAIN GAS OFF and each open red tag (label + INCOMPLETE pill). null if nothing to show. */
 /* mini (job page, when the live bar is shown): also adds a one-line banner that a phone shows instead of the full ones
@@ -3133,7 +3133,7 @@ function hzReportBanners(list){
   const w = el(`<div class="stack tight mt rtbanners" data-hzrban></div>`);
   open.forEach(r=>{
     const b = el(`<div class="rtban" role="alert" tabindex="0">${icon("alert")}<div style="min-width:0"><b class="big">HAZARD REPORTED — WAITING FOR G2/G1</b><div>${esc(r.immediate?"Immediate hazard (reported)":"Not immediate (reported)")} · ${esc(r.equipmentId?equipmentLabel(equipmentById(r.equipmentId)):"No appliance linked")} · ${esc(repAddrShown(r))}</div><div class="hint">${esc(r.description||"")} — ${esc(r.by||"?")} (G3) · ${esc(fmtDate(r.at))}</div></div></div>`);
-    const go = ()=>{ const j = jobById(r.jobId); if (j && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j))) openJob(j.id, "safety"); else toast("This report is on a job you can't open. Ask a supervisor.", "bad"); };
+    const go = ()=>{ const j = jobById(r.jobId); if (j && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j))) openJob(j.id, "safety"); else toast("This report is on a job you can't open. Ask your Team Leader or the owner.", "bad"); };
     b.addEventListener("click", go); b.addEventListener("keydown", e=>{ if (e.key==="Enter") go(); });
     w.appendChild(b);
   });
@@ -4037,7 +4037,7 @@ function homeAlerts(){
     out.push(...rtDashItems(h=>rtMine(h)).map(a=>Object.assign(a, {rt:true})));
     mine.filter(j=>j.review?.decision==="sent_back" && j.status==="working").forEach(j=> out.push({c:"bad", ic:"undo", t:`${j.refNumber} sent back by ${j.review.by||"supervisor"}`, s:j.review.reason||"", go:()=>openJob(j.id)}));
     allExpenses().filter(x=>x.job.technicianId===u.id && x.item.status==="clarify").forEach(x=> out.push({c:"warn", ic:"receipt", t:`Accounting question · ${x.job.refNumber}`, s:`${x.item.description||""}: ${x.item.clarifyMsg||""}`, go:()=>openJob(x.job.id, "materials")}));
-    myHelp.filter(h=>h.status==="resolved" && Date.now()-ts(h.resolvedAt||h.at)<3*DAY).forEach(h=> out.push({c:"ok", ic:"lifebuoy", t:`Supervisor answered · ${h.job.refNumber}`, s:h.response||"", go:()=>openJob(h.job.id)}));
+    myHelp.filter(h=>h.status==="resolved" && Date.now()-ts(h.resolvedAt||h.at)<3*DAY).forEach(h=> out.push({c:"ok", ic:"lifebuoy", t:`Help request answered · ${h.job.refNumber}`, s:h.response||"", go:()=>openJob(h.job.id)}));
   } else if (["owner","supervisor"].includes(S.role)){
     out.push(...ownerAlerts().filter(a=>S.role==="owner" || a.ic!=="shield").map(a=>Object.assign(a, {rt:a.ic==="tag"||a.ic==="flame"})));
     if (S.role==="supervisor") visibleJobs().forEach(j=> sub(j.id).help.filter(h=>h.status!=="resolved").forEach(h=> out.push({c:"warn", ic:"lifebuoy", t:`Help request · ${j.refNumber}`, s:h.message||"", go:()=>openJob(j.id)})));
@@ -4331,7 +4331,7 @@ function renderReview(){
 function helpCard(h){
   const c = el(`<div class="card" style="margin-bottom:10px"><div class="row between"><span class="mono" style="font-weight:600">${esc(h.job.refNumber)}</span><span class="pill ${h.status==="resolved"?"ok":"warn"}">${h.status==="resolved"?"Answered":"Open"}</span></div>
     <div class="hint">${esc(h.by)} · ${esc(ago(h.at))}</div><p style="margin-top:6px">${esc(h.message)}</p><div data-att></div>
-    ${h.response?`<div class="note mt"><div class="meta">${esc(h.resolvedBy||"Supervisor")} answered</div>${esc(h.response)}</div>`:""}
+    ${h.response?`<div class="note mt"><div class="meta">${esc(h.resolvedBy||"Team Leader")} answered</div>${esc(h.response)}</div>`:""}
     <div class="actionbar mt"></div></div>`);
   { const al = attListEl(h.attachments); if (al) $("[data-att]", c).appendChild(al); }
   const ab = $(".actionbar", c);
@@ -4357,7 +4357,7 @@ function answerHelp(job, h){
   showModal(b);
   onSubmit(b, async ()=>{
     const response = b.r.value.trim(); if (!response){ fieldErr(b.r, "Type an answer first."); return; }
-    if (!roleGate(["owner","supervisor"].includes(me()?.role), "Only an owner or supervisor can answer help requests.")) return;
+    if (!roleGate(["owner","supervisor"].includes(me()?.role), "Only an owner or a Team Leader can answer help requests.")) return;
     const patch = {status:"resolved", response, resolvedBy:me()?.name||"Supervisor", resolvedAt:now()};
     if (!(await writeDoc("jobs/"+job.id+"/help/"+h.id, patch, true))) return;
     Object.assign(sub(job.id).help.find(x=>x.id===h.id)||{}, patch);
@@ -4452,12 +4452,12 @@ function renderJob(id){
     else { const a = el(`<button class="btn go lg" data-online>${icon("check")} Approve &amp; close</button>`); a.addEventListener("click", withBusy(a, ()=>approveJob(j))); bar.append(a, r); }
   }
   if (!closed && j.status==="completion_review" && !can.sendBack(j)){
-    bar.appendChild(el(`<span class="pill teal">Waiting for a supervisor to review</span>`));
+    bar.appendChild(el(`<span class="pill teal">Waiting for review</span>`));
     /* An owner / supervisor who may not approve or send back this gas job is told why (notes stay open: can.note). */
     if (["owner","supervisor"].includes(S.role) && jobInScope(j) && !sendBackLicOk(me(), j)) bar.appendChild(el(`<span class="hint" data-apprnolic>${esc(sendBackLicMsg(me()))}</span>`));
   }
   if (canResume(j)){ const b = el(`<button class="btn primary lg" data-resume data-online>${icon("chev")} Resume</button>`); b.addEventListener("click", withBusy(b, ()=>resumeJob(j))); bar.appendChild(b); }
-  if (!closed && isField() && !isSolo() && j.technicianId===S.userId){ const h = el(`<button class="btn lg helpbtn" aria-label="Ask supervisor" title="Ask supervisor">${icon("lifebuoy")}<span>Ask supervisor</span></button>`); h.addEventListener("click", ()=>openHelpForm(j)); bar.appendChild(h); }
+  if (!closed && isField() && !isSolo() && j.technicianId===S.userId){ const h = el(`<button class="btn lg helpbtn" aria-label="Ask Team Leader" title="Ask Team Leader">${icon("lifebuoy")}<span>Ask Team Leader</span></button>`); h.addEventListener("click", ()=>openHelpForm(j)); bar.appendChild(h); }
   if (bar.children.length) wrap.appendChild(bar);
   /* Pause / Forward (the assigned technician, or a G2+ acting for a G3 — g3Proxy; Forward not for Solo, paused jobs only). Their
      own row, so the sticky bar keeps its size. Online only (no outbox yet): disabled without signal. */
@@ -4476,7 +4476,7 @@ function renderJob(id){
       <span class="hint" data-pzg3why>${isSolo() ? `${esc(PZ_G2_MSG)} — Solo gas work is not allowed for this account (R27). A Solo has no supervisor or office to decide it for you: see the note on Today.` : `${esc(PZ_G2_WHO(sup))} (company rule: ${isG3 ? "a G3 is a helper" : fieldLicOk(me()) && !tssaOk(me()) ? "no TSSA certificate number recorded (R39) counts like a G3" : "no valid gas licence for this job counts like a G3"}).${g3Reporter(j) ? " You can still report a hazard." : ""}`}</span></div>`));
   } else if (isPaused(j) && !canResume(j) && pzOfficeNoLic(j)){
     /* PZ4 (decision (a)): an owner / supervisor below G2 can't Resume a gas-rule job — said why. */
-    wrap.appendChild(el(`<div class="actionbar mt pzbar" data-pzresnolic><span class="hint">${hasLic(me(), SAFETY_LIC) && !tssaOk(me()) ? esc(TSSA_MSG) : "Resume needs G2 or higher (company rule: a G3 or unlicensed person decides nothing on a gas job) — a licensed supervisor resumes it, or reassign the job."}</span></div>`));
+    wrap.appendChild(el(`<div class="actionbar mt pzbar" data-pzresnolic><span class="hint">${hasLic(me(), SAFETY_LIC) && !tssaOk(me()) ? esc(TSSA_MSG) : "Resume needs G2 or higher (company rule: a G3 or unlicensed person decides nothing on a gas job) — a licensed owner, Team Leader or the job's named supervisor resumes it, or reassign the job."}</span></div>`));
   }
 
   const leakOn = leakTabOn(j); /* a failed result stays reachable for a re-test */
@@ -4541,10 +4541,10 @@ function jobOverview(j, s){
 }
 /* Help requests on this job (supervisor answers here). */
 function jobHelp(j, s){
-  const help = el(`<div class="card"><div class="card-h"><h3>Supervisor help</h3></div><div class="stack tight" id="hl"></div></div>`);
+  const help = el(`<div class="card"><div class="card-h"><h3>Team Leader help</h3></div><div class="stack tight" id="hl"></div></div>`);
   if (!s.help.length) $("#hl", help).innerHTML = `<div class="hint">No help requested on this job.</div>`;
   s.help.forEach(h=>{
-    const n = el(`<div class="note"><div class="meta">${esc(h.by)} asked · ${esc(ago(h.at))}</div>${esc(h.message)}<div data-att></div>${h.response?`<div class="callout ok" style="margin-top:8px">${icon("lifebuoy","sm")}<div><b>${esc(h.resolvedBy||"Supervisor")}:</b> ${esc(h.response)}</div></div>`:`<div class="mt"><span class="pill warn">Waiting for an answer</span></div>`}</div>`);
+    const n = el(`<div class="note"><div class="meta">${esc(h.by)} asked · ${esc(ago(h.at))}</div>${esc(h.message)}<div data-att></div>${h.response?`<div class="callout ok" style="margin-top:8px">${icon("lifebuoy","sm")}<div><b>${esc(h.resolvedBy||"Team Leader")}:</b> ${esc(h.response)}</div></div>`:`<div class="mt"><span class="pill warn">Waiting for an answer</span></div>`}</div>`);
     { const al = attListEl(h.attachments); if (al) $("[data-att]", n).appendChild(al); }
     if (h.status!=="resolved" && ["owner","supervisor"].includes(S.role) && !isClosed(j)){ const b = el(`<button class="btn sm primary" style="margin-top:8px">Answer</button>`); b.addEventListener("click", ()=>answerHelp(j,h)); n.appendChild(b); }
     $("#hl", help).appendChild(n);
@@ -4643,7 +4643,7 @@ async function advanceJob(j){
     await logEvent(j.id, "status", Object.assign({status:next, techId:j.technicianId||null}, skipNote ? {note:skipNote} : {}));
     if (next==="completion_review") await notify(`${me()?.name||"Technician"} submitted ${j.refNumber} for review.`, {toRole:"managers", jobId:j.id});
     if (next==="en_route") await notify(`${me()?.name||"Technician"} is on the way to ${j.refNumber}.`, {toRole:"dispatcher", jobId:j.id});
-    if (next==="completion_review"){ playChime("success"); celebrate(); toast("Submitted for supervisor review."); }
+    if (next==="completion_review"){ playChime("success"); celebrate(); toast("Submitted for review."); }
     else { playChime("tap"); toastAction(`Status: ${STATUS[next].label}.`, "Undo", ()=>undoStatus(j, next, shown)); }
     render();
   });
@@ -4677,7 +4677,7 @@ function workedOnJob(j, userId){
 }
 /* A1 self-approval (round 18b, owner decision 3): gas-rule jobs only (gas path, or no path e.g. refrigeration). On no-licence,
    electrical and plumbing jobs the normal approval rules apply, with no gas licence needed. */
-const SELF_APPROVE_MSG = "Only a G2 or G1 can approve a gas job they worked on. Another supervisor (G2 or higher) must approve.";
+const SELF_APPROVE_MSG = "Only a G2 or G1 can approve a gas job they worked on. Another G2 or G1 (owner, Team Leader or the job's named supervisor) must approve.";
 const SELF_APPROVE_SHORT = "Another G2+ must approve";
 /* The person viewing worked on this job and isn't G2/G1: the Approve button is not shown (approveJob still checks). */
 const cantSelfApprove = j=>{ const u = me(); return !!u && gasRules(j) && workedOnJob(j, u.id) && !hasLic(u, "G2"); };
@@ -4705,7 +4705,7 @@ async function approveJob(j, solo){
         if (gasRules(j) && !soloEligible(approver)){ toast(SOLO_REFUSE+" "+soloWhy(approver), "bad"); render(); return null; }
         if (j.technicianId!==approver.id){ toast("This job is not yours — nothing was changed.", "bad"); render(); return null; }
       }
-      else if (!["owner","supervisor"].includes(approver.role) && !namedSupApprover(approver, j)){ toast(gasRules(j) ? "Only an owner, a supervisor or the job's named G2/G1 supervisor can approve a gas job." : "Only an owner, a supervisor or the job's named supervisor can approve a job.", "bad"); render(); return null; }
+      else if (!["owner","supervisor"].includes(approver.role) && !namedSupApprover(approver, j)){ toast(gasRules(j) ? "Only an owner, a Team Leader or the job's named G2/G1 supervisor can approve a gas job." : "Only an owner, a Team Leader or the job's named supervisor can approve a job.", "bad"); render(); return null; }
       /* R39 + Claude's choice after review R39: approval / Solo finish of a gas-rule job needs G2/G1 AND the TSSA number (fresh approver). */
       if (!approveLicOk(approver, j)){ toast(approveLicMsg(approver)+" Nothing was saved.", "bad"); render(); return null; }
       const self = solo || workedOnJob(j, approver.id);
@@ -4753,7 +4753,7 @@ function sendBackJob(j){
   showModal(b);
   onSubmit(b, ()=> once("status:"+j.id, async ()=>{
     const reason = b.r.value.trim(); if (!reason){ fieldErr(b.r, "Say what needs fixing."); return; }
-    if (!roleGate(["owner","supervisor"].includes(me()?.role) || supOnJob(j) || (!gasRules(j) && namedSupApprover(me(), j)), gasRules(j) ? "Only an owner, a supervisor or the job's named G2/G1 supervisor can send a gas job back." : "Only an owner, a supervisor or the job's named supervisor can send a job back.")) return;
+    if (!roleGate(["owner","supervisor"].includes(me()?.role) || supOnJob(j) || (!gasRules(j) && namedSupApprover(me(), j)), gasRules(j) ? "Only an owner, a Team Leader or the job's named G2/G1 supervisor can send a gas job back." : "Only an owner, a Team Leader or the job's named supervisor can send a job back.")) return;
     /* CR1e (review CR1d W1): the same send-back already on the server (same time, reason and decision, status "working") = done. */
     const late = (cur, at)=> cur.status==="working" && !!cur.review && cur.review.decision==="sent_back" && cur.review.at===at && cur.review.reason===reason;
     /* CR1e (review CR1d W1): a retry from the same form (b._sbAt set: the first try ended in "result unknown") reads the job
@@ -5258,7 +5258,7 @@ function jobReadings(j, s){
     ? `<label class="check"><input type="checkbox" name="${k}" ${editable?"":"disabled"}><span>${esc(label)}${req?reqPill:""}<div class="hint">Something about this appliance's red tags changed since “left safe” was last saved. Tick it again to confirm.</div></span></label>`
     : `<label class="check"><input type="checkbox" name="${k}" ${r[k]?"checked":""} ${editable?"":"disabled"}><span>${esc(label)}${req?reqPill:""}</span></label>`;
   const form = el(`<form class="card"><div class="card-h"><div><h3>${esc(THEMES[j.requiredTrade]?.label||"")} ${noLic?"checks":"readings"}</h3><div class="hint">Type what your instruments show. Leave blank what you didn't measure — nothing is filled in for you.</div><div class="kbslot"></div></div></div>
-    ${inReview && !isClosed(j)?`<div class="callout mt" style="margin-bottom:12px">${icon("lock","sm")}<div>Readings are locked while the job is in review. A supervisor can send it back if something needs changing.</div></div>`:""}
+    ${inReview && !isClosed(j)?`<div class="callout mt" style="margin-bottom:12px">${icon("lock","sm")}<div>Readings are locked while the job is in review. The owner, a Team Leader or the job's named supervisor can send it back if something needs changing.</div></div>`:""}
     <div class="readgrid">${def.fields.map(([k,label,unit])=>`<div class="field"><label>${esc(label)}</label><div class="unitwrap"><input class="mono" name="${k}" inputmode="decimal" value="${esc(r[k]??"")}" ${editable?"":"disabled"}><span>${esc(unit)}</span></div></div>`).join("")}</div>
     <div class="callout warn mt" data-boilerco hidden>${icon("alert","sm")}<div>${esc(BOILER_CO_TXT)}</div></div>
     ${def.refrigerant?`<div class="field mt"><label>Refrigerant type</label><input name="refrigerant" value="${esc(r.refrigerant||equipmentById(j.equipmentId)?.refrigerant||"")}" placeholder="e.g. R-410A, R-454B" ${editable?"":"disabled"}></div>`:""}
@@ -5765,7 +5765,7 @@ function jobLeak(j){
   const hist = Array.isArray(j.leakHistory) ? j.leakHistory : [];
   const wrap = el(`<div class="card"><div class="card-h"><div><h3>Leak test</h3><div class="hint">Record it or skip it with a reason. A Fail or Inconclusive result stops the job from closing until a passing re-test is recorded or the appliance is red-tagged.</div></div></div>${leakChip(j, true)}
     ${lt.status!=="completed" && eff && leakNotPassed(j)?`<div class="callout bad mt">${icon("alert","sm")}<div><b>Last completed result: ${esc(eff.result||"not recorded")}</b> (${esc(fmtDate(eff.at))}). It still counts until a passing re-test is recorded${jobHazards(j).length?" — the appliance is red-tagged.":" or the appliance is red-tagged."}</div></div>`:""}
-    ${locked && !isClosed(j)?`<div class="callout mt">${icon("lock","sm")}<div>The leak test is locked while the job is in review. A supervisor can send it back if a re-test is needed.</div></div>`:""}
+    ${locked && !isClosed(j)?`<div class="callout mt">${icon("lock","sm")}<div>The leak test is locked while the job is in review. The owner, a Team Leader or the job's named supervisor can send it back if a re-test is needed.</div></div>`:""}
     <div class="actionbar mt" id="a"></div>
     ${hist.length?`<h4 class="mt2" style="margin-bottom:6px">Earlier results</h4><div class="stack tight">${hist.slice().reverse().map((h,i)=>`<div class="note" data-lh="${i}"><div class="meta">${esc(h.by||"")} · ${esc(fmtDate(h.at))} · replaced ${esc(fmtDate(h.replacedAt))}${h.replacedBy?" by "+esc(h.replacedBy):""}</div>${esc(leakSummary(h))}${h.method?" · "+esc(h.method):""}${h.notes?" — "+esc(h.notes):""}</div>`).join("")}</div>`:""}</div>`);
   { const al = attListEl(lt.attachments); if (al) $("#a", wrap).before(al); }
@@ -6995,7 +6995,7 @@ const pendWarnsOf = (jid, evs)=> objList(S.notifications).filter(n=> pendWarnOk(
    addedByHand / addedBy / addedById (written once — the device's own copy then finds it and clears itself). */
 async function pendAddByHand(n){
   if (!pendWarnOk(n)) return false;
-  const NO_ROLE = "Only the office (owner, supervisor or dispatcher) can add a missing line by hand.";
+  const NO_ROLE = "Only the office (owner, Team Leader or dispatcher) can add a missing line by hand.";
   if (!canAddByHand()){ toast(NO_ROLE, "bad"); return false; }
   const pd = n.pend;
   /* Round 2b (D9): the exact line, who it is for and when it happened are shown first — nothing is written without OK. */
@@ -7652,7 +7652,7 @@ async function rtLateEdit(j, hz, newer, o){
   const msg = `An earlier try already reached the server. Your newer changes were NOT saved yet (${what.join(", ")}).`
     +(auto ? " They are being added to it now as an edit (had to leave)." : " They are filled in below — press Save to add them as an edit.")
     +(!auto && res.ok && di.dropped ? ` ${di.dropped} file(s) were too big to keep on this phone — save now.` : "")
-    +(lvl && !up ? " The hazard level can't be lowered on a recorded red tag — ask a supervisor." : "")
+    +(lvl && !up ? " The hazard level can't be lowered on a recorded red tag — ask your Team Leader or the owner." : "")
     +(eqLocked ? " The appliance can't be changed on a recorded red tag — record a new red tag for the other appliance." : "")
     +(newer.attLbl ? " Check the labels / notes of the attachments already sent." : "");
   const full = Object.assign({}, ed, {key:res.ok ? res.key : null, kept:!!res.ok, lateMsg:msg, autoLeave:auto ? {reason:o.leftSite.reason, note:o.leftSite.note} : null, leaveTold:!!o.leaveTold,
@@ -8167,7 +8167,7 @@ function redTagPage(j, h, draft, rep){
     const u = me(); if (!u){ showWho(); toast("Choose who you are first."+RT_KEEP, "bad"); return; }
     if (!rtGate(can.redTag(), rtRoleMsg("Your role can't record red tags."))) return;
     if (!editing && !rtGate(safetyLicOk(u), rtLicMsg(u))) return;
-    if (editing && !rtGate(rtCanEdit(h), "Only the person who recorded this red tag, a supervisor or an owner can change it.")) return;
+    if (editing && !rtGate(rtCanEdit(h), "Only the person who recorded this red tag, the job's named supervisor, a Team Leader or an owner can change it.")) return;
     let startedBy = null;
     if (opened.id && opened.id!==S.userId){
       if (!(await confirmBox("Save as you?", `This page was started by ${opened.name||"someone else"}. Save it as you (${u.name||"?"})?`, "Save as me"))) return;
@@ -8240,7 +8240,7 @@ function redTagPage(j, h, draft, rep){
       const hz = Object.assign({id}, rec); { const i = S.hazards.findIndex(x=>x && x.id===id); if (i>=0) S.hazards[i] = hz; else S.hazards.push(hz); }
       finishOk();
       /* A "no red tag needed" check on a job without gas rules does not mark it (lead decision, R37). */
-      if (rec.status!=="no_tag" || gasRules(j)) await markGasRecords(j, rec.status==="no_tag" ? "Check saved, but the job's gas-records mark couldn't be written. Tell your supervisor before this job's trade is changed." : undefined);
+      if (rec.status!=="no_tag" || gasRules(j)) await markGasRecords(j, rec.status==="no_tag" ? "Check saved, but the job's gas-records mark couldn't be written. Tell your Team Leader or the owner before this job's trade is changed." : undefined);
       if (fromRep) await hzReportLink(fromRep.id, hz, j.id);
       const kept = await keepFiles(keepItems, id, j.id, at, who);
       await logEvent(j.id, "hazard", {note:(rec.status==="no_tag"?"Checked — no red tag needed: ":imm?"Immediate hazard: ":"Unsafe condition: ")+(rec.description||"(no description yet)")+(rec.incomplete?" · saved INCOMPLETE":"")+(recStarted?` · page started by ${recStarted.name}, saved by ${saver}`:""), hazardId:id});
@@ -8428,8 +8428,8 @@ function redTagPage(j, h, draft, rep){
       if (ok && !A.rest){ if (F.key) lsRemove(F.key); if (already) toast(already); return; }
       ov._keep = false; stopBars(); closeOverlay();
       const m = ok ? (already || "IMMEDIATE HAZARD recorded (upgrade) — the managers were told.")+" Your other newer changes are below: check them and press Save."
-        : !tagOpen(h) ? `This red tag was closed — the IMMEDIATE answer is ${kp}; ask a supervisor.`
-        : `IMMEDIATE not recorded yet — ${kp}. Press Save to record it (upgrade to Immediate hazard), or call your supervisor.`;
+        : !tagOpen(h) ? `This red tag was closed — the IMMEDIATE answer is ${kp}; ask your Team Leader or the owner.`
+        : `IMMEDIATE not recorded yet — ${kp}. Press Save to record it (upgrade to Immediate hazard), or call your Team Leader or the owner.`;
       redTagPage(jobById(h.jobId) || j, h, Object.assign({}, F, {lateMsg:m+" "+(F.lateMsg||"")}));
       toast(m, ok?undefined:"bad");
     }, {noUser:true})(); }, 0);
@@ -8482,7 +8482,7 @@ function shutoffFixForm(h, audit, tagName){
     const kind = b.querySelector("input[name=kind]:checked")?.value; if (!kind){ toast("Choose which entry is wrong.", "bad"); return; }
     const reason = b.reason.value.trim(); if (!reason){ fieldErr(b.reason, "Write why the entry is wrong."); return; }
     if (!(await freshHazard(h))) return;
-    if (!rtGate(rtCanEdit(h), "Only the person who recorded this red tag, a supervisor or an owner can correct it.")) return;
+    if (!rtGate(rtCanEdit(h), "Only the person who recorded this red tag, the job's named supervisor, a Team Leader or an owner can correct it.")) return;
     if (!mainKinds(h.shutoff).includes(kind)){ toast("This entry was already changed on another device. Close this form and check the red tag.", "bad"); render(); return; }
     const at = now(), who = me()?.name||"", so0 = Object.assign({}, h.shutoff||{});
     const so1 = Object.assign({}, so0, {[kind]:false}); if (kind==="utility") so1.utilityAt = null;
@@ -8552,12 +8552,12 @@ function rtHistoryEl(h){
    Owner decisions (rounds 14b / 14c): work recorded → normal "left safe" for every option except "Left unsafe" (an open red
    tag) and "Left OFF" (the technician's own statement). No work recorded → "Did not touch" and "Other" both need the
    technician's statement "I did not work on or change the appliance" ("Other" also needs its reason). All are safety items. */
-const STMT_WHO = "Only a person who was on site for this job (the person who recorded the cancel, or someone with field work recorded on it), or the job's named G2/G1 supervisor, can confirm this. On a gas job it must be a G2 or G1 (R32). A supervisor can send the job back so that person confirms it.";
+const STMT_WHO = "Only a person who was on site for this job (the person who recorded the cancel, or someone with field work recorded on it), or the job's named G2/G1 supervisor, can confirm this. On a gas job it must be a G2 or G1 (R32). The owner, a Team Leader or the job's named supervisor can send the job back so that person confirms it.";
 /* W-9 (round 17b): on a gas job with a G3 technician, the G3 can never confirm it — say who must, and how to name one. */
 const STMT_G3 = "A G2/G1 must confirm this. Name a G2/G1 supervisor (owner, with a reason, once work has started).";
 /* R39g S1 (review R39f): a record made "as reported by the technician (by phone)" — its author was not on site and can't confirm
    (canStateCancel); the hint says so, the same as the cancel record itself. */
-const STMT_WHO_REP = "Only the technician on the job who reported it, someone with field work recorded on it, or the job's named G2/G1 supervisor can confirm this — not the person who recorded it as reported by phone (they were not on site). On a gas job it must be a G2 or G1 (R32). A supervisor can send the job back so that person confirms it.";
+const STMT_WHO_REP = "Only the technician on the job who reported it, someone with field work recorded on it, or the job's named G2/G1 supervisor can confirm this — not the person who recorded it as reported by phone (they were not on site). On a gas job it must be a G2 or G1 (R32). The owner, a Team Leader or the job's named supervisor can send the job back so that person confirms it.";
 const stmtWho = j=>{ const w = j && j.canceled && typeof j.canceled==="object" && j.canceled.asReported ? STMT_WHO_REP : STMT_WHO;
   return gasLicRules(j) && !!j.technicianId && licOf(userById(j.technicianId))==="G3" ? STMT_G3+" "+w : w; };
 function cancelLeftSafeItem(j){
@@ -8604,7 +8604,7 @@ function noWorkRecorded(j){
    - the job ever reached On site: the status now is On site or later, OR it was On site before and the step was undone
      (j.onSiteAt, set the first time; for older jobs j.arrivedAt or an On site / Working step in the loaded timeline);
    - or any field record: work recorded (noWorkRecorded: readings, a leak test, a red tag, Work done, materials, finished tasks,
-     files after work started), any photo or file, a help request ("Ask supervisor"), a hazard report on the job;
+     files after work started), any photo or file, a help request ("Ask Team Leader"), a hazard report on the job;
    - or a note — except a note by a known office person (owner / supervisor / dispatcher / accountant) who is neither the job's
      technician nor its named supervisor (a note with no known author counts; a G2 supervisor doing field work counts);
    - or a pause (now or earlier) set by the technician — a pause set by the office for a G3 (g3Proxy) does not count alone.
@@ -8681,7 +8681,7 @@ function completionItems(j){
   /* Round 16 A-5 (R28 at work time): a G3 above G3 scope (or on a first activation) without valid supervision.
      A safety item when the company rule is "require"; otherwise a warning that can be closed with a reason. */
   if (supMissing(j)){ const req = companyRules().g3Scope==="require"; items.push({label:"G3 supervision valid (R28 / R32)", ok:false, bad:true, safety:req, tab:"overview", hint:cap(g3SupIssue(j))+". "+(req?"The owner corrects the supervisor on the job (Edit, with a reason) before it can be closed.":"Company rule: warning only.")}); }
-  items.push({label:"help requests answered", ok:s.help.every(h=>h.status==="resolved"), tab:s.help.length?"help":"overview", hint:"Wait for the supervisor's answer."});
+  items.push({label:"help requests answered", ok:s.help.every(h=>h.status==="resolved"), tab:s.help.length?"help":"overview", hint:"Wait for the Team Leader's answer."});
   /* CR1: closing reminders. reminder:true items never block (Submit for review / approval); "Required" company items block
      Submit like the other items (not safety items: an approver can still close anyway with a reason). */
   crDefs(j).forEach(d=>{ const st = crStatus(j, d), s0 = crState(j, d.id);
@@ -8889,8 +8889,8 @@ function crRequiredOpen(cur){
 }
 function jobChecklist(j){
   const items = completionItems(j); const done = items.filter(i=>i.ok).length;
-  const wrap = el(`<div class="card"><div class="row" style="gap:14px"><div class="ring" style="--p:${Math.round(done/items.length*100)}"><span>${done}/${items.length}</span></div><div><h3>Closing checklist</h3><div class="hint">Trade team only. The technician submits when everything is in; a supervisor approves and the job is closed and archived. Safety items can't be skipped. The customer is not involved.</div></div></div>
-    ${j.canceled && !ocxIsOffice(j)?`<div class="mt" data-cinfo></div><div class="hint">${isSolo()?"You close it with “Finish & close” (self-approved)":"The supervisor or owner decides"}: items still missing can be closed with a reason; safety items can't be skipped.</div>`:""}
+  const wrap = el(`<div class="card"><div class="row" style="gap:14px"><div class="ring" style="--p:${Math.round(done/items.length*100)}"><span>${done}/${items.length}</span></div><div><h3>Closing checklist</h3><div class="hint">Trade team only. The technician submits when everything is in; the owner, a Team Leader or the job's named supervisor approves and the job is closed and archived. Safety items can't be skipped. The customer is not involved.</div></div></div>
+    ${j.canceled && !ocxIsOffice(j)?`<div class="mt" data-cinfo></div><div class="hint">${isSolo()?"You close it with “Finish & close” (self-approved)":"The owner, a Team Leader or the job's named supervisor decides"}: items still missing can be closed with a reason; safety items can't be skipped.</div>`:""}
     <div class="stack tight mt" id="l"></div></div>`);
   if (j.canceled && !ocxIsOffice(j)) $("[data-cinfo]", wrap).appendChild(cancelInfoEl(j));
   /* CR1: before "Submit for review", ONE list of everything still open — what blocks the submit, and the reminders (they don't). */
@@ -9004,7 +9004,7 @@ function jobTimeline(j, s){
 
 /* ---- help request ---- */
 function openHelpForm(j){
-  const b = el(`<form>${modalHead("Ask a supervisor", j.refNumber)}<div class="field"><label>What do you need help with? *</label><textarea name="m" required placeholder="Describe what you see and what you've tried."></textarea></div>
+  const b = el(`<form>${modalHead("Ask a Team Leader", j.refNumber)}<div class="field"><label>What do you need help with? *</label><textarea name="m" required placeholder="Describe what you see and what you've tried."></textarea></div>
     <div class="field mt" data-bar><label>Add photos, video, audio or files (optional)</label></div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">${icon("send","sm")} Send</button></div></form>`);
   const bar = addBar({textarea:b.m}); $("[data-bar]", b).appendChild(bar.node);
@@ -9024,7 +9024,7 @@ function openHelpForm(j){
     /* W1: the supervisor is told what is actually stored. */
     await notify(`${stored.by||rec.by} needs help on ${j.refNumber}: ${stored.message}`, {toRole:"supervisor", jobId:j.id});
     if (cr.diff?.length) return; /* newer changes stay in the form; Send adds them as a new request */
-    draftDone(b); closeOverlay(); if (!cr.existed) toast("Sent to your supervisor."); render();
+    draftDone(b); closeOverlay(); if (!cr.existed) toast("Sent to the Team Leaders."); render();
   });
 }
 </script>
@@ -9868,7 +9868,7 @@ function renderLaunch(){
     ["Photo and video retention", "Decide how long job photos are kept and who can delete them."],
     ["Real sign-in, role permissions and company data separation", "Not built in this prototype. Today anyone with the link can switch roles. “Viewing as” can pick any user, so the licence rules (G3/G2/G1) are not real security until a real login is added."],
     ["Server-side audit log", "The audit log must be written on the server so it can't be altered."],
-    ["Calendar and team privacy", "Owner sees every technician; dispatchers / supervisors only their teams; technicians only themselves. Today this is a screen filter only — anyone with the data can still read other calendars. Needs real login and server-side rules."],
+    ["Calendar and team privacy", "Owner sees every technician; dispatchers / Team Leaders only their teams; technicians only themselves. Today this is a screen filter only — anyone with the data can still read other calendars. Needs real login and server-side rules."],
   ];
   const wrap = el(`<div><div class="pagehead"><div><h1>Launch readiness</h1><div class="sub">This screen has no launch button on purpose.</div></div></div>
     <div class="callout bad" style="margin-bottom:14px">${icon("lock")}<div><b>Launch is blocked.</b> SafeRoutine is not released to real customers until every item below is confirmed by a qualified reviewer and the security work is done.</div></div><div class="stack" id="l"></div></div>`);
@@ -10490,7 +10490,7 @@ function cancelJobForm(j, edit, reqOp){
     <div class="field mt"><label>Details — what happened *</label><textarea name="d" maxlength="600" placeholder="What happened? Who did you speak to? e.g. Called customer twice, no answer, left a card.">${esc(c0.details||"")}</textarea></div>
     <div class="field mt" data-bar><label>Photos, audio or files (optional)</label></div>
     ${!edit && reqOp ? `<div class="callout mt" data-creqacc>${icon("check","sm")}<div>You are accepting the office's cancel request${j.cancelReq?.by?` (${esc(j.cancelReq.by)})`:""}. Record what happened on site as for any cancel.</div></div>` : ""}
-    <div class="hint mt">${edit?"The earlier version is kept in the history.":isSolo()?"You close it yourself with “Finish & close” — the closing checklist still applies and safety items can't be skipped.":"The job goes to your supervisor to confirm."}</div>
+    <div class="hint mt">${edit?"The earlier version is kept in the history.":isSolo()?"You close it yourself with “Finish & close” — the closing checklist still applies and safety items can't be skipped.":"The job goes to review (owner, Team Leader or the job's named supervisor)."}</div>
     <div class="mf"><button type="button" class="btn" data-close>Back</button><button class="btn danger solid">${edit?"Save changes":"Cancel job"}</button></div></form>`);
   const bar = addBar({textarea:b.d}); $("[data-bar]", b).appendChild(bar.node);
   showModal(b);
@@ -10640,7 +10640,7 @@ function cancelJobForm(j, edit, reqOp){
     await logEvent(j.id, "status", {status:"completion_review", note:"Job canceled (was "+(STATUS[c.status]?.label||c.status)+"): "+sumNote});
     await notify(`${c.by} marked ${j.refNumber} as canceled: ${cancelSummary(c)}.`, {toRole:"managers", jobId:j.id, level:cLevel});
     await reqTell();
-    draftDone(b); closeOverlay(); playChime("alert"); toast("Sent to your supervisor as canceled."); render(); afterSave();
+    draftDone(b); closeOverlay(); playChime("alert"); toast("Sent for review as canceled."); render(); afterSave();
   }));
 }
 /* ------------------------------ OFFICE CANCEL WITH TWO-SIDE CONFIRMATION (owner, Dec 2026 — ROADMAP) ------------------------------
@@ -12357,8 +12357,8 @@ const SUP_CONTACTS = ["Phone call","Video call","Photos sent","Audio message","O
 const COMPANY_RULES = {
   g3Scope:{label:"G3 on a gas job without valid supervision (R32: named G2/G1 supervisor; general supervision needs the task type and its sign-off)", def:"require", opts:{require:"Require a named G2/G1 supervisor", warn:"Warning only", allow:"Allow"}},
   overlap:{label:"Time overlaps for one technician", def:"warn", opts:{warn:"Warning", block:"Block"}},
-  crossTeam:{label:"Moving jobs between teams", def:"owner", opts:{owner:"Owner only", dispatchers:"Dispatchers too"}},
-  unassigned:{label:"Who sees unassigned jobs", def:"team", opts:{team:"Owner + team dispatchers", office:"Everyone in the office"}},
+  crossTeam:{label:"Moving jobs between teams", def:"owner", opts:{owner:"Owner only", dispatchers:"Dispatchers and Team Leaders too"}},
+  unassigned:{label:"Who sees unassigned jobs", def:"team", opts:{team:"Owner + team dispatchers / Team Leaders", office:"Everyone in the office"}},
   /* R34 (owner decision 6): until the electrical / plumbing rules are configured, only a recorded licence for that trade is checked. */
   tradeLicence:{label:"Electrical / plumbing job assigned to someone with no recorded licence for that trade (type, number, expiry) — R34", def:"warn", opts:{warn:"Warning", block:"Block"}},
 };
@@ -13355,16 +13355,16 @@ function supervisionSheet(j){
 function renderTeamsTab(box){
   const list = objList(S.teams).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
   const head = el(`<div class="stack" style="max-width:860px">
-    <div class="callout">${icon("lock","sm")}<div><b>Who sees which calendar.</b> The owner sees every technician. Dispatchers and supervisors see only the technicians in the teams they manage. Technicians and Solo see only their own calendar (not configurable). ${esc(PRIVACY_NOTE)}</div></div>
+    <div class="callout">${icon("lock","sm")}<div><b>Who sees which calendar.</b> The owner sees every technician. Dispatchers and Team Leaders see only the technicians in the teams they manage. Technicians and Solo see only their own calendar (not configurable). ${esc(PRIVACY_NOTE)}</div></div>
     <div><button type="button" class="btn primary" id="newTeam">${icon("plus","sm")} New team</button></div><div class="grid g2" id="tl"></div></div>`);
   $("#newTeam", head).addEventListener("click", ()=>teamForm());
   const tl = $("#tl", head);
-  if (!list.length) tl.appendChild(el(`<div class="card">${emptyState("users","No teams yet. Dispatchers and supervisors see no technicians until they manage a team.")}</div>`));
+  if (!list.length) tl.appendChild(el(`<div class="card">${emptyState("users","No teams yet. Dispatchers and Team Leaders see no technicians until they manage a team.")}</div>`));
   list.forEach(t=>{
     const names = ids=> idList(ids).map(id=>userById(id)).filter(Boolean);
     const c = el(`<div class="card" style="${t.active===false?"opacity:.55":""}"><div class="row between"><b>${esc(t.name||"(no name)")}</b><button type="button" class="btn ghost sm" aria-label="Edit team">${icon("pencil","sm")}</button></div>
       <div class="hint mt">Technicians</div><div class="row wrap" style="margin-top:4px">${names(t.memberIds).map(u=>`<span class="pill nodot info">${esc(u.name)}</span>`).join("")||`<span class="hint">None</span>`}</div>
-      <div class="hint mt">Managers (dispatchers / supervisors)</div><div class="row wrap" style="margin-top:4px">${names(t.managerIds).map(u=>`<span class="pill nodot violet">${esc(u.name)}</span>`).join("")||`<span class="hint">None</span>`}</div>
+      <div class="hint mt">Managers (dispatchers / Team Leaders)</div><div class="row wrap" style="margin-top:4px">${names(t.managerIds).map(u=>`<span class="pill nodot violet">${esc(u.name)}</span>`).join("")||`<span class="hint">None</span>`}</div>
       ${t.active===false?`<div class="mt"><span class="pill slate">Not in use</span></div>`:""}</div>`);
     $("button", c).addEventListener("click", ()=>teamForm(t));
     tl.appendChild(c);

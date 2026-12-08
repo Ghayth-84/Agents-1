@@ -837,7 +837,7 @@ function renderLaunch(){
     ["Photo and video retention", "Decide how long job photos are kept and who can delete them."],
     ["Real sign-in, role permissions and company data separation", "Not built in this prototype. Today anyone with the link can switch roles. “Viewing as” can pick any user, so the licence rules (G3/G2/G1) are not real security until a real login is added."],
     ["Server-side audit log", "The audit log must be written on the server so it can't be altered."],
-    ["Calendar and team privacy", "Owner sees every technician; dispatchers / supervisors only their teams; technicians only themselves. Today this is a screen filter only — anyone with the data can still read other calendars. Needs real login and server-side rules."],
+    ["Calendar and team privacy", "Owner sees every technician; dispatchers / Team Leaders only their teams; technicians only themselves. Today this is a screen filter only — anyone with the data can still read other calendars. Needs real login and server-side rules."],
   ];
   const wrap = el(`<div><div class="pagehead"><div><h1>Launch readiness</h1><div class="sub">This screen has no launch button on purpose.</div></div></div>
     <div class="callout bad" style="margin-bottom:14px">${icon("lock")}<div><b>Launch is blocked.</b> SafeRoutine is not released to real customers until every item below is confirmed by a qualified reviewer and the security work is done.</div></div><div class="stack" id="l"></div></div>`);

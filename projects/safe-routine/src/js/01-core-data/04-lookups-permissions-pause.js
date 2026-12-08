@@ -397,7 +397,7 @@ const namedSupApprover = (u, j)=> !!u && !!j && j.supervisorId===u.id && u.role!
 /* Claude's choice after review R39 (owner to confirm): approving (or a Solo finishing) a gas-rule job needs a G2 or G1 AND a
    TSSA number — for everyone, office roles too (an owner / supervisor with no gas licence no longer approves gas work). */
 const approveLicOk = (u, j)=> !gasRules(j) || (!!u && hasLic(u, "G2") && tssaOk(u));
-const approveLicMsg = u=> !!u && hasLic(u, "G2") && !tssaOk(u) ? TSSA_MSG : "Approving a gas job needs a G2 or G1 gas licence and a TSSA certificate number recorded — a licensed supervisor approves it.";
+const approveLicMsg = u=> !!u && hasLic(u, "G2") && !tssaOk(u) ? TSSA_MSG : "Approving a gas job needs a G2 or G1 gas licence and a TSSA certificate number recorded — a licensed owner, Team Leader or the job's named supervisor approves it.";
 /* Owner decision (R39c, Dec 2026): sending a gas-rule job BACK is a safety decision — minimum G3 AND a TSSA number (any role).
    Office people without a gas licence can't send it back (they can still add notes — can.note). Jobs without gas rules: unchanged. */
 const sendBackLicOk = (u, j)=> !gasRules(j) || (!!u && hasLic(u, "G3") && tssaOk(u));

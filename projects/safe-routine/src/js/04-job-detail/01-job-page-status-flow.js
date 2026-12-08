@@ -82,12 +82,12 @@ function renderJob(id){
     else { const a = el(`<button class="btn go lg" data-online>${icon("check")} Approve &amp; close</button>`); a.addEventListener("click", withBusy(a, ()=>approveJob(j))); bar.append(a, r); }
   }
   if (!closed && j.status==="completion_review" && !can.sendBack(j)){
-    bar.appendChild(el(`<span class="pill teal">Waiting for a supervisor to review</span>`));
+    bar.appendChild(el(`<span class="pill teal">Waiting for review</span>`));
     /* An owner / supervisor who may not approve or send back this gas job is told why (notes stay open: can.note). */
     if (["owner","supervisor"].includes(S.role) && jobInScope(j) && !sendBackLicOk(me(), j)) bar.appendChild(el(`<span class="hint" data-apprnolic>${esc(sendBackLicMsg(me()))}</span>`));
   }
   if (canResume(j)){ const b = el(`<button class="btn primary lg" data-resume data-online>${icon("chev")} Resume</button>`); b.addEventListener("click", withBusy(b, ()=>resumeJob(j))); bar.appendChild(b); }
-  if (!closed && isField() && !isSolo() && j.technicianId===S.userId){ const h = el(`<button class="btn lg helpbtn" aria-label="Ask supervisor" title="Ask supervisor">${icon("lifebuoy")}<span>Ask supervisor</span></button>`); h.addEventListener("click", ()=>openHelpForm(j)); bar.appendChild(h); }
+  if (!closed && isField() && !isSolo() && j.technicianId===S.userId){ const h = el(`<button class="btn lg helpbtn" aria-label="Ask Team Leader" title="Ask Team Leader">${icon("lifebuoy")}<span>Ask Team Leader</span></button>`); h.addEventListener("click", ()=>openHelpForm(j)); bar.appendChild(h); }
   if (bar.children.length) wrap.appendChild(bar);
   /* Pause / Forward (the assigned technician, or a G2+ acting for a G3 — g3Proxy; Forward not for Solo, paused jobs only). Their
      own row, so the sticky bar keeps its size. Online only (no outbox yet): disabled without signal. */
@@ -106,7 +106,7 @@ function renderJob(id){
       <span class="hint" data-pzg3why>${isSolo() ? `${esc(PZ_G2_MSG)} — Solo gas work is not allowed for this account (R27). A Solo has no supervisor or office to decide it for you: see the note on Today.` : `${esc(PZ_G2_WHO(sup))} (company rule: ${isG3 ? "a G3 is a helper" : fieldLicOk(me()) && !tssaOk(me()) ? "no TSSA certificate number recorded (R39) counts like a G3" : "no valid gas licence for this job counts like a G3"}).${g3Reporter(j) ? " You can still report a hazard." : ""}`}</span></div>`));
   } else if (isPaused(j) && !canResume(j) && pzOfficeNoLic(j)){
     /* PZ4 (decision (a)): an owner / supervisor below G2 can't Resume a gas-rule job — said why. */
-    wrap.appendChild(el(`<div class="actionbar mt pzbar" data-pzresnolic><span class="hint">${hasLic(me(), SAFETY_LIC) && !tssaOk(me()) ? esc(TSSA_MSG) : "Resume needs G2 or higher (company rule: a G3 or unlicensed person decides nothing on a gas job) — a licensed supervisor resumes it, or reassign the job."}</span></div>`));
+    wrap.appendChild(el(`<div class="actionbar mt pzbar" data-pzresnolic><span class="hint">${hasLic(me(), SAFETY_LIC) && !tssaOk(me()) ? esc(TSSA_MSG) : "Resume needs G2 or higher (company rule: a G3 or unlicensed person decides nothing on a gas job) — a licensed owner, Team Leader or the job's named supervisor resumes it, or reassign the job."}</span></div>`));
   }
 
   const leakOn = leakTabOn(j); /* a failed result stays reachable for a re-test */
@@ -171,10 +171,10 @@ function jobOverview(j, s){
 }
 /* Help requests on this job (supervisor answers here). */
 function jobHelp(j, s){
-  const help = el(`<div class="card"><div class="card-h"><h3>Supervisor help</h3></div><div class="stack tight" id="hl"></div></div>`);
+  const help = el(`<div class="card"><div class="card-h"><h3>Team Leader help</h3></div><div class="stack tight" id="hl"></div></div>`);
   if (!s.help.length) $("#hl", help).innerHTML = `<div class="hint">No help requested on this job.</div>`;
   s.help.forEach(h=>{
-    const n = el(`<div class="note"><div class="meta">${esc(h.by)} asked · ${esc(ago(h.at))}</div>${esc(h.message)}<div data-att></div>${h.response?`<div class="callout ok" style="margin-top:8px">${icon("lifebuoy","sm")}<div><b>${esc(h.resolvedBy||"Supervisor")}:</b> ${esc(h.response)}</div></div>`:`<div class="mt"><span class="pill warn">Waiting for an answer</span></div>`}</div>`);
+    const n = el(`<div class="note"><div class="meta">${esc(h.by)} asked · ${esc(ago(h.at))}</div>${esc(h.message)}<div data-att></div>${h.response?`<div class="callout ok" style="margin-top:8px">${icon("lifebuoy","sm")}<div><b>${esc(h.resolvedBy||"Team Leader")}:</b> ${esc(h.response)}</div></div>`:`<div class="mt"><span class="pill warn">Waiting for an answer</span></div>`}</div>`);
     { const al = attListEl(h.attachments); if (al) $("[data-att]", n).appendChild(al); }
     if (h.status!=="resolved" && ["owner","supervisor"].includes(S.role) && !isClosed(j)){ const b = el(`<button class="btn sm primary" style="margin-top:8px">Answer</button>`); b.addEventListener("click", ()=>answerHelp(j,h)); n.appendChild(b); }
     $("#hl", help).appendChild(n);
@@ -273,7 +273,7 @@ async function advanceJob(j){
     await logEvent(j.id, "status", Object.assign({status:next, techId:j.technicianId||null}, skipNote ? {note:skipNote} : {}));
     if (next==="completion_review") await notify(`${me()?.name||"Technician"} submitted ${j.refNumber} for review.`, {toRole:"managers", jobId:j.id});
     if (next==="en_route") await notify(`${me()?.name||"Technician"} is on the way to ${j.refNumber}.`, {toRole:"dispatcher", jobId:j.id});
-    if (next==="completion_review"){ playChime("success"); celebrate(); toast("Submitted for supervisor review."); }
+    if (next==="completion_review"){ playChime("success"); celebrate(); toast("Submitted for review."); }
     else { playChime("tap"); toastAction(`Status: ${STATUS[next].label}.`, "Undo", ()=>undoStatus(j, next, shown)); }
     render();
   });
@@ -307,7 +307,7 @@ function workedOnJob(j, userId){
 }
 /* A1 self-approval (round 18b, owner decision 3): gas-rule jobs only (gas path, or no path e.g. refrigeration). On no-licence,
    electrical and plumbing jobs the normal approval rules apply, with no gas licence needed. */
-const SELF_APPROVE_MSG = "Only a G2 or G1 can approve a gas job they worked on. Another supervisor (G2 or higher) must approve.";
+const SELF_APPROVE_MSG = "Only a G2 or G1 can approve a gas job they worked on. Another G2 or G1 (owner, Team Leader or the job's named supervisor) must approve.";
 const SELF_APPROVE_SHORT = "Another G2+ must approve";
 /* The person viewing worked on this job and isn't G2/G1: the Approve button is not shown (approveJob still checks). */
 const cantSelfApprove = j=>{ const u = me(); return !!u && gasRules(j) && workedOnJob(j, u.id) && !hasLic(u, "G2"); };
@@ -335,7 +335,7 @@ async function approveJob(j, solo){
         if (gasRules(j) && !soloEligible(approver)){ toast(SOLO_REFUSE+" "+soloWhy(approver), "bad"); render(); return null; }
         if (j.technicianId!==approver.id){ toast("This job is not yours — nothing was changed.", "bad"); render(); return null; }
       }
-      else if (!["owner","supervisor"].includes(approver.role) && !namedSupApprover(approver, j)){ toast(gasRules(j) ? "Only an owner, a supervisor or the job's named G2/G1 supervisor can approve a gas job." : "Only an owner, a supervisor or the job's named supervisor can approve a job.", "bad"); render(); return null; }
+      else if (!["owner","supervisor"].includes(approver.role) && !namedSupApprover(approver, j)){ toast(gasRules(j) ? "Only an owner, a Team Leader or the job's named G2/G1 supervisor can approve a gas job." : "Only an owner, a Team Leader or the job's named supervisor can approve a job.", "bad"); render(); return null; }
       /* R39 + Claude's choice after review R39: approval / Solo finish of a gas-rule job needs G2/G1 AND the TSSA number (fresh approver). */
       if (!approveLicOk(approver, j)){ toast(approveLicMsg(approver)+" Nothing was saved.", "bad"); render(); return null; }
       const self = solo || workedOnJob(j, approver.id);
@@ -383,7 +383,7 @@ function sendBackJob(j){
   showModal(b);
   onSubmit(b, ()=> once("status:"+j.id, async ()=>{
     const reason = b.r.value.trim(); if (!reason){ fieldErr(b.r, "Say what needs fixing."); return; }
-    if (!roleGate(["owner","supervisor"].includes(me()?.role) || supOnJob(j) || (!gasRules(j) && namedSupApprover(me(), j)), gasRules(j) ? "Only an owner, a supervisor or the job's named G2/G1 supervisor can send a gas job back." : "Only an owner, a supervisor or the job's named supervisor can send a job back.")) return;
+    if (!roleGate(["owner","supervisor"].includes(me()?.role) || supOnJob(j) || (!gasRules(j) && namedSupApprover(me(), j)), gasRules(j) ? "Only an owner, a Team Leader or the job's named G2/G1 supervisor can send a gas job back." : "Only an owner, a Team Leader or the job's named supervisor can send a job back.")) return;
     /* CR1e (review CR1d W1): the same send-back already on the server (same time, reason and decision, status "working") = done. */
     const late = (cur, at)=> cur.status==="working" && !!cur.review && cur.review.decision==="sent_back" && cur.review.at===at && cur.review.reason===reason;
     /* CR1e (review CR1d W1): a retry from the same form (b._sbAt set: the first try ended in "result unknown") reads the job

@@ -159,16 +159,16 @@ function supervisionSheet(j){
 function renderTeamsTab(box){
   const list = objList(S.teams).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
   const head = el(`<div class="stack" style="max-width:860px">
-    <div class="callout">${icon("lock","sm")}<div><b>Who sees which calendar.</b> The owner sees every technician. Dispatchers and supervisors see only the technicians in the teams they manage. Technicians and Solo see only their own calendar (not configurable). ${esc(PRIVACY_NOTE)}</div></div>
+    <div class="callout">${icon("lock","sm")}<div><b>Who sees which calendar.</b> The owner sees every technician. Dispatchers and Team Leaders see only the technicians in the teams they manage. Technicians and Solo see only their own calendar (not configurable). ${esc(PRIVACY_NOTE)}</div></div>
     <div><button type="button" class="btn primary" id="newTeam">${icon("plus","sm")} New team</button></div><div class="grid g2" id="tl"></div></div>`);
   $("#newTeam", head).addEventListener("click", ()=>teamForm());
   const tl = $("#tl", head);
-  if (!list.length) tl.appendChild(el(`<div class="card">${emptyState("users","No teams yet. Dispatchers and supervisors see no technicians until they manage a team.")}</div>`));
+  if (!list.length) tl.appendChild(el(`<div class="card">${emptyState("users","No teams yet. Dispatchers and Team Leaders see no technicians until they manage a team.")}</div>`));
   list.forEach(t=>{
     const names = ids=> idList(ids).map(id=>userById(id)).filter(Boolean);
     const c = el(`<div class="card" style="${t.active===false?"opacity:.55":""}"><div class="row between"><b>${esc(t.name||"(no name)")}</b><button type="button" class="btn ghost sm" aria-label="Edit team">${icon("pencil","sm")}</button></div>
       <div class="hint mt">Technicians</div><div class="row wrap" style="margin-top:4px">${names(t.memberIds).map(u=>`<span class="pill nodot info">${esc(u.name)}</span>`).join("")||`<span class="hint">None</span>`}</div>
-      <div class="hint mt">Managers (dispatchers / supervisors)</div><div class="row wrap" style="margin-top:4px">${names(t.managerIds).map(u=>`<span class="pill nodot violet">${esc(u.name)}</span>`).join("")||`<span class="hint">None</span>`}</div>
+      <div class="hint mt">Managers (dispatchers / Team Leaders)</div><div class="row wrap" style="margin-top:4px">${names(t.managerIds).map(u=>`<span class="pill nodot violet">${esc(u.name)}</span>`).join("")||`<span class="hint">None</span>`}</div>
       ${t.active===false?`<div class="mt"><span class="pill slate">Not in use</span></div>`:""}</div>`);
     $("button", c).addEventListener("click", ()=>teamForm(t));
     tl.appendChild(c);

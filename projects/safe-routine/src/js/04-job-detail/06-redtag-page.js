@@ -127,7 +127,7 @@ async function rtLateEdit(j, hz, newer, o){
   const msg = `An earlier try already reached the server. Your newer changes were NOT saved yet (${what.join(", ")}).`
     +(auto ? " They are being added to it now as an edit (had to leave)." : " They are filled in below — press Save to add them as an edit.")
     +(!auto && res.ok && di.dropped ? ` ${di.dropped} file(s) were too big to keep on this phone — save now.` : "")
-    +(lvl && !up ? " The hazard level can't be lowered on a recorded red tag — ask a supervisor." : "")
+    +(lvl && !up ? " The hazard level can't be lowered on a recorded red tag — ask your Team Leader or the owner." : "")
     +(eqLocked ? " The appliance can't be changed on a recorded red tag — record a new red tag for the other appliance." : "")
     +(newer.attLbl ? " Check the labels / notes of the attachments already sent." : "");
   const full = Object.assign({}, ed, {key:res.ok ? res.key : null, kept:!!res.ok, lateMsg:msg, autoLeave:auto ? {reason:o.leftSite.reason, note:o.leftSite.note} : null, leaveTold:!!o.leaveTold,
@@ -642,7 +642,7 @@ function redTagPage(j, h, draft, rep){
     const u = me(); if (!u){ showWho(); toast("Choose who you are first."+RT_KEEP, "bad"); return; }
     if (!rtGate(can.redTag(), rtRoleMsg("Your role can't record red tags."))) return;
     if (!editing && !rtGate(safetyLicOk(u), rtLicMsg(u))) return;
-    if (editing && !rtGate(rtCanEdit(h), "Only the person who recorded this red tag, a supervisor or an owner can change it.")) return;
+    if (editing && !rtGate(rtCanEdit(h), "Only the person who recorded this red tag, the job's named supervisor, a Team Leader or an owner can change it.")) return;
     let startedBy = null;
     if (opened.id && opened.id!==S.userId){
       if (!(await confirmBox("Save as you?", `This page was started by ${opened.name||"someone else"}. Save it as you (${u.name||"?"})?`, "Save as me"))) return;
@@ -715,7 +715,7 @@ function redTagPage(j, h, draft, rep){
       const hz = Object.assign({id}, rec); { const i = S.hazards.findIndex(x=>x && x.id===id); if (i>=0) S.hazards[i] = hz; else S.hazards.push(hz); }
       finishOk();
       /* A "no red tag needed" check on a job without gas rules does not mark it (lead decision, R37). */
-      if (rec.status!=="no_tag" || gasRules(j)) await markGasRecords(j, rec.status==="no_tag" ? "Check saved, but the job's gas-records mark couldn't be written. Tell your supervisor before this job's trade is changed." : undefined);
+      if (rec.status!=="no_tag" || gasRules(j)) await markGasRecords(j, rec.status==="no_tag" ? "Check saved, but the job's gas-records mark couldn't be written. Tell your Team Leader or the owner before this job's trade is changed." : undefined);
       if (fromRep) await hzReportLink(fromRep.id, hz, j.id);
       const kept = await keepFiles(keepItems, id, j.id, at, who);
       await logEvent(j.id, "hazard", {note:(rec.status==="no_tag"?"Checked — no red tag needed: ":imm?"Immediate hazard: ":"Unsafe condition: ")+(rec.description||"(no description yet)")+(rec.incomplete?" · saved INCOMPLETE":"")+(recStarted?` · page started by ${recStarted.name}, saved by ${saver}`:""), hazardId:id});
@@ -903,8 +903,8 @@ function redTagPage(j, h, draft, rep){
       if (ok && !A.rest){ if (F.key) lsRemove(F.key); if (already) toast(already); return; }
       ov._keep = false; stopBars(); closeOverlay();
       const m = ok ? (already || "IMMEDIATE HAZARD recorded (upgrade) — the managers were told.")+" Your other newer changes are below: check them and press Save."
-        : !tagOpen(h) ? `This red tag was closed — the IMMEDIATE answer is ${kp}; ask a supervisor.`
-        : `IMMEDIATE not recorded yet — ${kp}. Press Save to record it (upgrade to Immediate hazard), or call your supervisor.`;
+        : !tagOpen(h) ? `This red tag was closed — the IMMEDIATE answer is ${kp}; ask your Team Leader or the owner.`
+        : `IMMEDIATE not recorded yet — ${kp}. Press Save to record it (upgrade to Immediate hazard), or call your Team Leader or the owner.`;
       redTagPage(jobById(h.jobId) || j, h, Object.assign({}, F, {lateMsg:m+" "+(F.lateMsg||"")}));
       toast(m, ok?undefined:"bad");
     }, {noUser:true})(); }, 0);
@@ -957,7 +957,7 @@ function shutoffFixForm(h, audit, tagName){
     const kind = b.querySelector("input[name=kind]:checked")?.value; if (!kind){ toast("Choose which entry is wrong.", "bad"); return; }
     const reason = b.reason.value.trim(); if (!reason){ fieldErr(b.reason, "Write why the entry is wrong."); return; }
     if (!(await freshHazard(h))) return;
-    if (!rtGate(rtCanEdit(h), "Only the person who recorded this red tag, a supervisor or an owner can correct it.")) return;
+    if (!rtGate(rtCanEdit(h), "Only the person who recorded this red tag, the job's named supervisor, a Team Leader or an owner can correct it.")) return;
     if (!mainKinds(h.shutoff).includes(kind)){ toast("This entry was already changed on another device. Close this form and check the red tag.", "bad"); render(); return; }
     const at = now(), who = me()?.name||"", so0 = Object.assign({}, h.shutoff||{});
     const so1 = Object.assign({}, so0, {[kind]:false}); if (kind==="utility") so1.utilityAt = null;

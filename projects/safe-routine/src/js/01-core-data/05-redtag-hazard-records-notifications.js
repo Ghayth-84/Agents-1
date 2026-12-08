@@ -98,7 +98,7 @@ function openTag(h){
   if (j && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j))) openJob(j.id, "safety");
   else if (h.equipmentId && equipmentById(h.equipmentId)) openEquipment(h.equipmentId);
   else if (canSeeCustomers() && tagCustomer(h) && customerById(tagCustomer(h))) openCustomer(tagCustomer(h));
-  else toast("This red tag is on a job you can't open. Ask a supervisor.", "bad");
+  else toast("This red tag is on a job you can't open. Ask your Team Leader or the owner.", "bad");
 }
 /* Big banners: MAIN GAS OFF and each open red tag (label + INCOMPLETE pill). null if nothing to show. */
 /* mini (job page, when the live bar is shown): also adds a one-line banner that a phone shows instead of the full ones
@@ -197,7 +197,7 @@ function hzReportBanners(list){
   const w = el(`<div class="stack tight mt rtbanners" data-hzrban></div>`);
   open.forEach(r=>{
     const b = el(`<div class="rtban" role="alert" tabindex="0">${icon("alert")}<div style="min-width:0"><b class="big">HAZARD REPORTED — WAITING FOR G2/G1</b><div>${esc(r.immediate?"Immediate hazard (reported)":"Not immediate (reported)")} · ${esc(r.equipmentId?equipmentLabel(equipmentById(r.equipmentId)):"No appliance linked")} · ${esc(repAddrShown(r))}</div><div class="hint">${esc(r.description||"")} — ${esc(r.by||"?")} (G3) · ${esc(fmtDate(r.at))}</div></div></div>`);
-    const go = ()=>{ const j = jobById(r.jobId); if (j && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j))) openJob(j.id, "safety"); else toast("This report is on a job you can't open. Ask a supervisor.", "bad"); };
+    const go = ()=>{ const j = jobById(r.jobId); if (j && (isField() ? (j.technicianId===S.userId || supOnJob(j)) : jobInScope(j))) openJob(j.id, "safety"); else toast("This report is on a job you can't open. Ask your Team Leader or the owner.", "bad"); };
     b.addEventListener("click", go); b.addEventListener("keydown", e=>{ if (e.key==="Enter") go(); });
     w.appendChild(b);
   });

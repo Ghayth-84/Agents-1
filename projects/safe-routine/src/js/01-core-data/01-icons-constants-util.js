@@ -171,7 +171,7 @@ const READINGS = {
   carpentry:{ fields:[["measure","Key measurement","in"]], checks:[["leftSafe","Work area left safe", true]] },
 };
 /* R29 (owner decision): no apprentice role. A saved "apprentice" user is read as a technician with no gas licence (normalizeUser). */
-const ROLE_LABELS = {owner:"Owner / Admin", dispatcher:"Dispatcher", supervisor:"Supervisor", solo:"Self-employed (Solo)", technician:"Technician", accountant:"Accountant"};
+const ROLE_LABELS = {owner:"Owner / Admin", dispatcher:"Dispatcher", supervisor:"Team Leader", solo:"Self-employed (Solo)", technician:"Technician", accountant:"Accountant"};
 /* Contractor registration (Solo role, rule R27): province or territory where the contractor is registered. */
 const PROVINCES = ["Ontario","Alberta","British Columbia","Manitoba","New Brunswick","Newfoundland and Labrador","Nova Scotia","Prince Edward Island","Quebec","Saskatchewan","Northwest Territories","Nunavut","Yukon"];
 const STATUSES = ["assigned","en_route","arrived","working","completion_review","completed"];

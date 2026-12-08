@@ -230,7 +230,7 @@ const pendWarnsOf = (jid, evs)=> objList(S.notifications).filter(n=> pendWarnOk(
    addedByHand / addedBy / addedById (written once — the device's own copy then finds it and clears itself). */
 async function pendAddByHand(n){
   if (!pendWarnOk(n)) return false;
-  const NO_ROLE = "Only the office (owner, supervisor or dispatcher) can add a missing line by hand.";
+  const NO_ROLE = "Only the office (owner, Team Leader or dispatcher) can add a missing line by hand.";
   if (!canAddByHand()){ toast(NO_ROLE, "bad"); return false; }
   const pd = n.pend;
   /* Round 2b (D9): the exact line, who it is for and when it happened are shown first — nothing is written without OK. */

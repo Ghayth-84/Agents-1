@@ -373,7 +373,7 @@ function cancelJobForm(j, edit, reqOp){
     <div class="field mt"><label>Details — what happened *</label><textarea name="d" maxlength="600" placeholder="What happened? Who did you speak to? e.g. Called customer twice, no answer, left a card.">${esc(c0.details||"")}</textarea></div>
     <div class="field mt" data-bar><label>Photos, audio or files (optional)</label></div>
     ${!edit && reqOp ? `<div class="callout mt" data-creqacc>${icon("check","sm")}<div>You are accepting the office's cancel request${j.cancelReq?.by?` (${esc(j.cancelReq.by)})`:""}. Record what happened on site as for any cancel.</div></div>` : ""}
-    <div class="hint mt">${edit?"The earlier version is kept in the history.":isSolo()?"You close it yourself with “Finish & close” — the closing checklist still applies and safety items can't be skipped.":"The job goes to your supervisor to confirm."}</div>
+    <div class="hint mt">${edit?"The earlier version is kept in the history.":isSolo()?"You close it yourself with “Finish & close” — the closing checklist still applies and safety items can't be skipped.":"The job goes to review (owner, Team Leader or the job's named supervisor)."}</div>
     <div class="mf"><button type="button" class="btn" data-close>Back</button><button class="btn danger solid">${edit?"Save changes":"Cancel job"}</button></div></form>`);
   const bar = addBar({textarea:b.d}); $("[data-bar]", b).appendChild(bar.node);
   showModal(b);
@@ -523,6 +523,6 @@ function cancelJobForm(j, edit, reqOp){
     await logEvent(j.id, "status", {status:"completion_review", note:"Job canceled (was "+(STATUS[c.status]?.label||c.status)+"): "+sumNote});
     await notify(`${c.by} marked ${j.refNumber} as canceled: ${cancelSummary(c)}.`, {toRole:"managers", jobId:j.id, level:cLevel});
     await reqTell();
-    draftDone(b); closeOverlay(); playChime("alert"); toast("Sent to your supervisor as canceled."); render(); afterSave();
+    draftDone(b); closeOverlay(); playChime("alert"); toast("Sent for review as canceled."); render(); afterSave();
   }));
 }

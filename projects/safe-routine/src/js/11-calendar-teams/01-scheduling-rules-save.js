@@ -40,8 +40,8 @@ const SUP_CONTACTS = ["Phone call","Video call","Photos sent","Audio message","O
 const COMPANY_RULES = {
   g3Scope:{label:"G3 on a gas job without valid supervision (R32: named G2/G1 supervisor; general supervision needs the task type and its sign-off)", def:"require", opts:{require:"Require a named G2/G1 supervisor", warn:"Warning only", allow:"Allow"}},
   overlap:{label:"Time overlaps for one technician", def:"warn", opts:{warn:"Warning", block:"Block"}},
-  crossTeam:{label:"Moving jobs between teams", def:"owner", opts:{owner:"Owner only", dispatchers:"Dispatchers too"}},
-  unassigned:{label:"Who sees unassigned jobs", def:"team", opts:{team:"Owner + team dispatchers", office:"Everyone in the office"}},
+  crossTeam:{label:"Moving jobs between teams", def:"owner", opts:{owner:"Owner only", dispatchers:"Dispatchers and Team Leaders too"}},
+  unassigned:{label:"Who sees unassigned jobs", def:"team", opts:{team:"Owner + team dispatchers / Team Leaders", office:"Everyone in the office"}},
   /* R34 (owner decision 6): until the electrical / plumbing rules are configured, only a recorded licence for that trade is checked. */
   tradeLicence:{label:"Electrical / plumbing job assigned to someone with no recorded licence for that trade (type, number, expiry) — R34", def:"warn", opts:{warn:"Warning", block:"Block"}},
 };

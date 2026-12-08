@@ -22,7 +22,7 @@ function homeAlerts(){
     out.push(...rtDashItems(h=>rtMine(h)).map(a=>Object.assign(a, {rt:true})));
     mine.filter(j=>j.review?.decision==="sent_back" && j.status==="working").forEach(j=> out.push({c:"bad", ic:"undo", t:`${j.refNumber} sent back by ${j.review.by||"supervisor"}`, s:j.review.reason||"", go:()=>openJob(j.id)}));
     allExpenses().filter(x=>x.job.technicianId===u.id && x.item.status==="clarify").forEach(x=> out.push({c:"warn", ic:"receipt", t:`Accounting question · ${x.job.refNumber}`, s:`${x.item.description||""}: ${x.item.clarifyMsg||""}`, go:()=>openJob(x.job.id, "materials")}));
-    myHelp.filter(h=>h.status==="resolved" && Date.now()-ts(h.resolvedAt||h.at)<3*DAY).forEach(h=> out.push({c:"ok", ic:"lifebuoy", t:`Supervisor answered · ${h.job.refNumber}`, s:h.response||"", go:()=>openJob(h.job.id)}));
+    myHelp.filter(h=>h.status==="resolved" && Date.now()-ts(h.resolvedAt||h.at)<3*DAY).forEach(h=> out.push({c:"ok", ic:"lifebuoy", t:`Help request answered · ${h.job.refNumber}`, s:h.response||"", go:()=>openJob(h.job.id)}));
   } else if (["owner","supervisor"].includes(S.role)){
     out.push(...ownerAlerts().filter(a=>S.role==="owner" || a.ic!=="shield").map(a=>Object.assign(a, {rt:a.ic==="tag"||a.ic==="flame"})));
     if (S.role==="supervisor") visibleJobs().forEach(j=> sub(j.id).help.filter(h=>h.status!=="resolved").forEach(h=> out.push({c:"warn", ic:"lifebuoy", t:`Help request · ${j.refNumber}`, s:h.message||"", go:()=>openJob(j.id)})));
@@ -316,7 +316,7 @@ function renderReview(){
 function helpCard(h){
   const c = el(`<div class="card" style="margin-bottom:10px"><div class="row between"><span class="mono" style="font-weight:600">${esc(h.job.refNumber)}</span><span class="pill ${h.status==="resolved"?"ok":"warn"}">${h.status==="resolved"?"Answered":"Open"}</span></div>
     <div class="hint">${esc(h.by)} · ${esc(ago(h.at))}</div><p style="margin-top:6px">${esc(h.message)}</p><div data-att></div>
-    ${h.response?`<div class="note mt"><div class="meta">${esc(h.resolvedBy||"Supervisor")} answered</div>${esc(h.response)}</div>`:""}
+    ${h.response?`<div class="note mt"><div class="meta">${esc(h.resolvedBy||"Team Leader")} answered</div>${esc(h.response)}</div>`:""}
     <div class="actionbar mt"></div></div>`);
   { const al = attListEl(h.attachments); if (al) $("[data-att]", c).appendChild(al); }
   const ab = $(".actionbar", c);
@@ -342,7 +342,7 @@ function answerHelp(job, h){
   showModal(b);
   onSubmit(b, async ()=>{
     const response = b.r.value.trim(); if (!response){ fieldErr(b.r, "Type an answer first."); return; }
-    if (!roleGate(["owner","supervisor"].includes(me()?.role), "Only an owner or supervisor can answer help requests.")) return;
+    if (!roleGate(["owner","supervisor"].includes(me()?.role), "Only an owner or a Team Leader can answer help requests.")) return;
     const patch = {status:"resolved", response, resolvedBy:me()?.name||"Supervisor", resolvedAt:now()};
     if (!(await writeDoc("jobs/"+job.id+"/help/"+h.id, patch, true))) return;
     Object.assign(sub(job.id).help.find(x=>x.id===h.id)||{}, patch);

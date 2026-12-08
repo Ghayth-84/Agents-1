@@ -3,12 +3,12 @@
    Owner decisions (rounds 14b / 14c): work recorded → normal "left safe" for every option except "Left unsafe" (an open red
    tag) and "Left OFF" (the technician's own statement). No work recorded → "Did not touch" and "Other" both need the
    technician's statement "I did not work on or change the appliance" ("Other" also needs its reason). All are safety items. */
-const STMT_WHO = "Only a person who was on site for this job (the person who recorded the cancel, or someone with field work recorded on it), or the job's named G2/G1 supervisor, can confirm this. On a gas job it must be a G2 or G1 (R32). A supervisor can send the job back so that person confirms it.";
+const STMT_WHO = "Only a person who was on site for this job (the person who recorded the cancel, or someone with field work recorded on it), or the job's named G2/G1 supervisor, can confirm this. On a gas job it must be a G2 or G1 (R32). The owner, a Team Leader or the job's named supervisor can send the job back so that person confirms it.";
 /* W-9 (round 17b): on a gas job with a G3 technician, the G3 can never confirm it — say who must, and how to name one. */
 const STMT_G3 = "A G2/G1 must confirm this. Name a G2/G1 supervisor (owner, with a reason, once work has started).";
 /* R39g S1 (review R39f): a record made "as reported by the technician (by phone)" — its author was not on site and can't confirm
    (canStateCancel); the hint says so, the same as the cancel record itself. */
-const STMT_WHO_REP = "Only the technician on the job who reported it, someone with field work recorded on it, or the job's named G2/G1 supervisor can confirm this — not the person who recorded it as reported by phone (they were not on site). On a gas job it must be a G2 or G1 (R32). A supervisor can send the job back so that person confirms it.";
+const STMT_WHO_REP = "Only the technician on the job who reported it, someone with field work recorded on it, or the job's named G2/G1 supervisor can confirm this — not the person who recorded it as reported by phone (they were not on site). On a gas job it must be a G2 or G1 (R32). The owner, a Team Leader or the job's named supervisor can send the job back so that person confirms it.";
 const stmtWho = j=>{ const w = j && j.canceled && typeof j.canceled==="object" && j.canceled.asReported ? STMT_WHO_REP : STMT_WHO;
   return gasLicRules(j) && !!j.technicianId && licOf(userById(j.technicianId))==="G3" ? STMT_G3+" "+w : w; };
 function cancelLeftSafeItem(j){
@@ -55,7 +55,7 @@ function noWorkRecorded(j){
    - the job ever reached On site: the status now is On site or later, OR it was On site before and the step was undone
      (j.onSiteAt, set the first time; for older jobs j.arrivedAt or an On site / Working step in the loaded timeline);
    - or any field record: work recorded (noWorkRecorded: readings, a leak test, a red tag, Work done, materials, finished tasks,
-     files after work started), any photo or file, a help request ("Ask supervisor"), a hazard report on the job;
+     files after work started), any photo or file, a help request ("Ask Team Leader"), a hazard report on the job;
    - or a note — except a note by a known office person (owner / supervisor / dispatcher / accountant) who is neither the job's
      technician nor its named supervisor (a note with no known author counts; a G2 supervisor doing field work counts);
    - or a pause (now or earlier) set by the technician — a pause set by the office for a G3 (g3Proxy) does not count alone.
@@ -132,7 +132,7 @@ function completionItems(j){
   /* Round 16 A-5 (R28 at work time): a G3 above G3 scope (or on a first activation) without valid supervision.
      A safety item when the company rule is "require"; otherwise a warning that can be closed with a reason. */
   if (supMissing(j)){ const req = companyRules().g3Scope==="require"; items.push({label:"G3 supervision valid (R28 / R32)", ok:false, bad:true, safety:req, tab:"overview", hint:cap(g3SupIssue(j))+". "+(req?"The owner corrects the supervisor on the job (Edit, with a reason) before it can be closed.":"Company rule: warning only.")}); }
-  items.push({label:"help requests answered", ok:s.help.every(h=>h.status==="resolved"), tab:s.help.length?"help":"overview", hint:"Wait for the supervisor's answer."});
+  items.push({label:"help requests answered", ok:s.help.every(h=>h.status==="resolved"), tab:s.help.length?"help":"overview", hint:"Wait for the Team Leader's answer."});
   /* CR1: closing reminders. reminder:true items never block (Submit for review / approval); "Required" company items block
      Submit like the other items (not safety items: an approver can still close anyway with a reason). */
   crDefs(j).forEach(d=>{ const st = crStatus(j, d), s0 = crState(j, d.id);
@@ -340,8 +340,8 @@ function crRequiredOpen(cur){
 }
 function jobChecklist(j){
   const items = completionItems(j); const done = items.filter(i=>i.ok).length;
-  const wrap = el(`<div class="card"><div class="row" style="gap:14px"><div class="ring" style="--p:${Math.round(done/items.length*100)}"><span>${done}/${items.length}</span></div><div><h3>Closing checklist</h3><div class="hint">Trade team only. The technician submits when everything is in; a supervisor approves and the job is closed and archived. Safety items can't be skipped. The customer is not involved.</div></div></div>
-    ${j.canceled && !ocxIsOffice(j)?`<div class="mt" data-cinfo></div><div class="hint">${isSolo()?"You close it with “Finish & close” (self-approved)":"The supervisor or owner decides"}: items still missing can be closed with a reason; safety items can't be skipped.</div>`:""}
+  const wrap = el(`<div class="card"><div class="row" style="gap:14px"><div class="ring" style="--p:${Math.round(done/items.length*100)}"><span>${done}/${items.length}</span></div><div><h3>Closing checklist</h3><div class="hint">Trade team only. The technician submits when everything is in; the owner, a Team Leader or the job's named supervisor approves and the job is closed and archived. Safety items can't be skipped. The customer is not involved.</div></div></div>
+    ${j.canceled && !ocxIsOffice(j)?`<div class="mt" data-cinfo></div><div class="hint">${isSolo()?"You close it with “Finish & close” (self-approved)":"The owner, a Team Leader or the job's named supervisor decides"}: items still missing can be closed with a reason; safety items can't be skipped.</div>`:""}
     <div class="stack tight mt" id="l"></div></div>`);
   if (j.canceled && !ocxIsOffice(j)) $("[data-cinfo]", wrap).appendChild(cancelInfoEl(j));
   /* CR1: before "Submit for review", ONE list of everything still open — what blocks the submit, and the reminders (they don't). */
@@ -455,7 +455,7 @@ function jobTimeline(j, s){
 
 /* ---- help request ---- */
 function openHelpForm(j){
-  const b = el(`<form>${modalHead("Ask a supervisor", j.refNumber)}<div class="field"><label>What do you need help with? *</label><textarea name="m" required placeholder="Describe what you see and what you've tried."></textarea></div>
+  const b = el(`<form>${modalHead("Ask a Team Leader", j.refNumber)}<div class="field"><label>What do you need help with? *</label><textarea name="m" required placeholder="Describe what you see and what you've tried."></textarea></div>
     <div class="field mt" data-bar><label>Add photos, video, audio or files (optional)</label></div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">${icon("send","sm")} Send</button></div></form>`);
   const bar = addBar({textarea:b.m}); $("[data-bar]", b).appendChild(bar.node);
@@ -475,6 +475,6 @@ function openHelpForm(j){
     /* W1: the supervisor is told what is actually stored. */
     await notify(`${stored.by||rec.by} needs help on ${j.refNumber}: ${stored.message}`, {toRole:"supervisor", jobId:j.id});
     if (cr.diff?.length) return; /* newer changes stay in the form; Send adds them as a new request */
-    draftDone(b); closeOverlay(); if (!cr.existed) toast("Sent to your supervisor."); render();
+    draftDone(b); closeOverlay(); if (!cr.existed) toast("Sent to the Team Leaders."); render();
   });
 }

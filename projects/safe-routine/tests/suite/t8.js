@@ -218,7 +218,7 @@ const jobDoc = (p, id) => p.evaluate(async id => (await db.doc('jobs/' + id).get
     await clearToasts(page);
     await page.evaluate(id => redTagPage(jobById('j2'), S.hazards.find(x => x.id === id), { at: now(), by: 'Jordan Cole', byId: 'u_tech1', jobId: 'j2', hazardId: id, late: true, key: null, lateMsg: 'x', autoUp: { full: { late: true, kept: true, key: null, lateMsg: '' }, rest: false } }), P + 'hz_au2'); await W(page, 2500);
     const m10b = await page.evaluate(() => document.querySelector('#overlays [data-latemsg]')?.textContent || ''), t10b = await toasts(page);
-    check(vn + ' 10b autoup on a closed red tag: "This red tag was closed — the IMMEDIATE answer is kept on this phone; ask a supervisor."', /This red tag was closed — the IMMEDIATE answer is kept on this phone; ask a supervisor/.test(m10b) && (await tag(page, P + 'hz_au2')).hazardLevel === 'not_immediate', { m10b, t10b });
+    check(vn + ' 10b autoup on a closed red tag: "This red tag was closed — the IMMEDIATE answer is kept on this phone; ask your Team Leader or the owner."', /This red tag was closed — the IMMEDIATE answer is kept on this phone; ask your Team Leader or the owner/.test(m10b) && (await tag(page, P + 'hz_au2')).hazardLevel === 'not_immediate', { m10b, t10b });
     await page.evaluate(() => { while (document.querySelector('#overlays').children.length) closeOverlay(); });
     await wipe(page);
 
