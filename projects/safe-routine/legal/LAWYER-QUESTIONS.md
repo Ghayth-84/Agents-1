@@ -180,6 +180,14 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   closes)?
 - Lawyer's answer:
 
+**B14. Team managers seeing other teams' units on a shared project**
+- Q: A project (e.g. a condo) can have units done by different teams. We plan an owner setting for what a team
+  manager sees about OTHER teams' units: (a) nothing but a count (default), (b) unit number + status + team name,
+  no resident data, or (c) everything, including resident names and phones. Is (c) allowed under PIPEDA (need to
+  know / limiting use), and is the company owner responsible for choosing it?
+- Claude's recommendation: offer (a) and (b); keep (c) hidden until you answer.
+- Lawyer's answer:
+
 ---
 
 ## C. Phones, offline work and lost phones
@@ -359,6 +367,7 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-08: B14 added (team managers on shared projects).
 - 2026-12-08: B11–B13 added (Projects: resident contacts); TSSA "who to tell" question added to the owner list.
 - 2026-12-07: A7 added (app name and icon, trademark).
 - 2026-12-07: B9b added (data in Canada, Firebase).
