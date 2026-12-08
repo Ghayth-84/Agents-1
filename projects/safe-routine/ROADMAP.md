@@ -371,7 +371,7 @@ show in the office so the management will know."
   which matches this ladder; the new piece is only the Manager role.
 - Name (owner, Dec 2026): the team role is shown as "Team Leader" (screen label only; internal key stays
   "supervisor", powers unchanged). "Supervisor" is kept ONLY for the G2/G1 person supervising a G3 on a job, so the
-  two are never confused. To do: rename the screen labels in a small separate round, with tests.
+  two are never confused. DONE (round TL1, Dec 2026): screen labels renamed, tests updated.
 - Claude's suggestions — owner APPROVED (Dec 2026: "yes, agree to the three improvements": owner never locked out +
   owner-only items, watcher mode, instructions as tasks with who-did-what):
   - Owner settings page: a list of manager powers with on/off switches (e.g. billing, team settings, reopen
