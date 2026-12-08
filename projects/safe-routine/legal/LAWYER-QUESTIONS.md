@@ -158,6 +158,28 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
 - Q: Bill C-36 (tabled 2026-06-15) may replace PIPEDA Part 1. What is its status, and what would change for the app?
 - Lawyer's answer:
 
+**B11. Resident contact on condo / apartment jobs (Projects feature)**
+- Q: In a project (e.g. a condo with 20 units) the paying customer is the condo corporation or property manager. They
+  give us each unit's resident name and phone. Do we need the resident's own consent, or is it enough that the
+  property manager gives it? Must the privacy notice name residents as a separate group? How long may we keep the
+  resident contact after the unit's job is closed (same as B1, or shorter)?
+- Claude's recommendation: resident contact is optional, office sees it in full, technicians see initials and a
+  Call button only in the same 24 h window as customers (B4).
+- Lawyer's answer:
+
+**B12. Sharing between the paying customer and the residents**
+- Q: May the property manager later see a unit's job record (red tags, readings, photos that may show the resident's
+  home or name)? May a resident ever see anything about other units?
+- Claude's recommendation: today nobody outside the company sees anything (no customer portal). Ask again before any
+  property-manager view is built.
+- Lawyer's answer:
+
+**B13. A unit list with many residents**
+- Q: A project's unit list with many residents' names and phones is a bigger set of personal data than one job. Are
+  extra safeguards expected (office-only access, logging of exports, deleting resident contacts when the project
+  closes)?
+- Lawyer's answer:
+
 ---
 
 ## C. Phones, offline work and lost phones
@@ -326,6 +348,8 @@ log will not be built until these are answered and the owner decides to add refr
 ---
 
 ## Not for the lawyer (owner and TSSA / code questions — listed so nothing is lost)
+- (Projects) Who must be told about an unsafe condition found in a condo unit: the resident (user), the property
+  manager (owner), or both? Owner + TSSA question (O. Reg. 212/01 "user"), not for the lawyer.
 
 These are decided by the owner against the codes, not by the lawyer:
 - R13: check the code requirement that a red tag can only be removed after steps R1–R3.
@@ -335,6 +359,7 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-08: B11–B13 added (Projects: resident contacts); TSSA "who to tell" question added to the owner list.
 - 2026-12-07: A7 added (app name and icon, trademark).
 - 2026-12-07: B9b added (data in Canada, Firebase).
 - 2026-12-07: D3 added (team messages).
