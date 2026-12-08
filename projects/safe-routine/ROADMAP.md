@@ -555,7 +555,7 @@ show in the office so the management will know."
   - On an unassigned gas job where nobody can answer, the text still says "Reassign the job to a G2/G1".
   - Still open for the owner: the "reassigned G2 signs in own name" point above.
 
-## The app is also a reminder (owner principle, Dec 2026)
+## The app is also a reminder (owner principle, Dec 2026) — DONE (CR1 → CR1e, last review clean, Dec 2026)
 - Owner: "this app should work as a reminder also — when closing a job we need to check the leak test or clean the
   place, etc."
 - Today (checked in the code): each trade has a closing checklist (gas: safety limits, venting/combustion air,
@@ -583,6 +583,10 @@ show in the office so the management will know."
     after a send-back, every skipped item (skipped in the submit box or with the row's Skip button) is asked
     again (old reason prefilled; one tap can skip it again, so it is a reminder, not a stop); ticking a skipped
     item keeps the skip in its history; submitted jobs keep a copy of their items so history never changes.
+- CR1c–CR1e (Dec 2026): split built (above); a send-back saves a separate `sentBack` mark (the record never says
+  "skipped at submit" for a row skip); send-back runs in one safe step and is refused if the job already left review;
+  a re-tap after "result unknown" finishes normally (one timeline line, one notice); the same person tapping again
+  for the same state sees "Already saved."; a new skip reason saves as a new skip (old one kept in history).
 - Safety items that come from the codes stay as they are and keep their "Not checked" status in CODE-RULES until the
   owner approves them. No new code rule is invented here.
 
@@ -632,6 +636,10 @@ show in the office so the management will know."
   job shows "Work area left safe" for a tick given under "Work area left clean and safe". Decision: at the data-model
   step (Architecture part 2) save each checklist label on the job at submit, so a record always shows the words the
   technician confirmed. Until then this is display only (the saved review and timeline keep the old words).
+- Send-back form left open through a whole technician round (rare): a second send-back from that old form reuses the
+  first try's time, so the card can say "Sent back · 2 hours ago". Display only. Fix: clear the kept time when the
+  server copy is back in review. Also: freshJob does not refuse a copy with unconfirmed writes — harmless on Firestore
+  (it uses transactions); check again when the storage layer is built (Architecture part 1/2).
 
 ## Outside review by Gemini (Dec 2026) — Claude's assessment, owner to approve
 - Gemini did not read the app file (it said so); its answer is general advice. Already in the app: offline storage
