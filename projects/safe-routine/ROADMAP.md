@@ -364,7 +364,8 @@ show in the office so the management will know."
   work. Almost the same powers as the owner; the owner gives or hides the powers he wants. If the manager runs the
   work, the owner is a watcher. The owner can give instructions to the manager, who carries them out, so the two
   never give conflicting orders.
-- Claude's suggestions (NOT approved yet):
+- Claude's suggestions — owner APPROVED (Dec 2026: "yes, agree to the three improvements": owner never locked out +
+  owner-only items, watcher mode, instructions as tasks with who-did-what):
   - Owner settings page: a list of manager powers with on/off switches (e.g. billing, team settings, reopen
     projects, approve red tags...). Default: everything on except owner-only items.
   - Owner-only, never given away: removing/adding the manager, company ownership/billing of the app subscription,
