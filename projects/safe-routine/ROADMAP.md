@@ -359,6 +359,23 @@ show in the office so the management will know."
     Technicians always see their own unit only (not a setting).
   - Still waiting: owner review of the other points (Q1, Q2, Q6, Q7, Q9, Q10, Q12–Q18).
 
+## General manager role (owner idea, Dec 2026) — build with the real login + roles (Architecture part 2)
+- Owner: add a "Manager" role under the owner, for an owner who does not want to be busy with the app or the daily
+  work. Almost the same powers as the owner; the owner gives or hides the powers he wants. If the manager runs the
+  work, the owner is a watcher. The owner can give instructions to the manager, who carries them out, so the two
+  never give conflicting orders.
+- Claude's suggestions (NOT approved yet):
+  - Owner settings page: a list of manager powers with on/off switches (e.g. billing, team settings, reopen
+    projects, approve red tags...). Default: everything on except owner-only items.
+  - Owner-only, never given away: removing/adding the manager, company ownership/billing of the app subscription,
+    deleting the company, reading the full audit log. The owner can ALWAYS take control back (safety: an owner must
+    never be locked out of his own company).
+  - "Watcher" mode for the owner: sees everything, gets a short daily/weekly summary, does not get daily work
+    notices; can switch back to active at any time.
+  - Owner instructions to the manager: use the planned Team messages / tasks (an instruction = a task with a due
+    date and "done" status), not a separate system.
+  - Every action shows who did it (owner or manager), so there is no confusion.
+
 ## One person, several roles (owner idea, Dec 2026) — build with the real login (Architecture part 2)
 - Owner: in small companies one person may do two jobs (e.g. dispatcher + accountant) to save salary costs.
 - Decided (owner: "I'll follow your preference"): one account per person. Only the owner gives an extra role
