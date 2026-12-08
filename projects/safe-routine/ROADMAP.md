@@ -384,7 +384,7 @@ show in the office so the management will know."
     date and "done" status), not a separate system.
   - Every action shows who did it (owner or manager), so there is no confusion.
 
-## Punch in / punch out + timesheets (owner, Dec 2026) — place in the build order: waiting for owner
+## Punch in / punch out + timesheets (owner, Dec 2026) — build right AFTER the real server (Firebase) and BEFORE the pilot (owner approved)
 - Today: only per-job times (en route, arrived, done). No work-day start/end, breaks or payroll hours.
 - Owner: stop cheating/theft of hours. The person ABOVE approves and adjusts: Team Leader checks technicians,
   Manager checks Team Leaders, Owner checks the Manager. The approver decides whether paid time starts at the
@@ -735,7 +735,8 @@ show in the office so the management will know."
      GitHub (CI), move pure logic, then storage, then screens into modules. All existing tests must keep passing.
   3. Projects (built in the new module structure).
   4. Architecture part 2: data model on paper (owner approves) → real backend in a test copy ("staging") with
-     company separation and add-only safety records, tested → installable web app (PWA) → pilot with one company.
+     company separation and add-only safety records, tested → punch in/out + timesheets (owner, Dec 2026) →
+     installable web app (PWA) → pilot with one company.
   5. App Store / Google Play wrapper (Capacitor, same code) + push alerts. Needed for the repeating "Urgent" alert.
   6. Team messages. 7. Payments step 1 (Stripe Checkout/Elements: card numbers never touch our server).
   8. Inventory step 1.
