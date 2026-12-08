@@ -359,6 +359,9 @@ show in the office so the management will know."
     Technicians always see their own unit only (not a setting).
   - Q1, Q2, Q6, Q7, Q9, Q10, Q12–Q18: owner approved Claude's recommendations (Dec 2026), as written in
     reports/PROJECTS-PLAN.md. Q1 now: owner, manager (when built), dispatcher, Team Leader; Solo for own projects.
+- SERVER RULES (before the real server, from the P1 review): today every device downloads every project, notes
+  included; hiding from technicians is on screen only (same as customers today). The server must send technicians
+  no project records, send project notes to office roles only, and limit Team Leaders/dispatchers to their scope.
 
 ## General manager role (owner idea, Dec 2026) — build with the real login + roles (Architecture part 2)
 - Owner: add a "Manager" role under the owner, for an owner who does not want to be busy with the app or the daily
