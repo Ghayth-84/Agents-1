@@ -1,0 +1,54 @@
+name: SafeRoutine tests
+
+on:
+  push:
+    paths:
+      - 'projects/safe-routine/**'
+      - '.github/workflows/safe-routine-tests.yml'
+  pull_request:
+    paths:
+      - 'projects/safe-routine/**'
+      - '.github/workflows/safe-routine-tests.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: safe-routine-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser-tests:
+    name: Browser tests (shard ${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    defaults:
+      run:
+        working-directory: projects/safe-routine/tests
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Playwright
+        run: npm install
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run tests
+        run: npm test -- --shard ${{ matrix.shard }}/4
+
+      - name: Upload test output
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: safe-routine-test-output-shard-${{ matrix.shard }}
+          path: projects/safe-routine/tests/out/
+          retention-days: 14

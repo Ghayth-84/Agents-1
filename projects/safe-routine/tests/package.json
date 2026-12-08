@@ -1,0 +1,16 @@
+{
+  "name": "safe-routine-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Browser tests (Playwright + Chromium) for the SafeRoutine single-file app.",
+  "scripts": {
+    "test": "node run.js",
+    "test:list": "node run.js --list"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
