@@ -345,6 +345,11 @@ show in the office so the management will know."
 ## Team messages (owner request, Dec 2026) — build after Projects, BEFORE Payments step 1
 - Owner: "I am not able to see messages ability between the team, like owner or dispatcher or technician, office."
   Today the app has only automatic notices, job notes and help requests.
+- FIRST STEP when this feature's turn comes (owner, Dec 2026): a careful, deep research (deep-research, many sources)
+  on the best and newest messaging features in field-service apps (ServiceTitan, Jobber, Housecall Pro, ServiceM8,
+  etc.) AND top team-chat apps (Slack, Teams, WhatsApp Business), plus user complaints/reviews. Goal: be among the
+  best and most modern apps in the world. Output: a ranked feature list (must / should / later) with cost and
+  privacy notes; legal/privacy questions go to LAWYER-QUESTIONS.md. Owner picks before any build.
 - Owner chose (Claude's recommendations):
   - Job chat: a chat inside each job (and later each project) for the people on the job + the office in scope.
     It stays with the job record.

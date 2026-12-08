@@ -5,6 +5,7 @@ on:
     paths:
       - 'projects/safe-routine/**'
       - '.github/workflows/safe-routine-tests.yml'
+      - '!projects/safe-routine/**/*.md'
   # Runs once per pushed commit (a pull request from this repo is tested by its branch push).
   # No pull_request trigger: it ran the same tests a second time on the same commit.
   workflow_dispatch:
