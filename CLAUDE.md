@@ -37,6 +37,7 @@ The agents cannot talk to each other. The main session carries each report to th
   - **Never publish SafeRoutine** until every rule in `projects/safe-routine/CODE-RULES.md` is marked Approved by the owner against the TSSA / Ontario codes (CSA B149.1 etc.).
   - Every legal/privacy question goes into `projects/safe-routine/legal/LAWYER-QUESTIONS.md` (the owner exports it for the lawyer before publishing; the answers decide how the app works).
   - Never invent or guess a code rule or limit. A rule with no checked source stays "Not checked".
+  - Source code is in `projects/safe-routine/src/`. Edit files there, then run `node build.js` in `projects/safe-routine/` to rebuild `index.html`. Never edit `index.html` by hand (CI runs `node build.js --check`). Tests: `projects/safe-routine/tests/` (`npm test`).
 
 ## Copyright (G2/G3 book)
 - Book photos and book text are **private between the owner and Claude**, used only to check rules.

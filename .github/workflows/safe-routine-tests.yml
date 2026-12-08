@@ -5,10 +5,9 @@ on:
     paths:
       - 'projects/safe-routine/**'
       - '.github/workflows/safe-routine-tests.yml'
-  pull_request:
-    paths:
-      - 'projects/safe-routine/**'
-      - '.github/workflows/safe-routine-tests.yml'
+  # Runs once per pushed commit (a pull request from this repo is tested by its branch push).
+  # No pull_request trigger: it ran the same tests a second time on the same commit.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,8 +17,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  build-check:
+    name: index.html is built from src/
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: projects/safe-routine
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check index.html matches src/
+        run: node build.js --check
+
   browser-tests:
     name: Browser tests (shard ${{ matrix.shard }}/4)
+    needs: build-check
     runs-on: ubuntu-latest
     timeout-minutes: 50
     strategy:
