@@ -357,7 +357,8 @@ show in the office so the management will know."
     see": (a) own teams only + "N units outside your teams" (DEFAULT); (b) own teams in full + other units' number,
     status and team name, no resident data; (c) everything incl. residents — HIDDEN until lawyer answers B14.
     Technicians always see their own unit only (not a setting).
-  - Still waiting: owner review of the other points (Q1, Q2, Q6, Q7, Q9, Q10, Q12–Q18).
+  - Q1, Q2, Q6, Q7, Q9, Q10, Q12–Q18: owner approved Claude's recommendations (Dec 2026), as written in
+    reports/PROJECTS-PLAN.md. Q1 now: owner, manager (when built), dispatcher, Team Leader; Solo for own projects.
 
 ## General manager role (owner idea, Dec 2026) — build with the real login + roles (Architecture part 2)
 - Owner: add a "Manager" role under the owner, for an owner who does not want to be busy with the app or the daily
