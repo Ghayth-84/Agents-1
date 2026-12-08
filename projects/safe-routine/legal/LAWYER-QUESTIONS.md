@@ -260,6 +260,15 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   the job's safety records; remind people that a message is not a red tag or safety record.
 - Lawyer's answer:
 
+**D4. Punch in / punch out (timesheets for payroll)**
+- Q: The app may record when a worker starts and ends the work day (punch in / punch out), breaks, and time per job,
+  for payroll. What must the employer keep and for how long (ESA record keeping)? May the app record the phone's
+  location at punch in/out, and must workers agree or be told (electronic-monitoring policy, ESA Part XI.1)? If a
+  worker forgets to punch out, who may fix the time, and must the original stay visible?
+- Claude's recommendation: location only at the moment of punch (never live tracking), every correction logged with
+  the original time kept, and the worker sees their own record.
+- Lawyer's answer:
+
 ---
 
 ## E. Records as evidence
@@ -367,6 +376,7 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-08: D4 added (punch in / punch out, timesheets).
 - 2026-12-08: B14 added (team managers on shared projects).
 - 2026-12-08: B11–B13 added (Projects: resident contacts); TSSA "who to tell" question added to the owner list.
 - 2026-12-07: A7 added (app name and icon, trademark).
