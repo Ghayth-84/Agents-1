@@ -384,6 +384,20 @@ show in the office so the management will know."
     date and "done" status), not a separate system.
   - Every action shows who did it (owner or manager), so there is no confusion.
 
+## Punch in / punch out + timesheets (owner, Dec 2026) — place in the build order: waiting for owner
+- Today: only per-job times (en route, arrived, done). No work-day start/end, breaks or payroll hours.
+- Owner: stop cheating/theft of hours. The person ABOVE approves and adjusts: Team Leader checks technicians,
+  Manager checks Team Leaders, Owner checks the Manager. The approver decides whether paid time starts at the
+  punched time or at the punched time + an adjustment (e.g. +30 min travel to the site).
+- Claude's design suggestions (not approved yet):
+  - Company rules set by the owner (e.g. "travel allowance +30 min"), applied automatically; the approver can change
+    one day with a reason. The original punch time always stays visible; every change is logged (who, when, why).
+  - Nobody approves their own hours. The worker sees the approved hours and every change to them.
+  - Anti-cheating: phone location only at the moment of punch (lawyer D4), punch times compared with job times
+    (arrived / done) and big gaps flagged to the approver, punch needs the phone's own clock + server time.
+  - Hours are payroll records: stored on the server (needs Architecture part 2).
+- Lawyer: D4 (records, location, corrections, travel time pay).
+
 ## One person, several roles (owner idea, Dec 2026) — build with the real login (Architecture part 2)
 - Owner: in small companies one person may do two jobs (e.g. dispatcher + accountant) to save salary costs.
 - Decided (owner: "I'll follow your preference"): one account per person. Only the owner gives an extra role

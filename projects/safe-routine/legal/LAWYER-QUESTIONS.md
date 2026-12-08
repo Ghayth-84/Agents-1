@@ -265,6 +265,9 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   for payroll. What must the employer keep and for how long (ESA record keeping)? May the app record the phone's
   location at punch in/out, and must workers agree or be told (electronic-monitoring policy, ESA Part XI.1)? If a
   worker forgets to punch out, who may fix the time, and must the original stay visible?
+  - The approver (Team Leader / Manager / Owner) may change paid time, e.g. start at the punch time or add 30 min
+    for travel to the site. Is travel time to the first site work time under the ESA? May an approver ever REDUCE
+    the punched time, and what must the worker be told?
 - Claude's recommendation: location only at the moment of punch (never live tracking), every correction logged with
   the original time kept, and the worker sees their own record.
 - Lawyer's answer:
