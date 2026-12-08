@@ -353,7 +353,7 @@ show in the office so the management will know."
     alternating, or manual per unit; each technician can have own start time and length; extra options shown only
     when needed. Safety checks per unit never change.
   - Q8: billing choice changed by owner or accountant; other office roles only see it.
-  - Q11 PROPOSED by Claude, NOT yet approved by the owner (after research of other apps — all let the admin choose): owner setting "Team Leaders on shared projects
+  - Q11 APPROVED by the owner (Dec 2026: "I follow your preferences") (after research of other apps — all let the admin choose): owner setting "Team Leaders on shared projects
     see": (a) own teams only + "N units outside your teams" (DEFAULT); (b) own teams in full + other units' number,
     status and team name, no resident data; (c) everything incl. residents — HIDDEN until lawyer answers B14.
     Technicians always see their own unit only (not a setting).
