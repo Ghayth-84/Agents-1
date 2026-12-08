@@ -628,6 +628,10 @@ show in the office so the management will know."
 - Phone 375 px: the Home tile label "Notifications" breaks into "Notification / s".
 - Online-only buttons (e.g. "Confirm for the technician") still say "you can" when there is no signal; the button
   then does nothing. Same for every online-only button — needs one app-wide pattern.
+- Checklist labels are read from the trade definition, not saved on the job. After CR1c an old closed no-licence
+  job shows "Work area left safe" for a tick given under "Work area left clean and safe". Decision: at the data-model
+  step (Architecture part 2) save each checklist label on the job at submit, so a record always shows the words the
+  technician confirmed. Until then this is display only (the saved review and timeline keep the old words).
 
 ## Outside review by Gemini (Dec 2026) — Claude's assessment, owner to approve
 - Gemini did not read the app file (it said so); its answer is general advice. Already in the app: offline storage
