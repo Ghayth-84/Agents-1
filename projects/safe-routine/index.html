@@ -4754,28 +4754,44 @@ function sendBackJob(j){
   onSubmit(b, ()=> once("status:"+j.id, async ()=>{
     const reason = b.r.value.trim(); if (!reason){ fieldErr(b.r, "Say what needs fixing."); return; }
     if (!roleGate(["owner","supervisor"].includes(me()?.role) || supOnJob(j) || (!gasRules(j) && namedSupApprover(me(), j)), gasRules(j) ? "Only an owner, a supervisor or the job's named G2/G1 supervisor can send a gas job back." : "Only an owner, a supervisor or the job's named supervisor can send a job back.")) return;
+    /* CR1e (review CR1d W1): the same send-back already on the server (same time, reason and decision, status "working") = done. */
+    const late = (cur, at)=> cur.status==="working" && !!cur.review && cur.review.decision==="sent_back" && cur.review.at===at && cur.review.reason===reason;
+    /* CR1e (review CR1d W1): a retry from the same form (b._sbAt set: the first try ended in "result unknown") reads the job
+       first. If the first write did arrive (late), freshJob / jobGate / pzTx are skipped (freshJob would refuse: the status is
+       now "working") and only the follow-up below runs. A failed read, a copy from the cache or no match → the normal path. */
+    let done = false;
+    const review = ()=> ({decision:"sent_back", reason, by:me()?.name||"Supervisor", at:b._sbAt});
+    if (b._sbAt){ try{ const snap = await db.doc("jobs/"+j.id).get(), d = snap && snap.exists && !(snap.metadata && (snap.metadata.fromCache || snap.metadata.hasPendingWrites)) ? (snap.data()||{}) : null;
+      if (d && late(d, b._sbAt)){ const live = jobById(j.id); [j].concat(live && live!==j ? [live] : []).forEach(x=>{ Object.keys(x).forEach(k=>{ if (k!=="id") delete x[k]; }); Object.assign(x, d); }); done = true; }
+    }catch(e){ console.error(e); } }
+    if (!done){
     if (!(await freshJob(j, ["completion_review"]))){ closeOverlay(); return; }
     if (!roleGate(sendBackLicOk(me(), j), sendBackLicMsg(me())+" Nothing was saved.")) return; /* owner decision R39c: G3+ and the number */
     if (!jobGate(j, can.sendBack)) return;
     /* CR1d (review S1): the send-back is worked out from the CURRENT server copy in one step (pzTx: a transaction when the
        database has them): the job must still be waiting for review, and the closeRem marks below come from that copy. The time
-       is kept per form, so a re-tap after "result unknown" whose first write did arrive counts as done (pzTx late check). */
-    const at = b._sbAt || (b._sbAt = now()), review = {decision:"sent_back", reason, by:me()?.name||"Supervisor", at};
+       is kept per form (b._sbAt): the pzTx late check (a database re-run, or the read after a timeout) and the retry read above
+       both match on it. */
+    const at = b._sbAt || (b._sbAt = now());
     /* CR1c (owner decision, review question A) + CR1d (review W1): after a send-back EVERY skipped closing reminder is asked
        again — skipped in the reminder box at submit (atSubmit), or earlier with the row's Skip button. A row skip is marked
        sentBack:true (atSubmit is left as it was, so the record stays true); crSentBackSkip: shown open again, old reason filled
        in. Ticked items stay ticked. The job is in review here, so no technician writes closeRem now. */
     const r = await pzTx(j, cur=>{
       if (cur.status!=="completion_review") return `${cur.refNumber||j.refNumber} was changed on another device (now ${STATUS[cur.status]?.label||cur.status}). The screen has been refreshed — nothing was saved.`;
-      const patch = {status:"working", review:Object.assign({}, review), sendBacks:(cur.sendBacks||0)+1};
+      const patch = {status:"working", review:review(), sendBacks:(cur.sendBacks||0)+1};
       const rem0 = crRemOf(cur), remSb = {}; let sbMark = false;
-      Object.keys(rem0).forEach(k=>{ const x = rem0[k]; if (x && typeof x==="object" && x.skipped===true && x.done!==true && x.atSubmit!==true){ remSb[k] = Object.assign({}, x, {sentBack:true}); sbMark = true; } else remSb[k] = x; });
+      Object.keys(rem0).forEach(k=>{ const x = rem0[k]; if (x && typeof x==="object" && x.skipped===true && x.done!==true && x.atSubmit!==true && x.sentBack!==true){ remSb[k] = Object.assign({}, x, {sentBack:true}); sbMark = true; } else remSb[k] = x; });
       if (sbMark) patch.closeRem = remSb;
       return patch;
-    }, false, cur=> cur.status==="working" && !!cur.review && cur.review.decision==="sent_back" && cur.review.at===at && cur.review.reason===reason);
+    }, false, cur=> late(cur, at));
     if (!r.ok){ if (r.why && r.why!=="gone") toast(r.why, "bad"); if (r.why){ closeOverlay(); render(); } return; }
-    await logEvent(j.id, "sent_back", {status:"working", note:review.reason});
-    if (j.technicianId) await notify(`${review.by} sent ${j.refNumber} back: ${review.reason}`, {toUser:j.technicianId, jobId:j.id});
+    } /* end if (!done) */
+    /* CR1e: the follow-up (timeline line, notice) runs once per form. */
+    if (b._sbFollow){ closeOverlay(); render(); return; } b._sbFollow = true;
+    const rv = review();
+    await logEvent(j.id, "sent_back", {status:"working", note:rv.reason});
+    if (j.technicianId) await notify(`${rv.by} sent ${j.refNumber} back: ${rv.reason}`, {toUser:j.technicianId, jobId:j.id});
     closeOverlay(); playChime("alert"); toast("Sent back to the technician."); render();
   }));
 }
@@ -8779,13 +8795,15 @@ async function crSave(j, id, act, reason){
     if (cur.canceled) return CR_CANCELED_MSG;
     const d = crDefs(cur).find(x=>x.id===id); if (!d) return CR_GONE_MSG;
     const st = crStatus(cur, d), s = crState(cur, id);
-    /* CR1d (review W2): same user, same state already on the server (e.g. a re-tap after "result unknown") = already saved. */
+    /* CR1d (review W2): same user, same state already on the server (e.g. a re-tap after "result unknown") = already saved.
+       CR1e (owner decision): for Skip the reason must be the same too; the same user's skip with a NEW reason is saved as a new
+       skip below (the old one goes into history, new timeline line). Another user's skip is still refused. */
     const mine = !!s && !!who.byId && s.byId===who.byId;
-    if (mine && ((act==="tick" && st==="done") || (act==="untick" && s.done===false) || (act==="skip" && st==="skipped"))){ already = true; return null; }
+    if (mine && ((act==="tick" && st==="done") || (act==="untick" && s.done===false) || (act==="skip" && st==="skipped" && String(s.reason||"")===String(reason||"").trim().slice(0, CR_REASON_MAX)))){ already = true; return null; }
     let v;
     if (act==="tick"){ if (st==="done") return "Already ticked on another device — nothing was saved."; v = {done:true}; }
     else if (act==="untick"){ if (st!=="done") return "Already unticked on another device — nothing was saved."; v = {done:false}; }
-    else if (act==="skip"){ if (st==="done") return "It was ticked on another device — nothing was changed."; if (st==="skipped") return "Already skipped on another device — nothing was saved.";
+    else if (act==="skip"){ if (st==="done") return "It was ticked on another device — nothing was changed."; if (st==="skipped" && !mine) return "Already skipped on another device — nothing was saved.";
       if (d.mode==="required") return CR_GONE_MSG; v = {skipped:true, reason:String(reason||"").trim().slice(0, CR_REASON_MAX)}; }
     else return "Nothing was saved.";
     const h = crHist(s);
