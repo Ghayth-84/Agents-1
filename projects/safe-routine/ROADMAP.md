@@ -349,9 +349,15 @@ show in the office so the management will know."
   - Q5: add units = start time + spacing. Several technicians allowed: units split in consecutive blocks (A gets
     1-10, B gets 11-20, all from the same start time); a preview table lets the office edit any row before saving;
     every unit passes its technician's checks (licence, TSSA, supervision, overlap) or nothing is saved.
-    (Multi-technician detail: proposed by Claude, waiting for the owner's OK.)
+    Owner OK, with "maximum freedom, but logical and easy": distribution = consecutive blocks (default),
+    alternating, or manual per unit; each technician can have own start time and length; extra options shown only
+    when needed. Safety checks per unit never change.
   - Q8: billing choice changed by owner or accountant; other office roles only see it.
-  - Still waiting: owner OK on Q5 multi-technician detail and Q11; owner reviewing the rest.
+  - Q11 (after research of other apps — all let the admin choose): owner setting "Team managers on shared projects
+    see": (a) own teams only + "N units outside your teams" (DEFAULT); (b) own teams in full + other units' number,
+    status and team name, no resident data; (c) everything incl. residents — HIDDEN until lawyer answers B14.
+    Technicians always see their own unit only (not a setting).
+  - Still waiting: owner review of the other points (Q1, Q2, Q6, Q7, Q9, Q10, Q12–Q18).
 
 ## One person, several roles (owner idea, Dec 2026) — build with the real login (Architecture part 2)
 - Owner: in small companies one person may do two jobs (e.g. dispatcher + accountant) to save salary costs.
