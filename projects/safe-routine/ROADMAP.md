@@ -353,7 +353,7 @@ show in the office so the management will know."
     alternating, or manual per unit; each technician can have own start time and length; extra options shown only
     when needed. Safety checks per unit never change.
   - Q8: billing choice changed by owner or accountant; other office roles only see it.
-  - Q11 PROPOSED by Claude, NOT yet approved by the owner (after research of other apps — all let the admin choose): owner setting "Supervisors (team managers) on shared projects
+  - Q11 PROPOSED by Claude, NOT yet approved by the owner (after research of other apps — all let the admin choose): owner setting "Team Leaders on shared projects
     see": (a) own teams only + "N units outside your teams" (DEFAULT); (b) own teams in full + other units' number,
     status and team name, no resident data; (c) everything incl. residents — HIDDEN until lawyer answers B14.
     Technicians always see their own unit only (not a setting).
@@ -368,6 +368,9 @@ show in the office so the management will know."
   run the teams/projects; called "supervisor", not "manager", to keep the two apart) → Technicians. Dispatcher and
   accountant stay as office roles beside them. The app's existing "supervisor" role is already team-scoped (A-3),
   which matches this ladder; the new piece is only the Manager role.
+- Name (owner, Dec 2026): the team role is shown as "Team Leader" (screen label only; internal key stays
+  "supervisor", powers unchanged). "Supervisor" is kept ONLY for the G2/G1 person supervising a G3 on a job, so the
+  two are never confused. To do: rename the screen labels in a small separate round, with tests.
 - Claude's suggestions — owner APPROVED (Dec 2026: "yes, agree to the three improvements": owner never locked out +
   owner-only items, watcher mode, instructions as tasks with who-did-what):
   - Owner settings page: a list of manager powers with on/off switches (e.g. billing, team settings, reopen
