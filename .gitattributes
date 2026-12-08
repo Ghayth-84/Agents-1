@@ -1,1 +1,4 @@
-projects/safe-routine/** text eol=lf
+projects/safe-routine/** text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
