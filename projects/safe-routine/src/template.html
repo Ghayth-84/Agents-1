@@ -12,7 +12,9 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <style>
-<!-- @include styles/app.css -->
+<!-- @include styles/app/01-base.css -->
+<!-- @include styles/app/02-screens.css -->
+<!-- @include styles/app/03-calendar-overlays-responsive.css -->
 </style>
 </head>
 <body>
@@ -32,7 +34,11 @@
 <div id="overlays"></div>
 <div id="toasts" aria-live="polite"></div>
 <script>
-<!-- @include js/01-core-data.js -->
+<!-- @include js/01-core-data/01-icons-constants-util.js -->
+<!-- @include js/01-core-data/02-data-layer.js -->
+<!-- @include js/01-core-data/03-offline-drafts.js -->
+<!-- @include js/01-core-data/04-lookups-permissions-pause.js -->
+<!-- @include js/01-core-data/05-redtag-hazard-records-notifications.js -->
 </script>
 <script>
 <!-- @include js/02-navigation.js -->
@@ -41,7 +47,13 @@
 <!-- @include js/03-dashboards.js -->
 </script>
 <script>
-<!-- @include js/04-job-detail.js -->
+<!-- @include js/04-job-detail/01-job-page-status-flow.js -->
+<!-- @include js/04-job-detail/02-job-form-readings.js -->
+<!-- @include js/04-job-detail/03-addbar-notes-media-leak-materials.js -->
+<!-- @include js/04-job-detail/04-redtag-drafts-hazard-reports.js -->
+<!-- @include js/04-job-detail/05-safety-notices-hazard-cards-removal.js -->
+<!-- @include js/04-job-detail/06-redtag-page.js -->
+<!-- @include js/04-job-detail/07-checklist-reminders-timeline-help.js -->
 </script>
 <script>
 <!-- @include js/05-equipment.js -->
@@ -50,7 +62,8 @@
 <!-- @include js/06-knowledge.js -->
 </script>
 <script>
-<!-- @include js/07-tasks-work-done.js -->
+<!-- @include js/07-tasks-work-done/01-tasks-work-done.js -->
+<!-- @include js/07-tasks-work-done/02-office-cancel.js -->
 </script>
 <script>
 <!-- @include js/08-pause-resume.js -->
@@ -62,7 +75,9 @@
 <!-- @include js/10-modern-layer.js -->
 </script>
 <script>
-<!-- @include js/11-calendar-teams.js -->
+<!-- @include js/11-calendar-teams/01-scheduling-rules-save.js -->
+<!-- @include js/11-calendar-teams/02-calendar-screen-drag.js -->
+<!-- @include js/11-calendar-teams/03-move-form-supervision-settings.js -->
 </script>
 <script>
 <!-- @include js/12-preview-seed.js -->
