@@ -689,6 +689,17 @@ show in the office so the management will know."
 ## Before publishing
 See the checklist in CODE-RULES.md (code rules approval, open decisions, Terms of Use + lawyer, real login/server).
 
+### Final launch gate (owner, Dec 2026: "store these points to apply at the end, before finishing")
+ALL must be done before launch. One item alone is never enough.
+1. Code rules: every rule in CODE-RULES.md marked Approved by the owner against TSSA / CSA B149.1. No model can do this.
+2. Lawyer: answers to legal/LAWYER-QUESTIONS.md received and applied (incl. A7 name/icon trademark).
+3. Tests: the full suite passes on GitHub CI on the exact commit that will be launched.
+4. Full security review after the real backend (Firebase) is added: company separation, add-only records, login.
+5. Independent final review by a different model (owner idea: Fable). Give it the code only, not Claude's opinions,
+   so it is not anchored. Its findings go through the normal fix → re-review loop.
+6. Pilot with real technicians in one company for a short period before opening to everyone.
+Note: model choice matters less than the process (tests + independent reviews + owner approvals).
+
 ## App icon (owner, Dec 2026)
 - Owner: the icon must show, in this order: 1) the technician's personal safety (most important), 2) safety of the
   equipment, the company and the management, 3) the app is also a reminder (checklists, closing reminders).
