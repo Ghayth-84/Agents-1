@@ -20,6 +20,14 @@ const rows = p => safe(p, () => [...document.querySelectorAll('#main [data-proj]
 const chips = p => safe(p, () => [...document.querySelectorAll('#main .lchips [data-f]')].map(b => b.dataset.f + ':' + b.querySelector('.faint').textContent + (b.classList.contains('active') ? '*' : '')).join(','));
 const chip = async (p, f) => { await safe(p, x => document.querySelector(`#main .lchips [data-f="${x}"]`).click(), f); await W(p, 200); };
 const search = async (p, q) => { await safe(p, x => { const i = document.querySelector('#main #q'); i.value = x; i.dispatchEvent(new Event('input')); }, q); await W(p, 150); };
+const SAVE = '#overlays [data-projform] button.primary';
+const dbSet = (p, path, v) => safe(p, async x => { await db.doc(x.path).update(x.v); return true; }, { path, v });
+// Projects shown in the search palette for a search text: [{t, el}] text of each item in the "Projects" group.
+const palProj = (p, q) => safe(p, x => { openPalette(); const i = document.querySelector('#palIn'); i.value = x; i.dispatchEvent(new Event('input'));
+  let g = ''; const out = []; [...document.querySelectorAll('#palRes > *')].forEach(n => { if (n.classList.contains('grp')) g = n.textContent; else if (g === 'Projects' && n.classList.contains('it')) out.push(n.textContent.replace(/\s+/g, ' ').trim()); });
+  const img = !!document.querySelector('#palRes img[src="x"]'); closeOverlay(); return { items: out, img }; }, q);
+const editForm = async (p, id) => { await safe(p, x => { while (document.querySelector('#overlays').children.length) closeOverlay(); openProject(x); }, id); await W(p, 250); await clearToasts(p); await p.click('#edProj'); await W(p, 300); };
+const setTeam = (p, v) => safe(p, x => { document.querySelector('#pjTeam').value = x; }, v);
 const ROLES = { u_owner: 'owner', u_dispatch: 'dispatcher', u_super: 'supervisor', u_solo: 'solo', u_acct: 'accountant', u_tech1: 'technician', u_tech2: 'technician', u_appr: 'technician', u_handy: 'technician' };
 // The first 4 phone tabs before round P1 (pz1 A13 checks "paused" is not among them; this checks nothing moved).
 const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashboard,schedule,customers,equipment', supervisor: 'dashboard,review,help,schedule', solo: 'dashboard,jobs,customers,redtags', technician: 'dashboard,jobs,van,archive', accountant: 'dashboard,expenses,archive,reports' };
@@ -55,13 +63,14 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     await as(p, 'u_owner'); await safe(p, () => go('projects')); await W(p, 300);
     const c0 = await chips(p); const r0 = await rows(p);
     check(`${vn} B1 owner list: default filter Open; chip counts Open 1 / Closed 1 / Inactive 0 / All 2`, c0 === 'open:1*,closed:1,inactive:0,all:2', c0);
-    check(`${vn} B2 Open shows the open example project: name, paying customer, street + city (no house number), "No jobs yet"`,
-      r0.length === 1 && r0[0].id === 'pj1' && /Richmond Towers \(example\)/.test(r0[0].t) && /Whitmore Property Group/.test(r0[0].t) && /Richmond St/.test(r0[0].t) && !/310/.test(r0[0].t) && /No jobs yet/.test(r0[0].t), r0);
+    // P1 review: office roles see the FULL site address in the list (as on the project page). Technicians never see projects.
+    check(`${vn} B2 Open shows the open example project: name, paying customer, full site address, "No jobs yet"`,
+      r0.length === 1 && r0[0].id === 'pj1' && /Richmond Towers \(example\)/.test(r0[0].t) && /Whitmore Property Group/.test(r0[0].t) && /310 Richmond St, London, ON/.test(r0[0].t) && /No jobs yet/.test(r0[0].t), r0);
     await chip(p, 'closed'); const r1 = await rows(p);
     await chip(p, 'all'); const r2 = await rows(p);
     await chip(p, 'inactive'); const r3 = await rows(p); const e3 = await safe(p, () => document.querySelector('#main [data-projempty]')?.textContent.trim());
-    check(`${vn} B3 Closed: the closed project with a "Closed" pill; All: both; Inactive: empty message`,
-      r1.length === 1 && r1[0].id === 'pj2' && /Closed/.test(r1[0].t) && r2.map(r => r.id).sort().join() === 'pj1,pj2' && r3.length === 0 && /No projects match/.test(e3 || ''), { r1, r2, r3, e3 });
+    check(`${vn} B3 Closed: the closed project with a "Closed" pill and its full site address (street name kept); All: both; Inactive: empty message`,
+      r1.length === 1 && r1[0].id === 'pj2' && /Closed/.test(r1[0].t) && /Oxford St E, London, ON/.test(r1[0].t) && r2.map(r => r.id).sort().join() === 'pj1,pj2' && r3.length === 0 && /No projects match/.test(e3 || ''), { r1, r2, r3, e3 });
     await chip(p, 'all'); await search(p, 'oxford'); const s1 = await rows(p);
     await search(p, 'whitmore'); const s2 = await rows(p);
     await search(p, 'zzzz'); const s3 = await rows(p);
@@ -125,6 +134,8 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     const pg = await safe(p, () => { const w = document.querySelector('#main [data-projpage]'); return w && { id: w.dataset.projpage, t: w.textContent.replace(/\s+/g, ' '), ed: !!w.querySelector('#edProj'), back: !!document.querySelector('#topBack') }; });
     check(`${vn} D5 project page opens: name, paying customer, site, billing (read-only), team, office notes, empty "Units / jobs" (later step), Edit, Back`,
       pg && pg.id === d.id && /Maple Court condos/.test(pg.t) && /Nadia Ferreira/.test(pg.t) && /500 Maple Ct/.test(pg.t) && /One invoice for the whole project/.test(pg.t) && /North crew/.test(pg.t) && /Gate code at the office/.test(pg.t) && /No jobs in this project yet/.test(pg.t) && /later step/.test(pg.t) && pg.ed && pg.back && !/Add units|Add job/i.test(pg.t), pg);
+    const crumb = await safe(p, () => document.querySelector('#top .crumb')?.textContent);
+    check(`${vn} D5b top bar title on the project page = the project name`, crumb === 'Maple Court condos', crumb);
     const layP = await noHScroll(p);
     check(`${vn} D6 project page: no horizontal scroll`, layP.ok, layP);
     const au1 = (await audits(p)).filter(a => a.projectId === d.id);
@@ -150,10 +161,12 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     await safe(p, id => openProject(id), d.id); await W(p, 300); await clearToasts(p);
     await p.click('#edProj'); await W(p, 300);
     await p.fill('#pjName', 'Maple Court'); await p.fill('#pjNotes', 'Gate code at the office. Park on the street.');
+    // someone else changes the site address while the form is open: only the fields changed in THIS form may be written
+    const eSet = await dbSet(p, 'projects/' + d.id, { siteAddress: 'X' });
     await p.click('#overlays [data-projform] button.primary'); await W(p, 800);
     const te = await toasts(p); const d2 = await projDoc(p, d.id); const au2 = (await audits(p)).filter(a => a.projectId === d.id);
     const pg2 = await safe(p, () => document.querySelector('#main [data-projpage] h1')?.textContent);
-    check(`${vn} E1 Edit saved: only the changed fields; other fields kept; page shows the new name`, /Project saved/.test(te) && d2.name === 'Maple Court' && d2.notes === 'Gate code at the office. Park on the street.' && d2.customerId === 'c1' && d2.teamId === 't_north' && d2.createdById === 'u_owner' && d2.status === 'open' && pg2 === 'Maple Court', { te, d2, pg2 });
+    check(`${vn} E1 Edit saved: only the changed fields (a site address changed in the db meanwhile survives); other fields kept; page shows the new name`, eSet === true && d2.siteAddress === 'X' && /Project saved/.test(te) && d2.name === 'Maple Court' && d2.notes === 'Gate code at the office. Park on the street.' && d2.customerId === 'c1' && d2.teamId === 't_north' && d2.createdById === 'u_owner' && d2.status === 'open' && pg2 === 'Maple Court', { te, d2, pg2 });
     check(`${vn} E2 Edit logged in the audit log: "Project changed — Maple Court: name Maple Court condos → Maple Court; notes changed."`, au2.length === 2 && au2.some(a => a.what === 'Project changed — Maple Court: name Maple Court condos → Maple Court; notes changed.' && a.byId === 'u_owner'), au2);
     await safe(p, () => openProject('pj2')); await W(p, 200);
     const cl = await safe(p, () => ({ pg: !!document.querySelector('#main [data-projpage="pj2"]'), ed: !!document.querySelector('#edProj'), t: document.querySelector('#main [data-projpage]')?.textContent.replace(/\s+/g, ' ') }));
@@ -171,6 +184,12 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     await as(p, 'u_dispatch'); await safe(p, () => go('projects')); await W(p, 200); await chip(p, 'all');
     const dv = await rows(p);
     check(`${vn} F3 dispatcher (manages all three teams): sees all three projects`, dv.map(r => r.id).sort().join() === [d.id, 'pj1', 'pj2'].sort().join(), dv);
+    // negative: the dispatcher no longer manages the Electrical crew → pj2 (Electrical crew, no jobs, made by the owner) is hidden
+    await safe(p, () => { S.teams.find(t => t.id === 't_elec').managerIds = []; go('projects'); }); await W(p, 200); await chip(p, 'all');
+    const dvN = await rows(p); const dpN = await palProj(p, 'Oxford');
+    await safe(p, () => { S.teams.find(t => t.id === 't_elec').managerIds = ['u_dispatch']; render(); }); await W(p, 200);
+    check(`${vn} F3b dispatcher NOT managing Electrical crew: pj2 hidden from the list and from the search palette`,
+      Array.isArray(dvN) && !dvN.some(r => r.id === 'pj2') && dvN.some(r => r.id === 'pj1') && dpN.items && !dpN.items.some(t => /Oxford St townhomes/.test(t)), { dvN, dpN });
     await as(p, 'u_acct'); await safe(p, () => go('projects')); await W(p, 200); await chip(p, 'all');
     const av = await rows(p); const aAdd = await safe(p, () => !!document.querySelector('#addProj'));
     await safe(p, () => openProject('pj1')); await W(p, 200);
@@ -197,6 +216,64 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
       const g = [...document.querySelectorAll('#palRes .grp')].map(x => x.textContent), it = [...document.querySelectorAll('#palRes .it')].find(x => /Richmond Towers/.test(x.textContent));
       if (it) it.click(); return { g0, g, hit: !!it, page: document.querySelector('#main [data-projpage]')?.dataset.projpage }; });
     check(`${vn} G1 search palette (office): typing finds the project and opens its page; nothing extra with an empty search`, pal.g.includes('Projects') && pal.hit && pal.page === 'pj1' && !pal.g0.includes('Projects'), pal);
+    const palA = await palProj(p, '310 Richmond');
+    check(`${vn} G2 search palette also matches the site address`, palA.items && palA.items.some(t => /Richmond Towers/.test(t)), palA);
+    await as(p, 'u_super');
+    const palS1 = await palProj(p, 'Oxford'), palS2 = await palProj(p, 'Richmond');
+    check(`${vn} G3 search palette, Team Leader: no out-of-scope project (pj2, Electrical crew); own-team pj1 found`,
+      palS1.items && !palS1.items.some(t => /Oxford St townhomes/.test(t)) && palS2.items && palS2.items.some(t => /Richmond Towers/.test(t)), { palS1, palS2 });
+    await as(p, 'u_acct');
+    const palC = await palProj(p, 'example');
+    const accOpen = await safe(p, () => { openPalette(); const i = document.querySelector('#palIn'); i.value = 'Oxford St townhomes'; i.dispatchEvent(new Event('input'));
+      const it = [...document.querySelectorAll('#palRes .it')].find(x => /Oxford St townhomes/.test(x.textContent)); if (it) it.click();
+      return { hit: !!it, page: document.querySelector('#main [data-projpage]')?.dataset.projpage, ed: !!document.querySelector('#edProj') }; });
+    check(`${vn} G4 search palette, accountant: sees all projects (pj1 and pj2) and opens them read-only (no Edit)`,
+      palC.items && palC.items.some(t => /Richmond Towers/.test(t)) && palC.items.some(t => /Oxford St townhomes/.test(t)) && accOpen.hit && accOpen.page === 'pj2' && !accOpen.ed, { palC, accOpen });
+    // ======================= H. Team change guard (P1 review, interim), stop paths, XSS =======================
+    await as(p, 'u_super'); await editForm(p, 'pj1'); await setTeam(p, ''); await p.click(SAVE); await W(p, 600);
+    const h1t = await toasts(p); const h1d = await projDoc(p, 'pj1'); const h1f = await safe(p, () => !!document.querySelector('#overlays form[data-projform]'));
+    check(`${vn} H1 Team Leader may not set "No team" on a project they did not create (they would lose it): clear message, nothing saved`,
+      /you would no longer see the project/.test(h1t) && h1d && h1d.teamId === 't_north' && h1f, { h1t, teamId: h1d && h1d.teamId, h1f });
+    // the same check inside the transaction: the local copy is stale (says the Team Leader made it), the db copy says the owner did
+    await safe(p, () => { projectById('pj1').createdById = 'u_super'; }); await editForm(p, 'pj1'); await setTeam(p, ''); await p.click(SAVE); await W(p, 800);
+    const h2t = await toasts(p); const h2d = await projDoc(p, 'pj1');
+    await safe(p, () => { projectById('pj1').createdById = 'u_owner'; });
+    check(`${vn} H2 the same guard in the save transaction (latest db copy): refused with the message, nothing written`,
+      /you would no longer see the project/.test(h2t) && h2d && h2d.teamId === 't_north' && h2d.createdById === 'u_owner', { h2t, h2d });
+    await as(p, 'u_dispatch'); await editForm(p, 'pj1'); await setTeam(p, 't_maint'); await p.click(SAVE); await W(p, 800);
+    const h3t = await toasts(p); const h3d = await projDoc(p, 'pj1');
+    await editForm(p, 'pj1'); await setTeam(p, 't_north'); await p.click(SAVE); await W(p, 800);
+    const h3b = await projDoc(p, 'pj1');
+    check(`${vn} H3 dispatcher may still move a project between teams they manage (t_north → t_maint → t_north)`, /Project saved/.test(h3t) && h3d.teamId === 't_maint' && h3b.teamId === 't_north', { h3t, h3d: h3d.teamId, h3b: h3b.teamId });
+    await as(p, 'u_owner'); await editForm(p, d.id); await setTeam(p, ''); await p.click(SAVE); await W(p, 800);
+    const h4t = await toasts(p); const h4d = await projDoc(p, d.id);
+    check(`${vn} H4 owner can still set "No team"`, /Project saved/.test(h4t) && h4d.teamId === null, { h4t, h4d: h4d.teamId });
+    // stop paths: closed / made inactive in the db after the form opened → refused, nothing written
+    for (const [k, v, back] of [['closed', { status: 'closed' }, { status: 'open' }], ['inactive', { active: false }, { active: true }]]) {
+      await editForm(p, d.id); await p.fill('#pjName', 'Maple Court ' + k); await dbSet(p, 'projects/' + d.id, v);
+      await p.click(SAVE); await W(p, 800);
+      const st = await toasts(p); const sd = await projDoc(p, d.id); await dbSet(p, 'projects/' + d.id, back);
+      check(`${vn} H5 project ${k} meanwhile (in the db): save refused with the message, nothing written`, /closed or made inactive meanwhile — nothing was saved/.test(st) && sd.name === 'Maple Court', { st, name: sd.name });
+    }
+    await as(p, 'u_super'); await editForm(p, 'pj1'); await p.fill('#pjName', 'Richmond moved'); await dbSet(p, 'projects/pj1', { teamId: 't_elec' });
+    await p.click(SAVE); await W(p, 800);
+    const h6t = await toasts(p); const h6d = await projDoc(p, 'pj1'); await dbSet(p, 'projects/pj1', { teamId: 't_north' });
+    check(`${vn} H6 project moved out of the Team Leader's teams meanwhile: save refused ("no longer in your teams"), nothing written`,
+      /no longer in your teams — nothing was saved/.test(h6t) && h6d.name === 'Richmond Towers (example)' && h6d.teamId === 't_elec', { h6t, h6d });
+    // XSS: a project name / site address with HTML is shown as text everywhere
+    await as(p, 'u_owner');
+    const XN = '<img src=x onerror="window.__x=1">';
+    await safe(p, async n => { const rec = { name: n, customerId: 'c3', siteAddress: n, status: 'open', active: true, billing: 'project', billingAt: null, billingBy: null, billingById: null, notes: n, teamId: 't_north', createdAt: new Date().toISOString(), createdBy: 'Test', createdById: 'u_owner', closedAt: null, closedBy: null, closedById: null };
+      await db.doc('projects/pjx').set(rec); S.projects.push(Object.assign({ id: 'pjx' }, rec)); go('projects'); }, XN);
+    await W(p, 300); await chip(p, 'all');
+    const xl = await safe(p, () => { const r = document.querySelector('#main [data-proj="pjx"]'); return r && { t: r.textContent, img: !!document.querySelector('#main img[src="x"]') }; });
+    await safe(p, () => openProject('pjx')); await W(p, 300);
+    const xp = await safe(p, () => ({ h1: document.querySelector('#main [data-projpage] h1')?.textContent, crumb: document.querySelector('#top .crumb')?.textContent, img: !!document.querySelector('img[src="x"]') }));
+    const xq = await palProj(p, '<img'); await W(p, 300);
+    const xw = await safe(p, () => window.__x);
+    await safe(p, async () => { delete db.cols.projects.pjx; S.projects = S.projects.filter(x => x.id !== 'pjx'); go('projects'); });
+    check(`${vn} H7 XSS: an HTML project name shows as text on the list, the page, the top bar and the search palette; no script ran`,
+      xl && xl.t.includes(XN) && !xl.img && xp.h1 === XN && xp.crumb === XN && !xp.img && xq.items && xq.items.some(t => t.includes('<img src=x')) && !xq.img && xw === undefined, { xl, xp, xq, xw });
     const errs = log.filter(l => /pageerror|TypeError|ReferenceError/.test(l));
     check(`${vn} no page errors`, !errs.length, errs.slice(0, 5));
     await ctx.close();

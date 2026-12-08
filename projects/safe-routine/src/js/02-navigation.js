@@ -140,6 +140,7 @@ function renderTop(){ safeDraw("#top", drawTop, "the top bar"); try{ renderLive(
 function renderTabbar(){ safeDraw("#tabbar", drawTabbar, "the menu"); }
 function pageTitle(){
   if (S.view.jobId){ const j = jobById(S.view.jobId); return j ? j.refNumber : "Job"; }
+  if (S.view.tab==="projects" && S.view.projectId){ const p = projectById(S.view.projectId); if (p && projVisible(p)) return p.name||"Project"; }
   const item = navFor(S.role).find(([k])=>k===S.view.tab);
   return item ? item[1] : "SafeRoutine";
 }
@@ -697,7 +698,7 @@ function openPalette(){
     if ((!isField() || isSolo()) && S.role!=="accountant") S.customers.filter(c=>match(c.name, c.address, c.phone)).slice(0,6)
       .forEach(c=> items.push({g:"Customers", ic:"contact", t:c.name, s:c.address||"", go:()=>openCustomer(c.id)}));
     /* Projects (round P1, Q15): office, Solo and accountant — the projects this person may see; only while typing. */
-    projectsVisible().filter(p=>match(p.name, customerById(p.customerId)?.name)).slice(0,6)
+    projectsVisible().filter(p=>match(p.name, customerById(p.customerId)?.name, p.siteAddress)).slice(0,6)
       .forEach(p=> items.push({g:"Projects", ic:"clipboard", t:p.name||"(no name)", s:customerById(p.customerId)?.name||"", go:()=>openProject(p.id)}));
     if (S.role!=="accountant") myEquipment().filter(e=>match(e.manufacturer, e.model, e.serial, e.type)).slice(0,6)
       .forEach(e=> items.push({g:"Equipment", ic:"box", t:`${e.manufacturer||""} ${e.model||""}`, s:`${e.type||""} · S/N ${e.serial||"—"}`, go:()=>openEquipment(e.id)}));
