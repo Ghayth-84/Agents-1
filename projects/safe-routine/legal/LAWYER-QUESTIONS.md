@@ -305,6 +305,17 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
 - Q: Is the "initials only" approach, together with the access-note rules, enough for the business's insurance?
 - Lawyer's answer:
 
+**E4. Should the customer's paper say which safety checks were done? (owner question, Dec 2026)**
+- Background: on each visit the technician does routine checks (for example a gas leak test, a CO check, venting
+  check). The app records each check, its result and the time. Claude's plan: the invoice stays a money paper, and
+  a separate "Work report" (sent with the invoice or on its own) lists the checks done and their results.
+- Q1: Must the customer get a written list of the checks done (by law, TSSA or insurance)? Or is it only good practice?
+- Q2: If a check is on the customer's paper and later something goes wrong, does that help or hurt the business?
+  (It helps if the check was done; it hurts a lot if it was ticked but not really done.)
+- Q3: Should the report say only "done / result", or also the numbers (pressures, CO ppm)? Should the customer sign it?
+- Q4: How long must the business keep these reports?
+- Lawyer's answer:
+
 ---
 
 ## F. Money records
