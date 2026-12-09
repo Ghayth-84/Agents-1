@@ -155,7 +155,7 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
       projectForm(); await new Promise(r => setTimeout(r, 50));
       const f = document.querySelector('#overlays form[data-projform]'); f.name.value = 'Retry test'; f.cust.value = 'c2';
       const c = formCid(f, 'proj', 'proj'); c.tried = true; // as if an earlier try had been sent
-      await db.doc('projects/' + c.id).set({ name: 'Retry test', customerId: 'c2', siteAddress: null, teamId: null, notes: '', status: 'open', active: true }); // ...and had arrived late
+      await db.doc('projects/' + c.id).set({ name: 'Retry test', customerId: 'c2', siteAddress: null, teamId: null, notes: '', status: 'open', active: true, createdById: 'u_owner' }); // ...and had arrived late (a real try always writes createdById — W4: a no-team project with no known creator is hidden from the office)
       f.requestSubmit(); await new Promise(r => setTimeout(r, 900));
       const all = (await db.collection('projects').get()).docs.filter(x => x.data().name === 'Retry test').map(x => x.id);
       return { id: c.id, all };
@@ -307,8 +307,9 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     check(`${vn} H7 XSS: an HTML project name shows as text on the list, the page, the top bar and the search palette; no script ran`,
       xl && xl.t.includes(XN) && !xl.img && xp.h1 === XN && xp.crumb === XN && !xp.img && xq.items && xq.items.some(t => t.includes('<img src=x')) && !xq.img && xw === undefined, { xl, xp, xq, xw });
     // ======================= I. No-team project and the company rule "Who sees unassigned jobs" (P2, owner decision) =======================
-    // pjn: no team, made by the owner; pjc: no team, made by the Team Leader; pjs: no team, made by the Solo user (stays theirs).
-    const NOTEAM = { pjn: 'u_owner', pjc: 'u_super', pjs: 'u_solo' };
+    // pjn: no team, made by the owner; pjc: no team, made by the Team Leader; pjs: no team, made by the Solo user (stays theirs);
+    // pjm: no team, made by a user whose record is missing (W4: fails closed — like a Solo-made project, never opened to the office).
+    const NOTEAM = { pjn: 'u_owner', pjc: 'u_super', pjs: 'u_solo', pjm: 'u_gone_missing' };
     await safe(p, async m => { for (const [id, by] of Object.entries(m)) { const rec = { name: 'No-team ' + id, customerId: 'c3', siteAddress: null, status: 'open', active: true, billing: 'project', billingAt: null, billingBy: null, billingById: null, notes: '', teamId: null, createdAt: new Date().toISOString(), createdBy: 'Test', createdById: by, closedAt: null, closedBy: null, closedById: null };
       await db.doc('projects/' + id).set(rec); S.projects.push(Object.assign({ id }, rec)); } }, NOTEAM);
     // who sees / may edit each no-team project, per rule value; u_super0 = the Team Leader while managing NO team
@@ -319,17 +320,17 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
         for (const u of ['u_owner', 'u_acct', 'u_dispatch', 'u_super', 'u_super0', 'u_solo', 'u_tech1']) {
           if (u === 'u_super0') S.teams.find(t => t.id === 't_north').managerIds = keepM.filter(x => x !== 'u_super');
           setUser(u === 'u_super0' ? 'u_super' : u, true);
-          out[u] = ['pjn', 'pjc', 'pjs'].map(id => { const x = projectById(id); return (projVisible(x) ? 'V' : '-') + (can.editProject(x) ? 'E' : '-'); }).join(' ');
+          out[u] = ['pjn', 'pjc', 'pjs', 'pjm'].map(id => { const x = projectById(id); return (projVisible(x) ? 'V' : '-') + (can.editProject(x) ? 'E' : '-'); }).join(' ');
           if (u === 'u_super0') S.teams.find(t => t.id === 't_north').managerIds = keepM.slice();
         }
       } finally { S.config.companyRules = keep; S.teams.find(t => t.id === 't_north').managerIds = keepM; setUser(keepU, true); }
       return out;
     }, rule);
     const mT = await matrix('team'), mO = await matrix('office');
-    // order of each cell: pjn (owner's) pjc (Team Leader's) pjs (Solo's); V = sees, E = may edit
-    const wantT = { u_owner: 'VE VE VE', u_acct: 'V- V- V-', u_dispatch: 'VE VE --', u_super: 'VE VE --', u_super0: '-- VE --', u_solo: '-- -- VE', u_tech1: '-- -- --' };
-    const wantO = Object.assign({}, wantT, { u_super0: 'VE VE --' });
-    check(`${vn} I1 rule "team" (default: owner + team dispatchers / Team Leaders): a Team Leader / dispatcher with a team sees and edits a no-team project; one managing NO team only their own; Solo-made stays Solo's; owner, accountant (read) always; technician never`,
+    // order of each cell: pjn (owner's) pjc (Team Leader's) pjs (Solo's) pjm (creator missing); V = sees, E = may edit
+    const wantT = { u_owner: 'VE VE VE VE', u_acct: 'V- V- V- V-', u_dispatch: 'VE VE -- --', u_super: 'VE VE -- --', u_super0: '-- VE -- --', u_solo: '-- -- VE --', u_tech1: '-- -- -- --' };
+    const wantO = Object.assign({}, wantT, { u_super0: 'VE VE -- --' });
+    check(`${vn} I1 rule "team" (default: owner + team dispatchers / Team Leaders): a Team Leader / dispatcher with a team sees and edits a no-team project; one managing NO team only their own; Solo-made stays Solo's; a project whose creator record is missing fails closed (W4: owner + accountant only); owner, accountant (read) always; technician never`,
       JSON.stringify(mT) === JSON.stringify(wantT), { got: mT, want: wantT });
     check(`${vn} I2 rule "office" (everyone in the office): a Team Leader managing no team sees and edits a no-team project too; Solo-made still Solo's; technician never`,
       JSON.stringify(mO) === JSON.stringify(wantO), { got: mO, want: wantO });
@@ -342,8 +343,8 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
       return r; };
     const lT = await listRule('team'), lO = await listRule('office');
     check(`${vn} I3 Projects list, Team Leader managing no team: rule "team" → only their own no-team project; rule "office" → the owner's no-team project too (never the Solo one)`,
-      Array.isArray(lT) && lT.includes('pjc') && !lT.includes('pjn') && !lT.includes('pjs') && Array.isArray(lO) && lO.includes('pjc') && lO.includes('pjn') && !lO.includes('pjs'), { lT, lO });
-    await safe(p, () => { ['pjn', 'pjc', 'pjs'].forEach(id => delete db.cols.projects[id]); S.projects = S.projects.filter(x => !['pjn', 'pjc', 'pjs'].includes(x.id)); setUser('u_owner', true); });
+      Array.isArray(lT) && lT.includes('pjc') && !lT.includes('pjn') && !lT.includes('pjs') && Array.isArray(lO) && lO.includes('pjc') && lO.includes('pjn') && !lO.includes('pjs') && !lT.includes('pjm') && !lO.includes('pjm'), { lT, lO });
+    await safe(p, () => { ['pjn', 'pjc', 'pjs', 'pjm'].forEach(id => delete db.cols.projects[id]); S.projects = S.projects.filter(x => !['pjn', 'pjc', 'pjs', 'pjm'].includes(x.id)); setUser('u_owner', true); });
     const errs = log.filter(l => /pageerror|TypeError|ReferenceError/.test(l));
     check(`${vn} no page errors`, !errs.length, errs.slice(0, 5));
     await ctx.close();

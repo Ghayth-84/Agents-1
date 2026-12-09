@@ -84,7 +84,7 @@ function openJobForm(j, pre){
     : projOfJob ? `<div class="field" style="grid-column:1/-1" data-jobproj><label>Project</label><div>${esc(projectById(projOfJob)?.name||"Project not found")}</div><div class="hint">Part of a project: the customer is the project's paying customer.</div></div>
     <div class="grid g2" style="grid-column:1/-1" data-projfields>${projUnitHtml(j)}</div>` : "";
   const techOpts = soloMe ? `<option value="${esc(soloMe.id)}" selected>${esc(userLabel(soloMe))}</option>` : `<option value="">Unassigned</option>`+(curTech?`<option value="${esc(curTech.id)}" selected>${esc(userLabel(curTech))}</option>`:j?.technicianId && !userById(j.technicianId)?unknownOpt(j.technicianId):"")+pickT.map(u=>`<option value="${esc(u.id)}" ${tech0===u.id?"selected":""}>${esc(techOptLabel(u))}</option>`).join("");
-  const b = el(`<form data-online>${modalHead(editing?"Edit "+j.refNumber:"New job", editing?"Changes are recorded in the job timeline.":"Fields marked * are required.")}
+  const b = el(`<form data-online>${modalHead(editing?"Edit "+j.refNumber:"New job", editing?"Changes are recorded in the job timeline."+(projOfJob?" Unit and resident changes go to the audit log (office only).":""):"Fields marked * are required.")}
     <div class="fstep" data-title="Customer and address"><div class="grid g2">
       ${projHtml}
       <div class="field"><label>Customer *</label><select name="customerId" required ${eqLocked?"disabled":""}><option value="">Choose…</option>${custOpts}<option value="__new">+ New customer</option></select>${eqLocked?`<div class="hint">${esc(lockWhy)}</div>`:""}</div>
@@ -139,32 +139,45 @@ function openJobForm(j, pre){
     const gi = !gasF && (cid || f.siteAddress.value.trim() || f.equipmentId.value) ? gasInfoEl({customerId:cid, address:f.siteAddress.value, equipmentId:f.equipmentId.value||null, jobId:j?.id||null}) : null;
     $("#warn", b).innerHTML = sw.map(x=>`<div class="callout bad" data-sitewarn>${icon("tag","sm")}<div><b>${esc(x)}</b></div></div>`).join("") + (gi ? (gi.classList.remove("mt"), gi.outerHTML) : "") + checkHtml(chk);
   }
+  /* W3: the address last filled in automatically (from the chosen customer or project) — a project choice may replace it. */
+  let autoAddr = null;
   f.customerId.addEventListener("change", ()=>{
     const isNew = f.customerId.value==="__new"; $$(".newc", b).forEach(n=>n.hidden=!isNew);
     const c = customerById(f.customerId.value); if (c && !f.siteAddress.value) f.siteAddress.value = c.address||"";
     if (c) f.siteAddress.value = c.address||f.siteAddress.value;
+    if (c?.address) autoAddr = f.siteAddress.value.trim();
     fillEquip(); warn();
   });
   ["technicianId","scheduledAt","requiredTrade","equipmentId","siteAddress","durationMin","requiredLicence","supervisorId","supervisionType","firstActivation","g3Task"].forEach(n=> f[n].addEventListener("change", warn));
   /* Projects P2: "Part of a project" locks the customer to the chosen project's paying customer (a single job: unlocked). The
-     project's site address is only a starting point for the unit's own address (filled in only when the address is empty). */
+     project's site address is only a starting point for the unit's own address: filled in when the address is empty or was
+     filled in automatically (W3: e.g. from a customer chosen before); an address typed by the person is kept, with a hint. */
   const custHint = ()=>{ let h = $("[data-projcust]", b); if (!h){ h = el(`<div class="hint" data-projcust></div>`); f.customerId.closest(".field").appendChild(h); } return h; };
   function applyProj(){
     if (projOfJob){ f.customerId.disabled = true; custHint().textContent = "Locked: the project's paying customer."; return; }
     if (!f.projKind) return;
     const on = f.projKind.value==="project", p = on ? projectById(f.projectId.value) : null;
     $("[data-projfields]", b).hidden = !on;
-    $("[data-projcust]", b)?.remove();
+    $("[data-projcust]", b)?.remove(); $("[data-projaddr]", b)?.remove();
     if (!on){ f.customerId.disabled = eqLocked; return; }
     f.customerId.disabled = true; $$(".newc", b).forEach(n=>n.hidden=true);
     custHint().textContent = p ? "Locked: the project's paying customer." : "Choose the project first.";
     if (p){
       if (![...f.customerId.options].some(o=>o.value===p.customerId)) f.customerId.insertBefore(el(`<option value="${esc(p.customerId)}">(unknown — ${esc(p.customerId)})</option>`), f.customerId.lastElementChild);
       f.customerId.value = p.customerId;
-      if (!f.siteAddress.value.trim() && p.siteAddress) f.siteAddress.value = p.siteAddress;
+      const cur = f.siteAddress.value.trim(), pa = String(p.siteAddress||"").trim();
+      if (!cur || cur===autoAddr){ f.siteAddress.value = pa; autoAddr = pa || null; }
+      else if (pa && cur!==pa){ const h = el(`<div class="hint" data-projaddr></div>`); h.textContent = `Your typed address is kept. The project's site address is: ${pa}`; f.siteAddress.closest(".field").appendChild(h); }
     }
     fillEquip(); warn();
   }
+  /* W2: once a create was tried (it may still arrive late), "single job / part of a project" and the project are locked —
+     the retry must find the same job, never turn it into another kind of job. */
+  const projTriedLock = ()=>{
+    if (!f.projKind) return;
+    f.projKind.disabled = true; f.projectId.disabled = true;
+    if (!$("[data-projtried]", b)) f.projKind.closest(".field").appendChild(el(`<div class="hint" data-projtried>Locked: a save was already tried with this choice (it may still reach the server).</div>`));
+  };
   f.projKind?.addEventListener("change", applyProj); f.projectId?.addEventListener("change", applyProj);
   f.tpl?.addEventListener("change", ()=>{ const k = f.tpl.value; if (k && Object.hasOwn(TASK_TEMPLATES, k)) f.tasks.value = TASK_TEMPLATES[k].join("\n"); });
   fillEquip(); warn();
@@ -201,6 +214,8 @@ function openJobForm(j, pre){
     /* R27 per job path (round 18b): a Solo user without R27 can't create (or change a job into) a gas-rule job. */
     if (isSolo() && soloGasBlocked(me(), {requiredTrade:f.requiredTrade.value})){ fieldErr(f.requiredTrade, SOLO_REFUSE+" "+soloWhy(me())); return; }
     let customerId = f.customerId.value;
+    /* W1: an existing project job keeps the project's paying customer — checked here, not only by the locked select. */
+    if (editing && j.projectId && customerId!==(j.customerId||"")){ fieldErr(f.customerId, "This job is part of a project: the customer is the project's paying customer and can't be changed here. Nothing was saved."); return; }
     /* Projects P2: part of a project — an open + active project this person may edit; the customer is its paying customer. */
     const inProj = !editing && f.projKind?.value==="project";
     const proj = inProj ? projectById(f.projectId.value) : null;
@@ -388,6 +403,19 @@ function openJobForm(j, pre){
       /* W2: an id kept after a Discard (loose) whose job differs (another customer or other content) is not this form's job:
          a new id is made and this job is written. */
       if (chk.state==="yes" && jc.loose && ((chk.data||{}).customerId!==all.customerId || lateDiff(all, chk.data||{}, JOB_CMP).length)){ delete b._cids.job; jc = formCid(b, "job", "job"); }
+      else if (chk.state==="yes" && ((chk.data||{}).projectId||null)!==(all.projectId||null)){
+        /* W2: the earlier try arrived as another kind of job (single job / another project): it stays that kind. The form is set
+           back to the stored choice and locked; nothing is written and nothing typed is lost. */
+        const sj = chk.data||{};
+        if (f.projKind){
+          f.projKind.disabled = false; f.projectId.disabled = false;
+          f.projKind.value = sj.projectId ? "project" : "";
+          if (sj.projectId && ![...f.projectId.options].some(o=>o.value===sj.projectId)) f.projectId.appendChild(el(`<option value="${esc(sj.projectId)}">${esc(projectById(sj.projectId)?.name||sj.projectId)}</option>`));
+          f.projectId.value = sj.projectId || ""; applyProj(); projTriedLock();
+        }
+        fieldErr(f.projKind || f.customerId, `An earlier try already created ${sj.refNumber||"this job"} ${sj.projectId ? `as part of the project ${projectById(sj.projectId)?.name||sj.projectId}` : "as a single job"}. That can't be changed now — the form was set back to it. Nothing was saved. Check the form and press Create job again.`);
+        return;
+      }
       else if (chk.state==="yes"){ job = Object.assign({}, chk.data||{}); writeNote(true, null, "jobs/"+jc.id);
         /* W3: this form's own earlier try arrived with another customer: that job is this form's job (never a second one) —
            it is opened so it can be edited (the customer is filled in) or cancelled. */
@@ -414,7 +442,7 @@ function openJobForm(j, pre){
       job = Object.assign({refNumber:ref, status:"assigned", leakTest:{status:"not_set"}, createdAt:now(), createdBy:me()?.name||ROLE_LABELS[S.role]}, all);
       { const tasks = parseTasks(f.tasks.value, "office"); if (tasks.length) job.tasks = tasks; }
       const wr = await writeDocR("jobs/"+id, job); jc.tried = true;
-      if (!wr.ok){ b._draft?.touch(); return; }
+      if (!wr.ok){ projTriedLock(); b._draft?.touch(); return; }
     }
     if (!jobById(id)) S.jobs.push(Object.assign({id}, job)); S.jobSub[id] = S.jobSub[id] || emptySub();
     await logEvent(id, "created", {note:job.technicianId?`Assigned to ${userById(job.technicianId)?.name}`:"Waiting for a technician"});
@@ -440,7 +468,9 @@ function openJobForm(j, pre){
     if (lateKeys.length && jobById(id) && can.editJob(jobById(id))){
       openJobForm(jobById(id), {lateFill:true});
       const f2 = [...$$("#overlays form")].pop();
+      /* W2: an empty unit label / resident value is never filled in (Save would erase the stored one): change it by hand. */
       if (f2) lateKeys.forEach(k=>{ const x = f2[k]; if (x && x.disabled && k==="customerId") custLocked = true; if (!x || x.disabled) return;
+        if (["unitLabel","residentName","residentPhone"].includes(k) && !String(all[k]??"").trim()) return;
         const v = k==="scheduledAt" ? toLocalInput(all[k]) : String(all[k]??"");
         if (k==="firstActivation") x.checked = !!all[k]; else x.value = v;
         x.dispatchEvent(new Event("change", {bubbles:true})); x.dispatchEvent(new Event("input", {bubbles:true}));

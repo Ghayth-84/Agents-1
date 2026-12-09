@@ -30,6 +30,16 @@ const fillJob = (p, x) => safe(p, x => { const f = [...document.querySelectorAll
   return { cust: f.customerId.value, custDis: f.customerId.disabled, shown: !document.querySelector('#overlays [data-projfields]')?.hidden }; }, x);
 const submit = async (p, ms) => { await safe(p, () => [...document.querySelectorAll('#overlays form')].pop().requestSubmit()); await W(p, ms || 1500); };
 const closeAll = p => safe(p, () => { while (document.querySelector('#overlays').children.length) closeOverlay(); });
+// Slow writes (pattern of t5.js): a matching doc's set / update lands after `ms` (the app gives up after 1.5 s — h3.js), so a
+// create times out and arrives late. re = null switches it off.
+const slow = (p, re, ms) => p.evaluate(([re, ms]) => {
+  window.__slowRe = re ? new RegExp(re) : null; window.__slowMs = ms;
+  if (!window.__origDoc) { window.__origDoc = MemDB.prototype.doc; MemDB.prototype.doc = function (path) { const d = window.__origDoc.call(this, path);
+    if (window.__slowRe && window.__slowRe.test(path)) { const s0 = d.set, u0 = d.update;
+      d.set = data => new Promise(r => setTimeout(() => r(s0(data)), window.__slowMs));
+      d.update = data => new Promise(r => setTimeout(() => r(u0(data)), window.__slowMs)); }
+    return d; }; }
+}, [re, ms]);
 const UNIT = 'Suite Q-17', RN = 'Zora Testresident', RP = '519-555-0987', ADDR = '310 Richmond St, London, ON';
 
 (async () => {
@@ -54,6 +64,21 @@ const UNIT = 'Suite Q-17', RN = 'Zora Testresident', RP = '519-555-0987', ADDR =
     check(`${vn} A3 back to "A single job": customer unlocked, project fields hidden`, a3.custDis === false && a3.shown === false, a3);
     const layF = await noHScroll(p);
     check(`${vn} A4 job form with the project choice: no horizontal scroll`, layF.ok, layF);
+    await closeAll(p);
+    // W3: a customer chosen first fills in its address; "Part of a project" then replaces that auto-filled address with the
+    // project's site address. An address the person typed is kept, with a hint showing the project's address.
+    await safe(p, () => openJobForm()); await W(p, 400);
+    const a6 = await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); f.customerId.value = 'c1'; f.customerId.dispatchEvent(new Event('change'));
+      const before = f.siteAddress.value; f.projKind.value = 'project'; f.projKind.dispatchEvent(new Event('change')); f.projectId.value = 'pj1'; f.projectId.dispatchEvent(new Event('change'));
+      return { before, c1: customerById('c1').address, after: f.siteAddress.value, cust: f.customerId.value, hint: !!f.querySelector('[data-projaddr]') }; });
+    check(`${vn} A6 (W3) customer c1 first (address auto-filled), then "Part of a project" pj1: customer c3 and the address is the project's site address (not c1's)`,
+      a6.before === a6.c1 && !!a6.c1 && a6.after === ADDR && a6.cust === 'c3' && !a6.hint, a6);
+    await closeAll(p); await safe(p, () => openJobForm()); await W(p, 400);
+    const a7 = await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); f.siteAddress.value = '77 Own St, London, ON'; f.siteAddress.dispatchEvent(new Event('input', { bubbles: true }));
+      f.projKind.value = 'project'; f.projKind.dispatchEvent(new Event('change')); f.projectId.value = 'pj1'; f.projectId.dispatchEvent(new Event('change'));
+      return { after: f.siteAddress.value, hint: f.querySelector('[data-projaddr]')?.textContent || '' }; });
+    check(`${vn} A7 (W3) an address typed by the person is kept when the project is chosen; a hint shows the project's site address`,
+      a7.after === '77 Own St, London, ON' && a7.hint.includes(ADDR) && /typed address is kept/.test(a7.hint), a7);
     await closeAll(p);
     for (const u of ['u_tech1', 'u_acct']) {
       await as(p, u); const t = await safe(p, () => ({ can: can.createJob(), nj: !!document.querySelector('#nj') }));
@@ -160,6 +185,17 @@ const UNIT = 'Suite Q-17', RN = 'Zora Testresident', RP = '519-555-0987', ADDR =
     const e3 = await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); return { kind: !!f.projKind, proj: !!f.querySelector('[data-jobproj]'), unit: !!f.unitLabel, dis: f.customerId.disabled }; });
     check(`${vn} E3 a single job's edit form: no project choice / fields, customer not locked by a project`, !e3.kind && !e3.proj && !e3.unit && !e3.dis, e3);
     await closeAll(p);
+    // W1: the customer lock of an existing project job holds on save too (the select unlocked by hand, another customer chosen)
+    // S1: the Edit subtitle says where unit / resident changes go
+    await safe(p, () => openJobForm(jobById('j11'))); await W(p, 400); await clearToasts(p);
+    const e4s = await safe(p, () => [...document.querySelectorAll('#overlays form')].pop().querySelector('.mh .hint')?.textContent);
+    await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); f.customerId.disabled = false; f.customerId.value = 'c1'; f.customerId.dispatchEvent(new Event('change')); });
+    await submit(p, 1500);
+    const e4 = { t: await toasts(p), cust: await safe(p, async () => (await db.doc('jobs/j11').get()).data().customerId), open: await safe(p, () => !!document.querySelector('#overlays form')) };
+    check(`${vn} E4 (W1) project job, customer select unlocked by hand and changed to c1: save refused ("customer is the project's paying customer"), the job keeps c3`,
+      /part of a project: the customer is the project's paying customer and can't be changed here/.test(e4.t) && e4.cust === 'c3' && e4.open, e4);
+    check(`${vn} E5 (S1) Edit subtitle of a project job: "Unit and resident changes go to the audit log (office only)."`, /Unit and resident changes go to the audit log \(office only\)\./.test(e4s || ''), e4s);
+    await closeAll(p);
     // ======================= F. Technician: no unit label / resident data anywhere =======================
     // the new job (unit label "Suite Q-17", address without it) moved to 1 hour from now: inside the address window
     await safe(p, async id => { const at = new Date(Date.now() + 3600000).toISOString(); await db.doc('jobs/' + id).update({ scheduledAt: at }); jobById(id).scheduledAt = at; }, j1.id);
@@ -213,6 +249,42 @@ const UNIT = 'Suite Q-17', RN = 'Zora Testresident', RP = '519-555-0987', ADDR =
     const xi = await safe(p, () => ({ img: !!document.querySelector('#main img[src="x"]'), t: [...document.querySelectorAll('#main [data-unitlabel]')].map(x => x.textContent).join('|'), x: window.__x }));
     await safe(p, () => { jobById('j13').unitLabel = 'Unit 201'; render(); });
     check(`${vn} I1 XSS: an HTML unit label shows as text on the project page; no script ran`, !xi.img && xi.t.includes('<img src=x') && xi.x === undefined, xi);
+    // ======================= J. W2: a project job whose create times out and arrives late =======================
+    await as(p, 'u_owner'); await safe(p, () => openJobForm()); await W(p, 500); await clearToasts(p);
+    const LU = 'Unit LATE', LRN = 'Lena Lateresident', LRP = '519-555-0444';
+    await fillJob(p, { kind: 'project', proj: 'pj1', unit: LU, rn: LRN, rp: LRP, addr: ADDR, days: 14, hour: 9, tech: 'u_tech1' });
+    await slow(p, '^jobs/[^/]+$', 2500);
+    await submit(p, 2600); await W(p, 1500);
+    await slow(p, null, 0);
+    const lateJobs = async () => (await allJobs(p)).filter(j => j.residentPhone === LRP);
+    const j1a = { jobs: await lateJobs(), f: await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); return f && { kd: f.projKind.disabled, pd: f.projectId.disabled, hint: !!f.querySelector('[data-projtried]'), kind: f.projKind.value, proj: f.projectId.value }; }) };
+    const lj = j1a.jobs[0] || {};
+    check(`${vn} J1 (W2) project job create timed out (arrived late): form stays open; "single job / part of a project" and the project are locked`,
+      j1a.jobs.length === 1 && lj.projectId === 'pj1' && lj.unitLabel === LU && j1a.f && j1a.f.kd && j1a.f.pd && j1a.f.hint && j1a.f.kind === 'project' && j1a.f.proj === 'pj1', j1a);
+    // the lock unlocked by hand and switched to "A single job": refused, form set back to the stored choice, nothing written
+    await clearToasts(p);
+    await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); f.projKind.disabled = false; f.projKind.value = ''; f.projKind.dispatchEvent(new Event('change')); });
+    await submit(p, 1500);
+    const j2 = { t: await toasts(p), jobs: await lateJobs(), f: await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); return f && { kd: f.projKind.disabled, kind: f.projKind.value, proj: f.projectId.value, shown: !f.querySelector('[data-projfields]').hidden, rn: f.residentName.value }; }) };
+    check(`${vn} J2 (W2) retry switched to "A single job" by hand: refused ("already created … as part of the project"), form set back to the project + locked, typed resident kept, still ONE job with its resident data`,
+      /An earlier try already created JOB-\d+ as part of the project Richmond Towers \(example\)\. That can't be changed now/.test(j2.t) && j2.jobs.length === 1 && j2.jobs[0].residentName === LRN && j2.jobs[0].projectId === 'pj1'
+      && j2.f && j2.f.kd && j2.f.kind === 'project' && j2.f.proj === 'pj1' && j2.f.shown && j2.f.rn === LRN, j2);
+    // retry with a newer unit label and the resident name cleared: the earlier job is used (formCid), the newer unit label is
+    // filled into Edit, the empty resident name is NOT filled in (would erase the stored one); one "added to the project" line
+    await clearToasts(p);
+    await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); f.unitLabel.value = 'Unit LATE2'; f.residentName.value = ''; f.unitLabel.dispatchEvent(new Event('input', { bubbles: true })); });
+    await submit(p, 2000);
+    const j3jobs = await lateJobs(); const j3j = j3jobs[0] || {};
+    const j3 = { t: await toasts(p), n: j3jobs.length, j: j3j, au: (await audits(p)).filter(a => a.jobId === j3j.id && /added to the project/.test(a.what)).length,
+      created: await safe(p, async id => (await db.collection('jobs/' + id + '/events').get()).docs.filter(d => d.data().type === 'created').length, j3j.id),
+      f: await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); return f && { edit: /Save changes/.test(f.textContent), unit: f.unitLabel?.value, rn: f.residentName?.value, rp: f.residentPhone?.value }; }) };
+    check(`${vn} J3 (W2) retry: ONE job (the late one, unchanged), "created" once, exactly one "added to the project" audit line; Edit form open with the newer unit label filled in, the stored resident name NOT emptied; toast: resident name "change by hand with Edit"`,
+      j3.n === 1 && j3j.unitLabel === LU && j3j.residentName === LRN && j3.au === 1 && j3.created === 1 && j3.f && j3.f.edit && j3.f.unit === 'Unit LATE2' && j3.f.rn === LRN && j3.f.rp === LRP
+      && /Your newer changes \(unit label, resident name\) were NOT saved yet/.test(j3.t) && /unit label: filled in below/.test(j3.t) && /resident name: change by hand with Edit/.test(j3.t), j3);
+    await clearToasts(p); await submit(p, 1500);
+    const j4 = (await lateJobs())[0] || {};
+    check(`${vn} J4 (W2) Save changes on that Edit form: unit label updated, resident data kept`, j4.unitLabel === 'Unit LATE2' && j4.residentName === LRN && j4.residentPhone === LRP && j4.projectId === 'pj1', j4);
+    await closeAll(p);
     const errs = log.filter(l => /pageerror|TypeError|ReferenceError/.test(l));
     check(`${vn} no page errors`, !errs.length, errs.slice(0, 5));
     await ctx.close();

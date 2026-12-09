@@ -19,8 +19,9 @@ can.createProject = ()=> PROJ_OFFICE.includes(S.role) || isSolo();
 /* In the teams this person manages (team scope, like jobInTeamScope): a project of one of their teams. A project with NO team
    (owner decision, Dec 2026): the person who created it, plus whoever the company rule "Who sees unassigned jobs" lets see an
    unassigned job with no team (unassignedInScope — the same rule as jobs with no technician). Round P2 (Claude's safe choice,
-   owner question): a no-team project made by a Solo user stays that Solo user's own (Solo jobs are never in a team's scope). */
-const projBySolo = p=> userById(p.createdById)?.role==="solo";
+   owner question): a no-team project made by a Solo user stays that Solo user's own (Solo jobs are never in a team's scope).
+   Fails closed: a creator whose record is missing (not loaded, removed) counts as Solo-made — never opened to the office. */
+const projBySolo = p=>{ const u = userById(p.createdById); return !u || u.role==="solo"; };
 function projInTeamScope(p){
   if (!p) return false;
   if (S.role==="owner") return true;
