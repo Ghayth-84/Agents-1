@@ -127,6 +127,22 @@ Keep ServiceBox's strengths: easy to use, quote → job → invoice with no re-t
   serial; each record has a record number and fingerprint (hash). Needs the real server for scheduled sending; first
   version: a "Download my work record" button for a chosen period. Lawyer to confirm.
 
+## Personal workspace (owner idea, Dec 2026) — build after the real login (Architecture part 2)
+Case: a technician is an EMPLOYEE of a company that does not use the app, and wants to use it for himself only.
+Different from Solo (own business, bills customers) and from "Technician proof of own work" (employer uses the app).
+- A third workspace type, "Personal". Sealed like every workspace: the employer never sees it or knows it exists.
+- Claude's recommendation for version 1:
+  1. Work log: each visit with what was done, readings, photos and tags left (same job screen, no billing).
+     Address: street + city only (no house number) until the lawyer answers D7.
+  2. Hours: own punch in/out, totals per day and week.
+  3. Income: who pays me, pay type (hourly / per job / piece rate), expected pay from hours or jobs, actual pay typed
+     from the pay stub, and the difference shown. No labour-law numbers (overtime, minimum wage) until a checked
+     source exists ("Not checked" rule).
+  4. Export: PDF/CSV for a chosen period (taxes, a dispute with the employer, a CV).
+- Later: expenses and mileage for his accountant (no tax advice); licences/certificates with expiry reminders.
+- Growth: a Personal user can later become Solo (his workspace becomes his own business) or invite his company.
+- Owner to decide when built: price/free tier, and the version-1 list above. Lawyer: D7.
+
 ## Learning folders + long-term records (owner idea, Dec 2026 — reminder, NOT now)
 - "Experience" folders: how each type of person (technician, G2/G1, dispatcher, office, Solo, by trade) really uses the
   app — actions, steps, time taken, where they get stuck. Used later to improve the app step by step.

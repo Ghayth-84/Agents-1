@@ -314,6 +314,19 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
 
 ## E. Records as evidence
 
+**D7. A technician using the app privately while employed by a company that does not use it**
+- Q: An employee technician wants a private "Personal" workspace to log his own visits (what he did, readings,
+  photos, tags he left), his hours and the pay he received, for his own protection and records. His employer does
+  not use the app and will not see it.
+  - May he store his employer's customers' names and addresses (or photos of their homes and appliances) there?
+    Is it enough to keep only street + city, no names?
+  - Could this break his employment contract, confidentiality duties or PIPEDA? Who is responsible: him or us?
+  - May he use these records in a dispute with the employer (unpaid hours, a safety incident)?
+  - May the app calculate "expected pay" from his hours? What must it say so it is not taken as legal or tax advice?
+- Claude's recommendation: street + city only, no customer names, photos optional with a warning; a clear notice
+  that he must follow his employment contract; no labour-law numbers in the app until checked.
+- Lawyer's answer:
+
 **E1. Can the app's records prove what happened?**
 - Q: Records are never secretly deleted; edits keep a visible history (rule R26). Records made offline show both the
   time on the phone and the time they were sent (decision D6). Is this good enough as evidence for TSSA, insurance or a
@@ -439,6 +452,7 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-09: D7 added (employee technician using a private Personal workspace).
 - 2026-12-09: B15 note changed (owner decision: a move between projects keeps the resident fields, also when the paying
   customer changes; cleared only on a move out of a project).
 - 2026-12-09: B15 note added (P4 clears the resident fields when a move changes the paying customer).
