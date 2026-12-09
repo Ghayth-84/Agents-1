@@ -453,6 +453,10 @@ show in the office so the management will know."
   - If a batch stops because the user lost rights on the project mid-save, the user only sees a message and
     "Forget it". No new units are written; units already saved stay and the office sees them. The follow-ups of
     the units already saved (timeline line, technician notice, audit line) ARE still saved (owner, Dec 2026).
+- P5 decisions (owner, Dec 2026, recommended): technician view of project jobs.
+  - OQ1: the resident's initials show to the technician only inside the window (24 h before the visit until the job
+    is done), like the unit label. Never before.
+  - OQ2: the job page title for a technician stays the paying customer's initials; a "Project: name" chip explains.
 - Solo grows into a small company (owner request, Dec 2026) — build with the real login + roles (Architecture part 2):
   sometimes a Solo hires another technician. The Solo must be able to add that technician to the app. Plan: the Solo's
   workspace becomes a small company and the Solo becomes its Owner; all projects, jobs, customers and records stay.
