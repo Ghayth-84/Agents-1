@@ -435,7 +435,10 @@ function timelineItem(f){
 }
 function jobTimeline(j, s){
   const f = [];
-  s.events.forEach(e=>f.push(Object.assign({kind:"event"}, e)));
+  /* Projects P4 (W5): a line marked office:true (e.g. "Customer changed … because of a move") is shown to the office roles and
+     Solo only — never to a technician or the accountant (screen-only until the real server: SERVER RULES). */
+  const offOk = OFFICE_ROLES.includes(S.role) || isSolo();
+  s.events.forEach(e=>{ if (e && e.office===true && !offOk) return; f.push(Object.assign({kind:"event"}, e)); });
   s.notes.forEach(n=>f.push({kind:"note", at:n.at, by:n.by, text:n.removed ? (custFullRole() ? "Note (removed later, kept in history): "+n.text : removedNoteText(n)) : "Note: "+n.text}));
   s.media.forEach(m=>f.push({kind:"media", at:m.at, by:m.by, text:`${m.category||"Photo"} added${m.caption?" — "+m.caption:""}`}));
   s.materials.forEach(m=>f.push({kind:"material", at:m.at, by:m.by, text:`Expense: ${m.description} — ${money(lineTotal(m))}`}));

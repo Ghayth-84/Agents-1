@@ -430,7 +430,10 @@ function openNotice(n){ markRead([n]);
   const gone = ocxNoticeGone(n), j = n.jobId ? jobById(n.jobId) : null;
   if (gone && (!j || (j.technicianId!==S.userId && j.supervisorId!==S.userId && !ocxOffice(j)))){ closeOverlay(); toast(gone); render(); return; }
   if (gone) toast(gone);
-  if (j) openJob(n.jobId); else { closeOverlay(); render(); } }
+  if (j) openJob(n.jobId);
+  /* Projects P4 (D7): the owner's "a project was reopened" notice links to the project page (no project name in the notice). */
+  else if (n.projectId && projectById(n.projectId) && projVisible(projectById(n.projectId))) openProject(n.projectId);
+  else { closeOverlay(); render(); } }
 function openNotifications(){
   const list = noticeSorted(myNotifs());
   const ov = el(`<div class="overlay" style="justify-content:flex-end;padding:0"></div>`);
@@ -441,7 +444,7 @@ function openNotifications(){
     const lv = noticeLevel(n), rd = isRead(n), own = ownSafe(n);
     /* Round 2b (D11 a11y): every row is reachable by keyboard (Tab) and opens with Enter / Space (round 2c: role=button).
        Round 2c (D13): the person's own level-2 notice is marked "Your action" and does not pulse (class own). */
-    const r = el(`<div class="notif ${rd?"":"unread"} ${lv==="immediate"?"lv-imm":lv==="safety"?"lv-safe":""}${own?" own":""}" role="button" tabindex="0" data-lv="${lv||"normal"}" data-nid="${esc(String(n.id||""))}">${rd?'<span style="width:8px"></span>':'<span class="nd"></span>'}<div style="flex:1;min-width:0">${noticeTag(lv, own)}<div>${esc(n.message)}</div><div class="tiny faint">${esc(ago(n.at))}</div></div>${n.jobId?icon("chev","sm"):""}</div>`);
+    const r = el(`<div class="notif ${rd?"":"unread"} ${lv==="immediate"?"lv-imm":lv==="safety"?"lv-safe":""}${own?" own":""}" role="button" tabindex="0" data-lv="${lv||"normal"}" data-nid="${esc(String(n.id||""))}">${rd?'<span style="width:8px"></span>':'<span class="nd"></span>'}<div style="flex:1;min-width:0">${noticeTag(lv, own)}<div>${esc(n.message)}</div><div class="tiny faint">${esc(ago(n.at))}</div></div>${n.jobId||n.projectId?icon("chev","sm"):""}</div>`);
     r.addEventListener("click", ()=>openNotice(n));
     r.addEventListener("keydown", e=>{ if (e.target!==r) return; if (e.key==="Enter" || e.key===" "){ e.preventDefault(); openNotice(n); } });
     { const gone = ocxNoticeGone(n); if (gone) $("div[style]", r).appendChild(el(`<div class="tiny" data-noticegone><b>${esc(gone)}</b></div>`)); }

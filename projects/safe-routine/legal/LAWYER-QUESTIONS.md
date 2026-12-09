@@ -196,6 +196,9 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   Note on B11/B13: when a job is moved OUT of a project, the app clears the unit and resident fields. When a project
   closes, the resident contacts on its jobs are kept today (same as B1). Should they be deleted or masked when the
   project closes?
+  Built in P4 (Claude's safe choice until you answer): when a move changes the job's paying customer, the resident
+  name / phone on the job are cleared too (logged without the values); a move between two projects of the SAME paying
+  customer keeps them.
 - Claude's recommendation: today nobody outside the company sees anything; the move is logged. Keep resident contacts
   under the B1 rule until you answer.
 - Lawyer's answer:
@@ -436,6 +439,7 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-09: B15 note added (P4 clears the resident fields when a move changes the paying customer).
 - 2026-12-09: B16 added (unfinished "Add units" batch in browser storage).
 - 2026-12-09: B15 added (moving a unit's job between paying customers; resident contacts when a project closes).
 - 2026-12-09: F3 added (accountant pack).

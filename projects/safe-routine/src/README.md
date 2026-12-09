@@ -55,6 +55,7 @@ js/11-calendar-teams/                    one <script> block, 3 parts
   03-move-form-supervision-settings.js     Move / Reassign form, supervision log, Settings → Teams and Company rules
 js/12-projects.js                        Projects: list, New project form, project page (round P1)
 js/12b-project-units.js                  Projects: "Add units" — many project jobs at once (round P3)
+js/12c-project-actions.js                Projects: close, billing, reopen, inactive, move a job in / out (round P4)
 js/13-preview-seed.js                    example data for preview mode; ends with boot(), so it must stay the LAST block
 ```
 

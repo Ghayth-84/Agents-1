@@ -43,6 +43,8 @@ function renderJob(id){
   $("#eqLink", head)?.addEventListener("click", ev=>{ ev.preventDefault(); openEquipment(e.id); });
   const ha = $("#headActions", head);
   if (can.editJob(j) && !closed){ const b = el(`<button class="btn sm" aria-label="Edit job" title="Edit job">${icon("pencil","sm")}<span class="edl"> Edit</span></button>`); b.addEventListener("click", ()=>openJobForm(j)); ha.appendChild(b); }
+  /* Projects P4: move the job into / out of / between projects (office only, same gate as the save — 12c-project-actions.js). */
+  if (pjMvShow(j)){ const b = el(`<button class="btn sm" data-pjmovejob data-online aria-label="Project…" title="Move into / out of a project">${icon("clipboard","sm")}<span class="edl"> Project…</span></button>`); b.addEventListener("click", ()=>jobMoveForm(j)); ha.appendChild(b); }
   wrap.appendChild(head);
 
   if (closed) wrap.appendChild(el(`<div class="lock">${icon("lock")}<span><b>Closed and read-only.</b> ${ocxIsOffice(j) ? `Canceled by the office (${esc(j.canceled.by||"office")})` : `Approved by ${esc(j.review?.by||"supervisor")}`}${j.closedAt?" on "+esc(fmtDateOnly(j.closedAt)):""}. Nothing can be added or changed. Everything in this job stays private to the trade team.</span></div>`));

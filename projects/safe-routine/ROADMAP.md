@@ -417,6 +417,11 @@ show in the office so the management will know."
 - SERVER RULES (before the real server, from the P1 review): today every device downloads every project, notes
   included; hiding from technicians is on screen only (same as customers today). The server must send technicians
   no project records, send project notes to office roles and the accountant only, and limit Team Leaders/dispatchers to their scope.
+  P4 (built Dec 2026) adds: the server must refuse a new job / a moved job in a closed or inactive project and a close while
+  a job of the project is not closed (the app checks both on fresh data, but two devices at the same moment can still
+  cross); keep job timeline lines marked office:true away from technicians and the accountant; only the owner may set
+  reopenSeenAt; only the owner, the accountant and Solo (own) may change billing. Billing must lock once Payments step 1
+  marks something invoiced.
 
 ## General manager role (owner idea, Dec 2026) — build with the real login + roles (Architecture part 2)
 - Owner: add a "Manager" role under the owner, for an owner who does not want to be busy with the app or the daily

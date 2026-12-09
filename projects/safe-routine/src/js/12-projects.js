@@ -8,7 +8,8 @@
    No job-id lists: a job belongs to a project by its own j.projectId (round P2); every count is computed, never stored.
    P1 = the list, "New project", the project page and Edit. P2 = a job in a project (job form "Part of a project", flat job fields
    projectId / unitLabel / residentName / residentPhone), the project page's job list and "Add job", the no-team visibility rule.
-   P3 = "Add units" (many project jobs at once): src/js/12b-project-units.js. Close / reopen / billing: later rounds.
+   P3 = "Add units" (many project jobs at once): src/js/12b-project-units.js. P4 = close, billing, reopen, inactive / reactivate and
+   moving a job into / out of a project: src/js/12c-project-actions.js (projP4Decorate adds its buttons to the project page).
    Technicians see nothing of this (no menu item, no page). */
 const PROJ_BILLING = {project:"One invoice for the whole project", job:"One invoice per job"};
 const PROJ_OFFICE = ["owner","dispatcher","supervisor"];
@@ -117,7 +118,7 @@ function renderProjects(){
     if (!list.length){ box.appendChild(el(`<div class="card" data-projempty>${emptyState("clipboard", vis.length ? "No projects match." : ro ? "No projects yet." : "No projects yet. Use “New project” to make the first one.")}</div>`)); return; }
     box.appendChild(listRows(list, p=>{
       const site = p.siteAddress || ""; /* office roles see the full site address (as on the project page) */
-      const r = el(`<button type="button" class="lrow" data-proj="${esc(p.id)}"><span class="lic">${icon("clipboard","sm")}</span><span class="ltx"><b>${esc(p.name||"(no name)")}</b><span>${esc(customerById(p.customerId)?.name||"Customer not found")}${site?" · "+esc(site):""}</span><span class="pjpills">${projPillsHtml(counts.get(p.id))}</span></span>${f==="open"?"":projStatusPill(p)}${icon("chev","sm")}</button>`);
+      const r = el(`<button type="button" class="lrow" data-proj="${esc(p.id)}"><span class="lic">${icon("clipboard","sm")}</span><span class="ltx"><b>${esc(p.name||"(no name)")}</b>${S.role==="owner" && projReopenMark(p)?` <span class="pill warn" data-pjromarkrow>Reopened by a dispatcher — not seen</span>`:""}<span>${esc(customerById(p.customerId)?.name||"Customer not found")}${site?" · "+esc(site):""}</span><span class="pjpills">${projPillsHtml(counts.get(p.id))}</span></span>${f==="open"?"":projStatusPill(p)}${icon("chev","sm")}</button>`);
       r.addEventListener("click", ()=>openProject(p.id)); return r;
     }));
   };
@@ -139,7 +140,7 @@ function renderProjectPage(id){
       <div class="card"><div class="card-h"><h3>Project</h3>${projStatusPill(p)}</div><div class="stack tight" data-projinfo>
         ${row("Paying customer", esc(cust?.name||"Customer not found"))}
         ${row("Site address", p.siteAddress ? esc(p.siteAddress) : `<span class="faint">Not given</span>`)}
-        ${row("Billing", esc(PROJ_BILLING[p.billing]||PROJ_BILLING.project)+`<div class="hint">Only the owner or the accountant can change this (in a later step).</div>`)}
+        ${row("Billing", `<span data-billv>${esc(PROJ_BILLING[p.billing]||PROJ_BILLING.project)}</span><div class="hint">Only the owner or the accountant can change this.</div>`)}
         ${isSolo() && !p.teamId ? "" : row("Team", team ? esc(team) : `<span class="faint">No team</span>`)}
         ${row("Notes (office only)", p.notes ? `<span style="white-space:pre-wrap">${esc(p.notes)}</span>` : `<span class="faint">None</span>`)}
         ${row("Created", esc((p.createdBy||"?")+" · "+fmtDate(p.createdAt)))}
@@ -156,6 +157,8 @@ function renderProjectPage(id){
   if (!pjobs.length) jb.appendChild(el(`<div>${emptyState("wrench", c.outside ? "No jobs of this project in your teams." : addJob ? "No jobs in this project yet. Use “Add job” to add one." : "No jobs in this project yet.")}</div>`));
   /* The office page only (technicians never open it): the unit label is shown under each job row. */
   else jb.appendChild(listRows(pjobs, j=>{ const r = jobRow(j); r.dataset.pjob = j.id; if (j.unitLabel) $(".ltx", r)?.appendChild(el(`<span class="faint" data-unitlabel>${esc(j.unitLabel)}</span>`)); return r; }));
+  /* P4: close / reopen / inactive / billing buttons, the owner's reopen mark, "Move…" on each job row (12c-project-actions.js). */
+  projP4Decorate(wrap, p);
   return wrap;
 }
 /* Teams this person may put a project in: owner — every team in use; dispatcher / Team Leader — the teams they manage;
@@ -221,7 +224,7 @@ function projectForm(p){
       <div class="hint">${hasJobs ? "The paying customer can't be changed once the project has jobs." : custs.length ? "The condo corporation, property manager or company that pays." : "No customers yet — add the paying customer under Customers first."}</div></div>
     <div class="field"><label for="pjSite">Site address (optional)</label><input id="pjSite" name="site" maxlength="300" value="${esc(p?.siteAddress||"")}"><div class="hint">The building or site. Each job keeps its own full address.</div></div>
     ${isSolo() ? "" : `<div class="field"><label for="pjTeam">${noTeamOk?"Team (optional)":"Team"}</label><select id="pjTeam" name="team">${noTeamOk?`<option value="">No team</option>`:""}${teams.map(t=>`<option value="${esc(t.id)}" ${p?.teamId===t.id?"selected":""}>${esc(t.name||t.id)}</option>`).join("")}</select><div class="hint">The dispatchers and Team Leaders of this team see the project.</div>${teamHint?`<div class="hint" data-teamhint>${esc(teamHint)}</div>`:""}</div>`}
-    <div class="field"><label>Billing</label><div data-projbilling>${esc(PROJ_BILLING[p?.billing]||PROJ_BILLING.project)}${p?"":" (default)"}</div><div class="hint">Only the owner or the accountant can change this (in a later step).</div></div>
+    <div class="field"><label>Billing</label><div data-projbilling>${esc(PROJ_BILLING[p?.billing]||PROJ_BILLING.project)}${p?"":" (default)"}</div><div class="hint">${p ? "Only the owner or the accountant can change this, on the project page." : "Only the owner or the accountant can change this later, on the project page."}</div></div>
     <div class="field"><label for="pjNotes">Notes</label><textarea id="pjNotes" name="notes" maxlength="2000">${esc(p?.notes||"")}</textarea><div class="hint">Office only. Not shown to technicians.</div></div>
     </div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" data-online>Save</button></div></form>`);

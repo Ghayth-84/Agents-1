@@ -1,0 +1,344 @@
+// pj4: Projects round P4 (ROADMAP "Jobs and Projects" Q2/Q3/Q4/Q8/Q13 + "P4 decisions" D1–D10, W5, W6; reports/PROJECTS-PLAN.md):
+// close (every job closed, FRESH read, count only for jobs outside the scope, no jobs OK, red tag warning, inactive → closed),
+// billing (owner / accountant / Solo own; old → new in the audit), reopen (owner / dispatcher / Solo own, reason required; a
+// dispatcher reopen = owner mark until "Seen" + ONE owner notice with no project name), inactive / reactivate (editors, reason,
+// open projects only), moving a JOB into / out of / between projects (confirm step for a customer switch, appliance unchanged,
+// office-only timeline line, unit / resident cleared on move-out, refusals: closed job, pending office cancel, closed / inactive
+// target, moved meanwhile; allowed out of an inactive source), roles, freshness / races, retry after a timeout (exactly one
+// audit line and one notice), privacy for technicians, no horizontal scroll. Phone (390x844) + desktop (1280x800).
+const h = require('./h3');
+const W = (p, ms) => p.waitForTimeout(ms);
+const results = [];
+const check = (name, ok, info) => { results.push({ name, ok: !!ok }); console.log((ok ? 'PASS ' : 'FAIL ') + name + (info !== undefined ? ' :: ' + JSON.stringify(info) : '')); };
+const safe = async (p, fn, arg) => { try { return await p.evaluate(fn, arg); } catch (e) { return { err: String(e.message || e).slice(0, 200) }; } };
+const as = async (p, u) => { await safe(p, x => { while (document.querySelector('#overlays').children.length) closeOverlay(); setUser(x, true); }, u); await W(p, 250); };
+const toasts = p => safe(p, () => [...document.querySelectorAll('.toast, [class*=toast]')].map(t => t.textContent.trim()).filter(Boolean).join(' | '));
+const clearToasts = p => safe(p, () => document.querySelectorAll('.toast').forEach(t => t.remove()));
+const closeAll = p => safe(p, () => { while (document.querySelector('#overlays').children.length) closeOverlay(); });
+const dbProj = (p, id) => safe(p, async id => (await db.doc('projects/' + id).get()).data() || null, id);
+const dbJob = (p, id) => safe(p, async id => (await db.doc('jobs/' + id).get()).data() || null, id);
+const notes = p => safe(p, async () => (await db.collection('notifications').get()).docs.map(d => Object.assign({ id: d.id }, d.data())));
+const audits = (p, pid) => safe(p, async pid => (await db.collection('auditlog').get()).docs.map(d => d.data()).filter(a => a.type === 'project' && (!pid || a.projectId === pid)), pid);
+const events = (p, id) => safe(p, async id => (await db.collection('jobs/' + id + '/events').get()).docs.map(d => Object.assign({ id: d.id }, d.data())), id);
+const noHScroll = p => safe(p, () => { const m = document.querySelector('#overlays .modal'); return { ok: document.documentElement.scrollWidth <= document.documentElement.clientWidth && (!m || m.scrollWidth <= m.clientWidth + 1), docW: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, mw: m && m.scrollWidth, mc: m && m.clientWidth }; });
+const wrapDoc = () => { if (!window.__origDoc) { window.__origDoc = MemDB.prototype.doc; MemDB.prototype.doc = function (path) { const d = window.__origDoc.call(this, path);
+    if (window.__slowRe && window.__slowRe.test(path)) { const s0 = d.set, u0 = d.update;
+      d.set = data => new Promise(r => setTimeout(() => r(s0(data)), window.__slowMs));
+      d.update = data => new Promise(r => setTimeout(() => r(u0(data)), window.__slowMs)); }
+    return d; }; } };
+const unwrapDoc = () => { if (!window.__slowRe && window.__origDoc) { MemDB.prototype.doc = window.__origDoc; window.__origDoc = null; } };
+const slow = (p, re, ms) => p.evaluate(([re, ms, w, u]) => { window.__slowRe = re ? new RegExp(re) : null; window.__slowMs = ms; (0, eval)('(' + w + ')')(); (0, eval)('(' + u + ')')(); }, [re, ms, wrapDoc.toString(), unwrapDoc.toString()]);
+const NOW = new Date().toISOString();
+const PROJ = (name, extra) => Object.assign({ name, customerId: 'c3', siteAddress: '5 Test Way, London, ON', status: 'open', active: true, billing: 'project', billingAt: null, billingBy: null, billingById: null,
+  notes: '', teamId: 't_north', createdAt: NOW, createdBy: 'Test', createdById: 'u_owner', closedAt: null, closedBy: null, closedById: null }, extra || {});
+const JOB = (ref, extra) => Object.assign({ refNumber: ref, customerId: 'c3', siteAddress: '5 Test Way, Unit 1, London, ON', scheduledAt: new Date(Date.now() + 40 * 864e5).toISOString(), createdAt: NOW,
+  technicianId: 'u_tech1', teamId: 't_north', priority: 'normal', requiredTrade: 'hvac', jobType: 'repair', status: 'assigned', leakTest: { status: 'not_set' } }, extra || {});
+const DONE = { status: 'completed', closedAt: NOW };
+const PENDING = { canceled: { office: true, op: 'op_inj1', reason: 'Canceled by the office', details: 'x', by: 'Marcus Ibe', byId: 'u_dispatch', at: NOW, status: 'assigned', techId: 'u_tech1', state: 'awaiting_tech', ack: null, leave: {} } };
+const addProj = (p, id, rec) => safe(p, async x => { await db.doc('projects/' + x.id).set(x.rec); S.projects = S.projects.filter(q => q.id !== x.id); S.projects.push(Object.assign({ id: x.id }, x.rec)); }, { id, rec });
+const addJob = (p, id, rec) => safe(p, async x => { await db.doc('jobs/' + x.id).set(x.rec); S.jobs = S.jobs.filter(q => q.id !== x.id); S.jobs.push(Object.assign({ id: x.id }, x.rec)); }, { id, rec });
+// Another device changes a record on the server only (the local copy stays as it was).
+const srvUpd = (p, path, patch) => safe(p, async x => { await db.doc(x.path).update(x.patch); }, { path, patch });
+const page = async (p, id) => { await safe(p, id => { while (document.querySelector('#overlays').children.length) closeOverlay(); openProject(id); }, id); await W(p, 300); };
+const btns = p => safe(p, () => { const w = document.querySelector('#main [data-projpage]'); if (!w) return null; const q = s => !!w.querySelector(s);
+  return { close: q('[data-pjclosebtn]'), reopen: q('[data-pjreopenbtn]'), inact: q('[data-pjinactivebtn]'), react: q('[data-pjreactbtn]'), bill: q('[data-pjbillbtn]'), move: w.querySelectorAll('[data-pjmovebtn]').length, mark: q('[data-pjromark]'), add: q('#pjAddJob'), ed: q('#edProj'), t: w.textContent.replace(/\s+/g, ' ') }; });
+const click = (p, sel) => safe(p, s => { const b = document.querySelector(s); if (!b) return false; b.click(); return true; }, sel);
+const form = (p, sel) => safe(p, s => !!document.querySelector('#overlays ' + s), sel);
+const submit = async (p, sel, ms) => { await safe(p, s => document.querySelector('#overlays ' + s).requestSubmit(), sel); await W(p, ms || 700); };
+const typeIn = (p, sel, name, v) => safe(p, ([s, n, v]) => { const f = document.querySelector('#overlays ' + s); f[n].value = v; f[n].dispatchEvent(new Event('change', { bubbles: true })); return true; }, [sel, name, v]);
+const ftext = (p, sel) => safe(p, s => (document.querySelector('#overlays ' + s)?.textContent || '').replace(/\s+/g, ' '), sel);
+
+(async () => {
+  const b = await h.chromium.launch();
+  for (const [vn, vp] of Object.entries({ phone: { width: 390, height: 844 }, desktop: { width: 1280, height: 800 } })) {
+    console.log('==== ' + vn);
+    const { page: p, log, ctx } = await h.open(b, vp); p.on('dialog', d => d.accept().catch(() => {}));
+    // ======================= A. Who sees which button =======================
+    await as(p, 'u_owner'); await page(p, 'pj1');
+    const a1 = await btns(p);
+    check(`${vn} A1 owner, open project: Close, Make inactive, billing "Change"; "Move…" on each of its 3 job rows; no Reopen / Reactivate`, a1 && a1.close && a1.inact && a1.bill && a1.move === 3 && !a1.reopen && !a1.react, a1);
+    const la = await noHScroll(p);
+    check(`${vn} A2 project page with the new buttons: no horizontal scroll`, la.ok, la);
+    await as(p, 'u_acct'); await page(p, 'pj1');
+    const a3 = await btns(p);
+    check(`${vn} A3 accountant: billing "Change" only — no Close / inactive / Move`, a3 && a3.bill && !a3.close && !a3.inact && a3.move === 0, a3);
+    await as(p, 'u_super'); await page(p, 'pj1');
+    const a4 = await btns(p);
+    check(`${vn} A4 Team Leader of the project's team: Close and Make inactive; no billing "Change"`, a4 && a4.close && a4.inact && !a4.bill, a4);
+    await as(p, 'u_tech1');
+    await clearToasts(p);
+    const a5 = await safe(p, () => { projCloseForm(projectById('pj1')); projBillingForm(projectById('pj1')); projInactiveForm(projectById('pj1'), true); jobMoveForm(jobById('j11'));
+      return { see: projSeeRole(), form: !!document.querySelector('#overlays form') }; });
+    check(`${vn} A5 technician: no Projects screen; forced Close / Billing / Inactive / Move calls open nothing`, a5.see === false && !a5.form, a5);
+    // ======================= B. Close =======================
+    await as(p, 'u_owner');
+    await addProj(p, 'pB', PROJ('Close test'));
+    await addJob(p, 'bj1', JOB('JOB-7101', Object.assign({ projectId: 'pB', equipmentId: 'e2' }, DONE)));
+    await page(p, 'pB'); await click(p, '[data-pjclosebtn]'); await W(p, 300);
+    const b1 = await ftext(p, 'form[data-pjclose]');
+    check(`${vn} B1 close form: "All 1 job(s) … closed"; warning "1 open red tag" (the appliance's open red tag); Close enabled`,
+      /All 1 job\(s\) of this project are closed/.test(b1) && /1 open red tag\b/.test(b1) && (await safe(p, () => !document.querySelector('#overlays [data-pjclosesave]').disabled)), b1);
+    const lb = await noHScroll(p);
+    check(`${vn} B2 close form: no horizontal scroll`, lb.ok, lb);
+    await submit(p, 'form[data-pjclose]', 900);
+    const pb = await dbProj(p, 'pB'), jb = await dbJob(p, 'bj1'), ab = await audits(p, 'pB');
+    const hz = await safe(p, () => S.hazards.find(h => h.id === 'hz1').status);
+    check(`${vn} B3 closed: status closed, closed* stamps, lastOp; the job is NOT changed; ONE audit line (open → closed + red tag warning); the red tag stays open`,
+      pb.status === 'closed' && pb.closedById === 'u_owner' && !!pb.closedAt && /^op_/.test(pb.lastOp) && jb.status === 'completed' && jb.projectId === 'pB' && !jb.lastOp
+      && ab.length === 1 && /Project closed — Close test: open → closed\. Warning shown: 1 open red tag/.test(ab[0].what) && hz === 'open', { pb, ab, hz });
+    const b4 = await btns(p);
+    check(`${vn} B4 closed project page: Reopen (owner); no Close / Edit / Add job / Make inactive; no Move buttons`, b4 && b4.reopen && !b4.close && !b4.ed && !b4.add && !b4.inact && b4.move === 0, b4);
+    // open job + a canceled job waiting for the technician
+    await addProj(p, 'pC', PROJ('Open jobs test'));
+    await addJob(p, 'cj1', JOB('JOB-7111', { projectId: 'pC' }));
+    await addJob(p, 'cj2', JOB('JOB-7112', Object.assign({ projectId: 'pC' }, PENDING)));
+    await page(p, 'pC'); await click(p, '[data-pjclosebtn]'); await W(p, 300);
+    const b5 = { t: await ftext(p, 'form[data-pjclose]'), dis: await safe(p, () => document.querySelector('#overlays [data-pjclosesave]').disabled) };
+    await clearToasts(p); await submit(p, 'form[data-pjclose]', 700); b5.toast = await toasts(p); b5.st = (await dbProj(p, 'pC')).status; b5.au = (await audits(p, 'pC')).length;
+    check(`${vn} B5 2 jobs not closed (one open, one canceled waiting for the technician — Q13): listed by ref, Close disabled; a forced save is refused; still open, no audit`,
+      /2 job\(s\) of this project are not closed yet: JOB-7111, JOB-7112/.test(b5.t) && /waiting for the technician/.test(b5.t) && b5.dis && /not closed yet/.test(b5.toast) && b5.st === 'open' && b5.au === 0, b5);
+    // outside the Team Leader's scope: count only
+    await addProj(p, 'pD', PROJ('Scope test'));
+    await addJob(p, 'dj1', JOB('JOB-7121', Object.assign({ projectId: 'pD' }, DONE)));
+    await addJob(p, 'dj2', JOB('JOB-7122', { projectId: 'pD', technicianId: 'u_tech2', teamId: 't_elec', requiredTrade: 'electrical' }));
+    await as(p, 'u_super'); await page(p, 'pD'); await click(p, '[data-pjclosebtn]'); await W(p, 300);
+    const b6 = await ftext(p, 'form[data-pjclose]');
+    check(`${vn} B6 Team Leader: the open job outside their teams is only counted ("1 outside your teams"), its ref is not shown`, /1 outside your teams/.test(b6) && !/JOB-7122/.test(b6), b6);
+    await as(p, 'u_owner');
+    // race: a job added on another device after the form opened
+    await addProj(p, 'pE', PROJ('Race test'));
+    await addJob(p, 'ej1', JOB('JOB-7131', Object.assign({ projectId: 'pE' }, DONE)));
+    await page(p, 'pE'); await click(p, '[data-pjclosebtn]'); await W(p, 300);
+    await safe(p, async () => { await db.doc('jobs/ej2').set({ refNumber: 'JOB-7132', projectId: 'pE', customerId: 'c3', status: 'assigned', technicianId: 'u_tech1', teamId: 't_north', scheduledAt: new Date().toISOString() }); });
+    await clearToasts(p); await submit(p, 'form[data-pjclose]', 800);
+    const b7 = { st: (await dbProj(p, 'pE')).status, t: await toasts(p), au: (await audits(p, 'pE')).length, form: await form(p, 'form[data-pjclose]') };
+    check(`${vn} B7 freshness: a job added on another device after the form opened → the save reads the jobs again and refuses; still open, no audit`, b7.st === 'open' && /not closed yet/.test(b7.t) && b7.au === 0, b7);
+    await closeAll(p);
+    // a project with no jobs (D6)
+    await addProj(p, 'pF', PROJ('Empty test'));
+    await page(p, 'pF'); await click(p, '[data-pjclosebtn]'); await W(p, 300);
+    const b8t = await ftext(p, 'form[data-pjclose]');
+    await submit(p, 'form[data-pjclose]', 800);
+    check(`${vn} B8 a project with no jobs can close (D6)`, /This project has no jobs/.test(b8t) && (await dbProj(p, 'pF')).status === 'closed', b8t);
+    // ======================= C. Billing =======================
+    await page(p, 'pj1'); await click(p, '[data-pjbillbtn]'); await W(p, 300);
+    await typeIn(p, 'form[data-pjbill]', 'billing', 'job'); await submit(p, 'form[data-pjbill]', 800);
+    const c1 = await dbProj(p, 'pj1'), ca = await audits(p, 'pj1');
+    check(`${vn} C1 owner changes billing: billing "job" + billing stamps; ONE audit line old → new; no reason asked`,
+      c1.billing === 'job' && c1.billingById === 'u_owner' && !!c1.billingAt && ca.filter(a => /^Billing changed/.test(a.what)).length === 1 && /One invoice for the whole project → One invoice per job/.test(ca.find(a => /^Billing/.test(a.what)).what), { c1, ca: ca.map(a => a.what) });
+    await as(p, 'u_acct'); await page(p, 'pj1'); await click(p, '[data-pjbillbtn]'); await W(p, 300);
+    await typeIn(p, 'form[data-pjbill]', 'billing', 'project'); await submit(p, 'form[data-pjbill]', 800);
+    const c2 = await dbProj(p, 'pj1');
+    check(`${vn} C2 accountant changes it back (Q8)`, c2.billing === 'project' && c2.billingById === 'u_acct' && (await audits(p, 'pj1')).filter(a => /^Billing changed/.test(a.what)).length === 2, c2);
+    await as(p, 'u_dispatch'); await page(p, 'pj1'); await clearToasts(p);
+    const c3 = { btn: (await btns(p)).bill };
+    await safe(p, () => projBillingForm(projectById('pj1'))); await W(p, 200);
+    c3.form = await form(p, 'form[data-pjbill]'); c3.t = await toasts(p);
+    check(`${vn} C3 dispatcher: billing shown, no "Change"; a forced call is refused`, !c3.btn && !c3.form && /Only the owner or the accountant/.test(c3.t), c3);
+    await addProj(p, 'pS', PROJ('Solo test', { teamId: null, createdById: 'u_solo' }));
+    await as(p, 'u_solo'); await page(p, 'pS');
+    const c4b = await btns(p);
+    await click(p, '[data-pjbillbtn]'); await W(p, 300); await typeIn(p, 'form[data-pjbill]', 'billing', 'job'); await submit(p, 'form[data-pjbill]', 800);
+    check(`${vn} C4 Solo, own project: may change billing (D5)`, c4b && c4b.bill && (await dbProj(p, 'pS')).billing === 'job', c4b);
+    // ======================= D. Reopen =======================
+    await as(p, 'u_super'); await page(p, 'pB'); await clearToasts(p);
+    const d1 = { btn: (await btns(p))?.reopen };
+    await safe(p, () => projReopenForm(projectById('pB'))); await W(p, 200); d1.form = await form(p, 'form[data-pjreopen]'); d1.t = await toasts(p);
+    check(`${vn} D1 Team Leader: no Reopen (owner or dispatcher only — Q4); a forced call is refused`, !d1.btn && !d1.form && /Only the owner or a dispatcher/.test(d1.t), d1);
+    await as(p, 'u_dispatch'); await page(p, 'pB');
+    const n0 = (await notes(p)).length;
+    await click(p, '[data-pjreopenbtn]'); await W(p, 300); await clearToasts(p);
+    const d2h = await ftext(p, 'form[data-pjreopen]');
+    await submit(p, 'form[data-pjreopen]', 500);
+    const d2 = { st: (await dbProj(p, 'pB')).status, t: await toasts(p), hint: /owner is told/.test(d2h) };
+    check(`${vn} D2 dispatcher: the reason is required (empty → refused, still closed); the form says the owner is told`, d2.st === 'closed' && /Write why/.test(d2.t) && d2.hint, d2);
+    await typeIn(p, 'form[data-pjreopen]', 'r', 'Two more units were ordered.'); await submit(p, 'form[data-pjreopen]', 900);
+    const d3 = await dbProj(p, 'pB'), d3n = (await notes(p)).slice(n0), d3a = (await audits(p, 'pB')).filter(a => /reopened/.test(a.what));
+    check(`${vn} D3 reopened: open, closed* cleared, reopen* stamps (role dispatcher, reason); ONE audit line with the reason; ONE owner notice (pjro_, toRole owner, projectId) WITHOUT the project name`,
+      d3.status === 'open' && d3.closedAt === null && d3.closedById === null && d3.reopenRole === 'dispatcher' && d3.reopenReason === 'Two more units were ordered.' && d3.reopenedById === 'u_dispatch' && d3.reopenSeenAt === null
+      && d3a.length === 1 && /closed → open.*Reason: Two more units were ordered\./.test(d3a[0].what)
+      && d3n.length === 1 && /^pjro_op_/.test(d3n[0].id) && d3n[0].toRole === 'owner' && d3n[0].projectId === 'pB' && !/Close test/.test(d3n[0].message), { d3, d3n, d3a: d3a.map(a => a.what) });
+    await as(p, 'u_tech1');
+    const d4 = await safe(p, () => myNotifs().filter(n => n.kind === 'pjro' || /reopened/.test(n.message)).length);
+    check(`${vn} D4 technician: does not get the reopen notice`, d4 === 0, d4);
+    await as(p, 'u_owner'); await safe(p, () => { S.ui.projF = 'all'; openProject(null); }); await W(p, 300);
+    const d5 = await safe(p, () => ({ row: !!document.querySelector('#main [data-proj="pB"] [data-pjromarkrow]'), other: !!document.querySelector('#main [data-proj="pj1"] [data-pjromarkrow]'), n: myNotifs().filter(n => n.kind === 'pjro').length }));
+    check(`${vn} D5 owner: the Projects list marks the project "Reopened by a dispatcher — not seen"; the owner has the notice`, d5.row && !d5.other && d5.n === 1, d5);
+    await safe(p, () => { openNotifications(); const n = myNotifs().find(x => x.kind === 'pjro'); openNotice(n); }); await W(p, 400);
+    const d6 = await safe(p, () => ({ pg: document.querySelector('#main [data-projpage]')?.dataset.projpage, mark: document.querySelector('#main [data-pjromark]')?.textContent.replace(/\s+/g, ' ') }));
+    check(`${vn} D6 opening the notice opens the project page; the mark shows who and the reason, with "Seen"`, d6.pg === 'pB' && /Reopened by a dispatcher \(Marcus Ibe\)/.test(d6.mark) && /Two more units were ordered/.test(d6.mark) && /Seen/.test(d6.mark), d6);
+    const ld = await noHScroll(p);
+    check(`${vn} D7 project page with the owner's mark: no horizontal scroll`, ld.ok, ld);
+    await click(p, '[data-pjseen]'); await W(p, 900);
+    const d8 = { p: await dbProj(p, 'pB'), mark: (await btns(p)).mark, au: (await audits(p, 'pB')).filter(a => /owner saw/.test(a.what)).length };
+    check(`${vn} D8 owner taps "Seen": reopenSeenAt / ById set, the mark is gone, one audit line`, !!d8.p.reopenSeenAt && d8.p.reopenSeenById === 'u_owner' && !d8.mark && d8.au === 1, d8);
+    // the owner closes and reopens: no mark, no notice
+    await click(p, '[data-pjclosebtn]'); await W(p, 300); await submit(p, 'form[data-pjclose]', 800);
+    const n1 = (await notes(p)).length;
+    await click(p, '[data-pjreopenbtn]'); await W(p, 300); await typeIn(p, 'form[data-pjreopen]', 'r', 'Owner reopen'); await submit(p, 'form[data-pjreopen]', 900);
+    const d9 = { p: await dbProj(p, 'pB'), n: (await notes(p)).length - n1, mark: (await btns(p)).mark };
+    check(`${vn} D9 owner reopen: open, role owner, no mark, no notice`, d9.p.status === 'open' && d9.p.reopenRole === 'owner' && !d9.mark && d9.n === 0, d9);
+    // Solo reopens own project (D4)
+    await addProj(p, 'pS2', PROJ('Solo closed', { teamId: null, createdById: 'u_solo', status: 'closed', closedAt: NOW, closedBy: 'Ryan Tate', closedById: 'u_solo' }));
+    await as(p, 'u_solo'); await page(p, 'pS2'); await click(p, '[data-pjreopenbtn]'); await W(p, 300); await typeIn(p, 'form[data-pjreopen]', 'r', 'Back on site'); await submit(p, 'form[data-pjreopen]', 900);
+    check(`${vn} D10 Solo reopens own project (reason required, no mark)`, (await dbProj(p, 'pS2')).status === 'open' && (await dbProj(p, 'pS2')).reopenRole === 'solo', await dbProj(p, 'pS2'));
+    // ======================= E. Inactive / reactivate =======================
+    await as(p, 'u_owner');
+    await addProj(p, 'pG', PROJ('Inactive test'));
+    await addJob(p, 'gj1', JOB('JOB-7141', { projectId: 'pG', unitLabel: 'Unit 9' }));
+    await page(p, 'pG'); await click(p, '[data-pjinactivebtn]'); await W(p, 300); await clearToasts(p);
+    await submit(p, 'form[data-pjinactive]', 500);
+    const e1 = { a: (await dbProj(p, 'pG')).active, t: await toasts(p) };
+    await typeIn(p, 'form[data-pjinactive]', 'r', 'Customer paused the contract'); await submit(p, 'form[data-pjinactive]', 900);
+    const e2 = await dbProj(p, 'pG'), e2b = await btns(p), e2a = (await audits(p, 'pG')).filter(a => /inactive/.test(a.what));
+    check(`${vn} E1 make inactive: reason required; then active false + inactive* stamps, ONE audit line with the reason`,
+      e1.a === true && /Write the reason/.test(e1.t) && e2.active === false && e2.status === 'open' && e2.inactiveReason === 'Customer paused the contract' && e2.inactiveById === 'u_owner' && e2a.length === 1 && /active → inactive/.test(e2a[0].what), { e1, e2, e2a });
+    check(`${vn} E2 inactive page: "Inactive" status + reason, Reactivate, Close; no Add job / Edit; the open job can still be moved OUT (D9)`,
+      e2b && /Inactive/.test(e2b.t) && /Customer paused the contract/.test(e2b.t) && e2b.react && e2b.close && !e2b.add && !e2b.ed && !e2b.inact && e2b.move === 1, e2b);
+    await addProj(p, 'pZ', PROJ('Closed only', { status: 'closed', closedAt: NOW, closedBy: 'Test', closedById: 'u_owner' }));
+    await page(p, 'pZ'); await clearToasts(p);
+    const e3 = { btn: (await btns(p)).inact };
+    await safe(p, () => projInactiveForm(projectById('pZ'), true)); await W(p, 200); e3.form = await form(p, 'form[data-pjinactive]'); e3.t = await toasts(p);
+    check(`${vn} E3 a closed project can't be made inactive (no button; a forced call is refused)`, !e3.btn && !e3.form && /Only an open project/.test(e3.t), e3);
+    // W6: inactive with every job closed → closed directly
+    await addProj(p, 'pH', PROJ('Inactive done', { active: false }));
+    await addJob(p, 'hj1', JOB('JOB-7151', Object.assign({ projectId: 'pH' }, DONE)));
+    await page(p, 'pH'); await click(p, '[data-pjclosebtn]'); await W(p, 300); await submit(p, 'form[data-pjclose]', 900);
+    const e4 = await dbProj(p, 'pH');
+    check(`${vn} E4 an inactive project with every job closed closes directly: status closed, active again (W6); audit "inactive → closed"`,
+      e4.status === 'closed' && e4.active === true && (await audits(p, 'pH')).some(a => /inactive → closed/.test(a.what)), e4);
+    // ======================= F. Move a job =======================
+    await addProj(p, 'pM', PROJ('Move target'));
+    await addProj(p, 'pN', PROJ('Move other'));
+    await addJob(p, 'mj1', JOB('JOB-7161', { customerId: 'c1', equipmentId: 'e1', siteAddress: '142 Wharncliffe Rd, London, ON' }));
+    await safe(p, () => openJob('mj1')); await W(p, 500);
+    const f1 = { owner: await safe(p, () => !!document.querySelector('#main [data-pjmovejob]')) };
+    for (const u of ['u_tech1', 'u_acct']) { await as(p, u); await safe(p, () => openJob('mj1')); await W(p, 400); f1[u] = await safe(p, () => !!document.querySelector('#main [data-pjmovejob]')); }
+    check(`${vn} F1 job page "Project…": owner yes; technician and accountant no`, f1.owner && !f1.u_tech1 && !f1.u_acct, f1);
+    await as(p, 'u_owner'); await safe(p, () => openJob('mj1')); await W(p, 500);
+    const lj = await noHScroll(p);
+    check(`${vn} F2 job page header with "Project…": no horizontal scroll`, lj.ok, lj);
+    const tn0 = (await notes(p)).length;
+    await click(p, '#main [data-pjmovejob]'); await W(p, 300);
+    const f3o = await safe(p, () => [...document.querySelectorAll('#overlays form[data-pjmove] select[name=to] option')].map(o => o.value));
+    await typeIn(p, 'form[data-pjmove]', 'to', 'pM'); await W(p, 100);
+    const f3i = await ftext(p, '[data-pjmvinfo]');
+    await submit(p, 'form[data-pjmove]', 600);
+    const f3 = { c: await ftext(p, '[data-pjmvconfirm]'), btn: await ftext(p, '[data-pjmvsave]'), j: await dbJob(p, 'mj1') };
+    check(`${vn} F3 targets: open, active projects the owner may edit (no closed / inactive ones); no "No project" for a single job`,
+      ['pM', 'pN', 'pB', 'pj1'].every(x => f3o.includes(x)) && !['pZ', 'pG', 'pH', 'pF', 'pj2', 'none'].some(x => f3o.includes(x)), f3o);
+    check(`${vn} F4 into a project with another paying customer: a confirm step shows old and new customer and that the appliance and red tags are NOT changed; nothing saved yet`,
+      /changes from Nadia Ferreira to Whitmore Property Group/.test(f3i) && /Old customer: Nadia Ferreira/.test(f3.c) && /New customer: Whitmore Property Group/.test(f3.c) && /appliance and its red tags are NOT changed/.test(f3.c)
+      && /Confirm and move/.test(f3.btn) && !f3.j.projectId && f3.j.customerId === 'c1', { f3i, f3 });
+    const lm = await noHScroll(p);
+    check(`${vn} F5 move form with the confirm step: no horizontal scroll`, lm.ok, lm);
+    await submit(p, 'form[data-pjmove]', 1000);
+    const f6 = { j: await dbJob(p, 'mj1'), a: await audits(p, 'pM'), ev: (await events(p, 'mj1')).filter(e => e.office === true), n: (await notes(p)).length - tn0, form: await form(p, 'form[data-pjmove]') };
+    check(`${vn} F6 moved: projectId pM, customer → c3, equipment unchanged, pjMoveOp; ONE audit line on the target; ONE office-only timeline line; NO notice`,
+      f6.j.projectId === 'pM' && f6.j.customerId === 'c3' && f6.j.equipmentId === 'e1' && /^op_/.test(f6.j.pjMoveOp) && f6.a.length === 1 && /JOB-7161 moved into the project Move target \(was a single job\)\. Customer changed: Nadia Ferreira → Whitmore Property Group/.test(f6.a[0].what)
+      && f6.ev.length === 1 && /Customer changed from Nadia Ferreira to Whitmore Property Group because of a move/.test(f6.ev[0].note) && f6.n === 0 && !f6.form, { j: f6.j, a: f6.a.map(a => a.what), ev: f6.ev, n: f6.n });
+    await safe(p, () => openJob('mj1', 'timeline')); await W(p, 600);
+    const f7o = await safe(p, () => /Customer changed from Nadia Ferreira/.test(document.querySelector('#main').textContent));
+    await as(p, 'u_tech1'); await safe(p, () => openJob('mj1', 'timeline')); await W(p, 600);
+    const f7t = await safe(p, () => ({ line: /Customer changed from/.test(document.querySelector('#main').textContent), proj: /Move target/.test(document.querySelector('#main').textContent), btn: !!document.querySelector('#main [data-pjmovejob]') }));
+    check(`${vn} F7 the office-only line: the owner sees it on the timeline; the technician does not (nor the project name, nor "Project…")`, f7o && !f7t.line && !f7t.proj && !f7t.btn, { f7o, f7t });
+    // move OUT: unit label and resident cleared, logged without the values
+    await as(p, 'u_owner');
+    await srvUpd(p, 'jobs/mj1', { unitLabel: 'Unit 3', residentName: 'Resi Dentname', residentPhone: '519-555-0999' });
+    await safe(p, () => Object.assign(jobById('mj1'), { unitLabel: 'Unit 3', residentName: 'Resi Dentname', residentPhone: '519-555-0999' }));
+    await page(p, 'pM'); await click(p, '[data-pjmovebtn="mj1"]'); await W(p, 300);
+    const f8o = await safe(p, () => [...document.querySelectorAll('#overlays form[data-pjmove] select[name=to] option')].map(o => o.value));
+    await typeIn(p, 'form[data-pjmove]', 'to', 'none'); await W(p, 100);
+    const f8i = await ftext(p, '[data-pjmvinfo]');
+    await submit(p, 'form[data-pjmove]', 1000);
+    const f8 = { j: await dbJob(p, 'mj1'), a: (await audits(p, 'pM')).map(a => a.what) };
+    check(`${vn} F8 move OUT from the project page row: "No project" offered; unit label + resident cleared, customer kept; ONE audit line on the source, without the values`,
+      f8o.includes('none') && /unit label and the resident name \/ phone are cleared/.test(f8i) && f8.j.projectId === null && f8.j.unitLabel === null && f8.j.residentName === null && f8.j.residentPhone === null && f8.j.customerId === 'c3'
+      && f8.a.length === 2 && /moved out of the project Move target → no project \(a single job\)\. Unit label and resident details cleared/.test(f8.a[1]) && !f8.a.some(a => /Resi|0999|Unit 3/.test(a)), f8);
+    // BETWEEN projects (same paying customer: no confirm step)
+    await srvUpd(p, 'jobs/mj1', { projectId: 'pM', unitLabel: 'Unit 4' }); await safe(p, () => Object.assign(jobById('mj1'), { projectId: 'pM', unitLabel: 'Unit 4' }));
+    await safe(p, () => jobMoveForm(jobById('mj1'))); await W(p, 300);
+    await typeIn(p, 'form[data-pjmove]', 'to', 'pN'); await submit(p, 'form[data-pjmove]', 1000);
+    const f9 = { j: await dbJob(p, 'mj1'), m: (await audits(p, 'pM')).slice(-1)[0]?.what, n: (await audits(p, 'pN')).map(a => a.what) };
+    check(`${vn} F9 between projects (same customer, no confirm step): projectId pN, unit label kept; one audit line on EACH project`,
+      f9.j.projectId === 'pN' && f9.j.unitLabel === 'Unit 4' && /moved out of the project Move target → the project Move other/.test(f9.m) && f9.n.length === 1 && /moved into the project Move other from the project Move target/.test(f9.n[0]), f9);
+    // refusals
+    await addJob(p, 'mj2', JOB('JOB-7162', Object.assign({}, DONE)));
+    await addJob(p, 'mj3', JOB('JOB-7163', Object.assign({}, PENDING)));
+    await clearToasts(p);
+    const f10 = {};
+    for (const id of ['mj2', 'mj3']) { await safe(p, id => openJob(id), id); await W(p, 400); f10[id + 'btn'] = await safe(p, () => !!document.querySelector('#main [data-pjmovejob]'));
+      await clearToasts(p); await safe(p, id => jobMoveForm(jobById(id)), id); await W(p, 200); f10[id + 'form'] = await form(p, 'form[data-pjmove]'); f10[id + 't'] = await toasts(p); await closeAll(p); }
+    check(`${vn} F10 refused: a closed job and a job whose office cancel waits for the technician (D8) — no "Project…" button; forced calls refused`,
+      !f10.mj2btn && !f10.mj2form && /closed job can't be moved/.test(f10.mj2t) && !f10.mj3btn && !f10.mj3form && /office cancel is waiting/.test(f10.mj3t), f10);
+    // target closed / made inactive on another device after the form opened
+    await addJob(p, 'mj4', JOB('JOB-7164'));
+    await addProj(p, 'pT', PROJ('Target race'));
+    for (const [k, patch] of [['closed', { status: 'closed' }], ['inactive', { status: 'open', active: false }]]) {
+      await srvUpd(p, 'projects/pT', { status: 'open', active: true }); await safe(p, () => Object.assign(projectById('pT'), { status: 'open', active: true }));
+      await safe(p, () => jobMoveForm(jobById('mj4'))); await W(p, 300);
+      await typeIn(p, 'form[data-pjmove]', 'to', 'pT');
+      await srvUpd(p, 'projects/pT', patch); await clearToasts(p);
+      await submit(p, 'form[data-pjmove]', 900);
+      const r = { j: await dbJob(p, 'mj4'), t: await toasts(p), a: (await audits(p, 'pT')).length };
+      check(`${vn} F11 target ${k} on another device after the form opened: refused (fresh read), the job unchanged, no audit`, !r.j.projectId && !r.j.pjMoveOp && /closed or made inactive meanwhile/.test(r.t) && r.a === 0, r);
+      await closeAll(p);
+    }
+    await srvUpd(p, 'projects/pT', { status: 'open', active: true }); await safe(p, () => Object.assign(projectById('pT'), { status: 'open', active: true }));
+    // moved on another device meanwhile
+    await safe(p, () => jobMoveForm(jobById('mj4'))); await W(p, 300); await typeIn(p, 'form[data-pjmove]', 'to', 'pT');
+    await srvUpd(p, 'jobs/mj4', { projectId: 'pN' }); await clearToasts(p);
+    await submit(p, 'form[data-pjmove]', 900);
+    const f12 = { j: await dbJob(p, 'mj4'), t: await toasts(p) };
+    check(`${vn} F12 the job moved on another device meanwhile: refused, nothing changed`, f12.j.projectId === 'pN' && /moved on another device/.test(f12.t), f12);
+    await closeAll(p);
+    // out of an INACTIVE source (D9)
+    await page(p, 'pG'); await click(p, '[data-pjmovebtn="gj1"]'); await W(p, 300);
+    await typeIn(p, 'form[data-pjmove]', 'to', 'none'); await submit(p, 'form[data-pjmove]', 1000);
+    check(`${vn} F13 a job moved OUT of an inactive project (D9)`, (await dbJob(p, 'gj1')).projectId === null, await dbJob(p, 'gj1'));
+    // accountant / technician forced
+    for (const u of ['u_acct', 'u_tech1']) { await as(p, u); await clearToasts(p); await safe(p, () => jobMoveForm(jobById('mj4'))); await W(p, 200);
+      check(`${vn} F14 ${u}: a forced move call opens nothing`, !(await form(p, 'form[data-pjmove]')), await toasts(p)); }
+    // ======================= H. Retry after a timeout: exactly one audit line / one notice =======================
+    await as(p, 'u_owner');
+    await addProj(p, 'pR', PROJ('Retry close'));
+    await addJob(p, 'rj1', JOB('JOB-7171', Object.assign({ projectId: 'pR' }, DONE)));
+    await page(p, 'pR'); await click(p, '[data-pjclosebtn]'); await W(p, 300); await clearToasts(p);
+    try { await slow(p, '^projects/[^/]+$', 2500); await submit(p, 'form[data-pjclose]', 2900); } finally { await slow(p, null, 0); }
+    const h1 = { t: await toasts(p), form: await form(p, 'form[data-pjclose]'), st: (await dbProj(p, 'pR')).status, au: (await audits(p, 'pR')).length };
+    await clearToasts(p); await submit(p, 'form[data-pjclose]', 1000);
+    const h1b = { st: (await dbProj(p, 'pR')).status, au: (await audits(p, 'pR')).filter(a => /closed/.test(a.what)).length, form: await form(p, 'form[data-pjclose]'), t: await toasts(p) };
+    check(`${vn} H1 close: the write times out (no audit, form stays), arrives late; "Close" again is recognised (lastOp) → closed, EXACTLY ONE audit line`,
+      h1.form && h1.au === 0 && h1.st === 'closed' && h1b.st === 'closed' && h1b.au === 1 && !h1b.form && /earlier try/.test(h1b.t), { h1, h1b });
+    await as(p, 'u_dispatch'); await page(p, 'pR'); await click(p, '[data-pjreopenbtn]'); await W(p, 300);
+    await typeIn(p, 'form[data-pjreopen]', 'r', 'Retry reopen'); await clearToasts(p);
+    const hn0 = (await notes(p)).length;
+    try { await slow(p, '^projects/[^/]+$', 2500); await submit(p, 'form[data-pjreopen]', 2900); } finally { await slow(p, null, 0); }
+    const h2 = { form: await form(p, 'form[data-pjreopen]'), n: (await notes(p)).length - hn0, ro: await safe(p, () => document.querySelector('#overlays form[data-pjreopen] textarea').readOnly) };
+    await submit(p, 'form[data-pjreopen]', 1000);
+    const h2b = { p: await dbProj(p, 'pR'), au: (await audits(p, 'pR')).filter(a => /reopened/.test(a.what)).length, n: (await notes(p)).length - hn0, form: await form(p, 'form[data-pjreopen]') };
+    check(`${vn} H2 dispatcher reopen times out, then "Reopen" again: open, EXACTLY ONE audit line and ONE owner notice (the reason is locked after the first try)`,
+      h2.form && h2.n === 0 && h2.ro && h2b.p.status === 'open' && h2b.au === 1 && h2b.n === 1 && !h2b.form, { h2, h2b });
+    await as(p, 'u_owner');
+    await addJob(p, 'rj2', JOB('JOB-7172', { customerId: 'c2', equipmentId: 'e3' }));
+    await safe(p, () => jobMoveForm(jobById('rj2'))); await W(p, 300);
+    await typeIn(p, 'form[data-pjmove]', 'to', 'pT'); await submit(p, 'form[data-pjmove]', 400); // confirm step
+    try { await slow(p, '^jobs/[^/]+$', 2500); await submit(p, 'form[data-pjmove]', 2900); } finally { await slow(p, null, 0); }
+    const h3 = { form: await form(p, 'form[data-pjmove]'), au: (await audits(p, 'pT')).length, j: await dbJob(p, 'rj2') };
+    await clearToasts(p); await submit(p, 'form[data-pjmove]', 1000);
+    const h3b = { j: await dbJob(p, 'rj2'), au: (await audits(p, 'pT')).length, ev: (await events(p, 'rj2')).filter(e => e.office === true).length, form: await form(p, 'form[data-pjmove]'), t: await toasts(p) };
+    check(`${vn} H3 move times out, arrives late; "Move" again is recognised (pjMoveOp) → EXACTLY ONE audit line, ONE office-only timeline line`,
+      h3.form && h3.au === 0 && h3.j.projectId === 'pT' && h3b.au === 1 && h3b.ev === 1 && !h3b.form && /earlier try/.test(h3b.t), { h3, h3b });
+    // ======================= P. Privacy (technician) =======================
+    await as(p, 'u_tech1');
+    const pv = await safe(p, () => ({ n: myNotifs().filter(n => n.kind === 'pjro' || n.projectId).length, txt: myNotifs().map(n => n.message).join(' | ') }));
+    check(`${vn} P1 technician: no project notices; no project names, reasons or billing words in their notices`, pv.n === 0 && !/Close test|Retry close|reopen|invoice|Billing/i.test(pv.txt), pv);
+    const errs = log.filter(l => /pageerror|TypeError|ReferenceError/.test(l));
+    check(`${vn} no page errors`, !errs.length, errs.slice(0, 5));
+    await ctx.close();
+  }
+  await b.close();
+  const fail = results.filter(r => !r.ok);
+  console.log(`\n${results.length - fail.length}/${results.length} passed`);
+  process.exit(fail.length ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(2); });
