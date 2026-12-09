@@ -379,6 +379,10 @@ show in the office so the management will know."
     reports/PROJECTS-PLAN.md. Q1 now: owner, manager (when built), dispatcher, Team Leader; Solo for own projects.
 - Project with NO team (owner decision, Dec 2026: "I follow your idea"): it follows the existing company rule
   "Who sees unassigned jobs" (same as jobs with no technician). Owner, accountant and the creator always see it.
+- Seeing is not editing (owner decision, Dec 2026: "follow your recommendation"): a project with NO team is READ ONLY
+  for the dispatchers / Team Leaders who see it through the "Who sees unassigned jobs" rule. Edit (name, paying
+  customer, site, team, notes, add job) only: the owner, the person who created it, and a dispatcher / Team Leader who
+  manages EVERY team of the company. A Team Leader who wants the project asks the owner or the creator.
 - Accountant and project notes (owner decision, Dec 2026: "go with your recommendation"): the accountant SEES the
   project notes (read only). Notes are about the deal, price and payment. Technicians still never see them.
 - SERVER RULES (before the real server, from the P1 review): today every device downloads every project, notes
