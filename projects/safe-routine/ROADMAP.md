@@ -447,6 +447,11 @@ show in the office so the management will know."
     audit line and notices ("Finish").
   - During a batch the app reads the project again every 10 units. If that read fails, the batch stops ("no more
     units were created, press Try again"); units already saved stay.
+  - The "only the Solo adds to / moves into a Solo-made project" rule applies only to projects with NO team (the real
+    Solo projects). Team projects stay open to the owner and office even if the creator record is missing.
+    Owner note: a Solo may add people to their work when needed (see "Solo grows into a small company").
+  - If a batch stops because the user lost rights on the project mid-save, the user only sees a message and
+    "Forget it". Nothing more is written; units already saved stay and the office sees them.
 - Solo grows into a small company (owner request, Dec 2026) — build with the real login + roles (Architecture part 2):
   sometimes a Solo hires another technician. The Solo must be able to add that technician to the app. Plan: the Solo's
   workspace becomes a small company and the Solo becomes its Owner; all projects, jobs, customers and records stay.
