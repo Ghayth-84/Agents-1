@@ -451,7 +451,8 @@ show in the office so the management will know."
     Solo projects). Team projects stay open to the owner and office even if the creator record is missing.
     Owner note: a Solo may add people to their work when needed (see "Solo grows into a small company").
   - If a batch stops because the user lost rights on the project mid-save, the user only sees a message and
-    "Forget it". Nothing more is written; units already saved stay and the office sees them.
+    "Forget it". No new units are written; units already saved stay and the office sees them. The follow-ups of
+    the units already saved (timeline line, technician notice, audit line) ARE still saved (owner, Dec 2026).
 - Solo grows into a small company (owner request, Dec 2026) — build with the real login + roles (Architecture part 2):
   sometimes a Solo hires another technician. The Solo must be able to add that technician to the app. Plan: the Solo's
   workspace becomes a small company and the Solo becomes its Owner; all projects, jobs, customers and records stay.
