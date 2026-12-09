@@ -441,6 +441,12 @@ show in the office so the management will know."
 - Solo projects (owner, Dec 2026): a Solo is a separate business (see "Privacy between businesses"), so in the real
   app a company owner never sees a Solo's projects. In the preview (one demo company) only the Solo may add jobs, add
   units or move jobs into a Solo-made project.
+- After the joint P3+P4 review (owner, Dec 2026, both recommended):
+  - An unfinished units batch on a closed/inactive project: the project page shows "Unfinished units save" (only on
+    the phone that holds the batch). It adds no new units; it only checks units already sent and saves the missing
+    audit line and notices ("Finish").
+  - During a batch the app reads the project again every 10 units. If that read fails, the batch stops ("no more
+    units were created, press Try again"); units already saved stay.
 - Solo grows into a small company (owner request, Dec 2026) — build with the real login + roles (Architecture part 2):
   sometimes a Solo hires another technician. The Solo must be able to add that technician to the app. Plan: the Solo's
   workspace becomes a small company and the Solo becomes its Owner; all projects, jobs, customers and records stay.
