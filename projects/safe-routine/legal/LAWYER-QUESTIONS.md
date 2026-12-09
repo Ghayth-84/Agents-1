@@ -200,6 +200,15 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   under the B1 rule until you answer.
 - Lawyer's answer:
 
+**B16. Unfinished "Add units" batch kept on the office device**
+- Q: When the office adds many units to a project and the save is cut off (no signal), the app keeps the unfinished
+  batch in that device's browser storage so it can finish later without making duplicate jobs. It holds unit labels,
+  addresses, technician names and visit times (no resident names or phones). It is deleted when the batch finishes.
+  Is this acceptable on a shared or lost office device (see C-section on lost phones)? Should it expire after a time?
+- Claude's recommendation: keep it (it prevents duplicate jobs), never store resident data in it, and delete it once
+  the batch is done; add an expiry if you advise one.
+- Lawyer's answer:
+
 ---
 
 ## C. Phones, offline work and lost phones
@@ -427,6 +436,7 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-09: B16 added (unfinished "Add units" batch in browser storage).
 - 2026-12-09: B15 added (moving a unit's job between paying customers; resident contacts when a project closes).
 - 2026-12-09: F3 added (accountant pack).
 - 2026-12-08: D5 (screenshots) and D6 (confidentiality pledge) added.
