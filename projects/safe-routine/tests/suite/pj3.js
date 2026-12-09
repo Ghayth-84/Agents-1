@@ -289,12 +289,13 @@ const formOpen = p => safe(p, () => !!document.querySelector('#overlays [data-un
       finally { await slow(p, null, 0); }
       await W(p, 1500); // the late first write lands now
       const h0 = { n: (await pjJobs(p, 'puR')).length - r0, t: await toasts(p), pv: await preview(p), btn: await safe(p, () => document.querySelector('#overlays [data-pusave]').textContent) };
-      check(`${vn} H1 (${how}) the first write timed out: the batch is locked, the toast says the rest were NOT created yet; the late write lands (1 job)`,
-        h0.n === 1 && /0 of 3 unit\(s\) created/.test(h0.t) && h0.pv.every(r => r.dis) && /Try again \(3 unit\(s\) left\)/.test(h0.btn) && /Not created yet/.test(h0.pv[0].pill), { n: h0.n, t: h0.t, btn: h0.btn, pv: h0.pv.map(r => r.pill) });
+      check(`${vn} H1 (${how}) the first write (the HIGHEST number, row 3) timed out: row 3 is locked ("Not created yet"), rows 1-2 (never sent) stay editable; the toast says the rest were NOT created yet; the late write lands (1 job)`,
+        h0.n === 1 && /0 of 3 unit\(s\) created/.test(h0.t) && h0.pv[2].dis && !h0.pv[0].dis && !h0.pv[1].dis && /Try again \(3 unit\(s\) left\)/.test(h0.btn) && /Not created yet/.test(h0.pv[2].pill), { n: h0.n, t: h0.t, btn: h0.btn, pv: h0.pv.map(r => [r.pill, r.dis]) });
       if (how.startsWith('after')) {
         await closeAll(p); await openUnits(p, 'puR');
-        const h1 = await safe(p, () => { const f = document.querySelector('#overlays [data-unitsform]'); return { kept: !!f.querySelector('[data-pukept]'), step: [...f.querySelectorAll('.fstep')].findIndex(s => !s.hidden), rows: f.querySelectorAll('[data-purow]').length, dis: [...f.querySelectorAll('[data-purow] input')].every(x => x.disabled) }; });
-        check(`${vn} H2 the form opened again: the unfinished save is offered back (kept on this phone), locked, on the table`, h1.kept && h1.step === 1 && h1.rows === 3 && h1.dis, h1);
+        const h1 = await safe(p, () => { const f = document.querySelector('#overlays [data-unitsform]'), r = [...f.querySelectorAll('[data-purow]')]; return { kept: !!f.querySelector('[data-pukept]'), step: [...f.querySelectorAll('.fstep')].findIndex(s => !s.hidden), rows: r.length,
+          set: [...f.querySelectorAll('.fstep')][0].querySelectorAll('input:not([disabled]),select:not([disabled]),textarea:not([disabled])').length, dis: r.map(n => [...n.querySelectorAll('input,select')].every(x => x.disabled)) }; });
+        check(`${vn} H2 the form opened again: the unfinished save is offered back (kept on this phone), on the table; settings and the tried row 3 locked, rows 1-2 (never sent) editable`, h1.kept && h1.step === 1 && h1.rows === 3 && h1.set === 0 && h1.dis.join() === 'false,false,true', h1);
       }
       await clearToasts(p); await save(p, 2000);
       const rj = (await pjJobs(p, 'puR')).filter(j => j.unitLabel.startsWith('R' + day + ' ')), ev2 = await events(p, rj.map(j => j.id));
@@ -304,6 +305,140 @@ const formOpen = p => safe(p, () => !!document.querySelector('#overlays [data-un
         && ra.length === 1 && /3 unit\(s\) added/.test(ra[0].what) && !(await formOpen(p)) && (await safe(p, () => lsGet(puKey('puR')))) === null,
         { n: rj.length, refs: rj.map(j => j.refNumber), ev: rj.map(j => ev2[j.id]), rn: rn.length, ra: ra.map(a => a.what), t: await toasts(p) });
     }
+    // ======================= J. Review fixes: JOB-number race, audit line once, restore of all settings, notices not reset, refusal =======================
+    // J1: a single job is made (uniqueRef, as the single job form does) while the batch is being written: no JOB number twice.
+    await addProj(p, 'puJ', PROJ('Race project'));
+    await openUnits(p, 'puJ');
+    await setUnits(p, { count: 3, prefix: 'J', trade: 'hvac', days: 31, hour: 9, dur: 60, techs: [{ id: '' }] }); await next(p);
+    let j1;
+    try {
+      await slow(p, '^jobs/[^/]+$', 400);
+      j1 = await safe(p, async () => {
+        document.querySelector('#overlays [data-unitsform]').requestSubmit();
+        const t0 = Date.now(); let first = null;
+        while (Date.now() - t0 < 8000) { const d = (await db.collection('jobs').get()).docs.map(x => x.data()).filter(x => x.projectId === 'puJ'); if (d.length) { first = d[0].refNumber; break; } await new Promise(r => setTimeout(r, 20)); }
+        const ref = await uniqueRef(null);
+        await db.doc('jobs/single_race').set({ refNumber: ref, status: 'assigned', customerId: 'c3', siteAddress: '1 Race St, London, ON', scheduledAt: new Date(Date.now() + 90 * 86400000).toISOString(), durationMin: 60, requiredTrade: 'hvac', jobType: 'repair', priority: 'normal', technicianId: null, createdAt: new Date().toISOString(), createdBy: 'Test' });
+        return { first, ref };
+      });
+      await W(p, 2500);
+    } finally { await slow(p, null, 0); }
+    const jJ = await pjJobs(p, 'puJ'), jAll = await allJobs(p), jRefs = jAll.map(j => j.refNumber).filter(Boolean), jMax = Math.max(...jJ.map(j => refN(j.refNumber)));
+    check(`${vn} J1 a single job made on another device while the batch is written: the batch writes its HIGHEST number first, the single job gets a number above the batch — no JOB number twice`,
+      jJ.length === 3 && consecutive(jJ) && refN(j1.first) === jMax && refN(j1.ref) > jMax && new Set(jRefs).size === jRefs.length, { j1, batch: jJ.map(j => j.refNumber), dup: jRefs.filter((r, i) => jRefs.indexOf(r) !== i) });
+    await safe(p, () => { delete db.cols.jobs.single_race; S.jobs = S.jobs.filter(j => j.id !== 'single_race'); });
+    await closeAll(p);
+    // J2: the audit line write times out (it lands late); "Try again" finds it: exactly ONE line, same record as auditAdd.
+    await addProj(p, 'puA', PROJ('Audit retry project'));
+    await openUnits(p, 'puA'); await clearToasts(p);
+    await setUnits(p, { count: 2, prefix: 'A', trade: 'hvac', days: 32, hour: 9, dur: 60, techs: [{ id: '' }] }); await next(p);
+    try { await slow(p, '^auditlog/', 2500); await save(p, 2600); } finally { await slow(p, null, 0); }
+    await W(p, 1500); // the late audit write lands now
+    const auA = async () => (await audits(p)).filter(a => a.projectId === 'puA');
+    const j2a = { open: await formOpen(p), t: await toasts(p), n: (await auA()).length, jobs: (await pjJobs(p, 'puA')).length };
+    await clearToasts(p); await save(p, 2000);
+    const j2b = { open: await formOpen(p), lines: await auA(), kept: await safe(p, () => lsGet(puKey('puA'))) };
+    check(`${vn} J2 audit line timed out (landed late), then "Try again": exactly 1 audit line "2 unit(s) added", same fields as auditAdd (at, by, byId, type, projectId, what); form closed`,
+      j2a.open && j2a.jobs === 2 && /follow-up steps/.test(j2a.t) && j2a.n === 1 && !j2b.open && j2b.kept === null && j2b.lines.length === 1 && /2 unit\(s\) added to the project Audit retry project/.test(j2b.lines[0].what)
+      && Object.keys(j2b.lines[0]).sort().join() === 'at,by,byId,projectId,type,what', { j2a, j2b });
+    // J3: a kept batch opened again shows ALL its settings (trade, job type, priority, licence, start, length, gap, split, supervisor),
+    // even when the company's default trade is another one.
+    await addProj(p, 'puK', PROJ('Restore project'));
+    await openUnits(p, 'puK');
+    await setUnits(p, { count: 2, prefix: 'K', trade: 'hvac', need: 'G3', days: 33, hour: 10, min: 30, dur: 45, gap: 15, dist: 'alt', techs: [{ id: 'u_appr', sup: 'u_super', stype: 'direct' }, { id: 'u_tech1' }] });
+    await safe(p, () => { const f = document.querySelector('#overlays [data-unitsform]'), ch = n => n.dispatchEvent(new Event('change', { bubbles: true })); f.jobType.value = 'repair'; ch(f.jobType); f.priority.value = 'high'; ch(f.priority); });
+    await next(p);
+    try { await slow(p, '^jobs/[^/]+$', 2500); await save(p, 2600); } finally { await slow(p, null, 0); }
+    await W(p, 1500);
+    await closeAll(p);
+    let j3;
+    try {
+      await safe(p, () => { window.__theme0 = S.config.activeTheme; S.config.activeTheme = 'handyman'; });
+      await openUnits(p, 'puK');
+      j3 = await safe(p, () => { const f = document.querySelector('#overlays [data-unitsform]'), r = [...f.querySelectorAll('[data-putech]')], v = (x, k) => x.querySelector(`[data-tk="${k}"]`);
+        return { kept: !!f.querySelector('[data-pukept]'), defTrade: defaultTrade(), trade: f.requiredTrade.value, jobType: f.jobType.value, priority: f.priority.value, need: f.requiredLicence.value, start: f.start.value, dur: f.durationMin.value, gap: f.gap.value, dist: f.dist.value,
+          techs: r.map(x => [v(x, 'tech').value, v(x, 'sup').value, v(x, 'stype').value, [...x.querySelectorAll('[data-tksup]')].every(y => !y.hidden)]) }; });
+    } finally { await safe(p, () => { S.config.activeTheme = window.__theme0; }); }
+    const j3start = await safe(p, () => { const d = new Date(); d.setDate(d.getDate() + 33); d.setHours(10, 30, 0, 0); return toLocalInput(d.toISOString()); });
+    check(`${vn} J3 kept batch opened again: trade (hvac, not the default ${j3 && j3.defTrade}), job type, priority, licence, first visit, length, gap, split and the G3's supervisor fields (shown) are restored`,
+      j3 && j3.kept && j3.defTrade === 'handyman' && j3.trade === 'hvac' && j3.jobType === 'repair' && j3.priority === 'high' && j3.need === 'G3' && j3.start === j3start && j3.dur === '45' && j3.gap === '15' && j3.dist === 'alt'
+      && JSON.stringify(j3.techs) === JSON.stringify([['u_appr', 'u_super', 'direct', true], ['u_tech1', '', '', false]]), { j3, j3start });
+    await clearToasts(p); await save(p, 2000);
+    const jK = await pjJobs(p, 'puK');
+    check(`${vn} J3b "Try again" on the restored batch: 2 jobs (never twice) with the saved settings (repair, high, 45 min)`, jK.length === 2 && !(await formOpen(p)) && jK.every(j => j.jobType === 'repair' && j.priority === 'high' && j.durationMin === 45 && j.requiredTrade === 'hvac'), jK.map(j => [j.refNumber, j.jobType, j.priority, j.durationMin]));
+    // J4: the page "closes" while the technician notice is being written (the copy kept on this phone at that moment is put back).
+    // Opening the batch again must READ the notice first, never set() it again: the technician's "read" mark stays.
+    await addProj(p, 'puN', PROJ('Notice project'));
+    await openUnits(p, 'puN');
+    await setUnits(p, { count: 1, prefix: 'N', trade: 'hvac', days: 34, hour: 9, dur: 60, techs: [{ id: 'u_tech1' }] }); await next(p);
+    let snap;
+    try {
+      await slow(p, '^notifications/', 800);
+      snap = await safe(p, async () => {
+        const key = puKey('puN'); document.querySelector('#overlays [data-unitsform]').requestSubmit();
+        let last = null; const t0 = Date.now();
+        while (Date.now() - t0 < 8000) {
+          const ids = new Set((await db.collection('jobs').get()).docs.filter(d => d.data().projectId === 'puN').map(d => d.id));
+          if ((await db.collection('notifications').get()).docs.some(d => ids.has(d.data().jobId))) break;
+          const v = localStorage.getItem(key); if (v) last = v;
+          await new Promise(r => setTimeout(r, 10));
+        }
+        return last;
+      });
+      await W(p, 1500);
+    } finally { await slow(p, null, 0); }
+    const nJ = await pjJobs(p, 'puN'), nId = nJ[0] && nJ[0].id, snapRow = (() => { try { return JSON.parse(snap).rows[0]; } catch (e) { return null; } })();
+    await safe(p, async x => { await db.doc('notifications/nb_' + x.id).update({ readBy: ['u_tech1'] }); localStorage.setItem(puKey('puN'), x.snap); }, { id: nId, snap });
+    await closeAll(p); await openUnits(p, 'puN'); await clearToasts(p); await save(p, 2000);
+    const j4 = { notes: (await notes(p)).filter(n => n.jobId === nId), ev: (await events(p, [nId]))[nId], au: (await audits(p)).filter(a => a.projectId === 'puN').length, open: await formOpen(p), kept: await safe(p, () => lsGet(puKey('puN'))) };
+    check(`${vn} J4 each follow-up is marked tried and kept BEFORE its write; opened again after the page closed mid-notice: the notice is read, not set again (read mark kept), 1 notice, 1 "created" entry, 1 audit line`,
+      nJ.length === 1 && snapRow && snapRow.fuT && snapRow.fuT.nt === true && j4.notes.length === 1 && JSON.stringify(j4.notes[0].readBy) === '["u_tech1"]' && j4.ev.filter(t => t === 'created').length === 1 && j4.au === 1 && !j4.open && j4.kept === null,
+      { snapFuT: snapRow && snapRow.fuT, readBy: j4.notes.map(n => n.readBy), ev: j4.ev, au: j4.au, open: j4.open });
+    // J5: the server REFUSES a unit (permission-denied): the toast says so and not to keep pressing Try again.
+    await addProj(p, 'puH', PROJ('Refused project'));
+    await openUnits(p, 'puH'); await clearToasts(p);
+    await setUnits(p, { count: 2, prefix: 'X', trade: 'hvac', days: 35, hour: 9, dur: 60, techs: [{ id: '' }] }); await next(p);
+    try {
+      await safe(p, () => { window.__refOrig = MemDB.prototype.doc; MemDB.prototype.doc = function (path) { const d = window.__refOrig.call(this, path);
+        if (/^jobs\/[^/]+$/.test(path)) d.set = () => Promise.reject(Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' })); return d; }; });
+      await save(p, 1500);
+    } finally { await safe(p, () => { if (window.__refOrig) { MemDB.prototype.doc = window.__refOrig; window.__refOrig = null; } }); }
+    const j5 = { t: await toasts(p), n: (await pjJobs(p, 'puH')).length };
+    check(`${vn} J5 a unit refused by the server: the toast says the server refused it and not to keep pressing Try again (no "press Try again"); nothing written`,
+      j5.n === 0 && /The server refused JOB-\d+ \(row \d+\) — it was NOT created/.test(j5.t) && /Don't keep pressing Try again/.test(j5.t) && !/press Try again \(nothing is created twice\)/.test(j5.t), j5);
+    await closeAll(p); await safe(p, () => puKeep('puH', null));
+    // K (review item 3, owner decision): after a timeout only the TRIED rows are locked. 9 units (rows 1-3 Jordan Cole, 4-6 Alex
+    // Kim, 7-9 unassigned), written highest first: 9, 8, 7 created, row 6 times out (lands late), rows 1-5 never sent. Alex Kim's
+    // TSSA number removed on the server: rows 4-5 "Can't save" but editable; changed to Unassigned → Try again creates them all.
+    await addProj(p, 'puL', PROJ('Partial lock project'));
+    await openUnits(p, 'puL'); await clearToasts(p);
+    await setUnits(p, { count: 9, prefix: 'L', trade: 'hvac', days: 36, hour: 9, dur: 60, techs: [{ id: 'u_tech1' }, { id: 'u_appr', sup: 'u_super', stype: 'direct' }, { id: '' }] }); await next(p);
+    const k0 = await preview(p);
+    let k1, k2, kBefore;
+    try {
+      await safe(p, () => { window.__kOrig = MemDB.prototype.doc; window.__kN = 0; MemDB.prototype.doc = function (path) { const d = window.__kOrig.call(this, path);
+        if (/^jobs\/[^/]+$/.test(path)) { const s0 = d.set; d.set = data => { window.__kN++; return window.__kN === 4 ? new Promise(r => setTimeout(() => r(s0(data)), 2500)) : s0(data); }; } return d; }; });
+      await save(p, 2600);
+    } finally { await safe(p, () => { if (window.__kOrig) { MemDB.prototype.doc = window.__kOrig; window.__kOrig = null; } }); }
+    await W(p, 1500); // row 6 lands late
+    try {
+      kBefore = (await pjJobs(p, 'puL')).map(j => JSON.stringify(j)).sort();
+      await safe(p, async () => { await db.doc('users/u_appr').update({ tssaCertNumber: '' }); });
+      await clearToasts(p); await save(p, 2000);
+      k1 = { pv: await preview(p), t: await toasts(p), n: (await pjJobs(p, 'puL')).length };
+      for (const i of [3, 4]) await setRow(p, i, { tech: '' });
+      k2 = { pv: await preview(p), kept: await safe(p, () => JSON.parse(lsGet(puKey('puL'))).rows.filter(r => r.i === 3 || r.i === 4).map(r => r.job.technicianId)) };
+      await clearToasts(p); await save(p, 2000);
+    } finally { await safe(p, async () => { await db.doc('users/u_appr').update({ tssaCertNumber: 'TEST-000178' }); userById('u_appr').tssaCertNumber = 'TEST-000178'; }); }
+    const kJ = (await pjJobs(p, 'puL')).sort((x, y) => refN(x.refNumber) - refN(y.refNumber)), kAfter = new Set(kJ.map(j => JSON.stringify(j)));
+    check(`${vn} K1 timeout on row 6 (written 4th, highest first): rows 7-9 created, row 6 tried (locked), rows 1-5 never sent (editable)`,
+      k0 && k0.length === 9 && kBefore.length === 4 && k1.pv[5].dis && k1.pv.slice(6).every(r => r.dis && r.st === 'created') && k1.pv.slice(0, 5).every(r => !r.dis), { before: kBefore.length, pv: k1 && k1.pv.map(r => [r.st, r.dis]) });
+    check(`${vn} K2 TSSA removed on the server: on "Try again" rows 4-5 (Alex Kim, never sent) are "Can't save" (No TSSA number) and still editable; row 6 found created; nothing more written`,
+      k1.n === 4 && k1.pv.slice(3, 5).every(r => r.st === 'fail' && !r.dis && /No TSSA number: Alex Kim/.test(r.msg)) && k1.pv[5].st === 'created' && /can't be saved — no more units were created/.test(k1.t), { n: k1.n, t: k1.t, pv: k1.pv.slice(3, 6).map(r => [r.st, r.dis, r.msg.slice(0, 50)]) });
+    check(`${vn} K3 rows 4-5 changed to Unassigned: ready again, and the change is kept on this phone`, k2.pv.slice(3, 5).every(r => r.st === 'ok' && r.tech === '') && JSON.stringify(k2.kept) === '[null,null]', { pv: k2.pv.slice(3, 5).map(r => [r.st, r.tech]), kept: k2.kept });
+    check(`${vn} K4 "Try again": all 9 created, consecutive JOB numbers, no JOB number twice; rows 4-5 unassigned; rows 6-9 exactly as before (unchanged); form closed`,
+      kJ.length === 9 && consecutive(kJ) && kBefore.every(x => kAfter.has(x)) && kJ.slice(3, 5).every(j => j.technicianId === null && !j.supervisorId) && kJ.slice(0, 3).every(j => j.technicianId === 'u_tech1') && kJ[5].technicianId === 'u_appr' && !(await formOpen(p)),
+      { n: kJ.length, refs: kJ.map(j => j.refNumber), tech: kJ.map(j => j.technicianId), same: kBefore.filter(x => kAfter.has(x)).length });
     // ======================= I. Solo: own project, every unit is theirs =======================
     await addProj(p, 'puS', PROJ('Solo units', { teamId: null, createdById: 'u_solo' }));
     await as(p, 'u_solo');

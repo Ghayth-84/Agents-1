@@ -10,12 +10,16 @@
    EVERY unit passes the single job form's checks (schedCheck: licence, TSSA, supervision, overlap, team; trade path; Solo R27;
    red tag / gas safety warnings) on FRESH data, plus overlap with the other new units of the same batch (Claude's safe choice:
    always a block) — or NOTHING is written; the failing rows say why.
-   Write safety: one job id per unit made before the first try (b._cids, like createOnce / formCid) and consecutive JOB numbers;
-   once a write was tried the batch is frozen (locked) and "Try again" writes only the units not created yet. A unit tried before
+   Write safety: one job id per unit made before the first try (b._cids, like createOnce / formCid) and consecutive JOB numbers,
+   written HIGHEST number first (so a single job made meanwhile on another device — uniqueRef — gets a number above the batch);
+   once a write was tried the batch is frozen: the settings and every TRIED unit are locked (owner decision, review item 3);
+   units never sent stay editable in the table (label, address, technician, time, length), are kept on this phone with their
+   edits and checked again on "Try again", which writes only the units not created yet. A unit tried before
    is read first (createCheck), so a late first try is found, never written twice. The unfinished batch is also kept on this
    phone (localStorage) so reopening "Add units" for the same project continues it. Follow-ups once per created job: the
-   "created" timeline entry, the technician / supervisor notices (job ref only, Q10) with FIXED ids, and one project audit line
-   per save that added jobs ("N units added"). Flat job fields only (projectId, unitLabel; residentName / residentPhone null). */
+   "created" timeline entry, the technician / supervisor notices (job ref only, Q10) with FIXED ids (each step is marked "tried"
+   and kept BEFORE its write, so a later run reads first and never re-sets a notice), and one project audit line per group of
+   units added, with a FIXED id (auditlog/pu_<job id of the group's first unit>; same record as auditAdd). Flat job fields only (projectId, unitLabel; residentName / residentPhone null). */
 const PU_MAX = 200;
 const PU_DIST = {blocks:"Consecutive blocks (first technician gets the first units, the next one the next units…)", alt:"Alternating (one unit each in turn)", manual:"Manual (choose the technician of each unit in the table)"};
 const PU_GAPS = [0,15,30,45,60,90,120];
@@ -83,7 +87,7 @@ function openUnitsForm(pid){
   showModal(b, {wide:true});
   const f = b;
   const S0 = {cust:kept?.rows?.find(r=>r.job)?.job?.customerId || p.customerId, pid:p.id};
-  let rows = [], techs = [], built = null, frozen = false;
+  let rows = [], techs = [], built = null, frozen = false, saving = false;
   /* ---- technician entries (the settings step) ---- */
   const techBox = $("[data-putechs]", b);
   const gasTrade = ()=> !!THEMES[f.requiredTrade.value]?.gas;
@@ -267,7 +271,16 @@ function openUnitsForm(pid){
       + `<div class="hint">${bad ? "Nothing is saved while any unit can't be saved. Change the rows marked “Can't save”, or go Back." : "Every unit passes its technician's checks."}</div>`;
     const sv = $("[data-pusave]", b); sv.textContent = frozen ? `Try again (${left} unit(s) left)` : `Create ${rows.length} job(s)`;
   }
-  rowsBox.addEventListener("change", e=>{ const n = e.target.closest("[data-purow]"); if (!n || frozen) return; readRow(n); checkAll(); drawStatus(); });
+  /* The job of a unit from its table row (fixed when the batch is frozen; again for a unit never sent that was edited after). */
+  function jobFor(r){ const m = jobOf(r, built, techs);
+    m.teamId = m.technicianId ? jobTeamFor({}, m.technicianId) : (managedTeams(S.userId).length===1 ? managedTeams(S.userId)[0].id : null);
+    m.tz = "America/Toronto"; return m; }
+  const editable = r=> !r.tried && !r.created;
+  /* Frozen: only a unit never sent may be changed (its job is made again from the row and kept on this phone). */
+  const readUntried = n=>{ const r = n._row; readRow(n); r.job = jobFor(r); };
+  rowsBox.addEventListener("change", e=>{ const n = e.target.closest("[data-purow]"); if (!n) return;
+    if (frozen){ if (saving || !editable(n._row)) return; readUntried(n); keep(); } else readRow(n);
+    checkAll(); drawStatus(); });
   $("[data-purecalc]", b).addEventListener("click", ()=>{ if (frozen || !built) return; $$("[data-purow]", b).forEach(readRow); retime(rows, built, techs); drawRows(); checkAll(); drawStatus(); });
   function toPreview(){
     if (frozen){ drawStatus(); return; }
@@ -278,16 +291,22 @@ function openUnitsForm(pid){
   function lockAll(){
     $$("input,select,textarea", b).forEach(x=>{ x.disabled = true; });
     $$("[data-puaddtech],[data-tkdel],[data-purecalc]", b).forEach(x=>{ x.disabled = true; });
-    $("[data-putried]", b).innerHTML = `<div class="callout warn">${icon("lock","sm")}<div><b>Locked: a save of these units was already tried.</b> Units marked “Created” are on the server. “Try again” creates only the units not created yet, exactly as shown — never twice. To change a created unit, open its job and use Edit.</div></div>`;
+    /* Units never sent stay editable (the technician stays fixed for Solo) — not while a save runs (checked rows can't change). */
+    if (!saving) rows.forEach(r=>{ if (r.node && editable(r)) $$("[data-rk]", r.node).forEach(x=>{ x.disabled = x.dataset.rk==="tech" && !!soloMe; }); });
+    $("[data-putried]", b).innerHTML = `<div class="callout warn">${icon("lock","sm")}<div><b>Locked: a save of these units was already tried.</b> Units marked “Created” are on the server. Units already sent are locked and “Try again” creates them exactly as shown — never twice. Units not sent yet can still be changed in the table; they are checked again on “Try again”. To change a created unit, open its job and use Edit.</div></div>`;
   }
-  const keep = ()=> puKeep(S0.pid, {v:1, pid:S0.pid, at:now(), s:built, techs, rows:rows.map(r=>({i:r.i, cid:r.cid, ref:r.ref||null, tried:!!r.tried, created:!!r.created, job:r.job, fu:r.fu||{}, fuT:r.fuT||{}, au:!!r.au}))});
+  const keep = ()=> puKeep(S0.pid, {v:1, pid:S0.pid, at:now(), s:built, techs, rows:rows.map(r=>({i:r.i, cid:r.cid, ref:r.ref||null, tried:!!r.tried, created:!!r.created, job:r.job, fu:r.fu||{}, fuT:r.fuT||{}, au:!!r.au, auId:r.auId||null, auT:!!r.auT}))});
   /* ---- a kept, unfinished batch from this phone: restored as it was (locked) ---- */
   function restore(k){
     built = k.s; techs = k.techs||[]; frozen = true;
-    rows = k.rows.map(x=>({i:x.i, cid:x.cid, ref:x.ref, tried:x.tried, created:x.created, job:x.job, fu:x.fu||{}, fuT:x.fuT||{}, au:!!x.au, label:x.job?.unitLabel, addr:x.job?.siteAddress, techId:x.job?.technicianId||null, when:x.job?.scheduledAt, dur:x.job?.durationMin}));
+    rows = k.rows.map(x=>({i:x.i, cid:x.cid, ref:x.ref, tried:x.tried, created:x.created, job:x.job, fu:x.fu||{}, fuT:x.fuT||{}, au:!!x.au, auId:x.auId||null, auT:!!x.auT, label:x.job?.unitLabel, addr:x.job?.siteAddress, techId:x.job?.technicianId||null, when:x.job?.scheduledAt, dur:x.job?.durationMin}));
     b._cids = {}; rows.forEach(r=>{ b._cids["u"+r.i] = {id:r.cid, tried:r.tried}; });
     f.mode.value = built?.mode==="list" ? "list" : "num";
-    if (built){ f.count.value = built.count||""; f.startNo.value = Number.isInteger(built.startNo) ? built.startNo : ""; f.prefix.value = built.prefix||""; f.list.value = built.list||""; f.addr.value = built.addr||""; }
+    if (built){ f.count.value = built.count||""; f.startNo.value = Number.isInteger(built.startNo) ? built.startNo : ""; f.prefix.value = built.prefix||""; f.list.value = built.list||""; f.addr.value = built.addr||"";
+      /* The rest of the settings as they were saved (the supervisor fields depend on the trade: set it before techUi). */
+      if (built.trade) f.requiredTrade.value = built.trade; if (built.jobType) f.jobType.value = built.jobType; if (built.priority) f.priority.value = built.priority;
+      if (built.need) f.requiredLicence.value = built.need; if (built.start) f.start.value = toLocalInput(built.start);
+      if (Number.isInteger(built.dur)) f.durationMin.value = String(built.dur); f.gap.value = String(built.gap||0); f.dist.value = built.dist||"blocks"; }
     techBox.innerHTML = ""; techs.forEach(t=>techBox.appendChild(techRow(t))); techUi();
     drawRows(); f._step(1);
   }
@@ -303,12 +322,14 @@ function openUnitsForm(pid){
       if (!r.created) continue;
       const j = jobById(r.cid) || Object.assign({id:r.cid, refNumber:r.ref}, r.job); r.fu = r.fu || {}; r.fuT = r.fuT || {};
       if (!r.fu.ev){ const rec = {type:"created", at:now(), by:who, byId:me()?.id||null, note:j.technicianId ? `Assigned to ${userById(j.technicianId)?.name||"a technician"}` : "Waiting for a technician"};
-        const got = await onceDoc(`jobs/${r.cid}/events/created`, rec, !!r.fuT.ev); r.fuT.ev = true;
+        const re = !!r.fuT.ev; r.fuT.ev = true; keep();
+        const got = await onceDoc(`jobs/${r.cid}/events/created`, rec, re);
         if (got){ r.fu.ev = true; const evs = (S.jobSub[r.cid] = S.jobSub[r.cid]||emptySub()).events; if (!evs.some(e=>e && e.id==="created")) evs.push(Object.assign({}, got, {id:"created"})); } }
       if (!r.fu.nt){
         if (!j.technicianId) r.fu.nt = true;
         else { const rec = withLevel({message:`New job ${j.refNumber} for you · ${fmtDate(j.scheduledAt)}.`, at:now(), readBy:[], fromId:me()?.id||null, byId:me()?.id||null, toUser:j.technicianId, jobId:r.cid});
-          const got = await onceDoc(`notifications/nb_${r.cid}`, rec, !!r.fuT.nt); r.fuT.nt = true;
+          const re = !!r.fuT.nt; r.fuT.nt = true; keep();
+          const got = await onceDoc(`notifications/nb_${r.cid}`, rec, re);
           if (got){ r.fu.nt = true; if (!S.notifications.some(x=>x && x.id==="nb_"+r.cid)) S.notifications.unshift(Object.assign({id:"nb_"+r.cid}, got)); } }
       }
       if (!r.fu.sup){
@@ -316,34 +337,43 @@ function openUnitsForm(pid){
         if (!s) r.fu.sup = true;
         else {
           const ev = {type:"supervision", at:now(), by:who, byId:me()?.id||null, note:`Supervisor named: ${s.name} (${licOf(s)}) — ${supTypeLabel(j.supervisionType)}. Set by ${who}.`, supervisorId:s.id, supervisionType:j.supervisionType||null};
-          const g1 = await onceDoc(`jobs/${r.cid}/events/supnamed`, ev, !!r.fuT.sup);
+          const re = !!r.fuT.sup; r.fuT.sup = true; keep();
+          const g1 = await onceDoc(`jobs/${r.cid}/events/supnamed`, ev, re);
           let g2 = true;
           if (g1 && s.id!==S.userId){ const rec = withLevel({message:`You are the named ${supNorm(j.supervisionType)==="direct"?"direct (on site)":"general"} supervisor for ${j.refNumber} — ${userById(j.technicianId)?.name||"unassigned"}, ${fmtDate(j.scheduledAt)}. It is on your calendar.`, at:now(), readBy:[], fromId:me()?.id||null, byId:me()?.id||null, toUser:s.id, jobId:r.cid});
-            g2 = await onceDoc(`notifications/ns_${r.cid}`, rec, !!r.fuT.sup); }
-          r.fuT.sup = true;
+            g2 = await onceDoc(`notifications/ns_${r.cid}`, rec, re); }
           if (g1){ const evs = (S.jobSub[r.cid] = S.jobSub[r.cid]||emptySub()).events; if (!evs.some(e=>e && e.id==="supnamed")) evs.push(Object.assign({}, g1, {id:"supnamed"})); }
           if (g1 && g2) r.fu.sup = true;
         }
       }
       if (!r.au) newly.push(r);
     }
-    /* One project audit line per save that added jobs (job refs and the project name only; no unit or resident data — Q10). */
-    if (newly.length){
-      const pn = projectById(S0.pid)?.name || S0.pid;
-      if (await auditAdd({type:"project", projectId:S0.pid, what:`Add units: ${newly.length} unit(s) added to the project ${pn} — ${newly.map(r=>r.ref).join(", ")}.`})) newly.forEach(r=>{ r.au = true; });
+    /* One project audit line per group of added units (job refs and the project name only; no unit or resident data — Q10).
+       Fixed id per group (auditlog/pu_<first unit's job id>), the group fixed once (r.auId) and marked tried (r.auT) and kept
+       BEFORE the write: a later run reads first, so a late first write is found and the line is never written twice.
+       Same record as auditAdd ({at, by, byId} + type, projectId, what). */
+    const fresh = newly.filter(r=>!r.auId); if (fresh.length){ const id = "pu_"+fresh[0].cid; fresh.forEach(r=>{ r.auId = id; }); }
+    const pn = projectById(S0.pid)?.name || S0.pid;
+    for (const id of [...new Set(newly.map(r=>r.auId))]){
+      const grp = newly.filter(r=>r.auId===id), re = grp.some(r=>r.auT);
+      const rec = Object.assign({at:now(), by:who, byId:S.userId||null}, {type:"project", projectId:S0.pid, what:`Add units: ${grp.length} unit(s) added to the project ${pn} — ${grp.map(r=>r.ref).join(", ")}.`});
+      grp.forEach(r=>{ r.auT = true; }); keep();
+      const got = await onceDoc("auditlog/"+id, rec, re);
+      if (got){ grp.forEach(r=>{ r.au = true; }); if (!S.auditlog.some(a=>a && a.id===id)) S.auditlog.push(Object.assign({id}, got)); }
     }
     return rows.every(r=>!r.created || (r.fu.ev && r.fu.nt && r.fu.sup && r.au));
   }
   if (kept) restore(kept);
   else { techBox.appendChild(techRow(soloMe ? {techId:soloMe.id} : {})); techUi(); }
   /* ---- save ---- */
-  onSubmit(b, async ()=>{
+  onSubmit(b, async ()=>{ saving = true; try{ await saveUnits(); } finally { saving = false; if (frozen && b.isConnected) lockAll(); } });
+  async function saveUnits(){
     if (!roleGate(puMay(projectById(S0.pid)), projViewOnly(projectById(S0.pid)) ? PROJ_VIEW_ONLY : "You can't add units to this project.")) return;
     if (!frozen){
       if (!built){ if (!buildRows()) return; drawRows(); }
       else $$("[data-purow]", b).forEach(readRow);
       if (f._step) f._step(1);
-    }
+    } else $$("[data-purow]", b).forEach(n=>{ if (editable(n._row)) readUntried(n); });
     /* A unit tried before (it may have arrived late): read first. Found = created (never written again). */
     for (const r of rows.filter(x=>x.tried && !x.created)){
       const chk = await createCheck("jobs/"+r.cid);
@@ -384,9 +414,7 @@ function openUnitsForm(pid){
     }
     /* Freeze: the job of each unit is fixed from now on (ids made before the first write, kept across retries). */
     if (!frozen){
-      rows.forEach(r=>{ r.cid = formCid(b, "u"+r.i, "job").id; const m = jobOf(r, built, techs);
-        m.teamId = m.technicianId ? jobTeamFor({}, m.technicianId) : (managedTeams(S.userId).length===1 ? managedTeams(S.userId)[0].id : null);
-        m.tz = "America/Toronto"; r.job = m; r.fu = {}; r.fuT = {}; });
+      rows.forEach(r=>{ r.cid = formCid(b, "u"+r.i, "job").id; r.job = jobFor(r); r.fu = {}; r.fuT = {}; });
       frozen = true;
     }
     /* Consecutive JOB numbers from the fresh read: kept from an earlier try when still free, else new ones after the highest. */
@@ -399,14 +427,20 @@ function openUnitsForm(pid){
     keep(); lockAll(); drawRows();
     /* Write the missing units one by one; the first failure stops (the rest stay "not created yet" for Try again). */
     const by = me()?.name||ROLE_LABELS[S.role];
-    for (const r of missing){
+    /* Highest JOB number first: once it is on the server, a job made meanwhile elsewhere (uniqueRef) gets a number above the
+       whole batch, never one of the batch's numbers. */
+    const order = [...missing].sort((x, y)=> refNum(y.ref) - refNum(x.ref));
+    let refused = null;
+    for (const r of order){
       const job = Object.assign({refNumber:r.ref, status:"assigned", leakTest:{status:"not_set"}, createdAt:now(), createdBy:by}, r.job);
       r.tried = true; b._cids["u"+r.i].tried = true; keep();
       const wr = await writeDocR("jobs/"+r.cid, job);
-      if (!wr.ok){ drawStatus(); break; }
+      if (!wr.ok){ if (wr.hard) refused = r; drawStatus(); break; }
       r.created = true; if (!jobById(r.cid)) S.jobs.push(Object.assign({id:r.cid}, job)); S.jobSub[r.cid] = S.jobSub[r.cid] || emptySub();
     }
     const ok = await finish();
-    if (!ok && rows.some(r=>!r.created)) toast(`${rows.filter(r=>r.created).length} of ${rows.length} unit(s) created. The rest were NOT created yet — press Try again (nothing is created twice).`, "bad");
-  });
+    const nDone = rows.filter(r=>r.created).length;
+    if (!ok && refused) toast(`The server refused ${refused.ref} (row ${refused.i+1}) — it was NOT created. ${nDone} of ${rows.length} unit(s) created. Don't keep pressing Try again: the server will refuse it the same way. Check your access to this project, or ask the owner.`, "bad");
+    else if (!ok && rows.some(r=>!r.created)) toast(`${nDone} of ${rows.length} unit(s) created. The rest were NOT created yet — press Try again (nothing is created twice).`, "bad");
+  }
 }
