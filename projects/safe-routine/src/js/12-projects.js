@@ -25,9 +25,15 @@ can.createProject = ()=> PROJ_OFFICE.includes(S.role) || isSolo();
 const projBySolo = p=>{ const u = userById(p.createdById); return !u || u.role==="solo"; };
 /* Owner decision (ROADMAP "Solo projects"): in the preview only the Solo who made a project may add jobs (P2), add units (P3) or
    move jobs into it (P4: pjMvTgtOk, same rule). A Solo can only edit their own projects (can.editProject), so for a Solo this
-   is always true; anyone else never adds into a Solo-made project. Fails closed with projBySolo (creator record missing). */
-const projSoloAddOk = p=> !!p && (isSolo() || !projBySolo(p));
+   is always true; anyone else never adds into a Solo-made project. Owner decision (joint re-review W4): the rule applies ONLY to
+   projects with NO team — a team project is never treated as Solo-made here. No team: fails closed with projBySolo (creator
+   record missing). */
+const projSoloAddOk = p=> !!p && (isSolo() || !!p.teamId || !projBySolo(p));
 const PROJ_SOLO_ONLY = "Only the Solo user who made this project can add jobs or units to it.";
+/* Joint re-review W1: the project lock (once "proj:"+pid — Add units, Close, Billing, Reopen, Seen, Inactive) says so when it is
+   already held on this phone, instead of ignoring the press without a word. */
+const PROJ_BUSY = "Another change to this project is still running on this phone — wait a moment and try again.";
+const projOnce = (pid, fn)=>{ if (ACTIVE_KEYS.has("proj:"+pid)){ toast(PROJ_BUSY, "bad"); return; } return once("proj:"+pid, fn); };
 function projInTeamScope(p){
   if (!p) return false;
   if (S.role==="owner") return true;
@@ -137,8 +143,9 @@ function renderProjectPage(id){
   const c = projCounts(p, ctx), cust = customerById(p.customerId), team = projTeamName(p);
   const ed = can.editProject(p) && projEditable(p), addJob = ed && can.createJob() && projSoloAddOk(p);
   /* Joint review W2: a kept (unfinished) unit batch of a project closed / made inactive meanwhile can still be opened to finish it
-     (read the units already sent + follow-ups only, no new units) — "Add units" itself stays hidden. */
-  const unitsKept = !addJob && puKeptOnly(p);
+     (read the units already sent + follow-ups only, no new units) — "Add units" itself stays hidden. Joint re-review W3 (owner):
+     a kept batch of a project this person can still see but no longer has the rights on: only a message and "Forget it". */
+  const unitsKept = !addJob && (puKeptOnly(p) || puLostOnly(p));
   /* P2: the project's jobs this person may see (Q11 a); the others are only counted ("N outside your teams"). Open jobs first. */
   const pjobs = (ctx.byProj.get(p.id)||[]).filter(j=>ctx.seen.has(j.id)).sort((a,b)=> (isClosed(a)-isClosed(b)) || byTime(a,b));
   const row = (k, v)=> `<div class="row" style="gap:8px;align-items:baseline"><span class="hint" style="min-width:120px">${esc(k)}</span><span style="min-width:0;overflow-wrap:anywhere">${v}</span></div>`;

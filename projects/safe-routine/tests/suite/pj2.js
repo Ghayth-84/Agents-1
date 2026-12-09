@@ -209,6 +209,20 @@ const UNIT = 'Suite Q-17', RN = 'Zora Testresident', RP = '519-555-0987', ADDR =
     await closeAll(p);
     check(`${vn} D6b owner on a Solo-made project: sees it, no "Add job"; the job form does not offer it; a forced choice is refused on save, nothing written`,
       d8.page && !d8.add && !d8.offered && d8.n === 0 && /Choose an open project you can add jobs to/.test(d8.err), d8);
+    // D6c (re-review item 7): the Solo-only rule is about ADDING. The owner can still EDIT an existing job inside a Solo-made (no-team)
+    // project: the edit saves, the job stays in the project.
+    await safe(p, async () => { const src = jobById('j11'), at = new Date(Date.now() + 47 * 864e5).toISOString();
+      const rec = Object.assign({}, src, { refNumber: 'JOB-1990', projectId: 'pjSolo', unitLabel: 'Solo U1', residentName: null, residentPhone: null, technicianId: null, teamId: null,
+        supervisorId: null, supervisionType: null, g3Task: null, equipmentId: null, scheduledAt: at, status: 'assigned', createdAt: new Date().toISOString() }); delete rec.id;
+      await db.doc('jobs/jSoloE').set(rec); S.jobs = S.jobs.filter(q => q.id !== 'jSoloE'); S.jobs.push(Object.assign({ id: 'jSoloE' }, rec)); S.jobSub.jSoloE = S.jobSub.jSoloE || emptySub(); });
+    await as(p, 'u_owner'); await safe(p, () => openJobForm(jobById('jSoloE'))); await W(p, 500); await clearToasts(p);
+    const d9 = { form: await safe(p, () => !!document.querySelector('#overlays form') && !![...document.querySelectorAll('#overlays form')].pop().unitLabel) };
+    await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); f.unitLabel.value = 'Solo U1A'; f.unitLabel.dispatchEvent(new Event('input', { bubbles: true })); });
+    await submit(p, 1500);
+    d9.t = await toasts(p); d9.j = await safe(p, async () => (await db.doc('jobs/jSoloE').get()).data()); d9.open = await safe(p, () => !!document.querySelector('#overlays form'));
+    await closeAll(p);
+    check(`${vn} D6c (re-review item 7) owner EDITS an existing job inside a Solo-made no-team project: saved ("Job updated"), unit label changed, still in the project`,
+      d9.form && /Job updated/.test(d9.t) && d9.j && d9.j.unitLabel === 'Solo U1A' && d9.j.projectId === 'pjSolo' && !d9.open, { form: d9.form, t: d9.t, unit: d9.j && d9.j.unitLabel, pj: d9.j && d9.j.projectId, open: d9.open });
     // ======================= E. Edit a project job (office) =======================
     await as(p, 'u_owner'); await safe(p, () => openJobForm(jobById('j11'))); await W(p, 500); await clearToasts(p);
     const e1 = await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); return { proj: f.querySelector('[data-jobproj]')?.textContent, kind: !!f.projKind, dis: f.customerId.disabled, cust: f.customerId.value, unit: f.unitLabel?.value, rn: f.residentName?.value, rp: f.residentPhone?.value }; });

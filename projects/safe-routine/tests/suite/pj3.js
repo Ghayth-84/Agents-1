@@ -602,11 +602,16 @@ const formOpen = p => safe(p, () => !!document.querySelector('#overlays [data-un
         if (/^auditlog\/pu_/.test(path)) { const s1 = d.set; d.set = data => new Promise(r => setTimeout(() => r(s1(data)), 2500)); }
         return d; }; });
       await save(p, 2500);
-      l1 = { n: (await pjJobs(p, 'puWs')).length, t: await toasts(p), open: await formOpen(p), kept: await safe(p, () => !!lsGet(puKey('puWs'))) };
+      l1 = { n: (await pjJobs(p, 'puWs')).length, t: await toasts(p), open: await formOpen(p), kept: await safe(p, () => !!lsGet(puKey('puWs'))),
+        mode: await safe(p, () => { const f = document.querySelector('#overlays [data-unitsform]'); return f && { btn: f.querySelector('[data-pusave]').textContent.trim(), msg: !!f.querySelector('[data-punonewmsg]'), kt: (f.querySelector('[data-pukepttxt]') || {}).textContent || '' }; }) };
     } finally { await safe(p, () => { if (window.__lOrig) { MemDB.prototype.doc = window.__lOrig; window.__lOrig = null; } }); }
     await W(p, 1500); // the slowed audit line lands now
     check(`${vn} L1 (W1) project made inactive after the 5th write: the re-read after write 11 stops the batch — 11 created, 2 not, "no more units were created"; the batch is kept`,
       l1.n === 11 && /no more units were created/.test(l1.t) && /11 of 13 unit\(s\) created/.test(l1.t) && l1.open && l1.kept, l1);
+    // L1c (re-review W2): after that stop the form is redrawn in "Finish" mode (the project is inactive now): button "Finish" and the
+    // "no new units" box.
+    check(`${vn} L1c (re-review W2) after the stop the form is redrawn in "Finish" mode: button "Finish", the "no new units" box shown`,
+      l1.mode && l1.mode.btn === 'Finish' && l1.mode.msg, l1.mode);
     // L1b (W1): closed right after the FIRST write: the re-read after write 1 stops it (1 of 3 created).
     await closeAll(p);
     await addProj(p, 'puWs1', PROJ('Write-stop first'));
@@ -632,9 +637,12 @@ const formOpen = p => safe(p, () => !!document.querySelector('#overlays [data-un
     await safe(p, () => { const x = document.querySelector('#pjUnitsKept'); if (x) x.click(); }); await W(p, 400);
     const l2f = await safe(p, () => { const f = document.querySelector('#overlays [data-unitsform]'); if (!f) return null; const rows = [...f.querySelectorAll('[data-purow]')];
       return { msg: (f.querySelector('[data-punonewmsg]') || {}).textContent || '', btn: f.querySelector('[data-pusave]').textContent.trim(), forget: f.querySelectorAll('[data-punonew] [data-puforget]').length,
-        rowsLocked: rows.every(n => [...n.querySelectorAll('[data-rk]')].every(x => x.disabled)), created: f.querySelectorAll('[data-pucreated]').length, n: rows.length }; });
+        rowsLocked: rows.every(n => [...n.querySelectorAll('[data-rk]')].every(x => x.disabled)), created: f.querySelectorAll('[data-pucreated]').length, n: rows.length,
+        kt: (f.querySelector('[data-pukepttxt]') || {}).textContent || '' }; });
     check(`${vn} L2 (W2) inactive project with a kept batch: no "Add units" / "Add job", "Unfinished units save" opens the kept batch; it says "This project is inactive, so no new units can be added", button "Finish", "Forget it" next to it, every row locked`,
       !l2.add && !l2.job && l2.kept && l2f && /This project is inactive, so no new units can be added/.test(l2f.msg) && l2f.btn === 'Finish' && l2f.forget === 1 && l2f.rowsLocked && l2f.created === 11 && l2f.n === 13, { l2, l2f });
+    check(`${vn} L2b (review S1) "Finish" mode: the step-0 kept text says no new units can be created and does not say "Try again"`,
+      l2f && /no new units can be created/.test(l2f.kt) && !/Try again/.test(l2f.kt), l2f && l2f.kt);
     // L3 (W2 + W4 + W1 lock): "Finish": while it runs "Forget it" is disabled (a click does nothing) and the project lock
     // proj:puWs is held; it writes NO new unit, the audit line exists once (found, not written twice), the toast says why.
     const lAu0 = (await audits(p)).filter(a => a.projectId === 'puWs').length;
@@ -650,12 +658,59 @@ const formOpen = p => safe(p, () => !!document.querySelector('#overlays [data-un
     check(`${vn} L3 (W2/W4) "Finish" on the inactive project: "Forget it" disabled while it runs (click ignored) and the project lock held; no new unit written; one audit line (11 units); the toast says no new units can be added`,
       l3 && l3.forgetOff && l3.lock && !l3.confirm && l3.after && l3.open && !l3.lockAfter && l3b.n === 11 && l3b.au.length === 1 && lAu0 === 1 && /11 unit\(s\) added/.test(l3b.au[0].what)
       && /This project is inactive, so no new units can be added\. 11 of 13 unit\(s\) were created\. Their follow-up steps are saved/.test(l3b.t), { l3, n: l3b.n, au: l3b.au.length, lAu0, t: l3b.t });
+    // L5 (re-review W2): the mode is the one the form was drawn in. The project becomes active again (live sync) while the form shows
+    // "Finish": pressing "Finish" redraws it as "Try again (2 unit(s) left)" and writes NOTHING. Made inactive again: pressing
+    // "Try again" redraws "Finish" and writes nothing.
+    const l5 = {};
+    await safe(p, async () => { await db.doc('projects/puWs').update({ active: true }); projectById('puWs').active = true; }); await clearToasts(p);
+    await save(p, 1200);
+    l5.a = { n: (await pjJobs(p, 'puWs')).length, t: await toasts(p), btn: await safe(p, () => document.querySelector('#overlays [data-unitsform] [data-pusave]').textContent.trim()),
+      msg: await safe(p, () => !!document.querySelector('#overlays [data-unitsform] [data-punonewmsg]')), free: await safe(p, () => [...document.querySelectorAll('#overlays [data-unitsform] [data-purow]')].filter(n => !n.querySelector('[data-rk="label"]').disabled).length) };
+    await safe(p, async () => { await db.doc('projects/puWs').update({ active: false }); projectById('puWs').active = false; }); await clearToasts(p);
+    await save(p, 1200);
+    l5.b = { n: (await pjJobs(p, 'puWs')).length, t: await toasts(p), btn: await safe(p, () => document.querySelector('#overlays [data-unitsform] [data-pusave]').textContent.trim()),
+      msg: await safe(p, () => !!document.querySelector('#overlays [data-unitsform] [data-punonewmsg]')) };
+    check(`${vn} L5 (re-review W2) "Finish" pressed after the project became active again: redrawn as "Try again (2 unit(s) left)", nothing written; made inactive again, "Try again" redraws "Finish", nothing written`,
+      l5.a.n === 11 && /open again — nothing was saved/.test(l5.a.t) && l5.a.btn === 'Try again (2 unit(s) left)' && !l5.a.msg && l5.a.free === 2
+      && l5.b.n === 11 && /inactive now, so no new units can be added — nothing was saved/.test(l5.b.t) && l5.b.btn === 'Finish' && l5.b.msg, l5);
     // L4: "Forget it" (no save running) drops the kept batch; the project page has no "Unfinished units save" any more.
     await safe(p, () => document.querySelector('#overlays [data-punonew] [data-puforget]').click()); await W(p, 300);
     await safe(p, () => { const y = [...document.querySelectorAll('.modal.dialog [data-yes]')].pop(); if (y) y.click(); }); await W(p, 400);
     await safe(p, () => openProject('puWs')); await W(p, 300);
     const l4 = { kept: await safe(p, () => lsGet(puKey('puWs'))), btn: await safe(p, () => !!document.querySelector('#pjUnitsKept')), form: await formOpen(p) };
     check(`${vn} L4 "Forget it" (no save running): the kept batch is gone, no form, no "Unfinished units save" button`, l4.kept === null && !l4.btn && !l4.form, l4);
+    await closeAll(p);
+    // L6 (re-review W3, owner decision): the batch stops because the user lost the rights (the project became a no-team Solo-made
+    // project on another device right after the first write). The kept batch stays reachable: the form is replaced by a window with
+    // a simple message and ONLY "Forget it"; the project page shows "Unfinished units save", which opens that window again (no
+    // read-first, no follow-ups, no writes); "Forget it" drops it.
+    await addProj(p, 'puLr', PROJ('Lost rights project'));
+    await openUnits(p, 'puLr'); await clearToasts(p);
+    await setUnits(p, { count: 3, prefix: 'LR', trade: 'hvac', days: 42, hour: 9, dur: 30, techs: [{ id: '' }] }); await next(p);
+    let l6;
+    try {
+      await safe(p, () => { window.__lOrig = MemDB.prototype.doc; window.__lN = 0; MemDB.prototype.doc = function (path) { const d = window.__lOrig.call(this, path);
+        if (/^jobs\/[^/]+$/.test(path)) { const s0 = d.set; d.set = data => { window.__lN++; const n = window.__lN, r = s0(data);
+          return n === 1 ? Promise.resolve(r).then(async x => { await db.doc('projects/puLr').update({ teamId: null, createdById: 'u_solo' }); return x; }) : r; }; }
+        return d; }; });
+      await save(p, 2500);
+      l6 = { n: (await pjJobs(p, 'puLr')).length, t: await toasts(p), form: await formOpen(p), kept: await safe(p, () => !!lsGet(puKey('puLr'))),
+        win: await safe(p, () => { const w = document.querySelector('#overlays [data-pulost]'); return w && { msg: (w.querySelector('[data-pulostmsg]') || {}).textContent || '', btns: [...w.querySelectorAll('button')].filter(x => !x.hasAttribute('data-close')).map(x => x.textContent.trim()) }; }) };
+    } finally { await safe(p, () => { if (window.__lOrig) { MemDB.prototype.doc = window.__lOrig; window.__lOrig = null; } }); }
+    await closeAll(p);
+    const l6au0 = (await audits(p)).filter(a => a.projectId === 'puLr').length;
+    await safe(p, () => openProject('puLr')); await W(p, 300);
+    const l6p = await safe(p, () => ({ btn: !!document.querySelector('#pjUnitsKept'), add: !!document.querySelector('#pjAddUnits') }));
+    await safe(p, () => { const x = document.querySelector('#pjUnitsKept'); if (x) x.click(); }); await W(p, 600);
+    l6p.win = await safe(p, () => !!document.querySelector('#overlays [data-pulost]')); l6p.form = await formOpen(p);
+    l6p.n = (await pjJobs(p, 'puLr')).length; l6p.au = (await audits(p)).filter(a => a.projectId === 'puLr').length;
+    await safe(p, () => { const x = document.querySelector('#overlays [data-pulost] [data-puforget]'); if (x) x.click(); }); await W(p, 300);
+    await safe(p, () => { const y = [...document.querySelectorAll('.modal.dialog [data-yes]')].pop(); if (y) y.click(); }); await W(p, 400);
+    l6p.after = { kept: await safe(p, () => lsGet(puKey('puLr'))), win: await safe(p, () => !!document.querySelector('#overlays [data-pulost]')), btn: await safe(p, () => !!document.querySelector('#pjUnitsKept')) };
+    check(`${vn} L6 (re-review W3) rights lost in the middle of a batch: 1 of 3 created, the batch is kept, the form is replaced by "You no longer have the rights…" with only "Forget it"`,
+      l6 && l6.n === 1 && /1 of 3 unit\(s\) created/.test(l6.t) && !l6.form && l6.kept && l6.win && /You no longer have the rights to add units to this project/.test(l6.win.msg) && JSON.stringify(l6.win.btns) === '["Forget it"]', l6);
+    check(`${vn} L6b (re-review W3) the project page shows "Unfinished units save" (no "Add units"); it opens the same window (not the units form), nothing read or written; "Forget it" drops the kept batch and the button`,
+      l6p.btn && !l6p.add && l6p.win && !l6p.form && l6p.n === 1 && l6p.au === l6au0 && l6p.after.kept === null && !l6p.after.win && !l6p.after.btn, { l6p, l6au0 });
     await closeAll(p);
     // ======================= I. Solo: own project, every unit is theirs =======================
     await addProj(p, 'puS', PROJ('Solo units', { teamId: null, createdById: 'u_solo' }));
@@ -669,11 +724,14 @@ const formOpen = p => safe(p, () => !!document.querySelector('#overlays [data-un
       i0 && i1.dis && i1.opts === 'u_solo' && !i1.add && sj.length === 2 && sj.every(j => j.technicianId === 'u_solo' && j.teamId === null), { i0, i1, sj: sj.map(j => [j.technicianId, j.teamId]) });
     // I2 (owner decision "Solo projects"): only the Solo who made a project may add jobs / units to it. The owner sees the Solo's
     // project but gets no "Add job" / "Add units"; a forced call is refused; the job form offers no Solo-made project. A project
-    // whose creator record is missing counts as Solo-made (fails closed, like pjMvTgtOk).
+    // whose creator record is missing counts as Solo-made (fails closed, like pjMvTgtOk) — but only when it has NO team (owner decision,
+    // re-review W4): a TEAM project whose creator record is missing (puX) or whose creator is now Solo (puXs) is never Solo-made.
     await as(p, 'u_owner');
     await addProj(p, 'puX', PROJ('Creator missing', { createdById: 'u_gone' }));
+    await addProj(p, 'puX0', PROJ('Creator missing, no team', { teamId: null, createdById: 'u_gone' }));
+    await addProj(p, 'puXs', PROJ('Team project, creator now Solo', { createdById: 'u_solo' }));
     const i2 = {};
-    for (const pid of ['puS', 'puX']) {
+    for (const pid of ['puS', 'puX0', 'puX', 'puXs']) {
       await safe(p, id => openProject(id), pid); await W(p, 300);
       i2[pid] = await safe(p, () => ({ page: !!document.querySelector('#main [data-projpage]'), job: !!document.querySelector('#pjAddJob'), units: !!document.querySelector('#pjAddUnits') }));
       await clearToasts(p); await safe(p, id => openUnitsForm(id), pid); await W(p, 300);
@@ -682,8 +740,10 @@ const formOpen = p => safe(p, () => !!document.querySelector('#overlays [data-un
     await safe(p, () => openJobForm(null, { projectId: 'puS' })); await W(p, 300);
     i2.pick = await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); return f && f.projectId ? [...f.projectId.options].map(o => o.value) : []; });
     await closeAll(p);
-    check(`${vn} I2 owner on a Solo-made project (and one whose creator is missing): no "Add job", no "Add units"; a forced "Add units" is refused ("Only the Solo user who made this project"); the job form offers neither project`,
-      ['puS', 'puX'].every(k => i2[k].page && !i2[k].job && !i2[k].units && !i2[k].form && /Only the Solo user who made this project/.test(i2[k].t)) && !i2.pick.includes('puS') && !i2.pick.includes('puX') && i2.pick.includes('pu1'), i2);
+    check(`${vn} I2 owner on a no-team Solo-made project (and a no-team one whose creator is missing): no "Add job", no "Add units"; a forced "Add units" is refused ("Only the Solo user who made this project"); the job form offers neither project`,
+      ['puS', 'puX0'].every(k => i2[k].page && !i2[k].job && !i2[k].units && !i2[k].form && /Only the Solo user who made this project/.test(i2[k].t)) && !i2.pick.includes('puS') && !i2.pick.includes('puX0') && i2.pick.includes('pu1'), i2);
+    check(`${vn} I2b (re-review W4) owner on a TEAM project whose creator is missing / now Solo: "Add job" and "Add units" shown, the units form opens, the job form offers both, no Solo message`,
+      ['puX', 'puXs'].every(k => i2[k].page && i2[k].job && i2[k].units && i2[k].form && !/Solo user/.test(i2[k].t)) && i2.pick.includes('puX') && i2.pick.includes('puXs'), i2);
     // J6 (round-3 item c): a restored draft of a new job never puts an old number into the read-only Reference # field — the
     // field shows the current automatic proposal (nextRef) after Restore; the typed address comes back.
     await closeAll(p);

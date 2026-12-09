@@ -95,7 +95,7 @@ function projCloseForm(p){
     <div class="hint">The jobs are checked again on the server when you press Close. Saved to the Audit log.</div></div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" data-online data-pjclosesave ${s.n?"disabled":""}>${icon("check","sm")} Close project</button></div></form>`);
   showModal(b);
-  onSubmit(b, ()=> once("proj:"+p.id, async ()=>{
+  onSubmit(b, ()=> projOnce(p.id, async ()=>{
     if (!roleGate(can.closeProject(p), "You can't close this project.")) return;
     /* Review item 7: a retry whose earlier try already reached the server (lastOp) is recognised BEFORE the job pre-check, so a
        job changed since then can't refuse it (pjWrite then finds lastOp and writes nothing). */
@@ -139,7 +139,7 @@ function projBillingForm(p){
       <div class="hint">Can be changed while nothing is invoiced yet (invoices come in a later step).</div></div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" data-online data-pjbillsave>Save</button></div></form>`);
   showModal(b);
-  onSubmit(b, ()=> once("proj:"+p.id, async ()=>{
+  onSubmit(b, ()=> projOnce(p.id, async ()=>{
     if (!roleGate(can.billProject(p), "Only the owner or the accountant can change the billing choice.")) return;
     const v = b.billing.value; if (!Object.hasOwn(PROJ_BILLING, v)){ fieldErr(b.billing, "Choose how the project is invoiced."); return; }
     if (v===cur0 && !b._tried){ closeOverlay(); return; }
@@ -172,7 +172,7 @@ function projReopenForm(p){
     ${disp?`<div class="hint" data-pjrehint>The owner is told (a notice and a mark on the project until they tap “Seen”).</div>`:""}
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" data-online data-pjreopensave>Reopen</button></div></form>`);
   showModal(b);
-  onSubmit(b, ()=> once("proj:"+p.id, async ()=>{
+  onSubmit(b, ()=> projOnce(p.id, async ()=>{
     if (!roleGate(can.reopenProject(p), "Only the owner or a dispatcher can reopen this project.")) return;
     const reason = b.r.value.trim(); if (!reason){ fieldErr(b.r, "Write why the project is reopened."); return; }
     const op = pzFormOp(b), who = me(), at = now(), role = S.role;
@@ -199,7 +199,7 @@ function projReopenForm(p){
 }
 const PJ_SEEN_OP = new Map();
 async function projSeenReopen(p){
-  return once("proj:"+(p&&p.id), async ()=>{
+  return projOnce(p&&p.id, async ()=>{
     if (!roleGate(!!p && S.role==="owner" && projReopenMark(p), "Only the owner marks a reopen as seen.")) return;
     if (needSignal()) return;
     const k = p.id+"|"+(S.userId||""), op = PJ_SEEN_OP.get(k) || uid("op"); PJ_SEEN_OP.set(k, op);
@@ -225,7 +225,7 @@ function projInactiveForm(p, on){
     <div class="field"><label for="pjInR">Reason *</label><textarea id="pjInR" name="r" maxlength="400"></textarea><div class="hint">Office only. Not shown to technicians. Saved to the Audit log.</div></div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" data-online data-pjinsave>${on?"Make inactive":"Reactivate"}</button></div></form>`);
   showModal(b);
-  onSubmit(b, ()=> once("proj:"+p.id, async ()=>{
+  onSubmit(b, ()=> projOnce(p.id, async ()=>{
     if (!roleGate(can.inactiveProject(p), projViewOnly(p) ? PROJ_VIEW_ONLY : "You can't change this project.")) return;
     const reason = b.r.value.trim(); if (!reason){ fieldErr(b.r, "Write the reason."); return; }
     const op = pzFormOp(b), who = me(), at = now();
@@ -251,8 +251,9 @@ const pjMvSrcOk = j=>{ if (!j.projectId) return true; const s = projectById(j.pr
    editable by this person (can.editJob: team scope — a named supervisor outside their teams may not; Solo: own jobs) and not
    closed, the source project editable (an inactive source is fine — D9; a closed one: reopen it first). */
 const pjMvMay = j=> !!j && !!S.userId && !isClosed(j) && can.createJob() && can.editJob(j) && pjMvSrcOk(j);
-/* A Solo-made project is a target only for Solo (their own — can.editProject), never for a company job (owner decision). */
-const pjMvTgtOk = q=> isSolo() || !projBySolo(q);
+/* A Solo-made project is a target only for Solo (their own — can.editProject), never for a company job (owner decision). Same
+   rule as projSoloAddOk: only a project with NO team can count as Solo-made (owner decision, joint re-review W4). */
+const pjMvTgtOk = q=> isSolo() || !!q.teamId || !projBySolo(q);
 const pjMvTargets = j=> objList(S.projects).filter(q=> q.id!==j.projectId && projVisible(q) && can.editProject(q) && projEditable(q) && pjMvTgtOk(q))
   .sort((a,b)=>String(a.name||"").localeCompare(String(b.name||"")));
 /* The job page button and the project page row button are shown only when a move is possible (D8: not while an office cancel

@@ -30,6 +30,23 @@ const puMay = p=> !!p && can.editProject(p) && projEditable(p) && can.createJob(
    read the units already sent and save the follow-ups (no new unit writes). Everything else of puMay still applies. */
 const puMayKept = p=> !!p && can.editProject(p) && !projEditable(p) && can.createJob() && projSoloAddOk(p);
 const puKeptOnly = p=> !!p && !puMay(p) && puMayKept(p) && !!puKept(p.id);
+/* Joint re-review W3 (owner decision): a kept batch of a project this person can still SEE but no longer has the rights on (view
+   only, left the team, Solo-made, role changed): a simple message and ONLY "Forget it" — no read-first, no follow-ups, no writes.
+   (A project this person can no longer see has no page, so its kept batch just stays on this phone.) */
+const puLostOnly = p=> !!p && !puMay(p) && !puMayKept(p) && projVisible(p) && !!puKept(p.id);
+function puLostForm(p){
+  const pid = p.id;
+  const b = el(`<div data-pulost="${esc(pid)}">${modalHead("Unfinished units save — "+(p.name||"(no name)"))}
+    <div class="callout bad" data-pulostmsg>${icon("lock","sm")}<div><b>You no longer have the rights to add units to this project.</b> An earlier save of units for it was not finished on this phone, and it can't be continued. Check the project's job list to see which units were created. Press “Forget it” to drop the unfinished save from this phone.</div></div>
+    <div class="mf"><button type="button" class="btn primary" data-puforget>Forget it</button></div></div>`);
+  showModal(b);
+  $("[data-puforget]", b).addEventListener("click", async ()=>{
+    if (ACTIVE_KEYS.has("proj:"+pid)){ toast(PROJ_BUSY, "bad"); return; }
+    if (!(await confirmBox("Forget the unfinished save?", "Units of this save may still reach the server. Check the project's job list.", "Forget", true))) return;
+    if (ACTIVE_KEYS.has("proj:"+pid)){ toast(PROJ_BUSY, "bad"); return; }
+    puKeep(pid, null); if (b.isConnected) b.closest(".overlay")?.remove(); render();
+  });
+}
 const puNoNewWhy = p=> p && p.status==="closed" ? "closed" : "inactive";
 const puRefuse = p=> projViewOnly(p) ? PROJ_VIEW_ONLY : p && can.editProject(p) && !projSoloAddOk(p) ? PROJ_SOLO_ONLY : "You can't add units to this project.";
 const puKeep = (pid, st)=>{ try{ if (st) localStorage.setItem(puKey(pid), JSON.stringify(st)); else localStorage.removeItem(puKey(pid)); }catch(e){} };
@@ -55,16 +72,20 @@ function openUnitsForm(pid){
   const p = projectById(pid);
   /* noNew (W2): a kept batch of a closed / inactive project — read-first + follow-ups only, never a new unit write. */
   let noNew = puKeptOnly(p);
+  if (puLostOnly(p)){ puLostForm(p); return; }
   if (!roleGate(puMay(p) || noNew, puRefuse(p))) return;
   const kept = puKept(pid);
   const soloMe = isSolo() ? me() : null;
   const pickT = soloMe ? [soloMe] : calTechs();
   const techOpt = (sel, list)=> (soloMe ? "" : `<option value="" ${!sel?"selected":""}>Unassigned</option>`)+list.map(u=>`<option value="${esc(u.id)}" ${sel===u.id?"selected":""}>${esc(techOptLabel(u))}</option>`).join("");
   const sups = supCandidates();
+  /* Review S1: the kept-batch text on step 0 follows the mode ("Finish" mode never says "Try again"). */
+  const keptTxt = nn=> nn ? "This project is closed or inactive, so no new units can be created. On the next step, “Finish” saves the missing follow-up steps of the units already sent."
+    : "Press “Try again” to create only the missing units — nothing is created twice.";
   const tomorrow = ()=>{ const d = new Date(); d.setDate(d.getDate()+1); d.setHours(9,0,0,0); return d.toISOString(); };
   const b = el(`<form data-online data-unitsform="${esc(p.id)}">${modalHead("Add units — "+(p.name||"(no name)"), "One job per unit. Every unit is checked like a single job; if one unit fails, nothing is saved.")}
     <div class="fstep" data-title="Units, who and when"><div class="stack">
-      ${kept?`<div class="callout warn" data-pukept>${icon("alert","sm")}<div><b>An earlier save of these units was not finished on this phone.</b> Some units may already be on the server. Press “Try again” to create only the missing units — nothing is created twice. <button type="button" class="btn sm" data-puforget>Forget it</button></div></div>`:""}
+      ${kept?`<div class="callout warn" data-pukept>${icon("alert","sm")}<div><b>An earlier save of these units was not finished on this phone.</b> Some units may already be on the server. <span data-pukepttxt>${esc(keptTxt(noNew))}</span> <button type="button" class="btn sm" data-puforget>Forget it</button></div></div>`:""}
       <div class="grid g2">
         <div class="field"><label for="puMode">Units</label><select id="puMode" name="mode"><option value="num">Numbered (Unit 1, Unit 2…)</option><option value="list">A typed list (one per line)</option></select></div>
         <div class="field" data-pumode="num"><label for="puCount">How many units *</label><input id="puCount" name="count" type="number" min="1" max="${PU_MAX}" step="1" value="10"></div>
@@ -311,6 +332,7 @@ function openUnitsForm(pid){
   /* W2: the project is closed / inactive — say so in simple words, with "Forget it" next to the text (the save button is "Finish"). */
   function drawNoNew(){
     const box = $("[data-punonew]", b); if (!box) return;
+    const kt = $("[data-pukepttxt]", b); if (kt) kt.textContent = keptTxt(noNew);
     if (!noNew){ box.innerHTML = ""; return; }
     const why = puNoNewWhy(projectById(S0.pid)), dis = saving ? "disabled" : "";
     box.innerHTML = `<div class="callout bad" data-punonewmsg>${icon("lock","sm")}<div><b>This project is ${why}, so no new units can be added.</b> Press “Finish” to check the units already sent and to save their missing follow-up steps (timeline entry, notices, audit line). Units that were not created will not be created. Press “Forget it” to drop this unfinished save. <button type="button" class="btn sm" data-puforget ${dis}>Forget it</button></div></div>`;
@@ -398,17 +420,36 @@ function openUnitsForm(pid){
   function holdAll(){ held = held || new Map(); $$("input,select,textarea,[data-puaddtech],[data-tkdel],[data-purecalc],[data-puforget]", b).forEach(x=>{ if (!held.has(x)) held.set(x, x.disabled); x.disabled = true; }); }
   /* W1: the save takes the project's lock (once "proj:"+pid), like Close / Inactive / Reopen / Billing (12c-project-actions.js),
      so they can't run at the same moment as an Add units save on this phone. */
-  onSubmit(b, ()=> once("proj:"+S0.pid, async ()=>{ saving = true; held = null;
+  onSubmit(b, ()=> projOnce(S0.pid, async ()=>{ saving = true; held = null;
     /* Only redraws the "Locked" box (and disables "Forget it"): holdAll() in saveUnits is the real lock of every input. */
     if (frozen) lockAll();
     try{ await saveUnits(); } finally { saving = false;
     if (b.isConnected){ if (frozen) lockAll(); else if (held) held.forEach((d, x)=>{ x.disabled = d; }); } held = null; } }));
+  /* Joint re-review W5: close only this form's own window (and a box stacked on it) — never a window opened after Cancel.
+     Returns false when this form was already closed. */
+  const closeOwn = ()=>{ const ov = b.closest(".overlay"); if (!ov || !ov.isConnected) return false;
+    const kids = Array.from($("#overlays").children), k = kids.indexOf(ov);
+    (k<0 ? [ov] : kids.slice(k)).forEach(c=>{ if (c._cancel){ try{ c._cancel(); }catch(e){ console.error(e); } } c.remove(); }); return true; };
+  /* Joint re-review W2: the mode after a stop (closed / inactive meanwhile → "Finish"; open again → "Try again"); rights lost
+     (W3) → this form closes and the "Forget it" only window opens. */
+  const modeOf = p=> frozen && !puMay(p) && puMayKept(p);
+  function reMode(){
+    if (!b.isConnected || !frozen) return;
+    const p = projectById(S0.pid);
+    if (puLostOnly(p)){ closeOwn(); puLostForm(p); return; }
+    const nn = modeOf(p); if (nn!==noNew){ noNew = nn; drawStatus(); }
+  }
   async function saveUnits(){
     const p0 = projectById(S0.pid);
     /* W2: closed / inactive since the form opened (live sync): a kept (frozen) batch finishes only (no new unit writes). */
-    noNew = !puMay(p0) && frozen && puMayKept(p0);
-    if (!roleGate(puMay(p0) || noNew, puRefuse(p0))) return;
-    if (frozen) drawStatus(); /* the "Finish" button and the closed / inactive box follow noNew */
+    const nn = modeOf(p0);
+    if (!puMay(p0) && !nn){ toast(puRefuse(p0), "bad"); if (closeOwn()) render(); return; }
+    /* Joint re-review W2: the mode changed since the form was drawn ("Finish" ↔ "Try again"): redraw it in the new mode and
+       write nothing — the person presses again after reading it. "Finish" never writes a unit. */
+    if (nn!==noNew){ noNew = nn; drawStatus();
+      toast(nn ? `This project is ${puNoNewWhy(p0)} now, so no new units can be added — nothing was saved. Press “Finish” to save the follow-up steps of the units already sent, or “Forget it”.`
+        : "This project is open again — nothing was saved. Check the units and press “Try again”.", "bad");
+      return; }
     if (!frozen){
       if (!built){ if (!buildRows()) return; drawRows(); }
       else $$("[data-purow]", b).forEach(readRow);
@@ -436,7 +477,10 @@ function openUnitsForm(pid){
       : !customerById(S0.cust) ? "The project's paying customer was not found. Check the project first — no units were created." : "";
     const finish = async noCheck=>{
       const allDone = rows.every(r=>r.created), fuOk = await followUps();
-      if (allDone && fuOk){ puKeep(S0.pid, null); b._cids = {}; closeOverlay(); toast(`${rows.length} job(s) created in the project.`); if (S.view.projectId===S0.pid) render(); else openProject(S0.pid); return true; }
+      if (allDone && fuOk){ puKeep(S0.pid, null); b._cids = {}; const open = closeOwn(); toast(`${rows.length} job(s) created in the project.`);
+        /* W5: move to the project page only if this form was still open (another window opened after Cancel stays). */
+        if (open){ if (S.view.projectId===S0.pid) render(); else openProject(S0.pid); } else if (S.view.projectId===S0.pid && !S.view.jobId) render();
+        return true; }
       if (frozen) keep();
       const keepChk = new Map(rows.map(r=>[r, r.chk])); drawRows();
       if (noCheck) rows.forEach(r=>{ if (!r.created) r.chk = keepChk.get(r); }); else checkAll();
@@ -457,7 +501,7 @@ function openUnitsForm(pid){
     const pr = await projFresh();
     if (pr.unknown){ createUnknown("projects/"+S0.pid, pr.unknown); if (frozen) await finish(); return; }
     const stop = projStop(pr.fp);
-    if (stop){ toast(stop.replace("no units were created", frozen ? "no more units were created" : "no units were created"), "bad"); if (frozen) await finish(); return; }
+    if (stop){ toast(stop.replace("no units were created", frozen ? "no more units were created" : "no units were created"), "bad"); if (frozen){ await finish(); reMode(); } return; }
     /* Fresh schedule data (company rules, teams, the people involved, every job) — then every missing unit is checked. */
     const pre = frozen ? rows : rows.map(r=>Object.assign(r, {job:null}));
     const people = new Set(); pre.forEach(r=>{ const m = r.job || jobOf(r, built, techs); if (m.technicianId) people.add(m.technicianId); if (m.supervisorId) people.add(m.supervisorId); });
@@ -526,7 +570,8 @@ function openUnitsForm(pid){
     }
     const ok = await finish();
     const nDone = rows.filter(r=>r.created).length;
-    if (halt){ if (!ok) toast(`${halt} ${nDone} of ${rows.length} unit(s) created.`, "bad"); }
+    /* Review S2: the count comes before "Close the form and start again". */
+    if (halt){ if (!ok){ const h0 = halt.replace(/ Close the form and start again\.$/, ""); toast(`${h0} ${nDone} of ${rows.length} unit(s) created.${h0!==halt ? " Close the form and start again." : ""}`, "bad"); } reMode(); }
     else if (!ok && refused && refusedWas) toast(`The server refused ${refused.ref} (row ${refused.i+1}). An earlier try of this unit may still have reached the server. ${nDone} of ${rows.length} unit(s) created. Press Try again once to check it (nothing is created twice); if it is refused again, check your access to this project, or ask the owner.`, "bad");
     else if (!ok && refused) toast(`The server refused ${refused.ref} (row ${refused.i+1}) — it was NOT created. ${nDone} of ${rows.length} unit(s) created. Don't keep pressing Try again: the server will refuse it the same way. Check your access to this project, or ask the owner.`, "bad");
     else if (!ok && rows.some(r=>!r.created)) toast(`${nDone} of ${rows.length} unit(s) created. The rest were NOT created yet — press Try again (nothing is created twice).`, "bad");

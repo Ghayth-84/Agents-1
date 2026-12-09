@@ -374,6 +374,20 @@ const ftext = (p, sel) => safe(p, s => (document.querySelector('#overlays ' + s)
     g6.tx = { t: await toasts(p), j: (await dbJob(p, 'sx1')).projectId || null }; await closeAll(p);
     check(`${vn} G6 owner: a forced move into a Solo user's project is refused (on the screen, and in the job write on fresh data); nothing saved`,
       /Solo user's project/.test(g6.t) && g6.j === null && /Solo user's project/.test(g6.tx.t) && g6.tx.j === null, g6);
+    // G6b (re-review W4, owner decision): the Solo-only rule is for projects with NO team. A TEAM project whose creator record is
+    // missing (pXt) or whose creator is now Solo (pXs) is a normal move target for the owner.
+    await addProj(p, 'pXt', PROJ('Team, creator gone', { createdById: 'u_gone' }));
+    await addProj(p, 'pXs', PROJ('Team, creator Solo', { createdById: 'u_solo' }));
+    await addJob(p, 'sx2', JOB('JOB-7202')); await addJob(p, 'sx3', JOB('JOB-7203'));
+    const g6b = {};
+    for (const [jid, pid] of [['sx2', 'pXt'], ['sx3', 'pXs']]) {
+      await safe(p, id => jobMoveForm(jobById(id)), jid); await W(p, 300); await clearToasts(p);
+      g6b[pid] = { offered: await safe(p, id => [...document.querySelectorAll('#overlays form[data-pjmove] select[name=to] option')].some(o => o.value === id), pid) };
+      await typeIn(p, 'form[data-pjmove]', 'to', pid); await submit(p, 'form[data-pjmove]', 1000);
+      g6b[pid].j = (await dbJob(p, jid)).projectId || null; g6b[pid].t = await toasts(p); await closeAll(p);
+    }
+    check(`${vn} G6b (re-review W4) owner: a TEAM project whose creator is missing / now Solo is offered as a move target and the move saves (no Solo message)`,
+      ['pXt', 'pXs'].every(k => g6b[k].offered && g6b[k].j === k && !/Solo user/.test(g6b[k].t)), g6b);
     // G7 (owner decision): Solo moves their own job between their own projects
     await addJob(p, 'so1', JOB('JOB-7211', { technicianId: 'u_solo', teamId: null, projectId: 'pS' }));
     await as(p, 'u_solo'); await page(p, 'pS');
@@ -487,13 +501,33 @@ const ftext = (p, sel) => safe(p, s => (document.querySelector('#overlays ' + s)
         f.requestSubmit(); await sleep(200);
         const busy = ACTIVE_KEYS.has('proj:pZu');
         closeOverlay(); projCloseForm(projectById('pZu')); await sleep(200);
+        document.querySelectorAll('.toast').forEach(t => t.remove());
         const cf = document.querySelector('#overlays [data-pjclose]'); if (cf) cf.requestSubmit();
+        await sleep(150);
+        const t = [...document.querySelectorAll('.toast')].map(x => x.textContent).join(' | ');
         await sleep(3000);
-        return { busy, cf: !!cf, status: ((await db.doc('projects/pZu').get()).data() || {}).status, n: (await db.collection('jobs').get()).docs.filter(x => x.data().projectId === 'pZu').length };
+        return { busy, cf: !!cf, t, cfOpen: !!cf && cf.isConnected, unitsGone: !document.querySelector('#overlays [data-unitsform]'), status: ((await db.doc('projects/pZu').get()).data() || {}).status, n: (await db.collection('jobs').get()).docs.filter(x => x.data().projectId === 'pZu').length };
       } finally { MemDB.prototype.doc = orig; } });
     await closeAll(p);
-    check(`${vn} X1 (W1) Close pressed on the same phone while an Add units save runs: the save holds the project lock, the Close is ignored (project stays open), both units created`,
-      x1 && x1.busy && x1.cf && x1.status === 'open' && x1.n === 2, x1);
+    check(`${vn} X1 (W1, re-review W1/W5) Close pressed on the same phone while an Add units save runs: the save holds the project lock, the Close is refused WITH a message ("Another change to this project is still running on this phone"), the project stays open, both units created, and the Close form is still open after the units save ended`,
+      x1 && x1.busy && x1.cf && /Another change to this project is still running on this phone — wait a moment and try again/.test(x1.t) && x1.cfOpen && x1.unitsGone && x1.status === 'open' && x1.n === 2, x1);
+    // X2 (re-review W1): the other way round — the project lock is held (a Close / Inactive save running on this phone): "Create N
+    // job(s)" in Add units says so and writes nothing.
+    await addProj(p, 'pZ2', PROJ('Lock test 2'));
+    await page(p, 'pZ2');
+    const x2 = await safe(p, async () => { const sleep = ms => new Promise(r => setTimeout(r, ms)), ch = n => n.dispatchEvent(new Event('change', { bubbles: true }));
+      openUnitsForm('pZ2'); await sleep(300);
+      const f = document.querySelector('#overlays [data-unitsform]');
+      f.count.value = '2'; ch(f.count); f.requiredTrade.value = 'hvac'; ch(f.requiredTrade);
+      const d = new Date(); d.setDate(d.getDate() + 46); d.setHours(9, 0, 0, 0); f.start.value = toLocalInput(d.toISOString()); ch(f.start);
+      document.querySelectorAll('.toast').forEach(t => t.remove());
+      ACTIVE_KEYS.add('proj:pZ2');
+      try { f.requestSubmit(); await sleep(1500); } finally { ACTIVE_KEYS.delete('proj:pZ2'); }
+      return { t: [...document.querySelectorAll('.toast')].map(x => x.textContent).join(' | '), open: f.isConnected, btn: !f.querySelector('[data-pusave]').disabled,
+        n: (await db.collection('jobs').get()).docs.filter(x => x.data().projectId === 'pZ2').length }; });
+    await closeAll(p);
+    check(`${vn} X2 (re-review W1) Add units pressed while the project lock is held on this phone: the message is shown, nothing written, the form stays open with its button usable`,
+      x2 && /Another change to this project is still running on this phone/.test(x2.t) && x2.open && x2.btn && x2.n === 0, x2);
     const errs = log.filter(l => /pageerror|TypeError|ReferenceError/.test(l));
     check(`${vn} no page errors`, !errs.length, errs.slice(0, 5));
     await ctx.close();
