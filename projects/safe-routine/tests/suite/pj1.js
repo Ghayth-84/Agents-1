@@ -27,6 +27,7 @@ const palProj = (p, q) => safe(p, x => { openPalette(); const i = document.query
   let g = ''; const out = []; [...document.querySelectorAll('#palRes > *')].forEach(n => { if (n.classList.contains('grp')) g = n.textContent; else if (g === 'Projects' && n.classList.contains('it')) out.push(n.textContent.replace(/\s+/g, ' ').trim()); });
   const img = !!document.querySelector('#palRes img[src="x"]'); closeOverlay(); return { items: out, img }; }, q);
 const editForm = async (p, id) => { await safe(p, x => { while (document.querySelector('#overlays').children.length) closeOverlay(); openProject(x); }, id); await W(p, 250); await clearToasts(p); await p.click('#edProj'); await W(p, 300); };
+const closeAll = p => safe(p, () => { while (document.querySelector('#overlays').children.length) closeOverlay(); });
 const setTeam = (p, v) => safe(p, x => { document.querySelector('#pjTeam').value = x; }, v);
 const ROLES = { u_owner: 'owner', u_dispatch: 'dispatcher', u_super: 'supervisor', u_solo: 'solo', u_acct: 'accountant', u_tech1: 'technician', u_tech2: 'technician', u_appr: 'technician', u_handy: 'technician' };
 // The first 4 phone tabs before round P1 (pz1 A13 checks "paused" is not among them; this checks nothing moved).
@@ -257,10 +258,13 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     // manages a team still sees it, so "No team" is allowed now (the interim guard does not fire); then put back.
     await as(p, 'u_super'); await editForm(p, 'pj1'); await setTeam(p, ''); await p.click(SAVE); await W(p, 600);
     const h1t = await toasts(p); const h1d = await projDoc(p, 'pj1'); const h1v = await safe(p, () => projVisible(projectById('pj1')));
-    await editForm(p, 'pj1'); await setTeam(p, 't_north'); await p.click(SAVE); await W(p, 600);
-    const h1b = await projDoc(p, 'pj1');
-    check(`${vn} H1 Team Leader may set "No team" (still sees it under the unassigned rule), and set the team back`,
-      /Project saved/.test(h1t) && h1d && h1d.teamId === null && h1v === true && h1b && h1b.teamId === 't_north', { h1t, teamId: h1d && h1d.teamId, h1v, back: h1b && h1b.teamId });
+    // "Seeing is not editing" (owner decision, Dec 2026): now a no-team project made by the owner — this Team Leader (manages
+    // North crew only) still sees it but may no longer edit it; the dispatcher (manages every team) sets the team back.
+    const h1ro = await safe(p, () => { openProject('pj1'); return { page: !!document.querySelector('#main [data-projpage="pj1"]'), ed: !!document.querySelector('#edProj'), add: !!document.querySelector('#pjAddJob') }; });
+    await as(p, 'u_dispatch'); await editForm(p, 'pj1'); await setTeam(p, 't_north'); await p.click(SAVE); await W(p, 600);
+    const h1b = await projDoc(p, 'pj1'); await as(p, 'u_super');
+    check(`${vn} H1 Team Leader may set "No team" (still sees it under the unassigned rule, read only now: no Edit / Add job); the dispatcher of every team sets the team back`,
+      /Project saved/.test(h1t) && h1d && h1d.teamId === null && h1v === true && h1ro.page && !h1ro.ed && !h1ro.add && h1b && h1b.teamId === 't_north', { h1t, teamId: h1d && h1d.teamId, h1v, h1ro, back: h1b && h1b.teamId });
     // the interim guard (projTeamLosesMe) still works where the rule hides a no-team project: the db copy says a SOLO user made
     // it (a Solo no-team project stays theirs) while the local copy says the owner did → refused inside the save transaction
     // (on the new North project d — no jobs, so only the team decides who sees it)
@@ -328,12 +332,26 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     }, rule);
     const mT = await matrix('team'), mO = await matrix('office');
     // order of each cell: pjn (owner's) pjc (Team Leader's) pjs (Solo's) pjm (creator missing); V = sees, E = may edit
-    const wantT = { u_owner: 'VE VE VE VE', u_acct: 'V- V- V- V-', u_dispatch: 'VE VE -- --', u_super: 'VE VE -- --', u_super0: '-- VE -- --', u_solo: '-- -- VE --', u_tech1: '-- -- -- --' };
-    const wantO = Object.assign({}, wantT, { u_super0: 'VE VE -- --' });
-    check(`${vn} I1 rule "team" (default: owner + team dispatchers / Team Leaders): a Team Leader / dispatcher with a team sees and edits a no-team project; one managing NO team only their own; Solo-made stays Solo's; a project whose creator record is missing fails closed (W4: owner + accountant only); owner, accountant (read) always; technician never`,
+    // "Seeing is not editing" (owner decision, Dec 2026): a no-team project is READ ONLY (V) for a dispatcher / Team Leader who
+    // sees it through the rule; edit (VE) only for the owner, its creator, and a dispatcher / Team Leader of EVERY team
+    // (u_dispatch manages all three teams; u_super only North crew).
+    const wantT = { u_owner: 'VE VE VE VE', u_acct: 'V- V- V- V-', u_dispatch: 'VE VE -- --', u_super: 'V- VE -- --', u_super0: '-- VE -- --', u_solo: '-- -- VE --', u_tech1: '-- -- -- --' };
+    const wantO = Object.assign({}, wantT, { u_super0: 'V- VE -- --' });
+    check(`${vn} I1 rule "team" (default: owner + team dispatchers / Team Leaders): a Team Leader with a team SEES a no-team project but may edit only their own (read only otherwise); the dispatcher of every team edits it; one managing NO team only their own; Solo-made stays Solo's; a project whose creator record is missing fails closed (W4: owner + accountant only); owner, accountant (read) always; technician never`,
       JSON.stringify(mT) === JSON.stringify(wantT), { got: mT, want: wantT });
-    check(`${vn} I2 rule "office" (everyone in the office): a Team Leader managing no team sees and edits a no-team project too; Solo-made still Solo's; technician never`,
+    check(`${vn} I2 rule "office" (everyone in the office): a Team Leader managing no team sees a no-team project too, read only (edits only their own); Solo-made still Solo's; technician never`,
       JSON.stringify(mO) === JSON.stringify(wantO), { got: mO, want: wantO });
+    // the dispatcher of every team loses one team (Electrical crew) → no longer "every team": read only on the owner's no-team
+    // project; the creator keeps edit; with no team at all in use nobody is "of every team"
+    const mAll = await safe(p, () => { const keepU = S.userId, el = S.teams.find(t => t.id === 't_elec'), keepM = el.managerIds.slice(), keepT = S.teams, out = {};
+      try {
+        setUser('u_dispatch', true); el.managerIds = []; out.lost = (projVisible(projectById('pjn')) ? 'V' : '-') + (can.editProject(projectById('pjn')) ? 'E' : '-');
+        el.managerIds = keepM.slice(); out.back = (can.editProject(projectById('pjn')) ? 'E' : '-');
+        S.teams = []; out.noTeams = projManagesAll();
+      } finally { S.teams = keepT; el.managerIds = keepM; setUser(keepU, true); }
+      return out; });
+    check(`${vn} I2b dispatcher missing one team → read only (V-) on a no-team project; all teams again → edit; no team in use → nobody counts as "of every team"`,
+      mAll && mAll.lost === 'V-' && mAll.back === 'E' && mAll.noTeams === false, mAll);
     // the list follows the same rule (UI): Team Leader managing NO team, rule "team" → pjn not listed; rule "office" → listed
     const listRule = async rule => { let r;
       try {
@@ -344,6 +362,55 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     const lT = await listRule('team'), lO = await listRule('office');
     check(`${vn} I3 Projects list, Team Leader managing no team: rule "team" → only their own no-team project; rule "office" → the owner's no-team project too (never the Solo one)`,
       Array.isArray(lT) && lT.includes('pjc') && !lT.includes('pjn') && !lT.includes('pjs') && Array.isArray(lO) && lO.includes('pjc') && lO.includes('pjn') && !lO.includes('pjs') && !lT.includes('pjm') && !lO.includes('pjm'), { lT, lO });
+    // UI (rule "team"): the North crew Team Leader opens the owner's no-team project pjn — read only: no Edit, no Add job;
+    // their own pjc: Edit + Add job. The dispatcher of every team: Edit + Add job on pjn.
+    const pageBtns = async (u, id) => { await as(p, u); return safe(p, x => { openProject(x); const w = document.querySelector('#main [data-projpage]'); return { page: w?.dataset.projpage, ed: !!document.querySelector('#edProj'), add: !!document.querySelector('#pjAddJob') }; }, id); };
+    const i4 = { supN: await pageBtns('u_super', 'pjn'), supC: await pageBtns('u_super', 'pjc'), disN: await pageBtns('u_dispatch', 'pjn'), ownN: await pageBtns('u_owner', 'pjn') };
+    check(`${vn} I4 project page: read-only Team Leader on the owner's no-team project sees it with NO Edit and NO Add job; Edit + Add job on their own no-team project, for the dispatcher of every team and the owner`,
+      i4.supN.page === 'pjn' && !i4.supN.ed && !i4.supN.add && i4.supC.page === 'pjc' && i4.supC.ed && i4.supC.add && i4.disN.ed && i4.disN.add && i4.ownN.ed && i4.ownN.add, i4);
+    // the job form's project list: only projects the person may edit (pjn is NOT offered to the read-only Team Leader)
+    const pick = async u => { await as(p, u); return safe(p, () => { openJobForm(); const f = [...document.querySelectorAll('#overlays form')].pop(); const o = f.projectId ? [...f.projectId.options].map(x => x.value).filter(Boolean) : []; closeOverlay(); return o; }); };
+    const i5 = { sup: await pick('u_super'), dis: await pick('u_dispatch') };
+    check(`${vn} I5 job form project list: read-only Team Leader gets pj1 + own pjc, NOT the owner's no-team pjn (nor Solo / missing-creator ones); the dispatcher of every team gets pjn too`,
+      Array.isArray(i5.sup) && i5.sup.includes('pj1') && i5.sup.includes('pjc') && !i5.sup.includes('pjn') && !i5.sup.includes('pjs') && !i5.sup.includes('pjm') && Array.isArray(i5.dis) && i5.dis.includes('pjn') && i5.dis.includes('pjc'), i5);
+    // forced: the read-only Team Leader opens Edit by a direct call and saves → refused, nothing written
+    await as(p, 'u_super'); await clearToasts(p);
+    await safe(p, () => { openProject('pjn'); projectForm(projectById('pjn')); }); await W(p, 300);
+    await p.fill('#pjName', 'Forced rename'); await p.click(SAVE); await W(p, 800);
+    const i6 = { t: await toasts(p), name: (await projDoc(p, 'pjn'))?.name };
+    await closeAll(p);
+    check(`${vn} I6 forced Edit (direct call) by the read-only Team Leader: refused ("You can only view this project"), nothing written`,
+      /You can only view this project/.test(i6.t) && i6.name === 'No-team pjn', i6);
+    // forced in the save transaction: the local copy says this Team Leader created pjn, the database copy says the owner → refused
+    await clearToasts(p); await safe(p, () => { projectById('pjn').createdById = 'u_super'; openProject('pjn'); }); await W(p, 200);
+    await safe(p, () => projectForm(projectById('pjn'))); await W(p, 300);
+    await p.fill('#pjName', 'Forced rename 2'); await p.click(SAVE); await W(p, 800);
+    const i7 = { t: await toasts(p), name: (await projDoc(p, 'pjn'))?.name };
+    await closeAll(p); await safe(p, () => { projectById('pjn').createdById = 'u_owner'; });
+    check(`${vn} I7 forced through a stale local copy (local: creator = this Team Leader; database: the owner): refused in the save transaction ("You can only view this project"), nothing written`,
+      /You can only view this project/.test(i7.t) && i7.name === 'No-team pjn', i7);
+    // forced from the job form: pjn put into the project list by hand → "Choose an open project you can add jobs to.", no job
+    const jobsN = async () => (await safe(p, async () => (await db.collection('jobs').get()).docs.filter(d => d.data().projectId === 'pjn').length));
+    await clearToasts(p); await safe(p, () => openJobForm()); await W(p, 400);
+    await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); f.projKind.value = 'project'; f.projKind.dispatchEvent(new Event('change'));
+      f.projectId.appendChild(Object.assign(document.createElement('option'), { value: 'pjn', textContent: 'pjn' })); f.projectId.value = 'pjn'; f.projectId.dispatchEvent(new Event('change'));
+      f.siteAddress.value = '5 Forced St, London, ON'; const d = new Date(); d.setDate(d.getDate() + 20); d.setHours(10, 0, 0, 0); f.scheduledAt.value = toLocalInput(d.toISOString()); f.requestSubmit(); });
+    await W(p, 1500);
+    const i8 = { t: await toasts(p), err: await safe(p, () => [...document.querySelectorAll('#overlays .ferr, #overlays [role=alert], #overlays .field .err')].map(x => x.textContent).join(' | ')), n: await jobsN() };
+    await closeAll(p);
+    // and the fresh re-read right before the job write: allowed locally (local copy: creator = this Team Leader), database says
+    // the owner → refused with the view-only message, no job
+    await clearToasts(p); await safe(p, () => { projectById('pjn').createdById = 'u_super'; openJobForm(); }); await W(p, 400);
+    await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); f.projKind.value = 'project'; f.projKind.dispatchEvent(new Event('change')); f.projectId.value = 'pjn'; f.projectId.dispatchEvent(new Event('change'));
+      f.siteAddress.value = '6 Forced St, London, ON'; const d = new Date(); d.setDate(d.getDate() + 21); d.setHours(10, 0, 0, 0); f.scheduledAt.value = toLocalInput(d.toISOString()); f.requestSubmit(); });
+    await W(p, 2000);
+    const i9 = { t: await toasts(p), n: await jobsN() };
+    await closeAll(p); await safe(p, () => { const x = projectById('pjn'); if (x) x.createdById = 'u_owner'; });
+    check(`${vn} I8 forced from the job form (pjn added to the project list by hand): refused ("Choose an open project you can add jobs to."), no job`,
+      /Choose an open project you can add jobs to/.test(String(i8.t) + ' ' + String(i8.err)) && i8.n === 0, i8);
+    check(`${vn} I9 fresh read of the project right before the job write (local copy allowed it, database copy is view only): refused ("You can only view this project"), no job`,
+      /You can only view this project/.test(i9.t) && i9.n === 0, i9);
+    await as(p, 'u_owner');
     await safe(p, () => { ['pjn', 'pjc', 'pjs', 'pjm'].forEach(id => delete db.cols.projects[id]); S.projects = S.projects.filter(x => !['pjn', 'pjc', 'pjs', 'pjm'].includes(x.id)); setUser('u_owner', true); });
     const errs = log.filter(l => /pageerror|TypeError|ReferenceError/.test(l));
     check(`${vn} no page errors`, !errs.length, errs.slice(0, 5));

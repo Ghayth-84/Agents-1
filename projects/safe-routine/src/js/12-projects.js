@@ -16,7 +16,7 @@ const PROJ_OFFICE = ["owner","dispatcher","supervisor"];
 const projSeeRole = ()=> PROJ_OFFICE.includes(S.role) || isSolo() || S.role==="accountant";
 /* Q1 (owner approved): owner, dispatcher, Team Leader (role key "supervisor"); Solo for own projects. No "manager" role yet. */
 can.createProject = ()=> PROJ_OFFICE.includes(S.role) || isSolo();
-/* In the teams this person manages (team scope, like jobInTeamScope): a project of one of their teams. A project with NO team
+/* SEEING only (editing: projEditScope below). In the teams this person manages (team scope, like jobInTeamScope): a project of one of their teams. A project with NO team
    (owner decision, Dec 2026): the person who created it, plus whoever the company rule "Who sees unassigned jobs" lets see an
    unassigned job with no team (unassignedInScope — the same rule as jobs with no technician). Round P2 (Claude's safe choice,
    owner question): a no-team project made by a Solo user stays that Solo user's own (Solo jobs are never in a team's scope).
@@ -30,7 +30,23 @@ function projInTeamScope(p){
   if (isSolo()) return mine;
   return false;
 }
-can.editProject = p=> !!p && can.createProject() && projInTeamScope(p);
+/* "Seeing is not editing" (owner decision, Dec 2026 — ROADMAP): a project with NO team is READ ONLY for the dispatchers / Team
+   Leaders who only see it through "Who sees unassigned jobs". Edit (name, paying customer, site, team, notes, adding a job) of a
+   no-team project: the owner, the person who created it, and a dispatcher / Team Leader who manages EVERY team in use (at least
+   one). Solo: own projects. Team projects: unchanged (the teams this person manages). projInTeamScope stays the rule for SEEING. */
+const projManagesAll = ()=>{ const all = teamList(); if (!all.length || !S.userId) return false; const mine = new Set(managedTeams(S.userId).map(t=>t.id)); return all.every(t=>mine.has(t.id)); };
+function projEditScope(p){
+  if (!p) return false;
+  if (S.role==="owner") return true;
+  const mine = !!S.userId && p.createdById===S.userId;
+  if (S.role==="dispatcher" || S.role==="supervisor") return p.teamId ? managedTeams(S.userId).some(t=>t.id===p.teamId) : (mine || (!projBySolo(p) && projManagesAll()));
+  if (isSolo()) return mine;
+  return false;
+}
+can.editProject = p=> !!p && can.createProject() && projEditScope(p);
+/* A no-team project this person sees but may not change (shown when a save is refused). */
+const PROJ_VIEW_ONLY = "You can only view this project: it has no team, so only the owner, the person who created it, or a dispatcher / Team Leader of every team can change it or add jobs to it. Nothing was saved.";
+const projViewOnly = p=> !!p && !p.teamId && projVisible(p) && !can.editProject(p);
 /* Edit only while the project is open and active (close / reopen / inactive are round P4). */
 const projEditable = p=> !!p && p.status!=="closed" && p.active!==false;
 const projJobs = p=> objList(S.jobs).filter(j=>j.projectId===p.id);
@@ -200,7 +216,7 @@ function projectForm(p){
   const custName = id=> customerById(id)?.name || id || "—";
   const teamName = id=> id ? (objList(S.teams).find(t=>t.id===id)?.name || id) : "no team";
   onSubmit(b, async ()=>{
-    if (!roleGate(p ? can.editProject(p) : can.createProject(), "Your role can't change this project.")) return;
+    if (!roleGate(p ? can.editProject(p) : can.createProject(), projViewOnly(p) ? PROJ_VIEW_ONLY : "Your role can't change this project.")) return;
     const name = b.name.value.trim(); if (!name){ fieldErr(b.name, "Give the project a name."); return; }
     const customerId = hasJobs ? p.customerId : b.cust.value;
     if (!customerId || !customerById(customerId)){ fieldErr(b.cust, "Choose the paying customer."); return; }
@@ -233,7 +249,7 @@ function projectForm(p){
     }
     const r = await projTx(p.id, cur=>{
       const fresh = Object.assign({}, cur, {id:p.id});
-      if (!can.editProject(fresh)) return {stop:"This project is no longer in your teams — nothing was saved."};
+      if (!can.editProject(fresh)) return {stop:projViewOnly(fresh) ? PROJ_VIEW_ONLY : "This project is no longer in your teams — nothing was saved."};
       if (!projEditable(fresh)) return {stop:"This project was closed or made inactive meanwhile — nothing was saved."};
       if (keys.includes("teamId") && projTeamLosesMe(fresh, teamId)) return {stop:PROJ_TEAM_LOSE};
       if (keys.includes("customerId") && (freshJobs || projJobs(p).length)) return {stop:"The paying customer can't be changed once the project has jobs — nothing was saved."};

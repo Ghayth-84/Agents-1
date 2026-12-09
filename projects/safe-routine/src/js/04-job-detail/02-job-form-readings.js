@@ -179,6 +179,8 @@ function openJobForm(j, pre){
     if (!$("[data-projtried]", b)) f.projKind.closest(".field").appendChild(el(`<div class="hint" data-projtried>Locked: a save was already tried with this choice (it may still reach the server).</div>`));
   };
   f.projKind?.addEventListener("change", applyProj); f.projectId?.addEventListener("change", applyProj);
+  /* S1: the "typed address is kept" hint goes once the person edits the address. */
+  f.siteAddress.addEventListener("input", ()=> $("[data-projaddr]", b)?.remove());
   f.tpl?.addEventListener("change", ()=>{ const k = f.tpl.value; if (k && Object.hasOwn(TASK_TEMPLATES, k)) f.tasks.value = TASK_TEMPLATES[k].join("\n"); });
   fillEquip(); warn();
   const preFixed = [];
@@ -216,13 +218,21 @@ function openJobForm(j, pre){
     let customerId = f.customerId.value;
     /* W1: an existing project job keeps the project's paying customer — checked here, not only by the locked select. */
     if (editing && j.projectId && customerId!==(j.customerId||"")){ fieldErr(f.customerId, "This job is part of a project: the customer is the project's paying customer and can't be changed here. Nothing was saved."); return; }
+    /* W1 (P2 re-review): a create tried before (not an id kept after a Discard) may have arrived late. It is read FIRST: if it is
+       there, it is this form's job — the project checks below must not refuse it (the job exists; only its follow-up steps are
+       left), else a retry stays stuck for good. "No" / unknown: as before (read again right before the write). */
+    const jcE = !editing && b._cids?.job?.tried && !b._cids.job.loose ? formCid(b, "job", "job") : null;
+    const preChk = jcE ? await createCheck("jobs/"+jcE.id) : null;
+    if (preChk?.state==="unknown"){ createUnknown("jobs/"+jcE.id, preChk); return; }
+    const stored = preChk?.state==="yes" ? (preChk.data||{}) : null;
     /* Projects P2: part of a project — an open + active project this person may edit; the customer is its paying customer. */
     const inProj = !editing && f.projKind?.value==="project";
     const proj = inProj ? projectById(f.projectId.value) : null;
     if (inProj){
-      if (!proj || !can.editProject(proj) || !projEditable(proj)){ fieldErr(f.projectId, "Choose an open project you can add jobs to."); return; }
-      customerId = proj.customerId;
-      if (!customerById(customerId)){ fieldErr(f.projectId, "The project's paying customer was not found. Check the project first."); return; }
+      if (!stored && (!proj || !can.editProject(proj) || !projEditable(proj))){ fieldErr(f.projectId, "Choose an open project you can add jobs to."); return; }
+      /* The stored job of this project keeps its own customer (never taken for "another customer"). */
+      customerId = stored && (stored.projectId||"")===f.projectId.value ? stored.customerId : proj ? proj.customerId : stored.customerId;
+      if (!stored && !customerById(customerId)){ fieldErr(f.projectId, "The project's paying customer was not found. Check the project first."); return; }
     }
     const siteAddress = f.siteAddress.value.trim();
     if (!customerId && !f.customerId.disabled){ fieldErr(f.customerId, "Choose a customer."); return; }
@@ -246,7 +256,7 @@ function openJobForm(j, pre){
       requiredTrade:f.requiredTrade.value, jobType:f.jobType.value, priority:f.priority.value, equipmentId:f.equipmentId.value||null,
       durationMin:Number(f.durationMin.value), requiredLicence:f.requiredLicence.value, supervisorId:f.supervisorId.value||null, supervisionType:f.supervisionType.value||null, firstActivation:f.firstActivation.checked, g3Task:g3TaskOk(f.g3Task.value) ? f.g3Task.value : null};
     /* Projects P2: flat optional fields (verifyWrite / MemDB update are shallow). Only on project jobs. */
-    if (inProj) Object.assign(all, {projectId:proj.id});
+    if (inProj) Object.assign(all, {projectId:proj ? proj.id : f.projectId.value});
     if (inProj || PJF.length) ["unitLabel","residentName","residentPhone"].forEach(k=>{ all[k] = String(f[k].value||"").trim() || null; });
     if (!Number.isInteger(all.durationMin) || all.durationMin<CAL_SNAP || all.durationMin>1440){ fieldErr(f.durationMin, "Choose the length of the job."); return; }
     if (!LIC_NEED.includes(all.requiredLicence)) all.requiredLicence = "G3";
@@ -394,26 +404,30 @@ function openJobForm(j, pre){
     all.tz = "America/Toronto";
     /* One job id per form (kept across retries and in the draft). A retry first reads that id: if the earlier try arrived
        late, it is that job (same JOB number) — nothing is written again and the follow-up steps below run once. */
-    const JOB_CMP = ["siteAddress","scheduledAt","technicianId","requiredTrade","jobType","priority","equipmentId","durationMin","requiredLicence","supervisorId","supervisionType","firstActivation","g3Task","projectId","unitLabel","residentName","residentPhone"];
+    const JOB_CMP = ["siteAddress","scheduledAt","technicianId","requiredTrade","jobType","priority","equipmentId","durationMin","requiredLicence","supervisorId","supervisionType","firstActivation","g3Task","projectId","unitLabel","residentName","residentPhone"]
+      /* W1 (b): a form with no project choice never had these fields — a stored project job is not "changed" by them. */
+      .filter(k=> !!f.projKind || !["projectId","unitLabel","residentName","residentPhone"].includes(k));
     let jc = formCid(b, "job", "job");
     let job = null, ghost = false;
     if (jc.tried){
-      const chk = await createCheck("jobs/"+jc.id);
+      /* W1: the job found by the first read (above) is used as is; "not there" is read again (it may have arrived meanwhile). */
+      const chk = stored && jc===jcE ? preChk : await createCheck("jobs/"+jc.id);
       if (chk.state==="unknown"){ createUnknown("jobs/"+jc.id, chk); return; }
       /* W2: an id kept after a Discard (loose) whose job differs (another customer or other content) is not this form's job:
          a new id is made and this job is written. */
       if (chk.state==="yes" && jc.loose && ((chk.data||{}).customerId!==all.customerId || lateDiff(all, chk.data||{}, JOB_CMP).length)){ delete b._cids.job; jc = formCid(b, "job", "job"); }
-      else if (chk.state==="yes" && ((chk.data||{}).projectId||null)!==(all.projectId||null)){
+      else if (chk.state==="yes" && f.projKind && ((chk.data||{}).projectId||null)!==(all.projectId||null)){
         /* W2: the earlier try arrived as another kind of job (single job / another project): it stays that kind. The form is set
-           back to the stored choice and locked; nothing is written and nothing typed is lost. */
+           back to the stored choice and locked; nothing is written. The typed values stay in the form; S2: unit label / resident
+           typed for a project are hidden when it is set back to a single job (a single job has none) — the message says so.
+           W1: a form with no project choice (f.projKind missing) is never "set back": its stored job is accepted below. */
         const sj = chk.data||{};
-        if (f.projKind){
-          f.projKind.disabled = false; f.projectId.disabled = false;
-          f.projKind.value = sj.projectId ? "project" : "";
-          if (sj.projectId && ![...f.projectId.options].some(o=>o.value===sj.projectId)) f.projectId.appendChild(el(`<option value="${esc(sj.projectId)}">${esc(projectById(sj.projectId)?.name||sj.projectId)}</option>`));
-          f.projectId.value = sj.projectId || ""; applyProj(); projTriedLock();
-        }
-        fieldErr(f.projKind || f.customerId, `An earlier try already created ${sj.refNumber||"this job"} ${sj.projectId ? `as part of the project ${projectById(sj.projectId)?.name||sj.projectId}` : "as a single job"}. That can't be changed now — the form was set back to it. Nothing was saved. Check the form and press Create job again.`);
+        const pjTyped = !sj.projectId && f.unitLabel && ["unitLabel","residentName","residentPhone"].some(k=>String(f[k].value||"").trim());
+        f.projKind.disabled = false; f.projectId.disabled = false;
+        f.projKind.value = sj.projectId ? "project" : "";
+        if (sj.projectId && ![...f.projectId.options].some(o=>o.value===sj.projectId)) f.projectId.appendChild(el(`<option value="${esc(sj.projectId)}">${esc(projectById(sj.projectId)?.name||sj.projectId)}</option>`));
+        f.projectId.value = sj.projectId || ""; applyProj(); projTriedLock();
+        fieldErr(f.projKind, `An earlier try already created ${sj.refNumber||"this job"} ${sj.projectId ? `as part of the project ${projectById(sj.projectId)?.name||sj.projectId}` : "as a single job"}. That can't be changed now — the form was set back to it. Nothing was saved.${pjTyped ? " The unit label / resident you typed can't go on a single job and will not be saved." : ""} Check the form and press Create job again.`);
         return;
       }
       else if (chk.state==="yes"){ job = Object.assign({}, chk.data||{}); writeNote(true, null, "jobs/"+jc.id);
@@ -433,7 +447,7 @@ function openJobForm(j, pre){
         if (pc.state==="unknown"){ createUnknown("projects/"+proj.id, pc); return; }
         const fp = pc.state==="yes" ? Object.assign({}, pc.data||{}, {id:proj.id}) : null;
         if (fp){ const loc = projectById(proj.id); if (loc){ Object.keys(loc).forEach(k=>{ if (k!=="id") delete loc[k]; }); Object.assign(loc, fp); } }
-        if (!fp || !projEditable(fp) || !can.editProject(fp) || !projVisible(fp)){ toast("This project was closed, made inactive, removed or moved out of your teams meanwhile — the job was not created.", "bad"); return; }
+        if (!fp || !projEditable(fp) || !can.editProject(fp) || !projVisible(fp)){ toast(projEditable(fp) && projViewOnly(fp) ? PROJ_VIEW_ONLY : "This project was closed, made inactive, removed or moved out of your teams meanwhile — the job was not created.", "bad"); return; }
         if (fp.customerId!==all.customerId){ toast("The project's paying customer was changed meanwhile — the job was not created. Close the form and start again.", "bad"); return; }
       }
       /* The number tried before is reused when still free (never a second JOB number for the same job). */
@@ -442,7 +456,8 @@ function openJobForm(j, pre){
       job = Object.assign({refNumber:ref, status:"assigned", leakTest:{status:"not_set"}, createdAt:now(), createdBy:me()?.name||ROLE_LABELS[S.role]}, all);
       { const tasks = parseTasks(f.tasks.value, "office"); if (tasks.length) job.tasks = tasks; }
       const wr = await writeDocR("jobs/"+id, job); jc.tried = true;
-      if (!wr.ok){ projTriedLock(); b._draft?.touch(); return; }
+      /* W2 (re-review): locked only when this try may still arrive (timed out / result unknown) — never after a hard refusal. */
+      if (!wr.ok){ if (!wr.hard) projTriedLock(); b._draft?.touch(); return; }
     }
     if (!jobById(id)) S.jobs.push(Object.assign({id}, job)); S.jobSub[id] = S.jobSub[id] || emptySub();
     await logEvent(id, "created", {note:job.technicianId?`Assigned to ${userById(job.technicianId)?.name}`:"Waiting for a technician"});
