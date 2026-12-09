@@ -5203,7 +5203,8 @@ function openJobForm(j, pre){
     /* D1: no link from a new non-gas job to a red-tagged appliance (red tags re-read first). */
     if (all.equipmentId && !gasRules({requiredTrade:all.requiredTrade})){ if (!(await freshHazards({noRender:true}))) return; if (eqTagRefused(all)) return; }
     /* A-2: the job's team = the technician's team (kept later when unassigned). Times are the device's local time in Ontario. */
-    if (!(await schedOk(checkInput(all, {jobId:null, fromTechId:null, teamId:null})))) return;
+    /* A stored job (a late create of this form, read above) is this job: never counted as a clash with itself. */
+    if (!(await schedOk(checkInput(all, {jobId:stored ? jcE.id : null, fromTechId:null, teamId:null})))) return;
     /* Unassigned: the creator's team when they manage exactly one team (so it shows in that team's tray), else none. */
     all.teamId = all.technicianId ? jobTeamFor({}, all.technicianId) : (managedTeams(S.userId).length===1 ? managedTeams(S.userId)[0].id : null);
     all.tz = "America/Toronto";

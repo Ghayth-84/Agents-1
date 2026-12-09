@@ -376,6 +376,38 @@ const UNIT = 'Suite Q-17', RN = 'Zora Testresident', RP = '519-555-0987', ADDR =
     check(`${vn} L2 (W2) after the refusal the form is switched to a single job and saved: one single job (no projectId / unit / resident)`,
       l2.length === 1 && !('projectId' in l2[0]) && !('residentPhone' in l2[0]), l2);
     await closeAll(p);
+    // ======================= M. Late create + company rule "Time overlaps for one technician" = Block =======================
+    // The stored job (this form's late create) is this job: the retry's overlap check must not count it as a clash with itself.
+    const MADDR = '44 Overlap Late St, London, ON';
+    const keepCR = await safe(p, async () => { const s = await db.doc('app/config').get(); return JSON.stringify(s.exists ? (s.data() || {}).companyRules ?? null : null); });
+    let m1;
+    try {
+      await safe(p, async () => { const s = await db.doc('app/config').get(); const cr = Object.assign({}, (s.exists && (s.data() || {}).companyRules) || {}, { overlap: 'block' });
+        await db.doc('app/config').update({ companyRules: cr }); S.config.companyRules = cr; });
+      await as(p, 'u_owner'); await safe(p, () => openJobForm()); await W(p, 500); await clearToasts(p);
+      await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); f.customerId.value = 'c4'; f.customerId.dispatchEvent(new Event('change')); });
+      await fillJob(p, { addr: MADDR, days: 20, hour: 7, tech: 'u_tech1' });
+      await safe(p, () => { [...document.querySelectorAll('#overlays form')].pop().notes.value = 'Late note M'; });
+      const mn0 = new Set((await notes(p)).map(n => n.id));
+      try { await slow(p, '^jobs/[^/]+$', 2500); await submit(p, 2600); await W(p, 1500); }
+      finally { await slow(p, null, 0); }
+      const mj = async () => (await allJobs(p)).filter(j => j.siteAddress === MADDR);
+      const m0 = { n: (await mj()).length, open: await safe(p, () => !!document.querySelector('#overlays form')), rule: await safe(p, () => companyRules().overlap) };
+      await clearToasts(p); await submit(p, 2500);
+      const js = await mj(), jid = (js[0] || {}).id;
+      m1 = { m0, t: await toasts(p), n: js.length, tech: (js[0] || {}).technicianId, formOpen: await safe(p, () => !!document.querySelector('#overlays form')),
+        err: await safe(p, () => [...document.querySelectorAll('#overlays .err, #overlays [class*=err]')].map(e => e.textContent).join(' | ')),
+        created: await safe(p, async id => (await db.collection('jobs/' + id + '/events').get()).docs.filter(d => d.data().type === 'created').length, jid),
+        notice: (await notes(p)).filter(n => !mn0.has(n.id) && n.jobId === jid && n.toUser === 'u_tech1').length,
+        note: await safe(p, async id => (await db.collection('jobs/' + id + '/notes').get()).docs.filter(d => d.data().text === 'Late note M').length, jid) };
+    } finally {
+      await safe(p, async k => { const cr = JSON.parse(k); await db.doc('app/config').update({ companyRules: cr }); S.config.companyRules = cr; }, keepCR);
+      await closeAll(p);
+    }
+    const mBack = await safe(p, async () => ((await db.doc('app/config').get()).data() || {}).companyRules ?? null);
+    check(`${vn} M1 overlap rule = Block, job with a technician created late: the retry accepts the stored job (no "Overlap" with itself) — ONE job, "created" once, one technician notice, the note once; company rule restored`,
+      m1 && m1.m0.n === 1 && m1.m0.open && m1.m0.rule === 'block' && !/Overlap/.test(m1.t + ' ' + (m1.err || '')) && /created/.test(m1.t) && m1.n === 1 && m1.tech === 'u_tech1'
+      && m1.created === 1 && m1.notice === 1 && m1.note === 1 && !m1.formOpen && JSON.stringify(mBack) === keepCR, { m1, mBack, keepCR });
     const errs = log.filter(l => /pageerror|TypeError|ReferenceError/.test(l));
     check(`${vn} no page errors`, !errs.length, errs.slice(0, 5));
     await ctx.close();

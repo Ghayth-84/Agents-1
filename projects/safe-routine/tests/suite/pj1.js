@@ -352,6 +352,19 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
       return out; });
     check(`${vn} I2b dispatcher missing one team → read only (V-) on a no-team project; all teams again → edit; no team in use → nobody counts as "of every team"`,
       mAll && mAll.lost === 'V-' && mAll.back === 'E' && mAll.noTeams === false, mAll);
+    // a team set "not in use" (active:false — teamList() leaves it out) does not count: the dispatcher who manages every team IN
+    // USE but not the unused one still counts as "of every team" (edit on the owner's no-team project); back in use → read only
+    const mOff = await safe(p, () => { const keepU = S.userId, mt = S.teams.find(t => t.id === 't_maint'), keepM = mt.managerIds.slice(), keepA = mt.active, out = {};
+      try {
+        setUser('u_dispatch', true); mt.managerIds = keepM.filter(x => x !== 'u_dispatch'); mt.active = false;
+        out.unused = { inList: teamList().some(t => t.id === 't_maint'), all: projManagesAll(), e: can.editProject(projectById('pjn')) ? 'E' : '-' };
+        mt.active = true;
+        out.inUse = { inList: teamList().some(t => t.id === 't_maint'), all: projManagesAll(), e: can.editProject(projectById('pjn')) ? 'E' : '-' };
+      } finally { mt.managerIds = keepM; mt.active = keepA; setUser(keepU, true); }
+      out.restored = { m: mt.managerIds.join(), a: mt.active };
+      return out; });
+    check(`${vn} I2c a team "not in use" (not managed by the dispatcher) is left out: the dispatcher still counts as "of every team" (edit on an office-made no-team project); the team back in use → no edit`,
+      mOff && mOff.unused.inList === false && mOff.unused.all === true && mOff.unused.e === 'E' && mOff.inUse.inList === true && mOff.inUse.all === false && mOff.inUse.e === '-' && mOff.restored.a === true && /u_dispatch/.test(mOff.restored.m), mOff);
     // the list follows the same rule (UI): Team Leader managing NO team, rule "team" → pjn not listed; rule "office" → listed
     const listRule = async rule => { let r;
       try {
