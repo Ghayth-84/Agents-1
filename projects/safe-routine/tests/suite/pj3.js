@@ -658,6 +658,11 @@ const formOpen = p => safe(p, () => !!document.querySelector('#overlays [data-un
     check(`${vn} L3 (W2/W4) "Finish" on the inactive project: "Forget it" disabled while it runs (click ignored) and the project lock held; no new unit written; one audit line (11 units); the toast says no new units can be added`,
       l3 && l3.forgetOff && l3.lock && !l3.confirm && l3.after && l3.open && !l3.lockAfter && l3b.n === 11 && l3b.au.length === 1 && lAu0 === 1 && /11 unit\(s\) added/.test(l3b.au[0].what)
       && /This project is inactive, so no new units can be added\. 11 of 13 unit\(s\) were created\. Their follow-up steps are saved/.test(l3b.t), { l3, n: l3b.n, au: l3b.au.length, lAu0, t: l3b.t });
+    // L2c (fix round 3): "Finish" mode wording — the step-0 kept text gives the real reason ("inactive", not "closed or inactive",
+    // like the step-1 box); the step-1 box and the Finish toast say "remove the unfinished save from this phone" (no "drop").
+    check(`${vn} L2c (fix round 3) "Finish" mode: step-0 text "This project is inactive, so no new units can be created"; the box and the Finish toast say "Forget it" removes the unfinished save from this phone`,
+      l2f && /This project is inactive, so no new units can be created/.test(l2f.kt) && !/closed or inactive/.test(l2f.kt)
+      && /Press “Forget it” to remove the unfinished save from this phone\./.test(l2f.msg) && /press “Forget it” to remove the unfinished save from this phone\./.test(l3b.t) && !/\bdrop\b/.test(l2f.msg + l3b.t), { kt: l2f && l2f.kt, msg: l2f && l2f.msg, t: l3b.t });
     // L5 (re-review W2): the mode is the one the form was drawn in. The project becomes active again (live sync) while the form shows
     // "Finish": pressing "Finish" redraws it as "Try again (2 unit(s) left)" and writes NOTHING. Made inactive again: pressing
     // "Try again" redraws "Finish" and writes nothing.
@@ -712,6 +717,37 @@ const formOpen = p => safe(p, () => !!document.querySelector('#overlays [data-un
     check(`${vn} L6b (re-review W3) the project page shows "Unfinished units save" (no "Add units"); it opens the same window (not the units form), nothing read or written; "Forget it" drops the kept batch and the button`,
       l6p.btn && !l6p.add && l6p.win && !l6p.form && l6p.n === 1 && l6p.au === l6au0 && l6p.after.kept === null && !l6p.after.win && !l6p.after.btn, { l6p, l6au0 });
     await closeAll(p);
+    // L8 (fix round 3, review :504): a frozen "Try again" batch (the first write timed out, then landed) — the project is closed on
+    // the server only (this phone still thinks it is open). "Try again": the fresh read stops before any new unit write, and the
+    // form is redrawn in "Finish" mode (reMode after the stop). Nothing new written.
+    await addProj(p, 'puLp', PROJ('Pre-write stop project'));
+    await openUnits(p, 'puLp'); await clearToasts(p);
+    await setUnits(p, { count: 2, prefix: 'LP', trade: 'hvac', days: 43, hour: 9, dur: 30, techs: [{ id: '' }] }); await next(p);
+    try { await slow(p, '^jobs/[^/]+$', 2500); await save(p, 2600); }
+    finally { await slow(p, null, 0); }
+    await W(p, 1500); // the slowed first write lands now
+    const l8 = { pre: { n: (await pjJobs(p, 'puLp')).length, btn: await safe(p, () => document.querySelector('#overlays [data-unitsform] [data-pusave]').textContent.trim()) } };
+    await safe(p, async () => { await db.doc('projects/puLp').update({ status: 'closed' }); }); await clearToasts(p);
+    await save(p, 2000);
+    Object.assign(l8, { n: (await pjJobs(p, 'puLp')).length, t: await toasts(p), local: await safe(p, () => projectById('puLp').status),
+      btn: await safe(p, () => { const x = document.querySelector('#overlays [data-unitsform] [data-pusave]'); return x && x.textContent.trim(); }),
+      msg: await safe(p, () => !!document.querySelector('#overlays [data-unitsform] [data-punonewmsg]')) });
+    check(`${vn} L8 (fix round 3) frozen "Try again", project closed on the server only: the press stops before any new write ("no more units were created") and the form is redrawn as "Finish" with the "no new units" box`,
+      l8.pre.n === 1 && /^Try again/.test(l8.pre.btn) && l8.n === 1 && l8.local === 'closed' && /no more units were created/.test(l8.t) && l8.btn === 'Finish' && l8.msg, l8);
+    // L7 (fix round 3, review W :446): the same kept batch; the project is open again but has become a no-team Solo-made project
+    // (rights lost) BEFORE the press. Pressing the button: the Solo message, the form closes and the "Forget it" only window opens
+    // (as after a mid-batch stop); the kept batch stays; nothing read-first, nothing written.
+    await safe(p, async () => { const x = { status: 'open', teamId: null, createdById: 'u_solo' }; await db.doc('projects/puLp').update(x); Object.assign(projectById('puLp'), x); });
+    const l7au0 = (await audits(p)).filter(a => a.projectId === 'puLp').length; await clearToasts(p);
+    await save(p, 1500);
+    const l7 = { n: (await pjJobs(p, 'puLp')).length, au: (await audits(p)).filter(a => a.projectId === 'puLp').length, t: await toasts(p), form: await formOpen(p),
+      kept: await safe(p, () => !!lsGet(puKey('puLp'))), lock: await safe(p, () => ACTIVE_KEYS.has('proj:puLp')),
+      win: await safe(p, () => { const w = document.querySelector('#overlays [data-pulost]'); return w && { msg: (w.querySelector('[data-pulostmsg]') || {}).textContent || '', btns: [...w.querySelectorAll('button')].filter(x => !x.hasAttribute('data-close')).map(x => x.textContent.trim()) }; }),
+      ov: await safe(p, () => document.querySelector('#overlays').children.length) };
+    check(`${vn} L7 (fix round 3) rights lost BEFORE pressing save on a kept batch: the Solo message, the form closes and the "Forget it" only window opens ("remove the unfinished save from this phone"); the batch is kept; nothing written`,
+      /Only the Solo user who made this project/.test(l7.t) && !l7.form && l7.kept && l7.lock === false && l7.win && /You no longer have the rights to add units to this project/.test(l7.win.msg)
+      && /Press “Forget it” to remove the unfinished save from this phone\./.test(l7.win.msg) && JSON.stringify(l7.win.btns) === '["Forget it"]' && l7.ov === 1 && l7.n === 1 && l7.au === l7au0, { l7, l7au0 });
+    await closeAll(p); await safe(p, () => puKeep('puLp', null));
     // ======================= I. Solo: own project, every unit is theirs =======================
     await addProj(p, 'puS', PROJ('Solo units', { teamId: null, createdById: 'u_solo' }));
     await as(p, 'u_solo');

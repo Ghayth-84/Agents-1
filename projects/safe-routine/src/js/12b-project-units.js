@@ -37,7 +37,7 @@ const puLostOnly = p=> !!p && !puMay(p) && !puMayKept(p) && projVisible(p) && !!
 function puLostForm(p){
   const pid = p.id;
   const b = el(`<div data-pulost="${esc(pid)}">${modalHead("Unfinished units save — "+(p.name||"(no name)"))}
-    <div class="callout bad" data-pulostmsg>${icon("lock","sm")}<div><b>You no longer have the rights to add units to this project.</b> An earlier save of units for it was not finished on this phone, and it can't be continued. Check the project's job list to see which units were created. Press “Forget it” to drop the unfinished save from this phone.</div></div>
+    <div class="callout bad" data-pulostmsg>${icon("lock","sm")}<div><b>You no longer have the rights to add units to this project.</b> An earlier save of units for it was not finished on this phone, and it can't be continued. Check the project's job list to see which units were created. Press “Forget it” to remove the unfinished save from this phone.</div></div>
     <div class="mf"><button type="button" class="btn primary" data-puforget>Forget it</button></div></div>`);
   showModal(b);
   $("[data-puforget]", b).addEventListener("click", async ()=>{
@@ -80,7 +80,8 @@ function openUnitsForm(pid){
   const techOpt = (sel, list)=> (soloMe ? "" : `<option value="" ${!sel?"selected":""}>Unassigned</option>`)+list.map(u=>`<option value="${esc(u.id)}" ${sel===u.id?"selected":""}>${esc(techOptLabel(u))}</option>`).join("");
   const sups = supCandidates();
   /* Review S1: the kept-batch text on step 0 follows the mode ("Finish" mode never says "Try again"). */
-  const keptTxt = nn=> nn ? "This project is closed or inactive, so no new units can be created. On the next step, “Finish” saves the missing follow-up steps of the units already sent."
+  /* Fix round 3: the real reason (closed / inactive), as in the step-1 box. */
+  const keptTxt = nn=> nn ? `This project is ${puNoNewWhy(projectById(pid))}, so no new units can be created. On the next step, “Finish” saves the missing follow-up steps of the units already sent.`
     : "Press “Try again” to create only the missing units — nothing is created twice.";
   const tomorrow = ()=>{ const d = new Date(); d.setDate(d.getDate()+1); d.setHours(9,0,0,0); return d.toISOString(); };
   const b = el(`<form data-online data-unitsform="${esc(p.id)}">${modalHead("Add units — "+(p.name||"(no name)"), "One job per unit. Every unit is checked like a single job; if one unit fails, nothing is saved.")}
@@ -335,7 +336,7 @@ function openUnitsForm(pid){
     const kt = $("[data-pukepttxt]", b); if (kt) kt.textContent = keptTxt(noNew);
     if (!noNew){ box.innerHTML = ""; return; }
     const why = puNoNewWhy(projectById(S0.pid)), dis = saving ? "disabled" : "";
-    box.innerHTML = `<div class="callout bad" data-punonewmsg>${icon("lock","sm")}<div><b>This project is ${why}, so no new units can be added.</b> Press “Finish” to check the units already sent and to save their missing follow-up steps (timeline entry, notices, audit line). Units that were not created will not be created. Press “Forget it” to drop this unfinished save. <button type="button" class="btn sm" data-puforget ${dis}>Forget it</button></div></div>`;
+    box.innerHTML = `<div class="callout bad" data-punonewmsg>${icon("lock","sm")}<div><b>This project is ${why}, so no new units can be added.</b> Press “Finish” to check the units already sent and to save their missing follow-up steps (timeline entry, notices, audit line). Units that were not created will not be created. Press “Forget it” to remove the unfinished save from this phone. <button type="button" class="btn sm" data-puforget ${dis}>Forget it</button></div></div>`;
     bindForget();
   }
   const keep = ()=> puKeep(S0.pid, {v:1, pid:S0.pid, at:now(), s:built, techs, rows:rows.map(r=>({i:r.i, cid:r.cid, ref:r.ref||null, tried:!!r.tried, created:!!r.created, job:r.job, fu:r.fu||{}, fuT:r.fuT||{}, au:!!r.au, auId:r.auId||null, auT:!!r.auT}))});
@@ -443,7 +444,8 @@ function openUnitsForm(pid){
     const p0 = projectById(S0.pid);
     /* W2: closed / inactive since the form opened (live sync): a kept (frozen) batch finishes only (no new unit writes). */
     const nn = modeOf(p0);
-    if (!puMay(p0) && !nn){ toast(puRefuse(p0), "bad"); if (closeOwn()) render(); return; }
+    /* Fix round 3: rights lost (W3) before the press — the "Forget it" only window opens, as after a mid-batch stop. */
+    if (!puMay(p0) && !nn){ toast(puRefuse(p0), "bad"); const lost = puLostOnly(p0); if (closeOwn()){ render(); if (lost) puLostForm(p0); } return; }
     /* Joint re-review W2: the mode changed since the form was drawn ("Finish" ↔ "Try again"): redraw it in the new mode and
        write nothing — the person presses again after reading it. "Finish" never writes a unit. */
     if (nn!==noNew){ noNew = nn; drawStatus();
@@ -494,7 +496,7 @@ function openUnitsForm(pid){
     if (noNew){
       const ok = await finish(true);
       if (!ok && b.isConnected){ const nDone = rows.filter(r=>r.created).length, fuLeft = rows.some(r=> r.created && !(r.fu?.ev && r.fu?.nt && r.fu?.sup && r.au));
-        toast(`This project is ${puNoNewWhy(projectById(S0.pid))}, so no new units can be added. ${nDone} of ${rows.length} unit(s) were created. ${fuLeft ? "Some follow-up steps (timeline / notices / audit line) couldn't be saved yet — press Finish again." : "Their follow-up steps are saved."} The units not created will not be created — press “Forget it” to drop them.`, "bad"); }
+        toast(`This project is ${puNoNewWhy(projectById(S0.pid))}, so no new units can be added. ${nDone} of ${rows.length} unit(s) were created. ${fuLeft ? "Some follow-up steps (timeline / notices / audit line) couldn't be saved yet — press Finish again." : "Their follow-up steps are saved."} The units not created will not be created — press “Forget it” to remove the unfinished save from this phone.`, "bad"); }
       return;
     }
     /* Fresh read of the project: open, active, still this person's to add jobs to, same paying customer. */

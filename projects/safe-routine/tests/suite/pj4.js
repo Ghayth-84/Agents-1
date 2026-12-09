@@ -388,6 +388,23 @@ const ftext = (p, sel) => safe(p, s => (document.querySelector('#overlays ' + s)
     }
     check(`${vn} G6b (re-review W4) owner: a TEAM project whose creator is missing / now Solo is offered as a move target and the move saves (no Solo message)`,
       ['pXt', 'pXs'].every(k => g6b[k].offered && g6b[k].j === k && !/Solo user/.test(g6b[k].t)), g6b);
+    // G6c (fix round 3, review 12c:256): a project with NO team whose creator record is missing counts as Solo-made (fails closed):
+    // not offered, a forced move is refused on the screen; and a project that becomes so on another device after it was chosen is
+    // refused in the job write on fresh data. Nothing saved.
+    await addProj(p, 'pX0', PROJ('No team, creator gone', { teamId: null, createdById: 'u_gone' }));
+    await addJob(p, 'sx4', JOB('JOB-7204'));
+    await safe(p, () => jobMoveForm(jobById('sx4'))); await W(p, 300); await clearToasts(p);
+    const g6c = { offered: await safe(p, () => [...document.querySelectorAll('#overlays form[data-pjmove] select[name=to] option')].some(o => o.value === 'pX0')) };
+    await safe(p, () => { const s = document.querySelector('#overlays form[data-pjmove] select[name=to]'); s.insertAdjacentHTML('beforeend', '<option value="pX0">x</option>'); s.value = 'pX0'; s.dispatchEvent(new Event('change', { bubbles: true })); });
+    await submit(p, 'form[data-pjmove]', 900);
+    g6c.t = await toasts(p); g6c.j = (await dbJob(p, 'sx4')).projectId || null; await closeAll(p);
+    await addProj(p, 'pX1', PROJ('Becomes no team, creator gone'));
+    await safe(p, () => jobMoveForm(jobById('sx4'))); await W(p, 300); await typeIn(p, 'form[data-pjmove]', 'to', 'pX1');
+    await srvUpd(p, 'projects/pX1', { createdById: 'u_gone', teamId: null }); await clearToasts(p);
+    await submit(p, 'form[data-pjmove]', 1000);
+    g6c.tx = { t: await toasts(p), j: (await dbJob(p, 'sx4')).projectId || null }; await closeAll(p);
+    check(`${vn} G6c (fix round 3) owner: a NO-team project whose creator record is missing is not offered, a forced move into it is refused, and one that becomes so on another device is refused in the job write; nothing saved`,
+      !g6c.offered && /Solo user's project/.test(g6c.t) && g6c.j === null && /Solo user's project/.test(g6c.tx.t) && g6c.tx.j === null, g6c);
     // G7 (owner decision): Solo moves their own job between their own projects
     await addJob(p, 'so1', JOB('JOB-7211', { technicianId: 'u_solo', teamId: null, projectId: 'pS' }));
     await as(p, 'u_solo'); await page(p, 'pS');
@@ -487,6 +504,7 @@ const ftext = (p, sel) => safe(p, s => (document.querySelector('#overlays ' + s)
     // ======================= X. Joint P3+P4 review (W1): Add units takes the project lock =======================
     // An Add units save holds once("proj:"+pid) like Close / Inactive: the office presses Cancel while the save runs (it keeps
     // running) and then "Close project" on the same phone — the Close is ignored (nothing closed), the units are created.
+    // (Fix round 3: the old "unitsGone" part was removed — the test closes the units form itself, so it was always true.)
     await as(p, 'u_owner');
     await addProj(p, 'pZu', PROJ('Lock test'));
     await page(p, 'pZu');
@@ -506,11 +524,11 @@ const ftext = (p, sel) => safe(p, s => (document.querySelector('#overlays ' + s)
         await sleep(150);
         const t = [...document.querySelectorAll('.toast')].map(x => x.textContent).join(' | ');
         await sleep(3000);
-        return { busy, cf: !!cf, t, cfOpen: !!cf && cf.isConnected, unitsGone: !document.querySelector('#overlays [data-unitsform]'), status: ((await db.doc('projects/pZu').get()).data() || {}).status, n: (await db.collection('jobs').get()).docs.filter(x => x.data().projectId === 'pZu').length };
+        return { busy, cf: !!cf, t, cfOpen: !!cf && cf.isConnected, status: ((await db.doc('projects/pZu').get()).data() || {}).status, n: (await db.collection('jobs').get()).docs.filter(x => x.data().projectId === 'pZu').length };
       } finally { MemDB.prototype.doc = orig; } });
     await closeAll(p);
     check(`${vn} X1 (W1, re-review W1/W5) Close pressed on the same phone while an Add units save runs: the save holds the project lock, the Close is refused WITH a message ("Another change to this project is still running on this phone"), the project stays open, both units created, and the Close form is still open after the units save ended`,
-      x1 && x1.busy && x1.cf && /Another change to this project is still running on this phone — wait a moment and try again/.test(x1.t) && x1.cfOpen && x1.unitsGone && x1.status === 'open' && x1.n === 2, x1);
+      x1 && x1.busy && x1.cf && /Another change to this project is still running on this phone — wait a moment and try again/.test(x1.t) && x1.cfOpen && x1.status === 'open' && x1.n === 2, x1);
     // X2 (re-review W1): the other way round — the project lock is held (a Close / Inactive save running on this phone): "Create N
     // job(s)" in Add units says so and writes nothing.
     await addProj(p, 'pZ2', PROJ('Lock test 2'));
