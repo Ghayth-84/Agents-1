@@ -202,6 +202,7 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     const retryId = (await allProj(p)).find(x => x.name === 'Retry test')?.id;
     check(`${vn} F1 Team Leader: sees projects of the teams they manage (pj1 + the new North project) and the no-team project (unassigned rule), not pj2 (Electrical crew); direct open of pj2 shows the list`,
       sv.map(r => r.id).sort().join() === [d.id, 'pj1', retryId].sort().join() && sv2.page === false && sv2.list === true, { sv, sv2 });
+    // sv3.team is the NEW project form (projectForm() with no project): "No team" is still offered on create (H1 checks Edit).
     check(`${vn} F2 Team Leader: may edit pj1 (own team); team choices = own teams only`, sv3.ed && sv3.team === ',t_north', sv3);
     await as(p, 'u_dispatch'); await safe(p, () => go('projects')); await W(p, 200); await chip(p, 'all');
     const dv = await rows(p);
@@ -254,21 +255,69 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     check(`${vn} G4 search palette, accountant: sees all projects (pj1 and pj2) and opens them read-only (no Edit)`,
       palC.items && palC.items.some(t => /Richmond Towers/.test(t)) && palC.items.some(t => /Oxford St townhomes/.test(t)) && accOpen.hit && accOpen.page === 'pj2' && !accOpen.ed, { palC, accOpen });
     // ======================= H. Team change guard (P1 review, interim), stop paths, XSS =======================
-    // P2 (owner decision): a project with no team follows "Who sees unassigned jobs" — with the default rule a Team Leader who
-    // manages a team still sees it, so "No team" is allowed now (the interim guard does not fire); then put back.
-    await as(p, 'u_super'); await editForm(p, 'pj1'); await setTeam(p, ''); await p.click(SAVE); await W(p, 600);
-    const h1t = await toasts(p); const h1d = await projDoc(p, 'pj1'); const h1v = await safe(p, () => projVisible(projectById('pj1')));
-    // "Seeing is not editing" (owner decision, Dec 2026): now a no-team project made by the owner — this Team Leader (manages
-    // North crew only) still sees it but may no longer edit it; the dispatcher (manages every team) sets the team back.
-    const h1ro = await safe(p, () => { openProject('pj1'); return { page: !!document.querySelector('#main [data-projpage="pj1"]'), ed: !!document.querySelector('#edProj'), add: !!document.querySelector('#pjAddJob') }; });
-    await as(p, 'u_dispatch'); await editForm(p, 'pj1'); await setTeam(p, 't_north'); await p.click(SAVE); await W(p, 600);
-    const h1b = await projDoc(p, 'pj1'); await as(p, 'u_super');
-    check(`${vn} H1 Team Leader may set "No team" (still sees it under the unassigned rule, read only now: no Edit / Add job); the dispatcher of every team sets the team back`,
-      /Project saved/.test(h1t) && h1d && h1d.teamId === null && h1v === true && h1ro.page && !h1ro.ed && !h1ro.add && h1b && h1b.teamId === 't_north', { h1t, teamId: h1d && h1d.teamId, h1v, h1ro, back: h1b && h1b.teamId });
+    // "Taking a project out of its team" (owner decision, Dec 2026 — ROADMAP): only the owner and a dispatcher / Team Leader who
+    // manages EVERY team in use may set an existing team project to "No team".
+    const teamOpts = () => safe(p, () => [...document.querySelectorAll('#overlays select[name=team] option')].map(o => o.value).join(','));
+    // (1) Team Leader managing one team (North crew): no "No team" option on the existing team project pj1, only own teams
+    await as(p, 'u_super'); await editForm(p, 'pj1'); const h1o = await teamOpts();
+    // forced by hand (the select value set to "" although there is no such option) → refused before any write
+    await setTeam(p, ''); await p.click(SAVE); await W(p, 600);
+    const h1t = await toasts(p); const h1d = await projDoc(p, 'pj1'); await closeAll(p);
+    check(`${vn} H1 Team Leader of one team: team select on an existing team project = own teams only (no "No team"); forced "No team" refused, nothing written`,
+      h1o === 't_north' && /can't take this project out of its team/.test(h1t) && !/Project saved/.test(h1t) && h1d && h1d.teamId === 't_north', { h1o, h1t, teamId: h1d && h1d.teamId });
+    // (2) forced through a stale copy: when the form opens the local copy says this Team Leader manages every team ("No team" is
+    // offered); the correct copy arrives before the save transaction reads the project → refused inside projTx, nothing written
+    let h1s;
+    try {
+      await clearToasts(p);
+      await safe(p, () => { window.__keepTM = S.teams.map(t => ({ id: t.id, m: idList(t.managerIds).slice() })); S.teams.forEach(t => { if (!idList(t.managerIds).includes('u_super')) t.managerIds = idList(t.managerIds).concat('u_super'); }); });
+      await editForm(p, 'pj1'); const so = await teamOpts(); await setTeam(p, '');
+      await safe(p, () => { const own = Object.hasOwn(db, 'doc'), od = db.doc; window.__dbDocOwn = own; window.__dbDoc = od;
+        db.doc = function (path) { const r = od.call(db, path);
+          if (path === 'projects/pj1' && r && typeof r.get === 'function') { const og = r.get; r.get = function () { // the correct team managers arrive first
+            window.__keepTM.forEach(k => { const t = S.teams.find(x => x.id === k.id); if (t) t.managerIds = k.m.slice(); }); return og.apply(this, arguments); }; }
+          return r; }; });
+      await p.click(SAVE); await W(p, 800);
+      h1s = { so, t: await toasts(p), d: (await projDoc(p, 'pj1'))?.teamId };
+    } finally {
+      await safe(p, () => { if (window.__dbDocOwn) db.doc = window.__dbDoc; else delete db.doc;
+        (window.__keepTM || []).forEach(k => { const t = S.teams.find(x => x.id === k.id); if (t) t.managerIds = k.m.slice(); }); delete window.__keepTM; });
+      await closeAll(p);
+    }
+    const h1m = await safe(p, () => S.teams.map(t => t.id + ':' + idList(t.managerIds).includes('u_super')).join());
+    check(`${vn} H1b forced through a stale copy ("No team" offered by a stale team list): refused inside the save transaction with the message, project unchanged; team managers restored`,
+      h1s && h1s.so === ',t_north,t_elec,t_maint' && /can't take this project out of its team/.test(h1s.t) && !/Project saved/.test(h1s.t) && h1s.d === 't_north' && h1m === 't_north:true,t_elec:false,t_maint:false', { h1s, h1m });
+    // (3) the dispatcher who manages every team in use: "No team" offered and allowed; then the team is set back
+    let h1c;
+    try {
+      await as(p, 'u_dispatch'); await editForm(p, 'pj1'); const o = await teamOpts(); await setTeam(p, ''); await p.click(SAVE); await W(p, 800);
+      h1c = { o, t: await toasts(p), d: (await projDoc(p, 'pj1'))?.teamId };
+    } finally {
+      await closeAll(p); await as(p, 'u_dispatch'); await editForm(p, 'pj1'); await setTeam(p, 't_north'); await p.click(SAVE); await W(p, 800); await closeAll(p);
+    }
+    const h1back = (await projDoc(p, 'pj1'))?.teamId;
+    check(`${vn} H1c dispatcher of every team in use: "No team" offered and saved; set back to North crew`,
+      h1c && h1c.o === ',t_north,t_elec,t_maint' && /Project saved/.test(h1c.t) && h1c.d === null && h1back === 't_north', { h1c, h1back });
+    // (4) a NEW project with "No team" made by the Team Leader (its creator) is still allowed, and the creator keeps edit
+    let h1n;
+    try {
+      await as(p, 'u_super'); await clearToasts(p);
+      await safe(p, () => projectForm()); await W(p, 300); const o = await teamOpts();
+      await p.fill('#pjName', 'TL no-team new'); await p.selectOption('#pjCust', 'c1'); await setTeam(p, ''); await p.click(SAVE); await W(p, 800);
+      const x = (await allProj(p)).find(r => r.name === 'TL no-team new');
+      h1n = { o, t: await toasts(p), id: x && x.id, teamId: x ? x.teamId : 'none', by: x && x.createdById, ed: x ? await safe(p, i => can.editProject(projectById(i)), x.id) : null };
+    } finally {
+      await closeAll(p);
+      await safe(p, async () => { const ids = (await db.collection('projects').get()).docs.filter(d => d.data().name === 'TL no-team new').map(d => d.id);
+        ids.forEach(id => delete db.cols.projects[id]); S.projects = S.projects.filter(x => !ids.includes(x.id)); });
+    }
+    check(`${vn} H1d Team Leader creates a NEW project with "No team" (offered on create): saved with no team, creator = the Team Leader, who keeps edit`,
+      h1n && h1n.o === ',t_north' && /Project created/.test(h1n.t) && h1n.teamId === null && h1n.by === 'u_super' && h1n.ed === true, h1n);
     // the interim guard (projTeamLosesMe) still works where the rule hides a no-team project: the db copy says a SOLO user made
     // it (a Solo no-team project stays theirs) while the local copy says the owner did → refused inside the save transaction
-    // (on the new North project d — no jobs, so only the team decides who sees it)
-    await clearToasts(p); await dbSet(p, 'projects/' + d.id, { createdById: 'u_solo' });
+    // (on the new North project d — no jobs, so only the team decides who sees it). The dispatcher of every team may set
+    // "No team", so the guard is what stops this save.
+    await as(p, 'u_dispatch'); await clearToasts(p); await dbSet(p, 'projects/' + d.id, { createdById: 'u_solo' });
     await editForm(p, d.id); await setTeam(p, ''); await p.click(SAVE); await W(p, 800);
     const h2t = await toasts(p); const h2d = await projDoc(p, d.id);
     await dbSet(p, 'projects/' + d.id, { createdById: 'u_owner' });
