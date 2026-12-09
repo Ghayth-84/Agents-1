@@ -325,6 +325,17 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   that time?
 - Lawyer's answer:
 
+**F3. "Accountant pack" sent to an outside accountant (owner idea, Dec 2026)**
+- Background: the app makes a summary file of the money records (invoices, payments, HST, expenses, receipt photos).
+  The owner or a manager sends it to the company's outside licensed accountant.
+- Q1: May customer names and addresses be in the file, or should they be cut down (e.g. invoice number + city only)?
+  Does the company need a written agreement with the outside accountant (PIPEDA, service provider)?
+- Q2: The file is made by software and not checked by a person. What warning must it carry, so SafeRoutine is not
+  seen as giving accounting or tax advice?
+- Q3: If the summary has a mistake because of the app, who is responsible: SafeRoutine, the company, or the accountant?
+  What must the Terms say?
+- Lawyer's answer:
+
 ---
 
 **F2. Taking payments**
@@ -404,6 +415,7 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-09: F3 added (accountant pack).
 - 2026-12-08: D5 (screenshots) and D6 (confidentiality pledge) added.
 - 2026-12-08: D4 added (punch in / punch out, timesheets).
 - 2026-12-08: B14 added (team managers on shared projects).

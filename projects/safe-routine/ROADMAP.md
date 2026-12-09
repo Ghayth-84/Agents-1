@@ -32,6 +32,24 @@ Payments section (owner, Dec 2026):
   "cheque dated next Friday", "customer will e-Transfer tonight". The note goes to the office with the payment.
 - Never store card numbers in the app.
 
+"Accountant pack" (owner idea, Dec 2026; Claude agreed) — build with Payments step 1 (needs the money data first):
+- Many small companies have NO accountant inside the company. The app collects the money records by itself and makes
+  ONE summary file for a period (month / quarter / year). The owner or a manager sends it to the company's real
+  licensed accountant (CPA), who does the real books and the tax.
+- Three cases, one feature:
+  1. No accountant in the company: the app makes the pack; the owner/manager downloads it and sends it.
+  2. An accountant user in the app (bookkeeper): they review the pack, fix what is wrong, then send it to the CPA.
+  3. The accountant user IS the licensed CPA: they use the pack themselves.
+- The pack is a summary of records, never advice: no tax decisions, no "you owe X". It says clearly "made by
+  SafeRoutine from the records entered; not reviewed by an accountant" until a person marks it reviewed.
+- Contents (first ideas, to confirm with an accountant): invoices, payments received (by method), unpaid invoices,
+  HST collected on invoices, expenses and receipt photos, refunds/credits, a warning list of gaps (job done but no
+  invoice, payment with no invoice, receipt with no photo, records changed after the period was sent).
+- Format: a readable PDF summary + CSV/Excel files (one per list) + receipt photos, in one ZIP. Later: direct
+  QuickBooks / Sage / Xero connection (see "Connect out").
+- Each pack is saved with who made it, when, period, and who sent it; a record changed after sending is flagged.
+- Customer data in the pack: only what the accountant needs (lawyer question F3).
+
 Open questions for later:
 - Which accounting software the first customers use.
 - HST wording/rules on invoices: confirm with an accountant (not guessed).
