@@ -110,7 +110,8 @@ const NEVER = ['Hana', 'Okafor', '519-555-0221', '0221'];
     await cp(p, 'p5re', { at: 1, technicianId: 'u_tech1', teamId: 't_north' });
     await safe(p, () => openJob('p5re')); await W(p, 250);
     const e2 = await head(p), e2t = await pageText(p);
-    check(`${vn} E2 reassigned to another technician: lock page, no project block or resident data`, e2.lock && !e2.block && ['Unit 101', '0301', 'Hana', '0221'].every(x => !e2t.includes(x)), { e2, leak: ['Unit 101', '0301', 'Hana', '0221'].filter(x => e2t.includes(x)) });
+    const E2LEAK = ['Unit 101', '0301', 'Hana', '0221', 'Richmond Towers (example)'];
+    check(`${vn} E2 reassigned to another technician: lock page, no project block, no project name, no resident data`, e2.lock && !e2.block && E2LEAK.every(x => !e2t.includes(x)), { e2, leak: E2LEAK.filter(x => e2t.includes(x)) });
     // ======================= F. No leaks in lists, Up next, search, notices, timeline =======================
     // The site address of p5in is set WITHOUT the unit, so any "Unit 1" in a list would be the unit label (the full address inside
     // the window is the office's typed address — shown by design).
@@ -142,9 +143,60 @@ const NEVER = ['Hana', 'Okafor', '519-555-0221', '0221'];
     const tl = await safe(p, () => document.querySelector('#main').textContent);
     ['Hana', 'Okafor', '0221'].filter(x => tl.includes(x)).forEach(x => found.push('timeline: ' + x));
     check(`${vn} F2 Today, My jobs (today + all), calendar, archive, search ("Hana", "0301", "Unit 1", "Okafor"), notices, timeline: no full resident name, no resident phone (except the Up next call), no unit label, no paying customer phone`,
-      found.length === 0 && pal.Hana === 0 && pal['0301'] === 0 && pal.Okafor === 0, { found, pal });
+      found.length === 0 && pal.Hana === 0 && pal['0301'] === 0 && pal.Okafor === 0 && pal['Unit 1'] === 0, { found, pal });
     check(`${vn} F3 (OQ3) the project NAME shows in the technician's list rows: My jobs (today + all), calendar, search`,
       rows.today.includes('· Richmond Towers (example)') && rows.all.filter(x => x === '· Richmond Towers (example)').length >= 4 && (!rows.cal.ev || rows.cal.pj.includes('· Richmond Towers (example)')) && pal.rich === true, rows);
+    // F4 (OQ3 "search"): the My jobs search box also finds a technician's job by the project NAME (like the palette); never by
+    // the resident's name / phone.
+    const jq = async q => { await safe(p, q => { S.ui.jobsF = 'all'; S.ui.jobsQ = ''; go('jobs'); }, q); await W(p, 300);
+      await safe(p, q => { const i = document.querySelector('#main #q'); i.value = q; i.dispatchEvent(new Event('input')); }, q); await W(p, 200);
+      return safe(p, () => [...document.querySelectorAll('#main .jrow')].map(r => r.textContent)); };
+    const f4 = { rich: await jq('Richmond Towers'), hana: await jq('Hana'), ph: await jq('0301') };
+    await safe(p, () => { S.ui.jobsQ = ''; });
+    if (!f4.rich.every(t => t.includes('Richmond Towers (example)'))) console.log('F4 rows', JSON.stringify(f4.rich));
+    check(`${vn} F4 (OQ3) My jobs search "Richmond Towers" finds the technician's project jobs (all rows are project rows); "Hana" / "0301" find nothing`,
+      f4.rich.length >= 4 && f4.rich.every(t => t.includes('Richmond Towers (example)')) && f4.rich.some(t => /JOB-95/.test(t)) && f4.hana.length === 0 && f4.ph.length === 0, { rich: f4.rich.length, hana: f4.hana.length, ph: f4.ph.length });
+    // F5: the calendar event's aria-label (role=button hides the inner text from screen readers) carries the project name for a
+    // technician; the office label is unchanged.
+    const calAria = async (u, id) => { await as(p, u); await safe(p, id => { S.ui.cal = { view: 'day', tech: 'u_tech2', date: dKey(new Date(jobById(id).scheduledAt)) }; go('calendar'); }, id); await W(p, 400);
+      return safe(p, id => document.querySelector(`#main .cev[data-id="${id}"]`)?.getAttribute('aria-label') ?? null, id); };
+    const f5 = { tech: await calAria('u_tech2', 'p5in'), owner: await calAria('u_owner', 'p5in') };
+    await as(p, 'u_tech2');
+    check(`${vn} F5 calendar event aria-label: technician hears ", project Richmond Towers (example)"; owner's label has no project part`,
+      typeof f5.tech === 'string' && f5.tech.includes(', project Richmond Towers (example)') && typeof f5.owner === 'string' && !/project/i.test(f5.owner), f5);
+    // ======================= R. The REAL seed address shape (unit typed inside the site address) =======================
+    // Owner, "After the P5 review": the technician's lists show the office's full address (with the unit) inside the window
+    // only; never before it. Copies keep j11's address "310 Richmond St, Unit 101, London, ON".
+    await cp(p, 'p5ra', { at: 0.5 }); await cp(p, 'p5rb', { at: 30 });
+    const R = await safe(p, () => ({ a: jobById('p5ra').refNumber, b: jobById('p5rb').refNumber, addr: jobById('p5rb').siteAddress }));
+    const rowsOf = (sel, ref) => safe(p, ([sel, ref]) => [...document.querySelectorAll(sel)].filter(r => r.textContent.includes(ref)).map(r => {
+      const c = r.cloneNode(true); return { txt: r.textContent, all: c.textContent + ' ' + [...c.querySelectorAll('*'), c].map(e => [...e.attributes].map(a => a.value).join(' ')).join(' ') + ' ' + (r.closest('.jrowday')?.outerHTML || '') }; }), [sel, ref]);
+    const rr = {};
+    for (const [k, f] of Object.entries({ today: 'today', all: 'all' })) {
+      await safe(p, f => { S.ui.jobsQ = ''; S.ui.jobsF = f; go('jobs'); }, f); await W(p, 300);
+      rr[k] = { a: await rowsOf('#main .jrow', R.a), b: await rowsOf('#main .jrow', R.b) };
+    }
+    await safe(p, () => { S.ui.cal = { view: 'list', date: dKey(new Date()) }; go('calendar'); }); await W(p, 400);
+    rr.cal = { a: await rowsOf('#main .clrow', R.a), b: await rowsOf('#main .clrow', R.b) };
+    // Up next: only one open job visible at a time (visibleJobs stubbed for the dashboard draw, then restored).
+    const upOf = async id => { await safe(p, id => { window.__vj = visibleJobs; window.visibleJobs = () => window.__vj().filter(j => j.id === id); go('dashboard'); }, id); await W(p, 300);
+      const t = await safe(p, () => { const u = document.querySelector('.upnext'); if (!u) return null; const c = u.cloneNode(true); return { txt: u.textContent, all: c.textContent + ' ' + [...c.querySelectorAll('*')].map(e => [...e.attributes].map(a => a.value).join(' ')).join(' ') }; });
+      await safe(p, () => { window.visibleJobs = window.__vj; }); return t; };
+    rr.up = { a: await upOf('p5ra'), b: await upOf('p5rb') };
+    const palQ = q => safe(p, q => { openPalette(); const i = document.querySelector('#palIn'); i.value = q; i.dispatchEvent(new Event('input')); const hits = [...document.querySelectorAll('#palRes .it')].map(e => e.textContent); closeOverlay(); return hits; }, q);
+    rr.pal = { a: await palQ(R.a), b: await palQ(R.b), unit: await palQ('Unit 101') };
+    const has = (arr, f) => arr.some(x => /Unit 101/.test(f(x)));
+    const rOk = {
+      addrReal: /Unit 101/.test(R.addr),
+      inAll: rr.all.a.length === 1 && has(rr.all.a, x => x.txt), inCal: rr.cal.a.length >= 1 && has(rr.cal.a, x => x.txt),
+      inToday: rr.today.a.length === 0 || has(rr.today.a, x => x.txt), inUp: !!rr.up.a && /Unit 101/.test(rr.up.a.txt),
+      inPal: rr.pal.unit.some(t => t.includes(R.a)),
+      bAll: rr.all.b.length === 1 && !has(rr.all.b, x => x.all) && /Richmond St/.test(rr.all.b[0].txt), bToday: !has(rr.today.b, x => x.all), bCal: rr.cal.b.length >= 1 && !has(rr.cal.b, x => x.all),
+      bUp: !!rr.up.b && rr.up.b.txt.includes('Richmond St') && !/Unit 101/.test(rr.up.b.all),
+      bPal: rr.pal.b.length >= 1 && rr.pal.b.every(t => !/Unit 101/.test(t)) && !rr.pal.unit.some(t => t.includes(R.b)) };
+    check(`${vn} R1 real seed address shape ("310 Richmond St, Unit 101, London, ON"), technician: INSIDE the window My jobs / calendar list / Up next / search show the full address (owner: accepted); BEFORE the window none of them show "Unit 101" (text or attributes), and search "Unit 101" does not find the job`,
+      Object.values(rOk).every(Boolean), { rOk, today: rr.today, pal: rr.pal });
+    await setJ(p, 'p5ra', { status: 'completed' }); await setJ(p, 'p5rb', { status: 'completed' });
     // ======================= G. Office page =======================
     const g = {};
     for (const u of ['u_dispatch', 'u_owner']) {
@@ -200,6 +252,13 @@ const NEVER = ['Hana', 'Okafor', '519-555-0221', '0221'];
         name: document.querySelector('#main [data-resname]')?.textContent || '' }));
       if (u === 'u_tech2') { await safe(p, () => { S.ui.jobsF = 'all'; go('jobs'); }); await W(p, 300); k.list = await safe(p, () => ({ x: window.__x5, img: !!document.querySelector('#main img[src="x"]'), pj: [...document.querySelectorAll('#main [data-projname]')].some(e => e.textContent.includes('<img')) })); }
     }
+    await as(p, 'u_tech2');
+    k.pal = await safe(p, () => { openPalette(); const i = document.querySelector('#palIn'); i.value = '__x5=3'; i.dispatchEvent(new Event('input'));
+      const r = { x: window.__x5, img: !!document.querySelector('#palRes img[src="x"]'), txt: [...document.querySelectorAll('#palRes .it')].some(e => e.textContent.includes('<img') && e.textContent.includes('Tower')) }; closeOverlay(); return r; });
+    await safe(p, () => { S.ui.cal = { view: 'day', date: dKey(new Date(jobById('p5x').scheduledAt)) }; go('calendar'); }); await W(p, 400);
+    k.cal = await safe(p, () => { const e = document.querySelector('#main .cev[data-id="p5x"]'); return { x: window.__x5, img: !!document.querySelector('#main img[src="x"]'), ev: !!e, pj: !!e && e.querySelector('[data-projname]')?.textContent.includes('<img'), aria: !!e && (e.getAttribute('aria-label') || '').includes('<img') }; });
+    check(`${vn} K2 XSS: the <img onerror> project name shows as text in the technician's search (palette) and calendar event (text + aria-label); no script ran`,
+      k.pal.x === undefined && !k.pal.img && k.pal.txt && k.cal.x === undefined && !k.cal.img && k.cal.ev && k.cal.pj && k.cal.aria, { pal: k.pal, cal: k.cal });
     check(`${vn} K1 XSS: project name, unit label and resident name with <img onerror> show as text (technician job page + list, office job page); no script ran`,
       k.u_tech2.x === undefined && !k.u_tech2.img && k.u_tech2.chip && k.u_tech2.unit && k.u_owner.x === undefined && !k.u_owner.img && k.u_owner.chip && k.u_owner.unit && k.u_owner.name.includes('<img') && k.list.x === undefined && !k.list.img && k.list.pj, k);
     // ======================= L. Layout =======================

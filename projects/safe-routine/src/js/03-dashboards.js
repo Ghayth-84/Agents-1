@@ -213,8 +213,9 @@ function renderJobsList(){
   $("#nj", wrap)?.addEventListener("click", ()=>openJobForm());
   $$("[data-f]", wrap).forEach(b=>b.addEventListener("click", ()=>{ S.ui.jobsF = b.dataset.f; render(); }));
   const draw = ()=>{
+    /* Projects P5 (OQ3): a technician also finds his job by the project NAME (like the palette); never by unit label / resident. */
     const q = String(S.ui.jobsQ||"").trim().toLowerCase();
-    const list = base.filter(pick[f]).filter(j=>!q || (cv=>[j.refNumber, cv.name, cv.address, j.jobType])(custView(j)).filter(Boolean).some(v=>String(v).toLowerCase().includes(q)))
+    const list = base.filter(pick[f]).filter(j=>!q || (cv=>[j.refNumber, cv.name, cv.address, j.jobType, custFullRole() ? "" : projNameOf(j)])(custView(j)).filter(Boolean).some(v=>String(v).toLowerCase().includes(q)))
       .sort((a,b)=> (isClosed(a)-isClosed(b)) || (todayJob(b)-todayJob(a)) || (isClosed(a) ? byTimeDesc(a,b) : byTime(a,b)));
     const box = $("#list", wrap); box.innerHTML = "";
     if (!list.length){ box.appendChild(el(`<div class="card">${emptyState("calendar", f==="today"?"No jobs today.":"No jobs match.")}</div>`)); return; }
