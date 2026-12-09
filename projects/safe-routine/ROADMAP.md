@@ -422,15 +422,24 @@ show in the office so the management will know."
       deletion until the lawyer answers B15); the confirm screen says they move with the job.
     - Solo may move their own jobs between their own projects. Solo-made projects are never offered as a move target
       for company jobs, not even to the owner ("a Solo project stays that Solo's own").
+- Solo projects (owner, Dec 2026): a Solo is a separate business (see "Privacy between businesses"), so in the real
+  app a company owner never sees a Solo's projects. In the preview (one demo company) only the Solo may add jobs, add
+  units or move jobs into a Solo-made project.
+- Solo grows into a small company (owner request, Dec 2026) — build with the real login + roles (Architecture part 2):
+  sometimes a Solo hires another technician. The Solo must be able to add that technician to the app. Plan: the Solo's
+  workspace becomes a small company and the Solo becomes its Owner; all projects, jobs, customers and records stay.
+  Details (subscription, which Solo-only limits change, e.g. Pause/forwarding) to ask the owner when it is built.
 - P3 decisions (owner, Dec 2026): overlap between two units of the same batch always blocks the save, even when the
   company rule is "warning". After a failed save, only the units that were sent (tried) stay locked; units never sent
   stay editable and are re-checked on "Try again".
-- Job numbers (owner decision, Dec 2026, recommended): the JOB number is automatic. On save, a typed number is kept
-  only if it is above every number already on the server; otherwise the app takes the next free number and tells the
-  user. This stops two jobs sharing a number when a unit batch is being saved on another device.
+- Job numbers (owner decision, Dec 2026, recommended): the JOB number is automatic. The "Reference #" field is
+  read-only ("Given automatically when saved"). On save, the proposed number is kept only if it is still above every
+  number on the server; otherwise the app takes the next free number and tells the user. This stops two jobs sharing a number when a unit batch is being saved on another device.
   SERVER RULE (before the real server): the app can only narrow the race; two devices saving at the same moment can
   still pick the same JOB number. The server must give out JOB numbers from one counter (transaction) or refuse a
   duplicate number.
+  SERVER RULE (from the joint P3+P4 review): creating a job with a fixed id must be create-only (refuse if the
+  document already exists), so a late retry can never overwrite a job that was changed (moved, started) meanwhile.
 - SERVER RULES (before the real server, from the P1 review): today every device downloads every project, notes
   included; hiding from technicians is on screen only (same as customers today). The server must send technicians
   no project records, send project notes to office roles and the accountant only, and limit Team Leaders/dispatchers to their scope.
