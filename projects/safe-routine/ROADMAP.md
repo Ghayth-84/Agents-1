@@ -471,6 +471,9 @@ show in the office so the management will know."
   - After the P5 review (owner): when the office types the unit inside the site address, the technician's lists show
     that full address inside the window (same person, same time as the job page). Accepted; never before the window.
   - The accountant sees the unit label (needed for the bill), never the resident's name or phone.
+- P6 decisions (owner, Dec 2026, all recommended): the project name also shows on the technician's "Up next" card
+  and in the OFFICE lists (Jobs, unassigned list, Archive, calendar boxes) as "· project name", never unit or resident
+  data in lists. Example data: a Solo example project with no jobs; no paused / left-unsafe example job.
 - Solo grows into a small company (owner request, Dec 2026) — build with the real login + roles (Architecture part 2):
   sometimes a Solo hires another technician. The Solo must be able to add that technician to the app. Plan: the Solo's
   workspace becomes a small company and the Solo becomes its Owner; all projects, jobs, customers and records stay.
