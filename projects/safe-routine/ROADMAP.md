@@ -457,6 +457,17 @@ show in the office so the management will know."
   - OQ1: the resident's initials show to the technician only inside the window (24 h before the visit until the job
     is done), like the unit label. Never before.
   - OQ2: the job page title for a technician stays the paying customer's initials; a "Project: name" chip explains.
+  - OQ3 (owner chose this, not Claude's recommendation): the project NAME also shows in the technician's lists
+    (Today, My jobs, calendar, search). Lists never show the unit label or any resident data.
+  - OQ4 (owner chose this): the "Up next" card shows "Call resident" for project jobs, inside the window only.
+    The paying customer's (manager's) phone stays hidden from technicians on project jobs everywhere.
+  - OQ5: the accountant sees NO resident data (name or phone); billing goes to the paying customer.
+  - OQ6: SERVER RULE — the server sends a technician only {id, name} of projects that hold his own jobs, never the
+    full project record. If the name is not loaded the app shows "Part of a project".
+  - OQ7: the paying customer's access notes stay visible to technicians on project jobs (same window as today).
+  - OQ8: a G3 helper / named supervisor on the job gets the same resident view as the technician (same window).
+  - OQ9: the office job page shows the resident block in full (unit, full name, phone) and a chip that opens the
+    project page when the user may see that project.
 - Solo grows into a small company (owner request, Dec 2026) — build with the real login + roles (Architecture part 2):
   sometimes a Solo hires another technician. The Solo must be able to add that technician to the app. Plan: the Solo's
   workspace becomes a small company and the Solo becomes its Owner; all projects, jobs, customers and records stay.

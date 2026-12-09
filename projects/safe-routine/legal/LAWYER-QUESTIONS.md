@@ -178,6 +178,10 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
 - Q: A project's unit list with many residents' names and phones is a bigger set of personal data than one job. Are
   extra safeguards expected (office-only access, logging of exports, deleting resident contacts when the project
   closes)?
+- Built so far (owner decisions, Dec 2026): office roles see residents in full; the accountant sees no resident
+  data; technicians and G3 helpers see the unit label, the resident's initials and a "Call resident" button only
+  from 24 h before the visit until the job is done (job page and "Up next" card). Hiding is on screen only until the
+  real server enforces it.
 - Lawyer's answer:
 
 **B14. Team managers seeing other teams' units on a shared project**
@@ -452,6 +456,7 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-09: B13 note on what technicians, G3s and the accountant see of residents (P5).
 - 2026-12-09: D7 added (employee technician using a private Personal workspace).
 - 2026-12-09: B15 note changed (owner decision: a move between projects keeps the resident fields, also when the paying
   customer changes; cleared only on a move out of a project).
