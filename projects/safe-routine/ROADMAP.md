@@ -385,6 +385,9 @@ show in the office so the management will know."
   manages EVERY team of the company. A Team Leader who wants the project asks the owner or the creator.
   Manager (owner reminder, Dec 2026): when the Manager role is built (real login), the Manager has the same project
   powers as the owner here (edit any project, set "No team"), unless the owner switches that power off.
+- Taking a project out of its team (owner decision, Dec 2026: "do what you see is right"): only the owner, the Manager
+  (when built) and a dispatcher / Team Leader who manages EVERY team in use may set a team project to "No team".
+  A Team Leader may move a project only between teams they manage themselves; "No team" is not offered to them.
 - Accountant and project notes (owner decision, Dec 2026: "go with your recommendation"): the accountant SEES the
   project notes (read only). Notes are about the deal, price and payment. Technicians still never see them.
 - SERVER RULES (before the real server, from the P1 review): today every device downloads every project, notes
