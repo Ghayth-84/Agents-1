@@ -383,6 +383,8 @@ show in the office so the management will know."
   for the dispatchers / Team Leaders who see it through the "Who sees unassigned jobs" rule. Edit (name, paying
   customer, site, team, notes, add job) only: the owner, the person who created it, and a dispatcher / Team Leader who
   manages EVERY team of the company. A Team Leader who wants the project asks the owner or the creator.
+  Manager (owner reminder, Dec 2026): when the Manager role is built (real login), the Manager has the same project
+  powers as the owner here (edit any project, set "No team"), unless the owner switches that power off.
 - Accountant and project notes (owner decision, Dec 2026: "go with your recommendation"): the accountant SEES the
   project notes (read only). Notes are about the deal, price and payment. Technicians still never see them.
 - SERVER RULES (before the real server, from the P1 review): today every device downloads every project, notes
