@@ -111,6 +111,8 @@ function projCloseForm(p){
     const w = await pjWrite(p, op, c=>{
       if (!can.closeProject(c)) return projViewOnly(c) ? PROJ_VIEW_ONLY : "This project is no longer in your teams — nothing was saved.";
       if (c.status==="closed") return "This project was closed meanwhile (on another device) — nothing was saved.";
+      /* S1: the pre-read saw our earlier try (so the job check was skipped), but the project was written again since — refuse. */
+      if (landed) return "This project was changed on another device — open it again and retry.";
       return null;
     }, ()=>({status:"closed", active:true, closedAt:at, closedBy:who?.name||"", closedById:S.userId||null}));
     if (!w) return;
@@ -131,7 +133,7 @@ function projCloseForm(p){
 function projBillingForm(p){
   if (!roleGate(can.billProject(p), "Only the owner or the accountant can change the billing choice.")) return;
   if (needSignal()) return;
-  const cur0 = Object.hasOwn(PROJ_BILLING, p.billing) ? p.billing : "project";
+  let cur0 = Object.hasOwn(PROJ_BILLING, p.billing) ? p.billing : "project";
   const b = el(`<form data-online data-pjbill="${esc(p.id)}">${modalHead("Billing — "+pjName(p), "How this project is invoiced. Saved to the Audit log (old → new).")}
     <div class="field"><label for="pjBill">Billing *</label><select id="pjBill" name="billing">${Object.entries(PROJ_BILLING).map(([k,l])=>`<option value="${k}" ${k===cur0?"selected":""}>${esc(l)}</option>`).join("")}</select>
       <div class="hint">Can be changed while nothing is invoiced yet (invoices come in a later step).</div></div>
@@ -145,12 +147,14 @@ function projBillingForm(p){
     if (!b._was || b._was.op!==op) b._was = {op, billing:cur0};
     /* After a try the choice is locked (a retry sends the same change with the same operation id). */
     b._tried = true; b.billing.disabled = true;
+    let seen = null; /* the server's billing at the last check (S2: after a refusal it becomes the form's "current" value) */
     const w = await pjWrite(p, op, c=>{
+      seen = Object.hasOwn(PROJ_BILLING, c.billing) ? c.billing : "project";
       if (!can.billProject(c)) return "Only the owner or the accountant can change the billing choice — nothing was saved.";
       if ((Object.hasOwn(PROJ_BILLING, c.billing) ? c.billing : "project")===v) return `The billing is already “${PROJ_BILLING[v]}” (changed on another device) — nothing was saved.`;
       return null;
     }, c=>{ b._was.billing = Object.hasOwn(PROJ_BILLING, c.billing) ? c.billing : "project"; return {billing:v, billingAt:at, billingBy:who?.name||"", billingById:S.userId||null}; },
-    ()=>{ b._tried = false; b.billing.disabled = false; b._pzOp = null; }); /* refused: nothing written — the choice is free again */
+    ()=>{ b._tried = false; b.billing.disabled = false; b._pzOp = null; if (seen) cur0 = seen; }); /* refused: nothing written — the choice is free again */
     if (!w) return;
     if (b._audited!==op){ if (await auditAdd({type:"project", projectId:p.id, what:`Billing changed — ${pjName(w.rec)}: ${PROJ_BILLING[b._was.billing]} → ${PROJ_BILLING[v]}.`})) b._audited = op; }
     b._pzOp = null; closeOverlay(); toast("Billing saved."); render();
@@ -312,7 +316,9 @@ function jobMoveForm(j, toPid){
       if (!pjMvMay(j)){ toast(isClosed(j) ? "This job was closed meanwhile — it can't be moved. Nothing was saved." : "You can no longer move this job. Nothing was saved.", "bad"); closeOverlay(); render(); return; }
       if (ocxPending(j)){ toast(PJ_MV_PENDING, "bad"); closeOverlay(); render(); return; }
       if (x.tgt && !pjMvTgtOk(x.tgt)){ toast("A job can't be moved into a Solo user's project. Nothing was saved.", "bad"); return; }
-      if (x.sw){ const st = pjSwStop(j); if (st){ toast(st, "bad"); return; } }
+      /* S3: read the red tags fresh first, so a stale local red tag doesn't refuse; if the read fails the local copy decides
+         (the safe side). */
+      if (x.sw){ await freshHazards({noRender:true, quiet:true}); const st = pjSwStop(j); if (st){ toast(st, "bad"); return; } }
     }
     /* D1 / W5: the confirm step — old and new customer; the appliance and its red tags are not changed. */
     if (x.sw && b._cfm!==to){

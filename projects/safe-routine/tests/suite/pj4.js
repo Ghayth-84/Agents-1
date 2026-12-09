@@ -415,6 +415,57 @@ const ftext = (p, sel) => safe(p, s => (document.querySelector('#overlays ' + s)
     const h3b = { j: await dbJob(p, 'rj2'), au: (await audits(p, 'pT')).length, ev: (await events(p, 'rj2')).filter(e => e.office === true).length, form: await form(p, 'form[data-pjmove]'), t: await toasts(p) };
     check(`${vn} H3 move times out, arrives late; "Move" again is recognised (pjMoveOp) → EXACTLY ONE audit line, ONE office-only timeline line`,
       h3.form && h3.au === 0 && h3.j.projectId === 'pT' && h3b.au === 1 && h3b.ev === 1 && !h3b.form && /earlier try/.test(h3b.t), { h3, h3b });
+    // ======================= I. Follow-up fixes S1–S3, S5 =======================
+    // I1 (S1): the close times out and arrives; then, AFTER this phone's pre-read saw our close (lastOp), another device reopens
+    // the project and adds an open job. The retry must be refused (the job check was skipped because of the pre-read).
+    await addProj(p, 'pR2', PROJ('Retry changed'));
+    await addJob(p, 'rk1', JOB('JOB-7173', Object.assign({ projectId: 'pR2' }, DONE)));
+    await page(p, 'pR2'); await click(p, '[data-pjclosebtn]'); await W(p, 300); await clearToasts(p);
+    try { await slow(p, '^projects/[^/]+$', 2500); await submit(p, 'form[data-pjclose]', 2900); } finally { await slow(p, null, 0); }
+    const i1a = { form: await form(p, 'form[data-pjclose]'), st: (await dbProj(p, 'pR2')).status };
+    await safe(p, () => { window.__cc = createCheck; createCheck = async (path, ms) => { const r = await window.__cc(path, ms);
+      if (path === 'projects/pR2') { createCheck = window.__cc; await db.doc('projects/pR2').update({ status: 'open', lastOp: 'op_other' });
+        await db.doc('jobs/rk2').set({ refNumber: 'JOB-7175', projectId: 'pR2', customerId: 'c3', status: 'assigned', technicianId: 'u_tech1', teamId: 't_north', scheduledAt: new Date().toISOString() }); }
+      return r; }; });
+    try { await clearToasts(p); await submit(p, 'form[data-pjclose]', 1000); } finally { await safe(p, () => { if (window.__cc) createCheck = window.__cc; }); }
+    const i1 = { a: i1a, st: (await dbProj(p, 'pR2')).status, lo: (await dbProj(p, 'pR2')).lastOp, au: (await audits(p, 'pR2')).filter(a => /closed/.test(a.what)).length, t: await toasts(p) };
+    check(`${vn} I1 (S1) close retry: the pre-read saw our earlier try, but the project was changed on another device before the write → refused, still open, no audit`,
+      i1a.form && i1a.st === 'closed' && i1.st === 'open' && i1.lo === 'op_other' && i1.au === 0 && /changed on another device — open it again and retry/.test(i1.t), i1);
+    await closeAll(p);
+    // I2 (S2 + item 8): billing changed on another device; the refusal unlocks the select, and choosing the OLD value then saves
+    await addProj(p, 'pBl', PROJ('Bill refuse'));
+    await srvUpd(p, 'projects/pBl', { billing: 'job' });
+    await page(p, 'pBl'); await click(p, '[data-pjbillbtn]'); await W(p, 300);
+    await typeIn(p, 'form[data-pjbill]', 'billing', 'job'); await clearToasts(p); await submit(p, 'form[data-pjbill]', 800);
+    const i2a = { t: await toasts(p), dis: await safe(p, () => document.querySelector('#overlays form[data-pjbill] select').disabled), form: await form(p, 'form[data-pjbill]') };
+    await typeIn(p, 'form[data-pjbill]', 'billing', 'project'); await clearToasts(p); await submit(p, 'form[data-pjbill]', 800);
+    const i2 = { a: i2a, b: (await dbProj(p, 'pBl')).billing, au: (await audits(p, 'pBl')).filter(a => /^Billing changed/.test(a.what)).map(a => a.what), form: await form(p, 'form[data-pjbill]') };
+    check(`${vn} I2 (S2, item 8) billing refused ("already"): the select is enabled again; choosing the old value then saves it (old → new from the server value), ONE audit line`,
+      /already/.test(i2a.t) && i2a.dis === false && i2a.form && i2.b === 'project' && i2.au.length === 1 && /One invoice per job → One invoice for the whole project/.test(i2.au[0]) && !i2.form, i2);
+    await closeAll(p);
+    // I3 (S3): a red tag only on this phone's copy (removed on another device) does not refuse a customer switch — read fresh first;
+    // if that read fails, the local copy decides (refused).
+    await addJob(p, 'st1', JOB('JOB-7174', { customerId: 'c1' }));
+    const stale = () => { S.hazards = S.hazards.filter(h => h.id !== 'hzStale'); S.hazards.push({ id: 'hzStale', jobId: 'st1', equipmentId: null, status: 'open', hazardLevel: 'not_immediate', description: 'stale', at: new Date().toISOString() }); };
+    await safe(p, stale);
+    await safe(p, () => { window.__fh = freshHazards; freshHazards = async () => false; });
+    try { await safe(p, () => jobMoveForm(jobById('st1'))); await W(p, 300); await typeIn(p, 'form[data-pjmove]', 'to', 'pM'); await clearToasts(p); await submit(p, 'form[data-pjmove]', 600); }
+    finally { await safe(p, () => { if (window.__fh) freshHazards = window.__fh; }); }
+    const i3a = { t: await toasts(p), cfm: await form(p, '[data-pjmvconfirm]') }; await closeAll(p);
+    await safe(p, stale);
+    await safe(p, () => jobMoveForm(jobById('st1'))); await W(p, 300); await typeIn(p, 'form[data-pjmove]', 'to', 'pM'); await clearToasts(p); await submit(p, 'form[data-pjmove]', 700);
+    const i3 = { a: i3a, t: await toasts(p), cfm: await form(p, '[data-pjmvconfirm]'), left: await safe(p, () => S.hazards.some(h => h.id === 'hzStale')) };
+    check(`${vn} I3 (S3) customer switch: a stale local red tag is cleared by the fresh read → the confirm step opens; when the fresh read fails the local red tag still refuses`,
+      /open red tag/.test(i3a.t) && !i3a.cfm && i3.cfm && !/open red tag/.test(i3.t) && i3.left === false, i3);
+    await closeAll(p);
+    // I4 (item 4): the re-check after a saved move can't read the target → no "Nothing was sent"-type error, just "moved"
+    await addJob(p, 'qj1', JOB('JOB-7176'));
+    await safe(p, () => { window.__cc = createCheck; window.__ccN = 0; createCheck = async (path, ms) => { if (path === 'projects/pN' && ++window.__ccN >= 2) return { state: 'unknown', error: new Error('offline') }; return window.__cc(path, ms); }; });
+    try { await safe(p, () => jobMoveForm(jobById('qj1'))); await W(p, 300); await typeIn(p, 'form[data-pjmove]', 'to', 'pN'); await clearToasts(p); await submit(p, 'form[data-pjmove]', 1000); }
+    finally { await safe(p, () => { if (window.__cc) createCheck = window.__cc; }); }
+    const i4 = { j: (await dbJob(p, 'qj1')).projectId, t: await toasts(p), n: await safe(p, () => window.__ccN), form: await form(p, 'form[data-pjmove]') };
+    check(`${vn} I4 (item 4) move saved, the re-check read fails: only "moved" is shown (no "Nothing was sent" error)`,
+      i4.j === 'pN' && i4.n >= 2 && /JOB-7176 moved/.test(i4.t) && !/Nothing was sent|not sent|couldn't|could not/i.test(i4.t) && !i4.form, i4);
     // ======================= P. Privacy (technician) =======================
     await as(p, 'u_tech1');
     const pv = await safe(p, () => ({ n: myNotifs().filter(n => n.kind === 'pjro' || n.projectId).length, txt: myNotifs().map(n => n.message).join(' | ') }));
