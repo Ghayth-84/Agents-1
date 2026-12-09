@@ -414,6 +414,17 @@ show in the office so the management will know."
     visible to the job's team office (existing rule Q11).
   - No reason is asked for a close or a billing change; both are logged (old → new). Notes on a closed project stay
     read-only; reopen first.
+  - After the P4 review (owner, Dec 2026, recommended options):
+    - A move that would switch the job's customer is refused while the job or its appliance has an open red tag, or
+      while the job waits for review, with the same message as the job edit form. Moves that keep the customer stay
+      allowed.
+    - A move between two projects with different paying customers KEEPS the unit label and resident name/phone (no
+      deletion until the lawyer answers B15); the confirm screen says they move with the job.
+    - Solo may move their own jobs between their own projects. Solo-made projects are never offered as a move target
+      for company jobs, not even to the owner ("a Solo project stays that Solo's own").
+- P3 decisions (owner, Dec 2026): overlap between two units of the same batch always blocks the save, even when the
+  company rule is "warning". After a failed save, only the units that were sent (tried) stay locked; units never sent
+  stay editable and are re-checked on "Try again".
 - SERVER RULES (before the real server, from the P1 review): today every device downloads every project, notes
   included; hiding from technicians is on screen only (same as customers today). The server must send technicians
   no project records, send project notes to office roles and the accountant only, and limit Team Leaders/dispatchers to their scope.
