@@ -8,7 +8,7 @@
    No job-id lists: a job belongs to a project by its own j.projectId (round P2); every count is computed, never stored.
    P1 = the list, "New project", the project page and Edit. P2 = a job in a project (job form "Part of a project", flat job fields
    projectId / unitLabel / residentName / residentPhone), the project page's job list and "Add job", the no-team visibility rule.
-   Units in bulk, close / reopen / billing: later rounds.
+   P3 = "Add units" (many project jobs at once): src/js/12b-project-units.js. Close / reopen / billing: later rounds.
    Technicians see nothing of this (no menu item, no page). */
 const PROJ_BILLING = {project:"One invoice for the whole project", job:"One invoice per job"};
 const PROJ_OFFICE = ["owner","dispatcher","supervisor"];
@@ -146,10 +146,12 @@ function renderProjectPage(id){
         ${p.status==="closed" && p.closedAt ? row("Closed", esc((p.closedBy||"?")+" · "+fmtDate(p.closedAt))) : ""}
       </div></div>
       <div class="card"><div class="card-h"><h3>Progress</h3></div><div class="pjpills" data-projcounts>${projPillsHtml(c)}</div></div>
-      <div class="card" data-projunits><div class="card-h"><h3>Units / jobs</h3>${addJob?`<button class="btn sm" id="pjAddJob">${icon("plus","sm")} Add job</button>`:""}</div><div data-projjobs></div>${c.outside>0?`<div class="hint" data-projoutside>${c.outside} more job(s) outside your teams.</div>`:""}</div>
+      <div class="card" data-projunits><div class="card-h"><h3>Units / jobs</h3>${addJob?`<div class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end"><button class="btn sm" id="pjAddJob">${icon("plus","sm")} Add job</button><button class="btn sm" id="pjAddUnits">${icon("plus","sm")} Add units</button></div>`:""}</div><div data-projjobs></div>${c.outside>0?`<div class="hint" data-projoutside>${c.outside} more job(s) outside your teams.</div>`:""}</div>
     </div></div>`);
   $("#edProj", wrap)?.addEventListener("click", ()=>projectForm(p));
   $("#pjAddJob", wrap)?.addEventListener("click", ()=>openJobForm(null, {projectId:p.id}));
+  /* P3: "Add units" (many jobs at once) — exactly who may "Add job" (src/js/12b-project-units.js). */
+  $("#pjAddUnits", wrap)?.addEventListener("click", ()=>openUnitsForm(p.id));
   const jb = $("[data-projjobs]", wrap);
   if (!pjobs.length) jb.appendChild(el(`<div>${emptyState("wrench", c.outside ? "No jobs of this project in your teams." : addJob ? "No jobs in this project yet. Use “Add job” to add one." : "No jobs in this project yet.")}</div>`));
   /* The office page only (technicians never open it): the unit label is shown under each job row. */

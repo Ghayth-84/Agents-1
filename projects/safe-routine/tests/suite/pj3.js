@@ -1,0 +1,326 @@
+// pj3: Projects round P3 (ROADMAP "Jobs and Projects" Q5 + reports/PROJECTS-PLAN.md "Add units (bulk)", Q12): "Add units" on the
+// project page — many project jobs at once. Entry (exactly who may "Add job"), numbered units / typed list, the limit of 200,
+// distribution (consecutive blocks, alternating, manual) with each technician's own start time and length, the preview table
+// (edit any row), every unit checked like a single job on FRESH data (licence, TSSA, supervision, overlap incl. overlap inside the
+// batch) or NOTHING is written (the failing rows say why), a closed / inactive project meanwhile, retry after a timeout creates
+// only the missing units (also after the form was closed and opened again), follow-ups exactly once (created timeline entry,
+// technician / supervisor notices with the job ref only, one project audit line), read-only viewers / closed / inactive
+// projects / technicians get nothing, Solo (own jobs only), XSS in unit labels. Phone (390x844) + desktop (1280x800).
+const h = require('./h3');
+const W = (p, ms) => p.waitForTimeout(ms);
+const results = [];
+const check = (name, ok, info) => { results.push({ name, ok: !!ok }); console.log((ok ? 'PASS ' : 'FAIL ') + name + (info !== undefined ? ' :: ' + JSON.stringify(info) : '')); };
+const safe = async (p, fn, arg) => { try { return await p.evaluate(fn, arg); } catch (e) { return { err: String(e.message || e).slice(0, 200) }; } };
+const as = async (p, u) => { await safe(p, x => { while (document.querySelector('#overlays').children.length) closeOverlay(); setUser(x, true); }, u); await W(p, 250); };
+const toasts = p => safe(p, () => [...document.querySelectorAll('.toast, [class*=toast]')].map(t => t.textContent.trim()).filter(Boolean).join(' | '));
+const clearToasts = p => safe(p, () => document.querySelectorAll('.toast').forEach(t => t.remove()));
+const allJobs = p => safe(p, async () => (await db.collection('jobs').get()).docs.map(d => Object.assign({ id: d.id }, d.data())));
+const pjJobs = async (p, pid) => (await allJobs(p)).filter(j => j.projectId === pid);
+const notes = p => safe(p, async () => (await db.collection('notifications').get()).docs.map(d => Object.assign({ id: d.id }, d.data())));
+const audits = p => safe(p, async () => (await db.collection('auditlog').get()).docs.map(d => d.data()).filter(a => a.type === 'project'));
+const events = (p, ids) => safe(p, async ids => { const o = {}; for (const id of ids) o[id] = (await db.collection('jobs/' + id + '/events').get()).docs.map(d => d.data().type); return o; }, ids);
+const closeAll = p => safe(p, () => { while (document.querySelector('#overlays').children.length) closeOverlay(); });
+const noHScroll = p => safe(p, () => { const m = document.querySelector('#overlays .modal'); return { ok: document.documentElement.scrollWidth <= document.documentElement.clientWidth && (!m || m.scrollWidth <= m.clientWidth + 1), docW: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, mw: m && m.scrollWidth, mc: m && m.clientWidth }; });
+// Slow writes (pj2 / t5 pattern): a matching doc's set / update lands after `ms` (the app gives up after 1.5 s — h3.js).
+const wrapDoc = () => { if (!window.__origDoc) { window.__origDoc = MemDB.prototype.doc; MemDB.prototype.doc = function (path) { const d = window.__origDoc.call(this, path);
+    if (window.__slowRe && window.__slowRe.test(path)) { const s0 = d.set, u0 = d.update;
+      d.set = data => new Promise(r => setTimeout(() => r(s0(data)), window.__slowMs));
+      d.update = data => new Promise(r => setTimeout(() => r(u0(data)), window.__slowMs)); }
+    return d; }; } };
+const unwrapDoc = () => { if (!window.__slowRe && window.__origDoc) { MemDB.prototype.doc = window.__origDoc; window.__origDoc = null; } };
+const slow = (p, re, ms) => p.evaluate(([re, ms, w, u]) => { window.__slowRe = re ? new RegExp(re) : null; window.__slowMs = ms; (0, eval)('(' + w + ')')(); (0, eval)('(' + u + ')')(); }, [re, ms, wrapDoc.toString(), unwrapDoc.toString()]);
+const PROJ = (name, extra) => Object.assign({ name, customerId: 'c3', siteAddress: '5 Unit Way, London, ON', status: 'open', active: true, billing: 'project', billingAt: null, billingBy: null, billingById: null,
+  notes: '', teamId: 't_north', createdAt: new Date().toISOString(), createdBy: 'Test', createdById: 'u_owner', closedAt: null, closedBy: null, closedById: null }, extra || {});
+const addProj = (p, id, rec) => safe(p, async x => { await db.doc('projects/' + x.id).set(x.rec); S.projects = S.projects.filter(q => q.id !== x.id); S.projects.push(Object.assign({ id: x.id }, x.rec)); }, { id, rec });
+// Open the project page and press "Add units". Returns whether the form opened.
+const openUnits = async (p, pid) => { await safe(p, id => openProject(id), pid); await W(p, 300);
+  const ok = await safe(p, () => { const b = document.querySelector('#pjAddUnits'); if (!b) return false; b.click(); return true; }); await W(p, 300);
+  return ok && await safe(p, () => !!document.querySelector('#overlays [data-unitsform]')); };
+// Fill the settings step. x = {mode, count, prefix, startNo, list, addr, trade, need, days, hour, min, dur, gap, dist,
+// techs:[{id, own, days, hour, min, dur, sup, stype, g3}]}
+const setUnits = (p, x) => safe(p, x => {
+  const f = document.querySelector('#overlays [data-unitsform]'), ch = n => n.dispatchEvent(new Event('change', { bubbles: true }));
+  const dt = (days, hour, min) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hour, min || 0, 0, 0); return toLocalInput(d.toISOString()); };
+  if (x.mode !== undefined) { f.mode.value = x.mode; ch(f.mode); }
+  for (const k of ['count', 'prefix', 'startNo', 'list', 'addr']) if (x[k] !== undefined) { f[k].value = String(x[k]); ch(f[k]); }
+  if (x.trade !== undefined) { f.requiredTrade.value = x.trade; ch(f.requiredTrade); }
+  if (x.need !== undefined) { f.requiredLicence.value = x.need; ch(f.requiredLicence); }
+  if (x.days !== undefined) { f.start.value = dt(x.days, x.hour, x.min); ch(f.start); }
+  if (x.dur !== undefined) { f.durationMin.value = String(x.dur); ch(f.durationMin); }
+  if (x.gap !== undefined) { f.gap.value = String(x.gap); ch(f.gap); }
+  if (x.techs) {
+    while (f.querySelectorAll('[data-putech]').length < x.techs.length) f.querySelector('[data-puaddtech]').click();
+    const rows = [...f.querySelectorAll('[data-putech]')];
+    x.techs.forEach((t, i) => { const r = rows[i], v = k => r.querySelector(`[data-tk="${k}"]`);
+      if (t.id !== undefined && !v('tech').disabled) { v('tech').value = t.id; ch(v('tech')); }
+      if (t.own !== undefined) { v('own').checked = !!t.own; ch(v('own')); }
+      if (t.days !== undefined) { v('start').value = dt(t.days, t.hour, t.min); ch(v('start')); }
+      if (t.dur !== undefined) { v('dur').value = String(t.dur); ch(v('dur')); }
+      if (t.sup !== undefined) { v('sup').value = t.sup; ch(v('sup')); }
+      if (t.stype !== undefined) { v('stype').value = t.stype; ch(v('stype')); }
+      if (t.g3 !== undefined) { v('g3').value = t.g3; ch(v('g3')); } });
+  }
+  if (x.dist !== undefined) { f.dist.value = x.dist; ch(f.dist); }
+  return true; }, x);
+const next = async p => { await safe(p, () => document.querySelector('#overlays [data-unitsform] [data-next]').click()); await W(p, 300); };
+const step = p => safe(p, () => { const f = document.querySelector('#overlays [data-unitsform]'); return f ? [...f.querySelectorAll('.fstep')].findIndex(s => !s.hidden) : -1; });
+// The preview table, read from the page.
+const preview = p => safe(p, () => { const f = document.querySelector('#overlays [data-unitsform]'); if (!f) return null;
+  return [...f.querySelectorAll('[data-purow]')].map(n => { const v = k => n.querySelector(`[data-rk="${k}"]`);
+    return { st: n.dataset.pustate, label: v('label').value, addr: v('addr').value, tech: v('tech').value, when: new Date(v('when').value).toISOString(), dur: +v('dur').value,
+      msg: n.querySelector('[data-pumsg]').textContent, pill: n.querySelector('[data-pust]').textContent.trim(), dis: v('label').disabled }; }); });
+const setRow = (p, i, x) => safe(p, ([i, x]) => { const n = document.querySelectorAll('#overlays [data-unitsform] [data-purow]')[i], ch = e => e.dispatchEvent(new Event('change', { bubbles: true }));
+  const v = k => n.querySelector(`[data-rk="${k}"]`);
+  if (x.label !== undefined) { v('label').value = x.label; ch(v('label')); }
+  if (x.addr !== undefined) { v('addr').value = x.addr; ch(v('addr')); }
+  if (x.tech !== undefined) { v('tech').value = x.tech; ch(v('tech')); }
+  if (x.days !== undefined) { const d = new Date(); d.setDate(d.getDate() + x.days); d.setHours(x.hour, x.min || 0, 0, 0); v('when').value = toLocalInput(d.toISOString()); ch(v('when')); }
+  if (x.dur !== undefined) { v('dur').value = String(x.dur); ch(v('dur')); }
+  return true; }, [i, x]);
+const save = async (p, ms) => { await safe(p, () => document.querySelector('#overlays [data-unitsform]').requestSubmit()); await W(p, ms || 1500); };
+const isoAt = (p, days, hour, min) => safe(p, ([d0, h0, m0]) => { const d = new Date(); d.setDate(d.getDate() + d0); d.setHours(h0, m0 || 0, 0, 0); return d.toISOString(); }, [days, hour, min]);
+const plus = (iso, min) => new Date(Date.parse(iso) + min * 60000).toISOString();
+const refN = r => parseInt(String(r || '').replace(/\D/g, ''), 10);
+const consecutive = list => { const n = list.map(j => refN(j.refNumber)).sort((a, b) => a - b); return n.length > 0 && n.every((x, i) => x === n[0] + i) && new Set(n).size === n.length; };
+const formOpen = p => safe(p, () => !!document.querySelector('#overlays [data-unitsform]'));
+
+(async () => {
+  const b = await h.chromium.launch();
+  for (const [vn, vp] of Object.entries({ phone: { width: 390, height: 844 }, desktop: { width: 1280, height: 800 } })) {
+    console.log('==== ' + vn);
+    const { page: p, log, ctx } = await h.open(b, vp); p.on('dialog', d => d.accept().catch(() => {}));
+    await safe(p, () => { window.__x = undefined; });
+    await addProj(p, 'pu1', PROJ('Unit test project'));
+    // ======================= A. Entry: who sees "Add units" =======================
+    await as(p, 'u_owner'); await safe(p, () => openProject('pj1')); await W(p, 300);
+    const a1 = await safe(p, () => { const a = document.querySelector('#pjAddJob'), u = document.querySelector('#pjAddUnits'); return { add: !!a, units: !!u, same: !!a && !!u && a.parentElement === u.parentElement, txt: u && u.textContent.trim() }; });
+    check(`${vn} A1 owner, open project: "Add units" next to "Add job" on the project page`, a1.add && a1.units && a1.same && /Add units/.test(a1.txt), a1);
+    const a2o = await openUnits(p, 'pu1');
+    const a2 = await safe(p, () => { const f = document.querySelector('#overlays [data-unitsform]');
+      return { addr: f.addr.value, mode: f.mode.value, count: f.count.value, prefix: f.prefix.value, techs: f.querySelectorAll('[data-putech]').length,
+        unOpt: [...f.querySelector('[data-tk="tech"]').options].some(o => o.value === '' && /Unassigned/.test(o.textContent)), dist: f.querySelector('[data-pudist]').hidden,
+        own: f.querySelector('[data-tkown]').hidden, sup: [...f.querySelectorAll('[data-tksup]')].every(x => x.hidden), resident: /resident/i.test([...f.querySelectorAll('input,textarea')].map(x => x.name).join(' ')) }; });
+    check(`${vn} A2 the form opens: address = the project's site address, "Unit" numbered by default, one technician row ("Unassigned" offered, as in the job form); extra options hidden (split choice, own start, supervisor); no resident fields`,
+      a2o && a2.addr === '5 Unit Way, London, ON' && a2.mode === 'num' && a2.prefix === 'Unit' && a2.techs === 1 && a2.unOpt && a2.dist && a2.own && a2.sup && !a2.resident, a2);
+    const layA = await noHScroll(p);
+    check(`${vn} A3 settings step: no horizontal scroll`, layA.ok, layA);
+    await closeAll(p);
+    for (const [u, pid, why] of [['u_acct', 'pj1', 'accountant (read only)'], ['u_owner', 'pj2', 'closed project']]) {
+      await as(p, u); await safe(p, id => openProject(id), pid); await W(p, 300);
+      const a4 = await safe(p, () => ({ page: !!document.querySelector('#main [data-projpage]'), units: !!document.querySelector('#pjAddUnits') }));
+      await clearToasts(p); await safe(p, id => openUnitsForm(id), pid); await W(p, 300);
+      const a4f = { form: await formOpen(p), t: await toasts(p) };
+      check(`${vn} A4 ${why}: no "Add units"; a forced call is refused (no form)`, a4.page && !a4.units && !a4f.form && /can't add units/.test(a4f.t), { a4, a4f });
+      await closeAll(p);
+    }
+    // inactive project; a no-team project of the owner that the North Team Leader only SEES (read only)
+    await addProj(p, 'puI', PROJ('Inactive units', { active: false }));
+    await addProj(p, 'puV', PROJ('No-team units', { teamId: null }));
+    await as(p, 'u_owner'); await safe(p, () => openProject('puI')); await W(p, 300);
+    const a5 = { units: await safe(p, () => !!document.querySelector('#pjAddUnits')) };
+    await clearToasts(p); await safe(p, () => openUnitsForm('puI')); await W(p, 300); a5.form = await formOpen(p);
+    await as(p, 'u_super'); await safe(p, () => openProject('puV')); await W(p, 300);
+    const a6 = { page: await safe(p, () => !!document.querySelector('#main [data-projpage="puV"]')), units: await safe(p, () => !!document.querySelector('#pjAddUnits')), job: await safe(p, () => !!document.querySelector('#pjAddJob')) };
+    await clearToasts(p); await safe(p, () => openUnitsForm('puV')); await W(p, 300); a6.form = await formOpen(p); a6.t = await toasts(p);
+    check(`${vn} A5 inactive project: no "Add units"; forced call: no form`, !a5.units && !a5.form, a5);
+    check(`${vn} A6 read-only viewer (Team Leader sees a no-team project of the owner): no "Add job", no "Add units"; forced call refused ("You can only view this project")`,
+      a6.page && !a6.units && !a6.job && !a6.form && /You can only view this project/.test(a6.t), a6);
+    await as(p, 'u_tech1');
+    const a7 = await safe(p, () => { openUnitsForm('pu1'); return { see: projSeeRole(), form: !!document.querySelector('#overlays [data-unitsform]'), nav: [...document.querySelectorAll('[data-tab="projects"], [data-go="projects"]')].length }; });
+    check(`${vn} A7 technician: no Projects screen, a forced "Add units" call opens nothing`, a7.see === false && !a7.form && a7.nav === 0, a7);
+    await closeAll(p);
+    // ======================= B. Consecutive blocks, 2 technicians, save 20 units =======================
+    await as(p, 'u_owner');
+    const n0 = new Set((await notes(p)).map(n => n.id)), au0 = (await audits(p)).length;
+    await openUnits(p, 'pu1'); await clearToasts(p);
+    await setUnits(p, { count: 20, trade: 'hvac', days: 20, hour: 8, dur: 30, gap: 0, techs: [{ id: 'u_tech1' }, { id: 'u_appr', sup: 'u_super', stype: 'direct' }] });
+    const b0 = await safe(p, () => { const f = document.querySelector('#overlays [data-unitsform]'), r = [...f.querySelectorAll('[data-putech]')];
+      return { dist: f.querySelector('[data-pudist]').hidden, distV: f.dist.value, own: r.map(x => x.querySelector('[data-tkown]').hidden), sup: r.map(x => [...x.querySelectorAll('[data-tksup]')].every(y => y.hidden)) }; });
+    check(`${vn} B0 two technicians: the split choice shows (default consecutive blocks) and "own start time" per technician; the supervisor fields show only for the G3 (Alex Kim) on a gas trade`,
+      b0.dist === false && b0.distV === 'blocks' && b0.own.join() === 'false,false' && b0.sup.join() === 'true,false', b0);
+    await next(p);
+    const b1 = await preview(p), s20 = await isoAt(p, 20, 8);
+    const b1ok = b1 && b1.length === 20 && b1.every((r, i) => r.label === 'Unit ' + (i + 1) && r.addr === '5 Unit Way, London, ON' && r.tech === (i < 10 ? 'u_tech1' : 'u_appr') && r.when === plus(s20, (i % 10) * 30) && r.dur === 30 && r.st === 'ok');
+    check(`${vn} B1 preview: Unit 1..20, units 1-10 → Jordan Cole, 11-20 → Alex Kim, both from the same start, 30 min apart; every row ready`, b1ok, b1 && b1.slice(0, 2).concat(b1.slice(9, 12)));
+    const layB = await noHScroll(p);
+    check(`${vn} B2 preview table: no horizontal scroll`, layB.ok, layB);
+    await safe(p, () => { window.__tl = []; if (!window.__t0) { window.__t0 = toast; toast = function (m) { window.__tl.push(String(m)); return window.__t0.apply(this, arguments); }; } });
+    await save(p, 3000);
+    const bj = (await pjJobs(p, 'pu1')).sort((x, y) => refN(x.refNumber) - refN(y.refNumber));
+    const bt = await safe(p, () => window.__tl.join(' | '));
+    const bOk = bj.length === 20 && consecutive(bj) && bj.every((j, i) => j.unitLabel === 'Unit ' + (i + 1) && j.customerId === 'c3' && j.siteAddress === '5 Unit Way, London, ON' && j.residentName === null && j.residentPhone === null
+      && j.technicianId === (i < 10 ? 'u_tech1' : 'u_appr') && j.teamId === 't_north' && j.status === 'assigned' && j.requiredTrade === 'hvac' && j.durationMin === 30 && j.scheduledAt === plus(s20, (i % 10) * 30)
+      && (i < 10 ? !j.supervisorId : j.supervisorId === 'u_super' && j.supervisionType === 'direct'));
+    check(`${vn} B3 saved: 20 jobs, consecutive JOB numbers, flat fields (projectId, unitLabel; resident null), the project's customer and site address, technicians / times as previewed, the G3's supervisor; form closed`,
+      bOk && !(await formOpen(p)) && /20 job\(s\) created/.test(bt), { bOk, n: bj.length, cons: consecutive(bj), first: bj[0], t: bt });
+    const ev = await events(p, bj.map(j => j.id)), nb = (await notes(p)).filter(n => !n0.has(n.id)), ab = (await audits(p)).slice(au0);
+    const techN = nb.filter(n => /^New job JOB-\d+ for you/.test(n.message)), supN = nb.filter(n => n.toUser === 'u_super' && /supervisor for JOB-/.test(n.message));
+    check(`${vn} B4 follow-ups once per job: one "created" timeline entry each (+ supervision entry for the G3's jobs), 20 technician notices + 10 supervisor notices, ONE project audit line "20 unit(s) added"`,
+      bj.every((j, i) => ev[j.id].filter(t => t === 'created').length === 1 && ev[j.id].filter(t => t === 'supervision').length === (i < 10 ? 0 : 1)) && techN.length === 20 && supN.length === 10
+      && bj.every(j => techN.filter(n => n.jobId === j.id && n.toUser === j.technicianId).length === 1) && ab.length === 1 && /20 unit\(s\) added to the project Unit test project/.test(ab[0].what), { ev: ev[bj[0].id], tn: techN.length, sn: supN.length, ab });
+    check(`${vn} B5 notices carry the job ref only (Q10): no unit label, no project name, no address`, nb.length > 0 && nb.every(n => !/Unit \d|Unit test project|Unit Way/.test(n.message)), nb.slice(0, 2).map(n => n.message));
+    const b6 = await safe(p, () => ({ rows: document.querySelectorAll('#main [data-projpage="pu1"] [data-pjob]').length, labels: [...document.querySelectorAll('#main [data-projpage="pu1"] [data-unitlabel]')].length }));
+    check(`${vn} B6 the project page lists the 20 new jobs with their unit labels`, b6.rows === 20 && b6.labels === 20, b6);
+    // ======================= C. Alternating + each technician's own start time and length =======================
+    await openUnits(p, 'pu1');
+    await setUnits(p, { count: 6, trade: 'hvac', days: 30, hour: 13, dur: 60, gap: 15, dist: 'alt', techs: [{ id: 'u_tech1', own: true, days: 30, hour: 8, dur: 30 }, { id: 'u_appr', sup: 'u_super', stype: 'direct' }] });
+    await next(p);
+    const c1 = await preview(p), cA = await isoAt(p, 30, 8), cB = await isoAt(p, 30, 13);
+    const want = [[cA, 'u_tech1', 30], [cB, 'u_appr', 60], [plus(cA, 45), 'u_tech1', 30], [plus(cB, 75), 'u_appr', 60], [plus(cA, 90), 'u_tech1', 30], [plus(cB, 150), 'u_appr', 60]];
+    check(`${vn} C1 alternating: units 1,3,5 → Jordan Cole from HIS start (08:00, 30 min), 2,4,6 → Alex Kim from the main start (13:00, 60 min); 15 min between visits`,
+      c1 && c1.length === 6 && c1.every((r, i) => r.tech === want[i][1] && r.when === want[i][0] && r.dur === want[i][2] && r.st === 'ok'), c1 && c1.map(r => [r.tech, r.when, r.dur, r.st]));
+    // manual: back to the settings, choose "manual" — the table starts from blocks; change the technician of row 2, recalculate
+    await safe(p, () => document.querySelector('#overlays [data-unitsform] [data-back]').click()); await W(p, 200);
+    await setUnits(p, { dist: 'manual' }); await next(p);
+    const c2 = await preview(p);
+    await setRow(p, 1, { tech: 'u_appr' });
+    await safe(p, () => document.querySelector('#overlays [data-purecalc]').click()); await W(p, 300);
+    const c3 = await preview(p);
+    check(`${vn} C2 manual: starts from blocks (1-3 Jordan Cole, 4-6 Alex Kim); row 2 changed to Alex Kim, "Recalculate times" re-times each technician's units in table order`,
+      c2 && c2.map(r => r.tech).join() === 'u_tech1,u_tech1,u_tech1,u_appr,u_appr,u_appr' && c3 && c3.map(r => r.tech).join() === 'u_tech1,u_appr,u_tech1,u_appr,u_appr,u_appr'
+      && c3[0].when === cA && c3[2].when === plus(cA, 45) && c3[1].when === cB && c3[3].when === plus(cB, 75) && c3[5].when === plus(cB, 225), c3 && c3.map(r => [r.tech, r.when]));
+    await closeAll(p);
+    // ======================= D. Typed list + preview edit + XSS =======================
+    const XL = '<img src=x onerror="window.__x=1">';
+    await openUnits(p, 'pu1');
+    await setUnits(p, { mode: 'list', list: 'Zeta-77\n\n  Suite B  \n' + XL, trade: 'hvac', days: 22, hour: 9, dur: 60, techs: [{ id: 'u_tech1' }] });
+    const d0 = await safe(p, () => { const f = document.querySelector('#overlays [data-unitsform]'); return { num: [...f.querySelectorAll('[data-pumode="num"]')].every(x => x.hidden), list: f.querySelector('[data-pumode="list"]').hidden }; });
+    await next(p);
+    const d1 = await preview(p);
+    check(`${vn} D1 typed list (empty lines left out, spaces trimmed): 3 rows; the HTML label shows as text (no element made, no script)`,
+      d0.num && d0.list === false && d1 && d1.length === 3 && d1[0].label === 'Zeta-77' && d1[1].label === 'Suite B' && d1[2].label === XL
+      && (await safe(p, () => !document.querySelector('#overlays img[src="x"]') && window.__x === undefined)), { d0, d1: d1 && d1.map(r => r.label) });
+    await setRow(p, 1, { label: 'Suite B2', addr: '7 Other St, London, ON', days: 22, hour: 15, dur: 90 });
+    const d2 = await preview(p);
+    check(`${vn} D2 preview edit of a row (label, address, time, length) is kept in the table and still "ready"`, d2[1].label === 'Suite B2' && d2[1].addr === '7 Other St, London, ON' && d2[1].dur === 90 && d2[1].st === 'ok', d2[1]);
+    await save(p, 2000);
+    const dj = (await pjJobs(p, 'pu1')).filter(j => ['Zeta-77', 'Suite B2', XL].includes(j.unitLabel));
+    const dB = dj.find(j => j.unitLabel === 'Suite B2') || {};
+    check(`${vn} D3 saved with the edits: Suite B2 at its own address, 15:00, 90 min`, dj.length === 3 && dB.siteAddress === '7 Other St, London, ON' && dB.scheduledAt === (await isoAt(p, 22, 15)) && dB.durationMin === 90, dB);
+    const d4 = await safe(p, () => ({ x: window.__x, img: !!document.querySelector('#main img[src="x"]'), lab: [...document.querySelectorAll('#main [data-unitlabel]')].some(n => n.textContent.includes('<img')) }));
+    check(`${vn} D4 XSS: the HTML unit label shows as text on the project page; no script ran`, d4.x === undefined && !d4.img && d4.lab, d4);
+    // technician: nothing new — the job page does not show the unit label
+    const zj = dj.find(j => j.unitLabel === 'Zeta-77') || {};
+    await as(p, 'u_tech1'); await safe(p, id => openJob(id), zj.id); await W(p, 400);
+    const d5 = await safe(p, () => ({ t: document.querySelector('#main').textContent, units: !!document.querySelector('#pjAddUnits') }));
+    check(`${vn} D5 technician on a bulk-created job: no unit label shown, nothing of the project's unit list`, !!zj.id && !/Zeta-77/.test(d5.t) && !d5.units, { id: zj.id, has: /Zeta-77/.test(d5.t) });
+    await as(p, 'u_owner');
+    // ======================= E. Every check or nothing =======================
+    const e0 = (await pjJobs(p, 'pu1')).length;
+    await openUnits(p, 'pu1'); await clearToasts(p);
+    await setUnits(p, { count: 4, prefix: 'Block E', trade: 'hvac', days: 23, hour: 9, dur: 60, techs: [{ id: 'u_tech1' }, { id: 'u_handy' }] });
+    await next(p);
+    const e1 = await preview(p);
+    check(`${vn} E1 a technician with no gas licence on a gas trade: his rows are "Can't save" with the reason (R29); the others ready`,
+      e1 && e1.slice(0, 2).every(r => r.st === 'ok') && e1.slice(2).every(r => r.st === 'fail' && /No licence: Chris Doyle/.test(r.msg) && /Can't save/.test(r.pill)), e1 && e1.map(r => [r.st, r.msg.slice(0, 60)]));
+    await save(p, 1500);
+    const e2 = { n: (await pjJobs(p, 'pu1')).length, t: await toasts(p), open: await formOpen(p), sum: await safe(p, () => document.querySelector('#overlays [data-pusum]').textContent) };
+    check(`${vn} E2 Save with a failing row: NOTHING written (not even the good rows); the form stays open; the toast and the summary say how many can't be saved`,
+      e2.n === e0 && e2.open && /2 unit\(s\) can't be saved — nothing was saved/.test(e2.t) && /2 can't be saved/.test(e2.sum), e2);
+    // overlap inside the batch: one technician, row 2 moved onto row 1's time → both rows fail
+    await safe(p, () => document.querySelector('#overlays [data-unitsform] [data-back]').click()); await W(p, 200);
+    await setUnits(p, { count: 2, techs: [{ id: 'u_tech1' }, { id: '' }] });
+    await safe(p, () => { const r = [...document.querySelectorAll('#overlays [data-putech]')]; r[1].querySelector('[data-tkdel]').click(); }); await W(p, 100);
+    await next(p);
+    await setRow(p, 1, { days: 23, hour: 9, min: 30 });
+    const e3 = await preview(p);
+    check(`${vn} E3 overlap with another new unit of the same batch (same technician): both rows "Can't save" ("Overlap in this batch")`,
+      e3 && e3.length === 2 && e3.every(r => r.st === 'fail' && /Overlap in this batch: Jordan Cole/.test(r.msg)), e3 && e3.map(r => [r.st, r.msg.slice(0, 80)]));
+    await clearToasts(p); await save(p, 1500);
+    check(`${vn} E4 Save with the batch overlap: nothing written`, (await pjJobs(p, 'pu1')).length === e0 && /can't be saved — nothing was saved/.test(await toasts(p)), await toasts(p));
+    // overlap with an EXISTING job follows the company rule (warning by default, as in the single job form)
+    await setRow(p, 1, { days: 22, hour: 9, min: 30 });
+    const e5 = await preview(p);
+    check(`${vn} E5 overlap with an existing job (Zeta-77, 09:00-10:00): a warning on that row (company rule "warning"), not a block`,
+      e5 && e5[1].st === 'ok' && /Overlap: Jordan Cole already has JOB-/.test(e5[1].msg) && /warning/.test(e5[1].pill), e5 && e5[1]);
+    await closeAll(p);
+    // FRESH data: the G3's TSSA number removed in the database only (this phone still has it) — the preview says ready, the save
+    // re-reads the people and refuses; nothing written
+    await openUnits(p, 'pu1'); await clearToasts(p);
+    await setUnits(p, { count: 3, prefix: 'Fresh', trade: 'hvac', days: 24, hour: 9, dur: 60, techs: [{ id: 'u_appr', sup: 'u_super', stype: 'direct' }] });
+    await next(p);
+    const f0 = await preview(p);
+    let f1;
+    try {
+      await safe(p, async () => { await db.doc('users/u_appr').update({ tssaCertNumber: '' }); });
+      await save(p, 1500);
+      f1 = { n: (await pjJobs(p, 'pu1')).length, t: await toasts(p), pv: await preview(p) };
+    } finally { await safe(p, async () => { await db.doc('users/u_appr').update({ tssaCertNumber: 'TEST-000178' }); userById('u_appr').tssaCertNumber = 'TEST-000178'; }); }
+    check(`${vn} E6 fresh data on save: the G3's TSSA number removed on the server meanwhile → every row "Can't save" (No TSSA number, R39), nothing written`,
+      f0 && f0.every(r => r.st === 'ok') && f1.n === e0 && /can't be saved — nothing was saved/.test(f1.t) && f1.pv.every(r => r.st === 'fail' && /No TSSA number: Alex Kim/.test(r.msg)), { f0: f0 && f0.map(r => r.st), f1 });
+    await closeAll(p);
+    // closed / made inactive meanwhile (database only): refused, nothing written
+    for (const [k, ch, undo] of [['closed', { status: 'closed' }, { status: 'open' }], ['made inactive', { active: false }, { active: true }]]) {
+      await openUnits(p, 'pu1'); await clearToasts(p);
+      await setUnits(p, { count: 2, prefix: 'Late', trade: 'hvac', days: 25, hour: 9, techs: [{ id: 'u_tech1' }] }); await next(p);
+      await safe(p, c => db.doc('projects/pu1').update(c), ch);
+      await save(p, 1500);
+      const g = { n: (await pjJobs(p, 'pu1')).length, t: await toasts(p) };
+      await safe(p, c => db.doc('projects/pu1').update(c), undo); await safe(p, c => Object.assign(projectById('pu1'), c), undo);
+      check(`${vn} E7 the project was ${k} meanwhile (fresh read on save): refused, nothing written`, g.n === e0 && /closed, made inactive, removed or moved out of your teams meanwhile — no units were created/.test(g.t), g);
+      await closeAll(p);
+    }
+    // ======================= F. Limit 200 =======================
+    await openUnits(p, 'pu1'); await clearToasts(p);
+    await setUnits(p, { count: 201, techs: [{ id: '' }] }); await next(p);
+    const g1 = { step: await step(p), t: await toasts(p), rows: (await preview(p)).length };
+    await clearToasts(p);
+    await setUnits(p, { mode: 'list', list: Array.from({ length: 201 }, (_, i) => 'L' + i).join('\n') }); await next(p);
+    const g2 = { step: await step(p), t: await toasts(p) };
+    check(`${vn} F1 more than 200 units (201 numbered, or 201 typed lines): refused on the settings step ("At most 200"), no table`,
+      g1.step === 0 && /At most 200 units/.test(g1.t) && g1.rows === 0 && g2.step === 0 && /201 units typed — at most 200/.test(g2.t), { g1, g2 });
+    await setUnits(p, { mode: 'num', count: 200, prefix: 'Big', trade: 'hvac', days: 26, hour: 7, dur: 15, techs: [{ id: '' }] }); await next(p);
+    const g3 = await preview(p);
+    check(`${vn} F2 200 units (unassigned — allowed, as in the job form): 200 rows, all ready`, g3 && g3.length === 200 && g3.every(r => r.st === 'ok' && r.tech === ''), g3 && g3.length);
+    const n200 = new Set((await notes(p)).map(n => n.id)), a200 = (await audits(p)).length;
+    await save(p, 6000);
+    const gj = (await pjJobs(p, 'pu1')).filter(j => /^Big \d+$/.test(j.unitLabel));
+    const g4 = { n: gj.length, cons: consecutive(gj), un: gj.every(j => j.technicianId === null), open: await formOpen(p), notes: (await notes(p)).filter(n => !n200.has(n.id)).length, au: (await audits(p)).slice(a200) };
+    check(`${vn} F3 200 units saved: 200 jobs, consecutive JOB numbers, unassigned (no technician notices), one audit line`,
+      g4.n === 200 && g4.cons && g4.un && !g4.open && g4.notes === 0 && g4.au.length === 1 && /200 unit\(s\) added/.test(g4.au[0].what), Object.assign({}, g4, { au: g4.au.length }));
+    // ======================= H. Retry after a timeout: only the missing units, never twice =======================
+    await addProj(p, 'puR', PROJ('Retry project'));
+    for (const how of ['in the same form', 'after closing and opening the form again']) {
+      const day = how.startsWith('in') ? 27 : 28;
+      const r0 = (await pjJobs(p, 'puR')).length, rn0 = new Set((await notes(p)).map(n => n.id)), ra0 = (await audits(p)).length;
+      await openUnits(p, 'puR'); await clearToasts(p);
+      await setUnits(p, { count: 3, prefix: 'R' + day, trade: 'hvac', days: day, hour: 9, dur: 60, techs: [{ id: 'u_tech1' }] }); await next(p);
+      try { await slow(p, '^jobs/[^/]+$', 2500); await save(p, 2600); }
+      finally { await slow(p, null, 0); }
+      await W(p, 1500); // the late first write lands now
+      const h0 = { n: (await pjJobs(p, 'puR')).length - r0, t: await toasts(p), pv: await preview(p), btn: await safe(p, () => document.querySelector('#overlays [data-pusave]').textContent) };
+      check(`${vn} H1 (${how}) the first write timed out: the batch is locked, the toast says the rest were NOT created yet; the late write lands (1 job)`,
+        h0.n === 1 && /0 of 3 unit\(s\) created/.test(h0.t) && h0.pv.every(r => r.dis) && /Try again \(3 unit\(s\) left\)/.test(h0.btn) && /Not created yet/.test(h0.pv[0].pill), { n: h0.n, t: h0.t, btn: h0.btn, pv: h0.pv.map(r => r.pill) });
+      if (how.startsWith('after')) {
+        await closeAll(p); await openUnits(p, 'puR');
+        const h1 = await safe(p, () => { const f = document.querySelector('#overlays [data-unitsform]'); return { kept: !!f.querySelector('[data-pukept]'), step: [...f.querySelectorAll('.fstep')].findIndex(s => !s.hidden), rows: f.querySelectorAll('[data-purow]').length, dis: [...f.querySelectorAll('[data-purow] input')].every(x => x.disabled) }; });
+        check(`${vn} H2 the form opened again: the unfinished save is offered back (kept on this phone), locked, on the table`, h1.kept && h1.step === 1 && h1.rows === 3 && h1.dis, h1);
+      }
+      await clearToasts(p); await save(p, 2000);
+      const rj = (await pjJobs(p, 'puR')).filter(j => j.unitLabel.startsWith('R' + day + ' ')), ev2 = await events(p, rj.map(j => j.id));
+      const rn = (await notes(p)).filter(n => !rn0.has(n.id)), ra = (await audits(p)).slice(ra0);
+      check(`${vn} H3 (${how}) "Try again": exactly 3 jobs (the late one found, not written twice), consecutive JOB numbers; "created" once each, one notice each, one audit line; the form closes and the kept copy is gone`,
+        rj.length === 3 && consecutive(rj) && rj.every(j => ev2[j.id].filter(t => t === 'created').length === 1 && rn.filter(n => n.jobId === j.id).length === 1) && rn.length === 3
+        && ra.length === 1 && /3 unit\(s\) added/.test(ra[0].what) && !(await formOpen(p)) && (await safe(p, () => lsGet(puKey('puR')))) === null,
+        { n: rj.length, refs: rj.map(j => j.refNumber), ev: rj.map(j => ev2[j.id]), rn: rn.length, ra: ra.map(a => a.what), t: await toasts(p) });
+    }
+    // ======================= I. Solo: own project, every unit is theirs =======================
+    await addProj(p, 'puS', PROJ('Solo units', { teamId: null, createdById: 'u_solo' }));
+    await as(p, 'u_solo');
+    const i0 = await openUnits(p, 'puS');
+    const i1 = await safe(p, () => { const f = document.querySelector('#overlays [data-unitsform]'), s = f.querySelector('[data-tk="tech"]'); return { dis: s.disabled, opts: [...s.options].map(o => o.value).join(','), add: !!f.querySelector('[data-puaddtech]') }; });
+    await setUnits(p, { count: 2, prefix: 'Solo', trade: 'hvac', days: 29, hour: 9 }); await next(p);
+    await save(p, 2000);
+    const sj = await pjJobs(p, 'puS');
+    check(`${vn} I1 Solo, own project: the technician is fixed to themselves (no "Unassigned", no "Add a technician"); 2 jobs saved for the Solo user`,
+      i0 && i1.dis && i1.opts === 'u_solo' && !i1.add && sj.length === 2 && sj.every(j => j.technicianId === 'u_solo' && j.teamId === null), { i0, i1, sj: sj.map(j => [j.technicianId, j.teamId]) });
+    await as(p, 'u_owner');
+    const errs = log.filter(l => /pageerror|TypeError|ReferenceError/.test(l));
+    check(`${vn} no page errors`, !errs.length, errs.slice(0, 5));
+    await ctx.close();
+  }
+  await b.close();
+  const fail = results.filter(r => !r.ok);
+  console.log(`\n${results.length - fail.length}/${results.length} passed`);
+  process.exit(fail.length ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(2); });

@@ -137,9 +137,9 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
       /Project created/.test(t3) && created.length === 1 && /^proj_/.test(d.id) && flat && d.customerId === 'c1' && d.siteAddress === '500 Maple Ct, London, ON' && d.teamId === 't_north' && d.notes === 'Gate code at the office.' && d.status === 'open' && d.active === true && d.billing === 'project' && d.billingAt === null && d.billingBy === null && d.billingById === null && d.createdById === 'u_owner' && d.createdBy === 'Dana Whitfield' && !!d.createdAt && d.closedAt === null && d.closedBy === null && d.closedById === null && !('jobIds' in d),
       { t3, n: created.length, d });
     const pg = await safe(p, () => { const w = document.querySelector('#main [data-projpage]'); return w && { id: w.dataset.projpage, t: w.textContent.replace(/\s+/g, ' '), ed: !!w.querySelector('#edProj'), back: !!document.querySelector('#topBack') }; });
-    // P2: the empty "Units / jobs" card now has "Add job" (bulk "Add units" is round P3).
-    check(`${vn} D5 project page opens: name, paying customer, site, billing (read-only), team, office notes, empty "Units / jobs" with "Add job" (P2), Edit, Back`,
-      pg && pg.id === d.id && /Maple Court condos/.test(pg.t) && /Nadia Ferreira/.test(pg.t) && /500 Maple Ct/.test(pg.t) && /One invoice for the whole project/.test(pg.t) && /North crew/.test(pg.t) && /Gate code at the office/.test(pg.t) && /No jobs in this project yet/.test(pg.t) && pg.ed && pg.back && /Add job/.test(pg.t) && !/Add units/i.test(pg.t), pg);
+    // P2: the empty "Units / jobs" card now has "Add job"; P3: "Add units" next to it (pj3 tests it in full).
+    check(`${vn} D5 project page opens: name, paying customer, site, billing (read-only), team, office notes, empty "Units / jobs" with "Add job" (P2) and "Add units" (P3), Edit, Back`,
+      pg && pg.id === d.id && /Maple Court condos/.test(pg.t) && /Nadia Ferreira/.test(pg.t) && /500 Maple Ct/.test(pg.t) && /One invoice for the whole project/.test(pg.t) && /North crew/.test(pg.t) && /Gate code at the office/.test(pg.t) && /No jobs in this project yet/.test(pg.t) && pg.ed && pg.back && /Add job/.test(pg.t) && /Add units/.test(pg.t), pg);
     const crumb = await safe(p, () => document.querySelector('#top .crumb')?.textContent);
     check(`${vn} D5b top bar title on the project page = the project name`, crumb === 'Maple Court condos', crumb);
     const layP = await noHScroll(p);
