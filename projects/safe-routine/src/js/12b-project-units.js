@@ -367,8 +367,13 @@ function openUnitsForm(pid){
   if (kept) restore(kept);
   else { techBox.appendChild(techRow(soloMe ? {techId:soloMe.id} : {})); techUi(); }
   /* ---- save ---- */
-  /* Review W2: a "Try again" locks every input first (an edit typed while the save runs would be dropped without a word). */
-  onSubmit(b, async ()=>{ saving = true; if (frozen) lockAll(); try{ await saveUnits(); } finally { saving = false; if (frozen && b.isConnected) lockAll(); } });
+  /* Review W2: a "Try again" locks every input first (an edit typed while the save runs would be dropped without a word).
+     Re-review W3: EVERY save locks every input before its first wait (holdAll), so nothing changes between reading the rows and
+     the checks. A save that stops before any write (nothing tried) gives the inputs back exactly as they were. */
+  let held = null;
+  function holdAll(){ held = held || new Map(); $$("input,select,textarea,[data-puaddtech],[data-tkdel],[data-purecalc]", b).forEach(x=>{ if (!held.has(x)) held.set(x, x.disabled); x.disabled = true; }); }
+  onSubmit(b, async ()=>{ saving = true; held = null; if (frozen) lockAll(); try{ await saveUnits(); } finally { saving = false;
+    if (b.isConnected){ if (frozen) lockAll(); else if (held) held.forEach((d, x)=>{ x.disabled = d; }); } held = null; } });
   async function saveUnits(){
     if (!roleGate(puMay(projectById(S0.pid)), projViewOnly(projectById(S0.pid)) ? PROJ_VIEW_ONLY : "You can't add units to this project.")) return;
     if (!frozen){
@@ -376,6 +381,7 @@ function openUnitsForm(pid){
       else $$("[data-purow]", b).forEach(readRow);
       if (f._step) f._step(1);
     } else $$("[data-purow]", b).forEach(n=>{ if (editable(n._row)) readUntried(n); });
+    holdAll();
     /* A unit tried before (it may have arrived late): read first. Found = created (never written again). */
     for (const r of rows.filter(x=>x.tried && !x.created)){
       const chk = await createCheck("jobs/"+r.cid);
@@ -435,15 +441,17 @@ function openUnitsForm(pid){
        yet get new numbers above everything (then the same again for the new highest). */
     const high = (x, y)=> refNum(y.ref) - refNum(x.ref);
     const queue = [...missing].sort(high);
-    let refused = null, recheck = true;
+    let refused = null, refusedWas = false, recheck = true;
     while (queue.length){
       const r = queue.shift();
       const job = Object.assign({refNumber:r.ref, status:"assigned", leakTest:{status:"not_set"}, createdAt:now(), createdBy:by}, r.job);
-      r.tried = true; b._cids["u"+r.i].tried = true; keep();
+      const wasTried = r.tried; r.tried = true; b._cids["u"+r.i].tried = true; keep();
       const wr = await writeDocR("jobs/"+r.cid, job);
       if (!wr.ok){
-        /* Review S3 (same rule as the job form's W2): a hard refusal wrote nothing — the unit is not "tried", so it stays editable. */
-        if (wr.hard && !wr.timedOut){ refused = r; r.tried = false; b._cids["u"+r.i].tried = false; keep(); }
+        /* Review S3 (same rule as the job form's W2): a hard refusal wrote nothing — the unit is not "tried", so it stays editable.
+           Re-review W1: but a unit tried in an EARLIER run stays "tried" (that earlier write may still land, and a refusal of this
+           write may be the server's update rule on it) — the next Try again reads first and finds it. */
+        if (wr.hard && !wr.timedOut){ refused = r; refusedWas = wasTried; if (!wasTried){ r.tried = false; b._cids["u"+r.i].tried = false; keep(); } }
         drawStatus(); break;
       }
       r.created = true; if (!jobById(r.cid)) S.jobs.push(Object.assign({id:r.cid}, job)); S.jobSub[r.cid] = S.jobSub[r.cid] || emptySub();
@@ -460,7 +468,8 @@ function openUnitsForm(pid){
     }
     const ok = await finish();
     const nDone = rows.filter(r=>r.created).length;
-    if (!ok && refused) toast(`The server refused ${refused.ref} (row ${refused.i+1}) — it was NOT created. ${nDone} of ${rows.length} unit(s) created. Don't keep pressing Try again: the server will refuse it the same way. Check your access to this project, or ask the owner.`, "bad");
+    if (!ok && refused && refusedWas) toast(`The server refused ${refused.ref} (row ${refused.i+1}). An earlier try of this unit may still have reached the server. ${nDone} of ${rows.length} unit(s) created. Press Try again once to check it (nothing is created twice); if it is refused again, check your access to this project, or ask the owner.`, "bad");
+    else if (!ok && refused) toast(`The server refused ${refused.ref} (row ${refused.i+1}) — it was NOT created. ${nDone} of ${rows.length} unit(s) created. Don't keep pressing Try again: the server will refuse it the same way. Check your access to this project, or ask the owner.`, "bad");
     else if (!ok && rows.some(r=>!r.created)) toast(`${nDone} of ${rows.length} unit(s) created. The rest were NOT created yet — press Try again (nothing is created twice).`, "bad");
   }
 }

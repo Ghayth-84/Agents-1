@@ -99,7 +99,7 @@ function openJobForm(j, pre){
     <div class="fstep" data-title="Customer and address"><div class="grid g2">
       ${projHtml}
       <div class="field"><label>Customer *</label><select name="customerId" required ${eqLocked?"disabled":""}><option value="">Choose…</option>${custOpts}<option value="__new">+ New customer</option></select>${eqLocked?`<div class="hint">${esc(lockWhy)}</div>`:""}</div>
-      <div class="field"><label>Reference #</label><input name="refNumber" value="${esc(j?.refNumber||nextRef())}" ${editing?"readonly":""}></div>
+      <div class="field"><label>Reference #</label><input name="refNumber" value="${esc(j?.refNumber||nextRef())}" readonly>${editing?"":`<div class="hint">Given automatically when saved.</div>`}</div>
       <div class="field newc" hidden><label>New customer name *</label><input name="newName"></div>
       <div class="field newc" hidden><label>Phone</label><input name="newPhone" type="tel"></div>
       <div class="field" style="grid-column:1/-1"><label>Service address *</label><input name="siteAddress" required maxlength="300" value="${esc(j?.siteAddress||"")}" placeholder="Street, city, province">${editing?`<div class="hint">Can always be corrected. Each change is recorded in the job timeline.</div>`:""}</div>
@@ -465,8 +465,10 @@ function openJobForm(j, pre){
       }
       /* The number tried before is reused when still free (never a second JOB number for the same job). */
       const typed = f.refNumber.value.trim(), ref = await uniqueRef(jc.ref || typed, jc.ref); if (!ref) return;
-      /* A typed / proposed number that was taken or not above the newest one: the user is told the new number (kept for the retry). */
-      if (ref!==(jc.ref || typed)){ refNote = ` Job number ${jc.ref || typed || "(empty)"} is already used or is not above the newest job number — this job gets ${ref}.`; f.refNumber.value = ref; toast(refNote.trim()); }
+      /* Owner decision "the JOB number is automatic": the field is read-only (it shows the proposal). A proposed number that was
+         taken or is not above the newest one: the user is told the new number (kept for the retry). */
+      const want = jc.ref || typed;
+      if (ref!==want){ f.refNumber.value = ref; if (want){ refNote = ` Job number ${want} is already used or is not above the newest job number — this job gets ${ref}.`; toast(refNote.trim()); } }
       jc.ref = ref;
       job = Object.assign({refNumber:ref, status:"assigned", leakTest:{status:"not_set"}, createdAt:now(), createdBy:me()?.name||ROLE_LABELS[S.role]}, all);
       { const tasks = parseTasks(f.tasks.value, "office"); if (tasks.length) job.tasks = tasks; }

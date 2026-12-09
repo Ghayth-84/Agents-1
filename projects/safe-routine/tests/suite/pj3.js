@@ -29,6 +29,10 @@ const wrapDoc = () => { if (!window.__origDoc) { window.__origDoc = MemDB.protot
     return d; }; } };
 const unwrapDoc = () => { if (!window.__slowRe && window.__origDoc) { MemDB.prototype.doc = window.__origDoc; window.__origDoc = null; } };
 const slow = (p, re, ms) => p.evaluate(([re, ms, w, u]) => { window.__slowRe = re ? new RegExp(re) : null; window.__slowMs = ms; (0, eval)('(' + w + ')')(); (0, eval)('(' + u + ')')(); }, [re, ms, wrapDoc.toString(), unwrapDoc.toString()]);
+// Slow READS of a matching doc (get lands after `ms`): used to look at the form while a save waits on the fresh project read.
+const slowGet = (p, re, ms) => safe(p, ([re, ms]) => { if (!re) { if (window.__gOrig) { MemDB.prototype.doc = window.__gOrig; window.__gOrig = null; } return; }
+  window.__gOrig = MemDB.prototype.doc; const rx = new RegExp(re); MemDB.prototype.doc = function (path) { const d = window.__gOrig.call(this, path);
+    if (rx.test(path)) { const g0 = d.get; d.get = (...a) => new Promise(r => setTimeout(() => r(g0.apply(d, a)), ms)); } return d; }; }, [re, ms]);
 const PROJ = (name, extra) => Object.assign({ name, customerId: 'c3', siteAddress: '5 Unit Way, London, ON', status: 'open', active: true, billing: 'project', billingAt: null, billingBy: null, billingById: null,
   notes: '', teamId: 't_north', createdAt: new Date().toISOString(), createdBy: 'Test', createdById: 'u_owner', closedAt: null, closedBy: null, closedById: null }, extra || {});
 const addProj = (p, id, rec) => safe(p, async x => { await db.doc('projects/' + x.id).set(x.rec); S.projects = S.projects.filter(q => q.id !== x.id); S.projects.push(Object.assign({ id: x.id }, x.rec)); }, { id, rec });
@@ -217,6 +221,18 @@ const formOpen = p => safe(p, () => !!document.querySelector('#overlays [data-un
     const e2 = { n: (await pjJobs(p, 'pu1')).length, t: await toasts(p), open: await formOpen(p), sum: await safe(p, () => document.querySelector('#overlays [data-pusum]').textContent) };
     check(`${vn} E2 Save with a failing row: NOTHING written (not even the good rows); the form stays open; the toast and the summary say how many can't be saved`,
       e2.n === e0 && e2.open && /2 unit\(s\) can't be saved — nothing was saved/.test(e2.t) && /2 can't be saved/.test(e2.sum), e2);
+    // E2b (re-review W3): the FIRST save (nothing tried yet) also locks every input while it runs (the project read is slowed);
+    // it stops on a check error before any write, then every input is given back exactly as it was — no "already tried" box.
+    let e2b;
+    try {
+      await slowGet(p, '^projects/[^/]+$', 600);
+      e2b = await safe(p, async () => { const f = document.querySelector('#overlays [data-unitsform]'), all = () => [...f.querySelectorAll('input,select,textarea,[data-puaddtech],[data-tkdel],[data-purecalc]')];
+        const before = all().map(x => x.disabled); f.requestSubmit(); await new Promise(r => setTimeout(r, 250));
+        const during = all().every(x => x.disabled); await new Promise(r => setTimeout(r, 1300)); const after = all().map(x => x.disabled);
+        return { during, same: JSON.stringify(before) === JSON.stringify(after), rowsOn: [...f.querySelectorAll('[data-purow] [data-rk]')].every(x => !x.disabled), setOn: !f.count.disabled, tried: f.querySelector('[data-putried]').textContent.trim() }; });
+    } finally { await slowGet(p, null, 0); }
+    check(`${vn} E2b first save: every input locked while it runs; it stops on the check error (nothing tried) and every row and setting is editable again as before, no "already tried" box`,
+      e2b && e2b.during && e2b.same && e2b.rowsOn && e2b.setOn && e2b.tried === '' && (await pjJobs(p, 'pu1')).length === e0, e2b);
     // overlap inside the batch: one technician, row 2 moved onto row 1's time → both rows fail
     await safe(p, () => document.querySelector('#overlays [data-unitsform] [data-back]').click()); await W(p, 200);
     await setUnits(p, { count: 2, techs: [{ id: 'u_tech1' }, { id: '' }] });
@@ -497,17 +513,47 @@ const formOpen = p => safe(p, () => !!document.querySelector('#overlays [data-un
     check(`${vn} J5b after a hard refusal the refused row is not "tried": both rows editable, kept on this phone as not tried`,
       j5b.pv && j5b.pv.length === 2 && j5b.pv.every(r => !r.dis) && JSON.stringify(j5b.kept) === '[false,false]', j5b);
     // J5c (review W2): "Try again" locks every row input while the save runs (an edit typed meanwhile can't be dropped); then both are created.
+    // The fresh project read is slowed, so the form is looked at BEFORE any write (re-review W2: the lock after the writes can't
+    // hide a missing early one). The early lockAll and holdAll run in the same synchronous step, so this checks them together.
     let j5c;
     try {
-      await slow(p, '^jobs/[^/]+$', 500);
+      await slowGet(p, '^projects/[^/]+$', 600);
       j5c = await safe(p, async () => { const f = document.querySelector('#overlays [data-unitsform]'); f.requestSubmit();
-        await new Promise(r => setTimeout(r, 50));
-        return [...f.querySelectorAll('[data-purow] [data-rk]')].every(x => x.disabled); });
+        await new Promise(r => setTimeout(r, 250));
+        return [...f.querySelectorAll('[data-purow] [data-rk]')].every(x => x.disabled) && !(await db.collection('jobs').get()).docs.some(d => d.data().projectId === 'puH'); });
       await W(p, 2500);
-    } finally { await slow(p, null, 0); }
+    } finally { await slowGet(p, null, 0); }
     const j5d = { n: (await pjJobs(p, 'puH')).length, open: await formOpen(p) };
     check(`${vn} J5c "Try again" after the refusal: every row input is disabled while the save runs; then both units are created and the form closes`, j5c === true && j5d.n === 2 && !j5d.open, { j5c, j5d });
     await closeAll(p); await safe(p, () => puKeep('puH', null));
+    // J5e (re-review W1): run 1 times out (its write lands later); on "Try again" the read finds nothing, then run 1's write lands and
+    // this write is REFUSED (the server's update rule). The unit stays "tried" (locked, kept so), and the toast does not say "NOT
+    // created". The next "Try again" (still refused for writes) reads first, finds the job: 1 job, its follow-ups exactly once.
+    await addProj(p, 'puW', PROJ('Late refused project'));
+    await openUnits(p, 'puW'); await clearToasts(p);
+    await setUnits(p, { count: 1, prefix: 'W', trade: 'hvac', days: 37, hour: 9, dur: 60, techs: [{ id: '' }] }); await next(p);
+    const denyJobs = late => safe(p, late => { window.__wOrig = MemDB.prototype.doc; MemDB.prototype.doc = function (path) { const d = window.__wOrig.call(this, path);
+      if (/^jobs\/[^/]+$/.test(path)) { const s0 = d.set;
+        d.set = late ? (data => { window.__late = () => s0(data); return new Promise(() => {}); })
+          : (async () => { if (window.__late) { const l = window.__late; window.__late = null; await l(); } throw Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' }); }); }
+      return d; }; }, late);
+    const undeny = () => safe(p, () => { if (window.__wOrig) { MemDB.prototype.doc = window.__wOrig; window.__wOrig = null; } });
+    let j5e;
+    try {
+      await denyJobs(true); await save(p, 2200); await undeny();
+      const n1 = (await pjJobs(p, 'puW')).length;
+      await denyJobs(false); await clearToasts(p); await save(p, 1500);
+      j5e = { n1, n2: (await pjJobs(p, 'puW')).length, t: await toasts(p), pv: await preview(p), kept: await safe(p, () => JSON.parse(lsGet(puKey('puW'))).rows.map(r => r.tried)) };
+      await clearToasts(p); await save(p, 2000);
+    } finally { await undeny(); await safe(p, () => { window.__late = null; }); }
+    {
+      const wJ = await pjJobs(p, 'puW'), ev = wJ.length ? (await events(p, [wJ[0].id]))[wJ[0].id] : [], au = (await audits(p)).filter(a => a.projectId === 'puW');
+      check(`${vn} J5e an earlier timed-out try lands, then this write is refused: the unit stays "tried" (locked, kept so), the toast says it may have reached the server (not "NOT created")`,
+        j5e && j5e.n1 === 0 && j5e.n2 === 1 && j5e.pv.length === 1 && j5e.pv[0].dis && JSON.stringify(j5e.kept) === '[true]' && /may still have reached the server/.test(j5e.t) && !/it was NOT created/.test(j5e.t), j5e);
+      check(`${vn} J5f the next "Try again" (writes still refused) reads first and finds the job: 1 job, 1 "created" entry, 1 audit line, form closed`,
+        wJ.length === 1 && ev.filter(t => t === 'created').length === 1 && au.length === 1 && !(await formOpen(p)), { n: wJ.length, ev, au: au.length, t: await toasts(p) });
+    }
+    await closeAll(p); await safe(p, () => puKeep('puW', null));
     // K (review item 3, owner decision): after a timeout only the TRIED rows are locked. 9 units (rows 1-3 Jordan Cole, 4-6 Alex
     // Kim, 7-9 unassigned), written highest first: 9, 8, 7 created, row 6 times out (lands late), rows 1-5 never sent. Alex Kim's
     // TSSA number removed on the server: rows 4-5 "Can't save" but editable; changed to Unassigned → Try again creates them all.
