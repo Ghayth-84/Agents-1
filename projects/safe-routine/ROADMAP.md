@@ -361,9 +361,11 @@ show in the office so the management will know."
     reports/PROJECTS-PLAN.md. Q1 now: owner, manager (when built), dispatcher, Team Leader; Solo for own projects.
 - Project with NO team (owner decision, Dec 2026: "I follow your idea"): it follows the existing company rule
   "Who sees unassigned jobs" (same as jobs with no technician). Owner, accountant and the creator always see it.
+- Accountant and project notes (owner decision, Dec 2026: "go with your recommendation"): the accountant SEES the
+  project notes (read only). Notes are about the deal, price and payment. Technicians still never see them.
 - SERVER RULES (before the real server, from the P1 review): today every device downloads every project, notes
   included; hiding from technicians is on screen only (same as customers today). The server must send technicians
-  no project records, send project notes to office roles only, and limit Team Leaders/dispatchers to their scope.
+  no project records, send project notes to office roles and the accountant only, and limit Team Leaders/dispatchers to their scope.
 
 ## General manager role (owner idea, Dec 2026) — build with the real login + roles (Architecture part 2)
 - Owner: add a "Manager" role under the owner, for an owner who does not want to be busy with the app or the daily

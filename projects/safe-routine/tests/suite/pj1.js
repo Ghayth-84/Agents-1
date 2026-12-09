@@ -218,7 +218,7 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     await safe(p, () => openProject('pj1')); await W(p, 200);
     const ap = await safe(p, () => { const w = document.querySelector('#main [data-projpage]'); return w && { ed: !!w.querySelector('#edProj'), notes: /Notes/.test(w.textContent) || /boiler room/.test(w.textContent) }; });
     const allN = (await allProj(p)).length;
-    check(`${vn} F4 accountant: read-only list of all projects, no "New project", no Edit, no office notes`, av.length === allN && allN === 4 && !aAdd && ap && !ap.ed && !ap.notes, { av: av.length, aAdd, ap });
+    check(`${vn} F4 accountant: read-only list of all projects, no "New project", no Edit, sees the office notes (owner, Dec 2026)`, av.length === allN && allN === 4 && !aAdd && ap && !ap.ed && ap.notes, { av: av.length, aAdd, ap });
     await as(p, 'u_solo'); await safe(p, () => go('projects')); await W(p, 200); await chip(p, 'all');
     const so0 = await safe(p, () => ({ rows: document.querySelectorAll('#main [data-proj]').length, empty: document.querySelector('#main [data-projempty]')?.textContent.trim() }));
     check(`${vn} F5 Solo: no projects of others; empty message`, so0.rows === 0 && /No projects yet/.test(so0.empty || ''), so0);

@@ -4,7 +4,7 @@
    name, customerId, siteAddress|null, status "open"|"closed", active true|false (owner Q3: no delete — "inactive" instead;
    the inactive / reactivate action with a reason is round P4), billing "project"|"job" (default "project") + billingAt /
    billingBy / billingById (null until someone changes the billing choice — round P4, owner or accountant only, Q8),
-   notes (office only, Q9), teamId|null, createdAt / createdBy / createdById, closedAt / closedBy / closedById (null).
+   notes (office only, Q9; the accountant sees them too — owner, Dec 2026), teamId|null, createdAt / createdBy / createdById, closedAt / closedBy / closedById (null).
    No job-id lists: a job belongs to a project by its own j.projectId (round P2); every count is computed, never stored.
    P1 = the list, "New project", the project page and Edit. P2 = a job in a project (job form "Part of a project", flat job fields
    projectId / unitLabel / residentName / residentPhone), the project page's job list and "Add job", the no-team visibility rule.
@@ -112,7 +112,7 @@ function renderProjectPage(id){
   const p = projectById(id);
   const ctx = projCtx();
   if (!p || !projVisible(p, ctx)){ S.view.projectId = null; return renderProjects(); }
-  const c = projCounts(p, ctx), cust = customerById(p.customerId), team = projTeamName(p), office = S.role!=="accountant";
+  const c = projCounts(p, ctx), cust = customerById(p.customerId), team = projTeamName(p);
   const ed = can.editProject(p) && projEditable(p), addJob = ed && can.createJob();
   /* P2: the project's jobs this person may see (Q11 a); the others are only counted ("N outside your teams"). Open jobs first. */
   const pjobs = (ctx.byProj.get(p.id)||[]).filter(j=>ctx.seen.has(j.id)).sort((a,b)=> (isClosed(a)-isClosed(b)) || byTime(a,b));
@@ -125,7 +125,7 @@ function renderProjectPage(id){
         ${row("Site address", p.siteAddress ? esc(p.siteAddress) : `<span class="faint">Not given</span>`)}
         ${row("Billing", esc(PROJ_BILLING[p.billing]||PROJ_BILLING.project)+`<div class="hint">Only the owner or the accountant can change this (in a later step).</div>`)}
         ${isSolo() && !p.teamId ? "" : row("Team", team ? esc(team) : `<span class="faint">No team</span>`)}
-        ${office ? row("Notes (office only)", p.notes ? `<span style="white-space:pre-wrap">${esc(p.notes)}</span>` : `<span class="faint">None</span>`) : ""}
+        ${row("Notes (office only)", p.notes ? `<span style="white-space:pre-wrap">${esc(p.notes)}</span>` : `<span class="faint">None</span>`)}
         ${row("Created", esc((p.createdBy||"?")+" · "+fmtDate(p.createdAt)))}
         ${p.status==="closed" && p.closedAt ? row("Closed", esc((p.closedBy||"?")+" · "+fmtDate(p.closedAt))) : ""}
       </div></div>
