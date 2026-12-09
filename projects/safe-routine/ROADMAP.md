@@ -468,6 +468,9 @@ show in the office so the management will know."
   - OQ8: a G3 helper / named supervisor on the job gets the same resident view as the technician (same window).
   - OQ9: the office job page shows the resident block in full (unit, full name, phone) and a chip that opens the
     project page when the user may see that project.
+  - After the P5 review (owner): when the office types the unit inside the site address, the technician's lists show
+    that full address inside the window (same person, same time as the job page). Accepted; never before the window.
+  - The accountant sees the unit label (needed for the bill), never the resident's name or phone.
 - Solo grows into a small company (owner request, Dec 2026) — build with the real login + roles (Architecture part 2):
   sometimes a Solo hires another technician. The Solo must be able to add that technician to the app. Plan: the Solo's
   workspace becomes a small company and the Solo becomes its Owner; all projects, jobs, customers and records stay.
