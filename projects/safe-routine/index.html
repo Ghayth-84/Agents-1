@@ -13814,11 +13814,12 @@ function renderProjectPage(id){
   return wrap;
 }
 /* Teams this person may put a project in: owner — every team in use; dispatcher / Team Leader — the teams they manage;
-   Solo — none. The project's current team is kept as a choice when editing. */
+   Solo — none. The project's current team is kept as a choice when editing; a current team missing from S.teams (removed, not
+   loaded) is kept as "Unknown team", so saving another field never silently clears or changes the team. */
 function projTeamChoices(p){
   const list = S.role==="owner" ? teamList() : (S.role==="dispatcher" || S.role==="supervisor") ? managedTeams(S.userId) : [];
-  const cur = p && p.teamId ? objList(S.teams).find(t=>t.id===p.teamId) : null;
-  return cur && !list.some(t=>t.id===cur.id) ? list.concat(cur) : list;
+  if (!p || !p.teamId || list.some(t=>t.id===p.teamId)) return list;
+  return list.concat(objList(S.teams).find(t=>t.id===p.teamId) || {id:p.teamId, name:"Unknown team"});
 }
 /* Read-modify-write of projects/{id} from its CURRENT server copy (like noticeMergeWrite; pzTx stays for jobs only).
    mk(cur) → {patch} | {stop:"message"} | {} (nothing to write). A transaction when the database has them; else a fresh read,
@@ -13861,7 +13862,11 @@ const projClearsTeam = (p, teamId)=> !!p && !!p.teamId && !teamId && !projMayCle
 const PROJ_NAME_HINT = "Use the building or site name only. No resident names or unit numbers: the technicians on its jobs will see this name.";
 /* New project (p undefined) or Edit. Online only (office work, like teams and company rules). Every save is in the Audit log. */
 function projectForm(p){
-  const teams = projTeamChoices(p), noTeamOk = !p || !p.teamId || projMayClearTeam();
+  /* D1 (Claude's design choice): "No team" is not offered to someone it would then be refused to — not allowed to take the
+     project out of its team (projMayClearTeam), or would no longer see it with no team (projTeamLosesMe; never the owner).
+     The guards at save time (form + projTx) stay. */
+  const teams = projTeamChoices(p), noTeamOk = !p || !p.teamId || (projMayClearTeam() && !projTeamLosesMe(p, null));
+  const teamHint = noTeamOk ? "" : projMayClearTeam() ? "\"No team\" is not offered: with no team you would no longer see this project." : "Only the owner or a dispatcher / Team Leader of every team can take a project out of its team.";
   const custs = objList(S.customers).slice().sort((a,b)=>String(a.name||"").localeCompare(String(b.name||"")));
   const hasJobs = !!p && projJobs(p).length>0;
   const b = el(`<form data-online data-projform>${modalHead(p?"Edit project":"New project", p?"Every change is saved to the Audit log.":"One paying customer; each job in the project is one address or unit.")}
@@ -13870,7 +13875,7 @@ function projectForm(p){
     <div class="field"><label for="pjCust">Paying customer *</label><select id="pjCust" name="cust" ${hasJobs?"disabled":""}><option value="">Choose a customer…</option>${custs.map(c=>`<option value="${esc(c.id)}" ${p?.customerId===c.id?"selected":""}>${esc(c.name||"(no name)")}</option>`).join("")}</select>
       <div class="hint">${hasJobs ? "The paying customer can't be changed once the project has jobs." : custs.length ? "The condo corporation, property manager or company that pays." : "No customers yet — add the paying customer under Customers first."}</div></div>
     <div class="field"><label for="pjSite">Site address (optional)</label><input id="pjSite" name="site" maxlength="300" value="${esc(p?.siteAddress||"")}"><div class="hint">The building or site. Each job keeps its own full address.</div></div>
-    ${isSolo() ? "" : `<div class="field"><label for="pjTeam">Team (optional)</label><select id="pjTeam" name="team">${noTeamOk?`<option value="">No team</option>`:""}${teams.map(t=>`<option value="${esc(t.id)}" ${p?.teamId===t.id?"selected":""}>${esc(t.name||t.id)}</option>`).join("")}</select><div class="hint">The dispatchers and Team Leaders of this team see the project.</div></div>`}
+    ${isSolo() ? "" : `<div class="field"><label for="pjTeam">${noTeamOk?"Team (optional)":"Team"}</label><select id="pjTeam" name="team">${noTeamOk?`<option value="">No team</option>`:""}${teams.map(t=>`<option value="${esc(t.id)}" ${p?.teamId===t.id?"selected":""}>${esc(t.name||t.id)}</option>`).join("")}</select><div class="hint">The dispatchers and Team Leaders of this team see the project.</div>${teamHint?`<div class="hint" data-teamhint>${esc(teamHint)}</div>`:""}</div>`}
     <div class="field"><label>Billing</label><div data-projbilling>${esc(PROJ_BILLING[p?.billing]||PROJ_BILLING.project)}${p?"":" (default)"}</div><div class="hint">Only the owner or the accountant can change this (in a later step).</div></div>
     <div class="field"><label for="pjNotes">Notes</label><textarea id="pjNotes" name="notes" maxlength="2000">${esc(p?.notes||"")}</textarea><div class="hint">Office only. Not shown to technicians.</div></div>
     </div>
@@ -13885,7 +13890,7 @@ function projectForm(p){
     if (!customerId || !customerById(customerId)){ fieldErr(b.cust, "Choose the paying customer."); return; }
     const siteAddress = b.site.value.trim() || null, notes = b.notes.value.trim();
     const teamId = b.team ? (b.team.value || null) : (p ? p.teamId||null : null);
-    if (teamId && !projTeamChoices(p).some(t=>t.id===teamId)){ fieldErr(b.team, "Choose one of your teams, or no team."); return; }
+    if (teamId && !projTeamChoices(p).some(t=>t.id===teamId)){ fieldErr(b.team, noTeamOk ? "Choose one of your teams, or no team." : "Choose one of your teams."); return; }
     if (projClearsTeam(p, teamId)){ fieldErr(b.team, PROJ_NO_TEAM); return; }
     if (p && projTeamLosesMe(p, teamId)){ fieldErr(b.team, PROJ_TEAM_LOSE); return; }
     const who = me();
@@ -13915,6 +13920,8 @@ function projectForm(p){
       const fresh = Object.assign({}, cur, {id:p.id});
       if (!can.editProject(fresh)) return {stop:projViewOnly(fresh) ? PROJ_VIEW_ONLY : "This project is no longer in your teams — nothing was saved."};
       if (!projEditable(fresh)) return {stop:"This project was closed or made inactive meanwhile — nothing was saved."};
+      /* Both team checks use the FRESH project copy, but who manages which team comes from the local S.teams (may be stale):
+         screen-level checks only — the server (security rules, later) must re-check the team managers. */
       if (keys.includes("teamId") && projClearsTeam(fresh, teamId)) return {stop:PROJ_NO_TEAM};
       if (keys.includes("teamId") && projTeamLosesMe(fresh, teamId)) return {stop:PROJ_TEAM_LOSE};
       if (keys.includes("customerId") && (freshJobs || projJobs(p).length)) return {stop:"The paying customer can't be changed once the project has jobs — nothing was saved."};
