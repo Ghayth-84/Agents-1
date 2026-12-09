@@ -470,6 +470,30 @@ const ftext = (p, sel) => safe(p, s => (document.querySelector('#overlays ' + s)
     await as(p, 'u_tech1');
     const pv = await safe(p, () => ({ n: myNotifs().filter(n => n.kind === 'pjro' || n.projectId).length, txt: myNotifs().map(n => n.message).join(' | ') }));
     check(`${vn} P1 technician: no project notices; no project names, reasons or billing words in their notices`, pv.n === 0 && !/Close test|Retry close|reopen|invoice|Billing/i.test(pv.txt), pv);
+    // ======================= X. Joint P3+P4 review (W1): Add units takes the project lock =======================
+    // An Add units save holds once("proj:"+pid) like Close / Inactive: the office presses Cancel while the save runs (it keeps
+    // running) and then "Close project" on the same phone — the Close is ignored (nothing closed), the units are created.
+    await as(p, 'u_owner');
+    await addProj(p, 'pZu', PROJ('Lock test'));
+    await page(p, 'pZu');
+    const x1 = await safe(p, async () => { const sleep = ms => new Promise(r => setTimeout(r, ms)), ch = n => n.dispatchEvent(new Event('change', { bubbles: true }));
+      openUnitsForm('pZu'); await sleep(300);
+      const f = document.querySelector('#overlays [data-unitsform]');
+      f.count.value = '2'; ch(f.count); f.requiredTrade.value = 'hvac'; ch(f.requiredTrade);
+      const d = new Date(); d.setDate(d.getDate() + 45); d.setHours(9, 0, 0, 0); f.start.value = toLocalInput(d.toISOString()); ch(f.start);
+      const orig = MemDB.prototype.doc; MemDB.prototype.doc = function (path) { const dd = orig.call(this, path);
+        if (path === 'projects/pZu') { const g0 = dd.get; dd.get = (...a) => new Promise(r => setTimeout(() => r(g0.apply(dd, a)), 800)); } return dd; };
+      try {
+        f.requestSubmit(); await sleep(200);
+        const busy = ACTIVE_KEYS.has('proj:pZu');
+        closeOverlay(); projCloseForm(projectById('pZu')); await sleep(200);
+        const cf = document.querySelector('#overlays [data-pjclose]'); if (cf) cf.requestSubmit();
+        await sleep(3000);
+        return { busy, cf: !!cf, status: ((await db.doc('projects/pZu').get()).data() || {}).status, n: (await db.collection('jobs').get()).docs.filter(x => x.data().projectId === 'pZu').length };
+      } finally { MemDB.prototype.doc = orig; } });
+    await closeAll(p);
+    check(`${vn} X1 (W1) Close pressed on the same phone while an Add units save runs: the save holds the project lock, the Close is ignored (project stays open), both units created`,
+      x1 && x1.busy && x1.cf && x1.status === 'open' && x1.n === 2, x1);
     const errs = log.filter(l => /pageerror|TypeError|ReferenceError/.test(l));
     check(`${vn} no page errors`, !errs.length, errs.slice(0, 5));
     await ctx.close();

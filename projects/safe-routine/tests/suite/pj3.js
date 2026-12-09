@@ -373,9 +373,9 @@ const formOpen = p => safe(p, () => !!document.querySelector('#overlays [data-un
     } finally { await slow(p, null, 0); }
     {
       const bJ = await pjJobs(p, 'puJb'), all = await allJobs(p), refs = all.map(j => j.refNumber).filter(Boolean), bMax = Math.max(...bJ.map(j => refN(j.refNumber)));
-      check(`${vn} J1b the single job FORM with a stale proposed number (= the batch's lowest) saved mid-batch: it gets a number above the whole batch, the user is told the new number, no JOB number twice`,
+      check(`${vn} J1b the single job FORM with a stale proposed number (= the batch's lowest) saved mid-batch: it gets a number above the whole batch, the user is told the new number ("The number shown was taken meanwhile — this job gets JOB-x."), no JOB number twice`,
         j1b && !j1b.err && bJ.length === 3 && consecutive(bJ) && refN(j1b.stale) === Math.min(...bJ.map(j => refN(j.refNumber))) && refN(j1b.ref) > bMax && new Set(refs).size === refs.length
-        && new RegExp(`Job number ${j1b.stale} is already used or is not above the newest job number — this job gets ${j1b.ref}`).test(j1b.t), { j1b, batch: bJ.map(j => j.refNumber), dup: refs.filter((r, i) => refs.indexOf(r) !== i) });
+        && new RegExp(`The number shown was taken meanwhile — this job gets ${j1b.ref}\\.`).test(j1b.t) && !/already used/.test(j1b.t), { j1b, batch: bJ.map(j => j.refNumber), dup: refs.filter((r, i) => refs.indexOf(r) !== i) });
     }
     await closeAll(p);
     // J1c (review W1, bulk path): a job with the batch's LOWEST number lands on the server BEFORE the batch's first (highest) write
@@ -586,6 +586,77 @@ const formOpen = p => safe(p, () => !!document.querySelector('#overlays [data-un
     check(`${vn} K4 "Try again": all 9 created, consecutive JOB numbers, no JOB number twice; rows 4-5 unassigned; rows 6-9 exactly as before (unchanged); form closed`,
       kJ.length === 9 && consecutive(kJ) && kBefore.every(x => kAfter.has(x)) && kJ.slice(3, 5).every(j => j.technicianId === null && !j.supervisorId) && kJ.slice(0, 3).every(j => j.technicianId === 'u_tech1') && kJ[5].technicianId === 'u_appr' && !(await formOpen(p)),
       { n: kJ.length, refs: kJ.map(j => j.refNumber), tech: kJ.map(j => j.technicianId), same: kBefore.filter(x => kAfter.has(x)).length });
+    // ======================= L. Joint P3+P4 review fixes =======================
+    // L1 (W1): the project is read again after the first write and after every 10 writes from then on. 13 units, highest first;
+    // the project is made inactive (database only) right after the 5th write: the check after write 11 stops the batch — 11
+    // created, 2 never written, "no more units were created". (Old code: all 13 written into the inactive project.) The audit
+    // line write is slowed (times out) so the kept batch still has a follow-up to finish (L3).
+    await addProj(p, 'puWs', PROJ('Write-stop project'));
+    await openUnits(p, 'puWs'); await clearToasts(p);
+    await setUnits(p, { count: 13, prefix: 'W', trade: 'hvac', days: 40, hour: 9, dur: 30, techs: [{ id: '' }] }); await next(p);
+    let l1;
+    try {
+      await safe(p, () => { window.__lOrig = MemDB.prototype.doc; window.__lN = 0; MemDB.prototype.doc = function (path) { const d = window.__lOrig.call(this, path);
+        if (/^jobs\/[^/]+$/.test(path)) { const s0 = d.set; d.set = data => { window.__lN++; const n = window.__lN, r = s0(data);
+          return n === 5 ? Promise.resolve(r).then(async x => { await db.doc('projects/puWs').update({ active: false }); return x; }) : r; }; }
+        if (/^auditlog\/pu_/.test(path)) { const s1 = d.set; d.set = data => new Promise(r => setTimeout(() => r(s1(data)), 2500)); }
+        return d; }; });
+      await save(p, 2500);
+      l1 = { n: (await pjJobs(p, 'puWs')).length, t: await toasts(p), open: await formOpen(p), kept: await safe(p, () => !!lsGet(puKey('puWs'))) };
+    } finally { await safe(p, () => { if (window.__lOrig) { MemDB.prototype.doc = window.__lOrig; window.__lOrig = null; } }); }
+    await W(p, 1500); // the slowed audit line lands now
+    check(`${vn} L1 (W1) project made inactive after the 5th write: the re-read after write 11 stops the batch — 11 created, 2 not, "no more units were created"; the batch is kept`,
+      l1.n === 11 && /no more units were created/.test(l1.t) && /11 of 13 unit\(s\) created/.test(l1.t) && l1.open && l1.kept, l1);
+    // L1b (W1): closed right after the FIRST write: the re-read after write 1 stops it (1 of 3 created).
+    await closeAll(p);
+    await addProj(p, 'puWs1', PROJ('Write-stop first'));
+    await openUnits(p, 'puWs1'); await clearToasts(p);
+    await setUnits(p, { count: 3, prefix: 'W1', trade: 'hvac', days: 41, hour: 9, dur: 30, techs: [{ id: '' }] }); await next(p);
+    let l1b;
+    try {
+      await safe(p, () => { window.__lOrig = MemDB.prototype.doc; window.__lN = 0; MemDB.prototype.doc = function (path) { const d = window.__lOrig.call(this, path);
+        if (/^jobs\/[^/]+$/.test(path)) { const s0 = d.set; d.set = data => { window.__lN++; const n = window.__lN, r = s0(data);
+          return n === 1 ? Promise.resolve(r).then(async x => { await db.doc('projects/puWs1').update({ status: 'closed' }); return x; }) : r; }; }
+        return d; }; });
+      await save(p, 2500);
+      l1b = { n: (await pjJobs(p, 'puWs1')).length, t: await toasts(p), lock: await safe(p, () => ACTIVE_KEYS.has('proj:puWs1')) };
+    } finally { await safe(p, () => { if (window.__lOrig) { MemDB.prototype.doc = window.__lOrig; window.__lOrig = null; } }); }
+    check(`${vn} L1b (W1) project closed right after the first write: the re-read after write 1 stops it — 1 of 3 created, "no more units were created"`,
+      l1b.n === 1 && /closed, made inactive, removed or moved out of your teams meanwhile — no more units were created/.test(l1b.t) && /1 of 3 unit\(s\) created/.test(l1b.t) && l1b.lock === false, l1b);
+    await closeAll(p);
+    // L2 (W2): the kept batch of the now inactive project: "Add units" stays hidden, "Unfinished units save" opens it; the form says
+    // in simple words that no new units can be added; "Finish" + "Forget it"; every row locked.
+    await safe(p, () => Object.assign(projectById('puWs'), { active: false }));
+    await safe(p, () => openProject('puWs')); await W(p, 300);
+    const l2 = await safe(p, () => ({ add: !!document.querySelector('#pjAddUnits'), job: !!document.querySelector('#pjAddJob'), kept: !!document.querySelector('#pjUnitsKept') }));
+    await safe(p, () => { const x = document.querySelector('#pjUnitsKept'); if (x) x.click(); }); await W(p, 400);
+    const l2f = await safe(p, () => { const f = document.querySelector('#overlays [data-unitsform]'); if (!f) return null; const rows = [...f.querySelectorAll('[data-purow]')];
+      return { msg: (f.querySelector('[data-punonewmsg]') || {}).textContent || '', btn: f.querySelector('[data-pusave]').textContent.trim(), forget: f.querySelectorAll('[data-punonew] [data-puforget]').length,
+        rowsLocked: rows.every(n => [...n.querySelectorAll('[data-rk]')].every(x => x.disabled)), created: f.querySelectorAll('[data-pucreated]').length, n: rows.length }; });
+    check(`${vn} L2 (W2) inactive project with a kept batch: no "Add units" / "Add job", "Unfinished units save" opens the kept batch; it says "This project is inactive, so no new units can be added", button "Finish", "Forget it" next to it, every row locked`,
+      !l2.add && !l2.job && l2.kept && l2f && /This project is inactive, so no new units can be added/.test(l2f.msg) && l2f.btn === 'Finish' && l2f.forget === 1 && l2f.rowsLocked && l2f.created === 11 && l2f.n === 13, { l2, l2f });
+    // L3 (W2 + W4 + W1 lock): "Finish": while it runs "Forget it" is disabled (a click does nothing) and the project lock
+    // proj:puWs is held; it writes NO new unit, the audit line exists once (found, not written twice), the toast says why.
+    const lAu0 = (await audits(p)).filter(a => a.projectId === 'puWs').length;
+    let l3;
+    try {
+      await slowGet(p, '^auditlog/', 800); await clearToasts(p);
+      l3 = await safe(p, async () => { const f = document.querySelector('#overlays [data-unitsform]'); f.requestSubmit(); await new Promise(r => setTimeout(r, 250));
+        const fg = [...f.querySelectorAll('[data-puforget]')], o = { forgetOff: fg.length > 0 && fg.every(x => x.disabled), lock: ACTIVE_KEYS.has('proj:puWs') };
+        fg.forEach(x => x.click()); await new Promise(r => setTimeout(r, 200)); o.confirm = !!document.querySelector('.modal.dialog');
+        await new Promise(r => setTimeout(r, 2500)); o.after = [...f.querySelectorAll('[data-puforget]')].every(x => !x.disabled); o.open = f.isConnected; o.lockAfter = ACTIVE_KEYS.has('proj:puWs'); return o; });
+    } finally { await slowGet(p, null, 0); }
+    const l3b = { n: (await pjJobs(p, 'puWs')).length, au: (await audits(p)).filter(a => a.projectId === 'puWs'), t: await toasts(p) };
+    check(`${vn} L3 (W2/W4) "Finish" on the inactive project: "Forget it" disabled while it runs (click ignored) and the project lock held; no new unit written; one audit line (11 units); the toast says no new units can be added`,
+      l3 && l3.forgetOff && l3.lock && !l3.confirm && l3.after && l3.open && !l3.lockAfter && l3b.n === 11 && l3b.au.length === 1 && lAu0 === 1 && /11 unit\(s\) added/.test(l3b.au[0].what)
+      && /This project is inactive, so no new units can be added\. 11 of 13 unit\(s\) were created\. Their follow-up steps are saved/.test(l3b.t), { l3, n: l3b.n, au: l3b.au.length, lAu0, t: l3b.t });
+    // L4: "Forget it" (no save running) drops the kept batch; the project page has no "Unfinished units save" any more.
+    await safe(p, () => document.querySelector('#overlays [data-punonew] [data-puforget]').click()); await W(p, 300);
+    await safe(p, () => { const y = [...document.querySelectorAll('.modal.dialog [data-yes]')].pop(); if (y) y.click(); }); await W(p, 400);
+    await safe(p, () => openProject('puWs')); await W(p, 300);
+    const l4 = { kept: await safe(p, () => lsGet(puKey('puWs'))), btn: await safe(p, () => !!document.querySelector('#pjUnitsKept')), form: await formOpen(p) };
+    check(`${vn} L4 "Forget it" (no save running): the kept batch is gone, no form, no "Unfinished units save" button`, l4.kept === null && !l4.btn && !l4.form, l4);
+    await closeAll(p);
     // ======================= I. Solo: own project, every unit is theirs =======================
     await addProj(p, 'puS', PROJ('Solo units', { teamId: null, createdById: 'u_solo' }));
     await as(p, 'u_solo');
@@ -596,7 +667,40 @@ const formOpen = p => safe(p, () => !!document.querySelector('#overlays [data-un
     const sj = await pjJobs(p, 'puS');
     check(`${vn} I1 Solo, own project: the technician is fixed to themselves (no "Unassigned", no "Add a technician"); 2 jobs saved for the Solo user`,
       i0 && i1.dis && i1.opts === 'u_solo' && !i1.add && sj.length === 2 && sj.every(j => j.technicianId === 'u_solo' && j.teamId === null), { i0, i1, sj: sj.map(j => [j.technicianId, j.teamId]) });
+    // I2 (owner decision "Solo projects"): only the Solo who made a project may add jobs / units to it. The owner sees the Solo's
+    // project but gets no "Add job" / "Add units"; a forced call is refused; the job form offers no Solo-made project. A project
+    // whose creator record is missing counts as Solo-made (fails closed, like pjMvTgtOk).
     await as(p, 'u_owner');
+    await addProj(p, 'puX', PROJ('Creator missing', { createdById: 'u_gone' }));
+    const i2 = {};
+    for (const pid of ['puS', 'puX']) {
+      await safe(p, id => openProject(id), pid); await W(p, 300);
+      i2[pid] = await safe(p, () => ({ page: !!document.querySelector('#main [data-projpage]'), job: !!document.querySelector('#pjAddJob'), units: !!document.querySelector('#pjAddUnits') }));
+      await clearToasts(p); await safe(p, id => openUnitsForm(id), pid); await W(p, 300);
+      i2[pid].form = await formOpen(p); i2[pid].t = await toasts(p); await closeAll(p);
+    }
+    await safe(p, () => openJobForm(null, { projectId: 'puS' })); await W(p, 300);
+    i2.pick = await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); return f && f.projectId ? [...f.projectId.options].map(o => o.value) : []; });
+    await closeAll(p);
+    check(`${vn} I2 owner on a Solo-made project (and one whose creator is missing): no "Add job", no "Add units"; a forced "Add units" is refused ("Only the Solo user who made this project"); the job form offers neither project`,
+      ['puS', 'puX'].every(k => i2[k].page && !i2[k].job && !i2[k].units && !i2[k].form && /Only the Solo user who made this project/.test(i2[k].t)) && !i2.pick.includes('puS') && !i2.pick.includes('puX') && i2.pick.includes('pu1'), i2);
+    // J6 (round-3 item c): a restored draft of a new job never puts an old number into the read-only Reference # field — the
+    // field shows the current automatic proposal (nextRef) after Restore; the typed address comes back.
+    await closeAll(p);
+    const j6 = await safe(p, async () => { const sleep = ms => new Promise(r => setTimeout(r, ms));
+      openJobForm(); await sleep(400);
+      let f = [...document.querySelectorAll('#overlays form')].pop();
+      f.refNumber.value = 'JOB-1001'; f.refNumber.dispatchEvent(new Event('input', { bubbles: true }));
+      f.siteAddress.value = '9 Draft Rd, London, ON'; f.siteAddress.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(1000); closeOverlay(); await sleep(200);
+      openJobForm(); await sleep(800);
+      f = [...document.querySelectorAll('#overlays form')].pop();
+      const r = document.querySelector('#overlays .draftbar [data-drestore]'); if (r) r.click(); await sleep(400);
+      const o = { bar: !!r, addr: f.siteAddress.value, ref: f.refNumber.value, next: nextRef(), ro: f.refNumber.readOnly };
+      closeOverlay(); const a = await idb(); for (const k of await a.keys('drafts', '')) await a.del('drafts', k); await draftsRefresh();
+      return o; });
+    check(`${vn} J6 a restored new-job draft: the typed address comes back, the read-only Reference # still shows the current automatic number (never the old one)`,
+      j6 && j6.bar && j6.addr === '9 Draft Rd, London, ON' && j6.ro && j6.ref === j6.next && j6.ref !== 'JOB-1001', j6);
     const errs = log.filter(l => /pageerror|TypeError|ReferenceError/.test(l));
     check(`${vn} no page errors`, !errs.length, errs.slice(0, 5));
     await ctx.close();

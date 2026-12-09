@@ -83,7 +83,7 @@ function openJobForm(j, pre){
      person may edit. The customer is then locked to the project's paying customer; the site address stays the unit's own full
      address; every job rule is unchanged. An existing project job keeps its project; only the office (and Solo, own jobs) sees and
      changes its unit label / resident fields (technicians see nothing of this in P2 — the technician view is round P5). */
-  const projPick = !editing && can.createProject() && can.createJob() ? objList(S.projects).filter(p=>can.editProject(p) && projEditable(p)).sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""))) : [];
+  const projPick = !editing && can.createProject() && can.createJob() ? objList(S.projects).filter(p=>can.editProject(p) && projEditable(p) && projSoloAddOk(p)).sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""))) : [];
   const preProj = pv.projectId && projPick.some(p=>p.id===pv.projectId) ? pv.projectId : "";
   const projOfJob = editing && j.projectId && can.createProject() ? j.projectId : null;
   const projUnitHtml = x=> `<div class="field"><label>Unit label</label><input name="unitLabel" maxlength="60" value="${esc(x?.unitLabel||"")}" placeholder="e.g. Unit 12"></div>
@@ -240,7 +240,7 @@ function openJobForm(j, pre){
     const inProj = !editing && f.projKind?.value==="project";
     const proj = inProj ? projectById(f.projectId.value) : null;
     if (inProj){
-      if (!stored && (!proj || !can.editProject(proj) || !projEditable(proj))){ fieldErr(f.projectId, "Choose an open project you can add jobs to."); return; }
+      if (!stored && (!proj || !can.editProject(proj) || !projEditable(proj) || !projSoloAddOk(proj))){ fieldErr(f.projectId, "Choose an open project you can add jobs to."); return; }
       /* The stored job of this project keeps its own customer (never taken for "another customer"). */
       customerId = stored && (stored.projectId||"")===f.projectId.value ? stored.customerId : proj ? proj.customerId : stored.customerId;
       if (!stored && !customerById(customerId)){ fieldErr(f.projectId, "The project's paying customer was not found. Check the project first."); return; }
@@ -461,6 +461,7 @@ function openJobForm(j, pre){
         const fp = pc.state==="yes" ? Object.assign({}, pc.data||{}, {id:proj.id}) : null;
         if (fp){ const loc = projectById(proj.id); if (loc){ Object.keys(loc).forEach(k=>{ if (k!=="id") delete loc[k]; }); Object.assign(loc, fp); } }
         if (!fp || !projEditable(fp) || !can.editProject(fp) || !projVisible(fp)){ toast(projEditable(fp) && projViewOnly(fp) ? PROJ_VIEW_ONLY : "This project was closed, made inactive, removed or moved out of your teams meanwhile — the job was not created.", "bad"); return; }
+        if (!projSoloAddOk(fp)){ toast(PROJ_SOLO_ONLY+" The job was not created.", "bad"); return; }
         if (fp.customerId!==all.customerId){ toast("The project's paying customer was changed meanwhile — the job was not created. Close the form and start again.", "bad"); return; }
       }
       /* The number tried before is reused when still free (never a second JOB number for the same job). */
@@ -468,7 +469,7 @@ function openJobForm(j, pre){
       /* Owner decision "the JOB number is automatic": the field is read-only (it shows the proposal). A proposed number that was
          taken or is not above the newest one: the user is told the new number (kept for the retry). */
       const want = jc.ref || typed;
-      if (ref!==want){ f.refNumber.value = ref; if (want){ refNote = ` Job number ${want} is already used or is not above the newest job number — this job gets ${ref}.`; toast(refNote.trim()); } }
+      if (ref!==want){ f.refNumber.value = ref; if (want){ refNote = ` The number shown was taken meanwhile — this job gets ${ref}.`; toast(refNote.trim()); } }
       jc.ref = ref;
       job = Object.assign({refNumber:ref, status:"assigned", leakTest:{status:"not_set"}, createdAt:now(), createdBy:me()?.name||ROLE_LABELS[S.role]}, all);
       { const tasks = parseTasks(f.tasks.value, "office"); if (tasks.length) job.tasks = tasks; }

@@ -23,6 +23,11 @@ can.createProject = ()=> PROJ_OFFICE.includes(S.role) || isSolo();
    owner question): a no-team project made by a Solo user stays that Solo user's own (Solo jobs are never in a team's scope).
    Fails closed: a creator whose record is missing (not loaded, removed) counts as Solo-made — never opened to the office. */
 const projBySolo = p=>{ const u = userById(p.createdById); return !u || u.role==="solo"; };
+/* Owner decision (ROADMAP "Solo projects"): in the preview only the Solo who made a project may add jobs (P2), add units (P3) or
+   move jobs into it (P4: pjMvTgtOk, same rule). A Solo can only edit their own projects (can.editProject), so for a Solo this
+   is always true; anyone else never adds into a Solo-made project. Fails closed with projBySolo (creator record missing). */
+const projSoloAddOk = p=> !!p && (isSolo() || !projBySolo(p));
+const PROJ_SOLO_ONLY = "Only the Solo user who made this project can add jobs or units to it.";
 function projInTeamScope(p){
   if (!p) return false;
   if (S.role==="owner") return true;
@@ -130,7 +135,10 @@ function renderProjectPage(id){
   const ctx = projCtx();
   if (!p || !projVisible(p, ctx)){ S.view.projectId = null; return renderProjects(); }
   const c = projCounts(p, ctx), cust = customerById(p.customerId), team = projTeamName(p);
-  const ed = can.editProject(p) && projEditable(p), addJob = ed && can.createJob();
+  const ed = can.editProject(p) && projEditable(p), addJob = ed && can.createJob() && projSoloAddOk(p);
+  /* Joint review W2: a kept (unfinished) unit batch of a project closed / made inactive meanwhile can still be opened to finish it
+     (read the units already sent + follow-ups only, no new units) — "Add units" itself stays hidden. */
+  const unitsKept = !addJob && puKeptOnly(p);
   /* P2: the project's jobs this person may see (Q11 a); the others are only counted ("N outside your teams"). Open jobs first. */
   const pjobs = (ctx.byProj.get(p.id)||[]).filter(j=>ctx.seen.has(j.id)).sort((a,b)=> (isClosed(a)-isClosed(b)) || byTime(a,b));
   const row = (k, v)=> `<div class="row" style="gap:8px;align-items:baseline"><span class="hint" style="min-width:120px">${esc(k)}</span><span style="min-width:0;overflow-wrap:anywhere">${v}</span></div>`;
@@ -147,12 +155,13 @@ function renderProjectPage(id){
         ${p.status==="closed" && p.closedAt ? row("Closed", esc((p.closedBy||"?")+" · "+fmtDate(p.closedAt))) : ""}
       </div></div>
       <div class="card"><div class="card-h"><h3>Progress</h3></div><div class="pjpills" data-projcounts>${projPillsHtml(c)}</div></div>
-      <div class="card" data-projunits><div class="card-h"><h3>Units / jobs</h3>${addJob?`<div class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end"><button class="btn sm" id="pjAddJob">${icon("plus","sm")} Add job</button><button class="btn sm" id="pjAddUnits">${icon("plus","sm")} Add units</button></div>`:""}</div><div data-projjobs></div>${c.outside>0?`<div class="hint" data-projoutside>${c.outside} more job(s) outside your teams.</div>`:""}</div>
+      <div class="card" data-projunits><div class="card-h"><h3>Units / jobs</h3>${addJob?`<div class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end"><button class="btn sm" id="pjAddJob">${icon("plus","sm")} Add job</button><button class="btn sm" id="pjAddUnits">${icon("plus","sm")} Add units</button></div>`:unitsKept?`<button class="btn sm" id="pjUnitsKept">${icon("alert","sm")} Unfinished units save</button>`:""}</div><div data-projjobs></div>${c.outside>0?`<div class="hint" data-projoutside>${c.outside} more job(s) outside your teams.</div>`:""}</div>
     </div></div>`);
   $("#edProj", wrap)?.addEventListener("click", ()=>projectForm(p));
   $("#pjAddJob", wrap)?.addEventListener("click", ()=>openJobForm(null, {projectId:p.id}));
   /* P3: "Add units" (many jobs at once) — exactly who may "Add job" (src/js/12b-project-units.js). */
   $("#pjAddUnits", wrap)?.addEventListener("click", ()=>openUnitsForm(p.id));
+  $("#pjUnitsKept", wrap)?.addEventListener("click", ()=>openUnitsForm(p.id));
   const jb = $("[data-projjobs]", wrap);
   if (!pjobs.length) jb.appendChild(el(`<div>${emptyState("wrench", c.outside ? "No jobs of this project in your teams." : addJob ? "No jobs in this project yet. Use “Add job” to add one." : "No jobs in this project yet.")}</div>`));
   /* The office page only (technicians never open it): the unit label is shown under each job row. */

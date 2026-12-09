@@ -192,6 +192,23 @@ const UNIT = 'Suite Q-17', RN = 'Zora Testresident', RP = '519-555-0987', ADDR =
     await as(p, 'u_owner'); await safe(p, () => openProject('pj2')); await W(p, 300);
     const d7 = await safe(p, () => ({ page: !!document.querySelector('#main [data-projpage="pj2"]'), add: !!document.querySelector('#pjAddJob') }));
     check(`${vn} D6 accountant: sees the job list (read only), no "Add job"; closed project: no "Add job"`, d6 && d6.rows === 5 && !d6.add && d7.page && !d7.add, { d6, d7 });
+    // D6b (owner decision "Solo projects"): only the Solo who made a project may add jobs to it. The owner sees a Solo-made project but
+    // gets no "Add job"; the job form does not offer it; a forced choice of it is refused on save (nothing written).
+    await safe(p, async () => { const rec = { name: 'Solo own project', customerId: 'c3', siteAddress: null, status: 'open', active: true, billing: 'project', billingAt: null, billingBy: null, billingById: null, notes: '', teamId: null, createdAt: new Date().toISOString(), createdBy: 'Ryan Tate', createdById: 'u_solo', closedAt: null, closedBy: null, closedById: null };
+      await db.doc('projects/pjSolo').set(rec); S.projects = S.projects.filter(q => q.id !== 'pjSolo'); S.projects.push(Object.assign({ id: 'pjSolo' }, rec)); });
+    await as(p, 'u_owner'); await safe(p, () => openProject('pjSolo')); await W(p, 300);
+    const d8 = await safe(p, () => ({ page: !!document.querySelector('#main [data-projpage="pjSolo"]'), add: !!document.querySelector('#pjAddJob') }));
+    await safe(p, () => openJobForm()); await W(p, 400); await clearToasts(p);
+    d8.offered = await safe(p, () => [...[...document.querySelectorAll('#overlays form')].pop().projectId.options].some(o => o.value === 'pjSolo'));
+    const d8n0 = (await allJobs(p)).filter(j => j.projectId === 'pjSolo').length;
+    await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); if (![...f.projectId.options].some(o => o.value === 'pjSolo')) f.projectId.appendChild(Object.assign(document.createElement('option'), { value: 'pjSolo', textContent: 'Solo own project' })); });
+    await fillJob(p, { kind: 'project', proj: 'pjSolo', addr: '1 Solo Ln, London, ON', days: 44 });
+    await safe(p, () => [...document.querySelectorAll('#overlays form')].pop().requestSubmit()); await W(p, 1200);
+    d8.err = await safe(p, () => [...document.querySelectorAll('#overlays .field-err, #overlays [data-ferr], #overlays .err')].map(x => x.textContent).join(' ') + ' ' + [...document.querySelectorAll('.toast')].map(x => x.textContent).join(' '));
+    d8.n = (await allJobs(p)).filter(j => j.projectId === 'pjSolo').length - d8n0;
+    await closeAll(p);
+    check(`${vn} D6b owner on a Solo-made project: sees it, no "Add job"; the job form does not offer it; a forced choice is refused on save, nothing written`,
+      d8.page && !d8.add && !d8.offered && d8.n === 0 && /Choose an open project you can add jobs to/.test(d8.err), d8);
     // ======================= E. Edit a project job (office) =======================
     await as(p, 'u_owner'); await safe(p, () => openJobForm(jobById('j11'))); await W(p, 500); await clearToasts(p);
     const e1 = await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); return { proj: f.querySelector('[data-jobproj]')?.textContent, kind: !!f.projKind, dis: f.customerId.disabled, cust: f.customerId.value, unit: f.unitLabel?.value, rn: f.residentName?.value, rp: f.residentPhone?.value }; });
