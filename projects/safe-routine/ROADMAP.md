@@ -390,6 +390,30 @@ show in the office so the management will know."
   A Team Leader may move a project only between teams they manage themselves; "No team" is not offered to them.
 - Accountant and project notes (owner decision, Dec 2026: "go with your recommendation"): the accountant SEES the
   project notes (read only). Notes are about the deal, price and payment. Technicians still never see them.
+- P4 decisions (owner, Dec 2026, all "recommended" options chosen one by one):
+  - D1 Moving a single job INTO a project whose paying customer is different: the job's customer switches to the
+    paying customer, after a confirm screen showing old and new customer; logged.
+  - D2 Moving a job OUT of a project: the unit label and resident name/phone are cleared, logged without the values.
+    The customer stays as it is.
+  - D3 Inactive / reactivate: the people who may edit the project (projEditScope); a reason is required and logged.
+    Only an OPEN project can be made inactive.
+  - D4 Solo may reopen their own projects (reason required). D5 Solo may change billing on their own projects.
+  - D6 A project with no jobs may be closed.
+  - D7 Dispatcher reopen: the owner's mark stays until the owner taps "Seen" (logged); a permanent audit line stays.
+    The notice says "a project was reopened" with a link, no project name. The Manager sees it too when built.
+  - D8 A job whose office cancel waits for the technician's confirmation cannot be moved.
+  - D9 Open jobs may be moved OUT of an inactive project. Moving INTO a closed or inactive project is blocked.
+  - D10 Closing a project while an appliance in it still has an open red tag: allowed, with a clear warning
+    ("N open red tags"). The red tag stays open on the appliance. (No new safety rule is invented.)
+  - W5 When a move switches the job's customer, the appliance and its red tags are NOT changed (they are safety
+    records; the appliance may belong to the resident). The confirm screen says so, and an office-only line is added
+    to the job's history: "Customer changed from A to B because of a move".
+  - W6 An inactive project whose jobs are all closed may be closed directly (it becomes "closed").
+  - Moving a job: office roles who may edit the source project and the target project and the job, only while the
+    job is not closed. No notice to the technician. Note: moving a job into another team's project makes that project
+    visible to the job's team office (existing rule Q11).
+  - No reason is asked for a close or a billing change; both are logged (old → new). Notes on a closed project stay
+    read-only; reopen first.
 - SERVER RULES (before the real server, from the P1 review): today every device downloads every project, notes
   included; hiding from technicians is on screen only (same as customers today). The server must send technicians
   no project records, send project notes to office roles and the accountant only, and limit Team Leaders/dispatchers to their scope.

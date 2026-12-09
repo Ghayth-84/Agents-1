@@ -188,6 +188,18 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
 - Claude's recommendation: offer (a) and (b); keep (c) hidden until you answer.
 - Lawyer's answer:
 
+**B15. Moving a unit's job between paying customers**
+- Q: The office can move a job into a project, which switches the job's paying customer (for example from the
+  resident to the condo corporation), or move it out of a project. After a move, the new paying customer's office
+  side of the company handles that unit's job history (red tags, readings, notes). Is moving a resident's job record
+  to another paying customer a new purpose or a disclosure under PIPEDA? Do we need to tell the resident?
+  Note on B11/B13: when a job is moved OUT of a project, the app clears the unit and resident fields. When a project
+  closes, the resident contacts on its jobs are kept today (same as B1). Should they be deleted or masked when the
+  project closes?
+- Claude's recommendation: today nobody outside the company sees anything; the move is logged. Keep resident contacts
+  under the B1 rule until you answer.
+- Lawyer's answer:
+
 ---
 
 ## C. Phones, offline work and lost phones
@@ -415,6 +427,7 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-09: B15 added (moving a unit's job between paying customers; resident contacts when a project closes).
 - 2026-12-09: F3 added (accountant pack).
 - 2026-12-08: D5 (screenshots) and D6 (confidentiality pledge) added.
 - 2026-12-08: D4 added (punch in / punch out, timesheets).
