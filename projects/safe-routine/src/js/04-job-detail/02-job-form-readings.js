@@ -4,14 +4,25 @@ function nextRef(){
   const nums = S.jobs.map(j=>refNum(j.refNumber)).filter(n=>!isNaN(n));
   return "JOB-"+(Math.max(1000, ...nums)+1);
 }
-/* Re-read all job refs from the db and return `wanted` if free, otherwise the next free JOB-number. null if the read fails. */
-async function uniqueRef(wanted){
-  let refs;
-  try{ const snap = await db.collection("jobs").get(); refs = new Set(snap.docs.map(d=>String(d.data()?.refNumber||""))); }
-  catch(e){ console.error(e); toast("Couldn't check existing job numbers. Try again.", "bad"); return null; }
+/* Every JOB number on the server right now (number → job id). null if the read fails. */
+async function serverRefs(){
+  try{ const snap = await db.collection("jobs").get(), m = new Map();
+    snap.docs.forEach(d=>{ const k = String(d.data()?.refNumber||""); if (k) m.set(k, d.id); }); return m; }
+  catch(e){ console.error(e); return null; }
+}
+/* Owner decision (ROADMAP "Job numbers"): the JOB number is automatic. Re-read all job refs from the db; `wanted` (the typed /
+   proposed number) is kept only if it is free AND above every number already there — a number proposed from older data (e.g. the
+   lowest number of a unit batch still being written on another device) is never used. One exception: `own`, the number this
+   form already tried for this same job (a retry), is kept while it is free, so a retry never renumbers its own job.
+   Otherwise the next free JOB-number after the highest. null if the read fails. */
+async function uniqueRef(wanted, own){
+  const srv = await serverRefs();
+  if (!srv){ toast("Couldn't check existing job numbers. Try again.", "bad"); return null; }
+  const refs = new Set(srv.keys());
   S.jobs.forEach(x=>refs.add(String(x.refNumber||"")));
-  if (wanted && !refs.has(wanted)) return wanted;
-  let n = Math.max(1000, ...[...refs].map(refNum).filter(x=>!isNaN(x)))+1;
+  const top = Math.max(1000, ...[...refs].map(refNum).filter(x=>!isNaN(x)));
+  if (wanted && !refs.has(wanted) && (wanted===own || refNum(wanted) > top)) return wanted;
+  let n = top+1;
   while (refs.has("JOB-"+n)) n++;
   return "JOB-"+n;
 }
@@ -440,6 +451,7 @@ function openJobForm(j, pre){
     /* W1: an earlier try arrived. What differs from this try is not saved yet: offered as an edit after the follow-ups. */
     const lateKeys = job ? (ghost ? ["customerId"] : []).concat(lateDiff(all, job, JOB_CMP)) : [];
     const lateTasks = job && canonW(parseTasks(f.tasks.value, "office").map(t=>t.text))!==canonW(objList(job.tasks).map(t=>t.text));
+    let refNote = "";
     if (!job){
       /* Projects P2: a fresh read of the project right before the job is written — it must still be open, active, and this
          person's to add jobs to, with the same paying customer. Otherwise nothing is written. */
@@ -452,7 +464,9 @@ function openJobForm(j, pre){
         if (fp.customerId!==all.customerId){ toast("The project's paying customer was changed meanwhile — the job was not created. Close the form and start again.", "bad"); return; }
       }
       /* The number tried before is reused when still free (never a second JOB number for the same job). */
-      const ref = await uniqueRef(jc.ref || f.refNumber.value.trim()); if (!ref) return;
+      const typed = f.refNumber.value.trim(), ref = await uniqueRef(jc.ref || typed, jc.ref); if (!ref) return;
+      /* A typed / proposed number that was taken or not above the newest one: the user is told the new number (kept for the retry). */
+      if (ref!==(jc.ref || typed)){ refNote = ` Job number ${jc.ref || typed || "(empty)"} is already used or is not above the newest job number — this job gets ${ref}.`; f.refNumber.value = ref; toast(refNote.trim()); }
       jc.ref = ref;
       job = Object.assign({refNumber:ref, status:"assigned", leakTest:{status:"not_set"}, createdAt:now(), createdBy:me()?.name||ROLE_LABELS[S.role]}, all);
       { const tasks = parseTasks(f.tasks.value, "office"); if (tasks.length) job.tasks = tasks; }
@@ -475,7 +489,7 @@ function openJobForm(j, pre){
     if (job.technicianId) await notify(`New job ${job.refNumber} for you · ${fmtDate(job.scheduledAt)}.`, {toUser:job.technicianId, jobId:id});
     if (job.supervisorId) await logSupervision(jobById(id), {});
     draftDone(b); closeOverlay();
-    if (!lateKeys.length && !lateTasks){ toast(`${job.refNumber} created.`+(jobLate ? " (An earlier try had already reached the server — it was not saved twice.)" : "")); openJob(id); return; }
+    if (!lateKeys.length && !lateTasks){ toast(`${job.refNumber} created.`+refNote+(jobLate ? " (An earlier try had already reached the server — it was not saved twice.)" : "")); openJob(id); return; }
     /* W1: the job from the earlier try is stored; the newer values of this try are filled into the normal Edit form (fresh
        checks on save). Nothing is saved until the person presses Save changes. */
     openJob(id);

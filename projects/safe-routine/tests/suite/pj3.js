@@ -328,6 +328,92 @@ const formOpen = p => safe(p, () => !!document.querySelector('#overlays [data-un
       jJ.length === 3 && consecutive(jJ) && refN(j1.first) === jMax && refN(j1.ref) > jMax && new Set(jRefs).size === jRefs.length, { j1, batch: jJ.map(j => j.refNumber), dup: jRefs.filter((r, i) => jRefs.indexOf(r) !== i) });
     await safe(p, () => { delete db.cols.jobs.single_race; S.jobs = S.jobs.filter(j => j.id !== 'single_race'); });
     await closeAll(p);
+    // J1b (review W1, owner decision "automatic job numbers"): the REAL single job form, opened with a number proposed from older
+    // data (= the batch's LOWEST number), is saved while the batch is being written: it gets a number above the whole batch, the
+    // user is told the new number, and no JOB number is used twice.
+    await addProj(p, 'puJb', PROJ('Race project B'));
+    await openUnits(p, 'puJb'); await clearToasts(p);
+    await setUnits(p, { count: 3, prefix: 'Jb', trade: 'hvac', days: 37, hour: 9, dur: 60, techs: [{ id: '' }] }); await next(p);
+    let j1b;
+    try {
+      await slow(p, '^jobs/[^/]+$', 400);
+      j1b = await safe(p, async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms)), stale = nextRef();
+        document.querySelector('#overlays [data-unitsform]').requestSubmit();
+        const t0 = Date.now(); let first = null;
+        while (Date.now() - t0 < 8000) { const d = (await db.collection('jobs').get()).docs.map(x => x.data()).filter(x => x.projectId === 'puJb'); if (d.length) { first = d[0].refNumber; break; } await sleep(20); }
+        openJobForm(); await sleep(300);
+        const f = [...document.querySelectorAll('#overlays form')].pop();
+        f.refNumber.value = stale; f.customerId.value = 'c3'; f.customerId.dispatchEvent(new Event('change'));
+        f.siteAddress.value = '2 Race St, London, ON'; f.siteAddress.dispatchEvent(new Event('input', { bubbles: true }));
+        const d = new Date(Date.now() + 91 * 86400000); d.setHours(10, 0, 0, 0); f.scheduledAt.value = toLocalInput(d.toISOString()); f.scheduledAt.dispatchEvent(new Event('change'));
+        f.requestSubmit();
+        let ref = null; const t1 = Date.now();
+        while (Date.now() - t1 < 8000) { const d2 = (await db.collection('jobs').get()).docs.map(x => x.data()).filter(x => x.siteAddress === '2 Race St, London, ON'); if (d2.length) { ref = d2[0].refNumber; break; } await sleep(20); }
+        await sleep(300);
+        return { stale, first, ref, t: [...document.querySelectorAll('.toast')].map(x => x.textContent.trim()).join(' | ') };
+      });
+      await W(p, 2500);
+    } finally { await slow(p, null, 0); }
+    {
+      const bJ = await pjJobs(p, 'puJb'), all = await allJobs(p), refs = all.map(j => j.refNumber).filter(Boolean), bMax = Math.max(...bJ.map(j => refN(j.refNumber)));
+      check(`${vn} J1b the single job FORM with a stale proposed number (= the batch's lowest) saved mid-batch: it gets a number above the whole batch, the user is told the new number, no JOB number twice`,
+        j1b && !j1b.err && bJ.length === 3 && consecutive(bJ) && refN(j1b.stale) === Math.min(...bJ.map(j => refN(j.refNumber))) && refN(j1b.ref) > bMax && new Set(refs).size === refs.length
+        && new RegExp(`Job number ${j1b.stale} is already used or is not above the newest job number — this job gets ${j1b.ref}`).test(j1b.t), { j1b, batch: bJ.map(j => j.refNumber), dup: refs.filter((r, i) => refs.indexOf(r) !== i) });
+    }
+    await closeAll(p);
+    // J1c (review W1, bulk path): a job with the batch's LOWEST number lands on the server BEFORE the batch's first (highest) write
+    // landed. The batch reads the numbers again after its first write and gives the units not written yet new numbers: no JOB number twice.
+    await addProj(p, 'puJc', PROJ('Race project C'));
+    await openUnits(p, 'puJc'); await clearToasts(p);
+    await setUnits(p, { count: 3, prefix: 'Jc', trade: 'hvac', days: 38, hour: 9, dur: 60, techs: [{ id: '' }] }); await next(p);
+    let j1c;
+    try {
+      await slow(p, '^jobs/[^/]+$', 600);
+      j1c = await safe(p, async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms)), key = puKey('puJc');
+        document.querySelector('#overlays [data-unitsform]').requestSubmit();
+        const t0 = Date.now(); let rows = null;
+        while (Date.now() - t0 < 8000) { try { const k = JSON.parse(localStorage.getItem(key) || 'null'); if (k && k.rows.some(r => r.tried)) { rows = k.rows; break; } } catch (e) {} await sleep(5); }
+        const low = rows ? rows.map(r => r.ref).sort((a, b) => parseInt(a.replace(/\D/g, ''), 10) - parseInt(b.replace(/\D/g, ''), 10))[0] : null;
+        if (low) await window.__origDoc.call(db, 'jobs/single_race_c').set({ refNumber: low, status: 'assigned', customerId: 'c3', siteAddress: '3 Race St, London, ON', scheduledAt: new Date(Date.now() + 92 * 86400000).toISOString(), durationMin: 60, requiredTrade: 'hvac', jobType: 'repair', priority: 'normal', technicianId: null, createdAt: new Date().toISOString(), createdBy: 'Test' });
+        return { low, planned: rows && rows.map(r => r.ref) };
+      });
+      await W(p, 3000);
+    } finally { await slow(p, null, 0); }
+    {
+      const cJ = await pjJobs(p, 'puJc'), all = await allJobs(p), refs = all.map(j => j.refNumber).filter(Boolean);
+      check(`${vn} J1c a job took the batch's lowest number before the batch's first write landed: the batch renumbers its unwritten units — 3 jobs, none with that number, no JOB number twice; form closed`,
+        j1c && !j1c.err && j1c.low && cJ.length === 3 && cJ.every(j => j.refNumber !== j1c.low) && new Set(refs).size === refs.length && !(await formOpen(p)),
+        { j1c, batch: cJ.map(j => j.refNumber), dup: refs.filter((r, i) => refs.indexOf(r) !== i) });
+    }
+    await safe(p, () => { delete db.cols.jobs.single_race_c; S.jobs = S.jobs.filter(j => j.id !== 'single_race_c'); });
+    await closeAll(p);
+    // J1d: a single job whose first save was refused keeps ITS OWN number on the retry, even when a higher number appeared meanwhile.
+    await safe(p, () => openJobForm()); await W(p, 400); await clearToasts(p);
+    await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); f.customerId.value = 'c3'; f.customerId.dispatchEvent(new Event('change'));
+      f.siteAddress.value = '4 Own St, London, ON'; f.siteAddress.dispatchEvent(new Event('input', { bubbles: true }));
+      const d = new Date(Date.now() + 93 * 86400000); d.setHours(10, 0, 0, 0); f.scheduledAt.value = toLocalInput(d.toISOString()); f.scheduledAt.dispatchEvent(new Event('change')); });
+    let j1d;
+    try {
+      await safe(p, () => { window.__denyOrig = MemDB.prototype.doc; MemDB.prototype.doc = function (path) { const d = window.__denyOrig.call(this, path);
+        if (/^jobs\/[^/]+$/.test(path)) d.set = () => Promise.reject(Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' })); return d; }; });
+      await safe(p, () => [...document.querySelectorAll('#overlays form')].pop().requestSubmit()); await W(p, 1200);
+    } finally { await safe(p, () => { if (window.__denyOrig) { MemDB.prototype.doc = window.__denyOrig; window.__denyOrig = null; } }); }
+    {
+      const own = await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); return f && f._cids && f._cids.job ? f._cids.job.ref : null; });
+      const hi = own ? 'JOB-' + (refN(own) + 50) : null;
+      if (hi) await safe(p, async x => { await db.doc('jobs/own_high').set({ refNumber: x, status: 'assigned', customerId: 'c3', siteAddress: '5 High St, London, ON', scheduledAt: new Date(Date.now() + 94 * 86400000).toISOString(), durationMin: 60, requiredTrade: 'hvac', jobType: 'repair', priority: 'normal', technicianId: null, createdAt: new Date().toISOString(), createdBy: 'Test' }); }, hi);
+      const other = own ? await safe(p, x => uniqueRef(x), own) : null;
+      await clearToasts(p);
+      await safe(p, () => [...document.querySelectorAll('#overlays form')].pop().requestSubmit()); await W(p, 1500);
+      const made = (await allJobs(p)).filter(j => j.siteAddress === '4 Own St, London, ON');
+      j1d = { own, hi, other, made: made.map(j => j.refNumber), t: await toasts(p) };
+      check(`${vn} J1d a single job refused on the first save: the retry keeps its own number (${own}) although a higher one (${hi}) appeared meanwhile — one job, no "this job gets" message; a stranger's number that low would be renumbered`,
+        own && made.length === 1 && made[0].refNumber === own && refN(other) > refN(hi) && !/this job gets/.test(j1d.t), j1d);
+    }
+    await safe(p, () => { delete db.cols.jobs.own_high; S.jobs = S.jobs.filter(j => j.id !== 'own_high'); });
+    await closeAll(p);
     // J2: the audit line write times out (it lands late); "Try again" finds it: exactly ONE line, same record as auditAdd.
     await addProj(p, 'puA', PROJ('Audit retry project'));
     await openUnits(p, 'puA'); await clearToasts(p);
@@ -406,6 +492,21 @@ const formOpen = p => safe(p, () => !!document.querySelector('#overlays [data-un
     const j5 = { t: await toasts(p), n: (await pjJobs(p, 'puH')).length };
     check(`${vn} J5 a unit refused by the server: the toast says the server refused it and not to keep pressing Try again (no "press Try again"); nothing written`,
       j5.n === 0 && /The server refused JOB-\d+ \(row \d+\) — it was NOT created/.test(j5.t) && /Don't keep pressing Try again/.test(j5.t) && !/press Try again \(nothing is created twice\)/.test(j5.t), j5);
+    // J5b (review S3): nothing was written, so the refused row is NOT locked as "tried": every row stays editable (kept so too).
+    const j5b = { pv: await preview(p), kept: await safe(p, () => JSON.parse(lsGet(puKey('puH'))).rows.map(r => r.tried)) };
+    check(`${vn} J5b after a hard refusal the refused row is not "tried": both rows editable, kept on this phone as not tried`,
+      j5b.pv && j5b.pv.length === 2 && j5b.pv.every(r => !r.dis) && JSON.stringify(j5b.kept) === '[false,false]', j5b);
+    // J5c (review W2): "Try again" locks every row input while the save runs (an edit typed meanwhile can't be dropped); then both are created.
+    let j5c;
+    try {
+      await slow(p, '^jobs/[^/]+$', 500);
+      j5c = await safe(p, async () => { const f = document.querySelector('#overlays [data-unitsform]'); f.requestSubmit();
+        await new Promise(r => setTimeout(r, 50));
+        return [...f.querySelectorAll('[data-purow] [data-rk]')].every(x => x.disabled); });
+      await W(p, 2500);
+    } finally { await slow(p, null, 0); }
+    const j5d = { n: (await pjJobs(p, 'puH')).length, open: await formOpen(p) };
+    check(`${vn} J5c "Try again" after the refusal: every row input is disabled while the save runs; then both units are created and the form closes`, j5c === true && j5d.n === 2 && !j5d.open, { j5c, j5d });
     await closeAll(p); await safe(p, () => puKeep('puH', null));
     // K (review item 3, owner decision): after a timeout only the TRIED rows are locked. 9 units (rows 1-3 Jordan Cole, 4-6 Alex
     // Kim, 7-9 unassigned), written highest first: 9, 8, 7 created, row 6 times out (lands late), rows 1-5 never sent. Alex Kim's

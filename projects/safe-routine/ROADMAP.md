@@ -428,6 +428,9 @@ show in the office so the management will know."
 - Job numbers (owner decision, Dec 2026, recommended): the JOB number is automatic. On save, a typed number is kept
   only if it is above every number already on the server; otherwise the app takes the next free number and tells the
   user. This stops two jobs sharing a number when a unit batch is being saved on another device.
+  SERVER RULE (before the real server): the app can only narrow the race; two devices saving at the same moment can
+  still pick the same JOB number. The server must give out JOB numbers from one counter (transaction) or refuse a
+  duplicate number.
 - SERVER RULES (before the real server, from the P1 review): today every device downloads every project, notes
   included; hiding from technicians is on screen only (same as customers today). The server must send technicians
   no project records, send project notes to office roles and the accountant only, and limit Team Leaders/dispatchers to their scope.

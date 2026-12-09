@@ -11,7 +11,8 @@
    red tag / gas safety warnings) on FRESH data, plus overlap with the other new units of the same batch (Claude's safe choice:
    always a block) — or NOTHING is written; the failing rows say why.
    Write safety: one job id per unit made before the first try (b._cids, like createOnce / formCid) and consecutive JOB numbers,
-   written HIGHEST number first (so a single job made meanwhile on another device — uniqueRef — gets a number above the batch);
+   written HIGHEST number first (so a single job made meanwhile on another device — uniqueRef — gets a number above the batch;
+   the numbers are read again after the first write and the unwritten units renumbered if one was taken meanwhile);
    once a write was tried the batch is frozen: the settings and every TRIED unit are locked (owner decision, review item 3);
    units never sent stay editable in the table (label, address, technician, time, length), are kept on this phone with their
    edits and checked again on "Try again", which writes only the units not created yet. A unit tried before
@@ -19,7 +20,7 @@
    phone (localStorage) so reopening "Add units" for the same project continues it. Follow-ups once per created job: the
    "created" timeline entry, the technician / supervisor notices (job ref only, Q10) with FIXED ids (each step is marked "tried"
    and kept BEFORE its write, so a later run reads first and never re-sets a notice), and one project audit line per group of
-   units added, with a FIXED id (auditlog/pu_<job id of the group's first unit>; same record as auditAdd). Flat job fields only (projectId, unitLabel; residentName / residentPhone null). */
+   units added (a batch finished over two saves has two lines, each written once), with a FIXED id (auditlog/pu_<job id of the group's first unit>; same record as auditAdd). Flat job fields only (projectId, unitLabel; residentName / residentPhone null). */
 const PU_MAX = 200;
 const PU_DIST = {blocks:"Consecutive blocks (first technician gets the first units, the next one the next units…)", alt:"Alternating (one unit each in turn)", manual:"Manual (choose the technician of each unit in the table)"};
 const PU_GAPS = [0,15,30,45,60,90,120];
@@ -366,7 +367,8 @@ function openUnitsForm(pid){
   if (kept) restore(kept);
   else { techBox.appendChild(techRow(soloMe ? {techId:soloMe.id} : {})); techUi(); }
   /* ---- save ---- */
-  onSubmit(b, async ()=>{ saving = true; try{ await saveUnits(); } finally { saving = false; if (frozen && b.isConnected) lockAll(); } });
+  /* Review W2: a "Try again" locks every input first (an edit typed while the save runs would be dropped without a word). */
+  onSubmit(b, async ()=>{ saving = true; if (frozen) lockAll(); try{ await saveUnits(); } finally { saving = false; if (frozen && b.isConnected) lockAll(); } });
   async function saveUnits(){
     if (!roleGate(puMay(projectById(S0.pid)), projViewOnly(projectById(S0.pid)) ? PROJ_VIEW_ONLY : "You can't add units to this project.")) return;
     if (!frozen){
@@ -428,15 +430,33 @@ function openUnitsForm(pid){
     /* Write the missing units one by one; the first failure stops (the rest stay "not created yet" for Try again). */
     const by = me()?.name||ROLE_LABELS[S.role];
     /* Highest JOB number first: once it is on the server, a job made meanwhile elsewhere (uniqueRef) gets a number above the
-       whole batch, never one of the batch's numbers. */
-    const order = [...missing].sort((x, y)=> refNum(y.ref) - refNum(x.ref));
-    let refused = null;
-    for (const r of order){
+       whole batch, never one of the batch's numbers. A job made elsewhere BEFORE that first write landed may have taken one of
+       the batch's numbers: right after the first write the numbers are read again and, if one is taken, the units not written
+       yet get new numbers above everything (then the same again for the new highest). */
+    const high = (x, y)=> refNum(y.ref) - refNum(x.ref);
+    const queue = [...missing].sort(high);
+    let refused = null, recheck = true;
+    while (queue.length){
+      const r = queue.shift();
       const job = Object.assign({refNumber:r.ref, status:"assigned", leakTest:{status:"not_set"}, createdAt:now(), createdBy:by}, r.job);
       r.tried = true; b._cids["u"+r.i].tried = true; keep();
       const wr = await writeDocR("jobs/"+r.cid, job);
-      if (!wr.ok){ if (wr.hard) refused = r; drawStatus(); break; }
+      if (!wr.ok){
+        /* Review S3 (same rule as the job form's W2): a hard refusal wrote nothing — the unit is not "tried", so it stays editable. */
+        if (wr.hard && !wr.timedOut){ refused = r; r.tried = false; b._cids["u"+r.i].tried = false; keep(); }
+        drawStatus(); break;
+      }
       r.created = true; if (!jobById(r.cid)) S.jobs.push(Object.assign({id:r.cid}, job)); S.jobSub[r.cid] = S.jobSub[r.cid] || emptySub();
+      if (recheck && queue.length){
+        recheck = false;
+        const live = await serverRefs();
+        if (live && queue.some(q=> live.has(q.ref) && live.get(q.ref)!==q.cid)){
+          S.jobs.forEach(x=>{ const k = String(x.refNumber||""); if (k && !live.has(k)) live.set(k, x.id); });
+          let n = Math.max(1000, ...[...live.keys()].map(refNum).filter(x=>!isNaN(x)))+1;
+          queue.sort((x, y)=> refNum(x.ref) - refNum(y.ref)).forEach(q=>{ while (live.has("JOB-"+n)) n++; q.ref = "JOB-"+n; live.set(q.ref, q.cid); n++; });
+          queue.sort(high); keep(); drawRows(); recheck = true;
+        }
+      }
     }
     const ok = await finish();
     const nDone = rows.filter(r=>r.created).length;
