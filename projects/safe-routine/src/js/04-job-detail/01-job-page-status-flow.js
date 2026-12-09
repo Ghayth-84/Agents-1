@@ -24,6 +24,7 @@ function renderJob(id){
       <div style="min-width:0">
         <h1 class="jhname">${esc(cv.name||"No customer")}</h1>
         <div class="jhsub row wrap">${jobPill(j)}${["high","emergency"].includes(j.priority)?prioPill(j.priority):""}${isLate(j)?`<span class="pill bad">Late</span>`:""}${j.canceled?`<span class="pill bad">Canceled</span>`:""}<span>${esc(fmtDate(j.scheduledAt))} · ${esc(cap(j.jobType))}</span></div>
+        ${projJobHeadHtml(j)}
       </div>
       <div class="row" id="headActions"></div>
     </div>
@@ -41,6 +42,8 @@ function renderJob(id){
     <div class="steps" aria-label="Progress">${STATUSES.map((st,i)=>`<div class="s ${i<idx||closed?"done":i===idx?"cur":""}"><div class="bar"></div><div class="lb">${esc(STATUS[st].label)}</div></div>`).join("")}</div>
   </div>`);
   $("#eqLink", head)?.addEventListener("click", ev=>{ ev.preventDefault(); openEquipment(e.id); });
+  /* Projects P5 (OQ9): the "Project: name" chip opens the project page (only rendered as a button for people who may see it). */
+  $("[data-projchip][data-open]", head)?.addEventListener("click", ()=>openProject(j.projectId));
   const ha = $("#headActions", head);
   if (can.editJob(j) && !closed){ const b = el(`<button class="btn sm" aria-label="Edit job" title="Edit job">${icon("pencil","sm")}<span class="edl"> Edit</span></button>`); b.addEventListener("click", ()=>openJobForm(j)); ha.appendChild(b); }
   /* Projects P4: move the job into / out of / between projects (office only, same gate as the save — 12c-project-actions.js). */

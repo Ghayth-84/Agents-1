@@ -240,8 +240,10 @@ const ftext = (p, sel) => safe(p, s => (document.querySelector('#overlays ' + s)
     await safe(p, () => openJob('mj1', 'timeline')); await W(p, 600);
     const f7o = await safe(p, () => /Customer changed from Nadia Ferreira/.test(document.querySelector('#main').textContent));
     await as(p, 'u_tech1'); await safe(p, () => openJob('mj1', 'timeline')); await W(p, 600);
-    const f7t = await safe(p, () => ({ line: /Customer changed from/.test(document.querySelector('#main').textContent), proj: /Move target/.test(document.querySelector('#main').textContent), btn: !!document.querySelector('#main [data-pjmovejob]') }));
-    check(`${vn} F7 the office-only line: the owner sees it on the timeline; the technician does not (nor the project name, nor "Project…")`, f7o && !f7t.line && !f7t.proj && !f7t.btn, { f7o, f7t });
+    const f7t = await safe(p, () => ({ line: /Customer changed from/.test(document.querySelector('#main').textContent), proj: /Move target/.test([...document.querySelector('#main').children].map(c => { const k = c.cloneNode(true); k.querySelectorAll('[data-jobproject]').forEach(e => e.remove()); return k.textContent; }).join(' ')), chip: document.querySelector('#main [data-projchip]')?.textContent.trim() || '', btn: !!document.querySelector('#main [data-pjmovejob]') }));
+    // P5 (owner OQ2/OQ3): the technician's job page header now has the "Project: name" chip; the project name must still not come
+    // from the office-only timeline line (checked outside the chip).
+    check(`${vn} F7 the office-only line: the owner sees it on the timeline; the technician does not (nor the project name outside the P5 "Project:" chip, nor "Project…")`, f7o && !f7t.line && !f7t.proj && f7t.chip === 'Project: Move target' && !f7t.btn, { f7o, f7t });
     // move OUT: unit label and resident cleared, logged without the values
     await as(p, 'u_owner');
     await srvUpd(p, 'jobs/mj1', { unitLabel: 'Unit 3', residentName: 'Resi Dentname', residentPhone: '519-555-0999' });

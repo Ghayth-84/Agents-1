@@ -255,15 +255,24 @@ const UNIT = 'Suite Q-17', RN = 'Zora Testresident', RP = '519-555-0987', ADDR =
     // the new job (unit label "Suite Q-17", address without it) moved to 1 hour from now: inside the address window
     await safe(p, async id => { const at = new Date(Date.now() + 3600000).toISOString(); await db.doc('jobs/' + id).update({ scheduledAt: at }); jobById(id).scheduledAt = at; }, j1.id);
     await as(p, 'u_tech1');
-    const BAD = [UNIT, RN, RP, 'Hana Okafor', '519-555-0301', '519-555-0311', 'Victor Lindqvist', '519-555-0302', 'Unit 101A', 'Richmond Towers'];
-    const leaks = async where => { const t = await safe(p, () => document.body.innerText + ' ' + [...document.body.querySelectorAll('*')].filter(e => !/^(SCRIPT|STYLE)$/.test(e.tagName)).map(e => [...e.attributes].map(a => a.value).join(' ') + (e.value !== undefined ? ' ' + e.value : '')).join(' ')); return BAD.filter(x => String(t).includes(x)).map(x => where + ': ' + x); };
+    // P5 (owner OQ1-OQ4): the technician's job page INSIDE the window may show the project name, the unit label, the resident's
+    // initials and "Call resident" (tel: link only); the Up next card may carry the resident tel: link. Those elements are left out
+    // of the scan (drop); everything else must still be free of the unit label and resident data. The full resident name never
+    // shows. The project NAME is allowed (job page chip + list rows, OQ3), so it is no longer in BAD (notices: G1 below).
+    const BAD = [UNIT, RN, RP, 'Hana Okafor', '519-555-0301', '519-555-0311', 'Victor Lindqvist', '519-555-0302', 'Unit 101A', '519-555-0221'];
+    const leaks = async (where, drop) => { const t = await safe(p, drop => { const hid = new Set(); (drop || []).forEach(s => document.querySelectorAll(s).forEach(e => { hid.add(e); e.querySelectorAll('*').forEach(c => hid.add(c)); }));
+      const keep = [...hid].map(e => [e, e.style.display]); keep.forEach(([e]) => { e.style.display = 'none'; });
+      const out = document.body.innerText + ' ' + [...document.body.querySelectorAll('*')].filter(e => !hid.has(e) && !/^(SCRIPT|STYLE)$/.test(e.tagName)).map(e => [...e.attributes].map(a => a.value).join(' ') + (e.value !== undefined ? ' ' + e.value : '')).join(' ');
+      keep.forEach(([e, d]) => { e.style.display = d; }); return out; }, drop); return BAD.filter(x => String(t).includes(x)).map(x => where + ': ' + x); };
+    const JP = ['#main [data-resunit]', '#main [data-rescall]'], UP = ['.upnext [data-rescall]'];
     const found = [];
     await safe(p, id => openJob(id), j1.id); await W(p, 400);
     const fj = await safe(p, () => ({ page: !!document.querySelector('#main'), ref: document.querySelector('#main')?.textContent.includes('JOB-') }));
-    found.push(...await leaks('job page (in window)'));
-    for (const tab of ['overview', 'notes', 'timeline', 'details']) { await safe(p, ([id, t]) => openJob(id, t), [j1.id, tab]); await W(p, 200); found.push(...await leaks('job page tab ' + tab)); }
+    fj.p5 = await safe(p, () => ({ chip: document.querySelector('#main [data-projchip]')?.textContent.trim(), unit: document.querySelector('#main [data-resunit]')?.textContent.trim(), name: document.querySelector('#main [data-resname]')?.textContent.trim(), call: document.querySelector('#main [data-rescall]')?.getAttribute('href') }));
+    found.push(...await leaks('job page (in window)', JP));
+    for (const tab of ['overview', 'notes', 'timeline', 'details']) { await safe(p, ([id, t]) => openJob(id, t), [j1.id, tab]); await W(p, 200); found.push(...await leaks('job page tab ' + tab, JP)); }
     await safe(p, () => openJob('j11')); await W(p, 300); found.push(...await leaks('job page j11'));
-    for (const t of ['dashboard', 'jobs', 'calendar', 'archive']) { await safe(p, x => go(x), t); await W(p, 300); found.push(...await leaks(t)); }
+    for (const t of ['dashboard', 'jobs', 'calendar', 'archive']) { await safe(p, x => go(x), t); await W(p, 300); found.push(...await leaks(t, UP)); }
     await safe(p, () => { S.ui.jobsF = 'all'; go('jobs'); }); await W(p, 300); found.push(...await leaks('jobs (all)'));
     for (const q of ['Suite', 'Zora', '0987', 'Hana', 'Unit 1', 'Richmond', 'JOB-']) {
       const r = await safe(p, x => { openPalette(); const i = document.querySelector('#palIn'); i.value = x; i.dispatchEvent(new Event('input')); const t = document.querySelector('#palRes').innerText; const hits = [...document.querySelectorAll('#palRes .it')].length; closeOverlay(); return { t, hits }; }, q);
@@ -275,10 +284,12 @@ const UNIT = 'Suite Q-17', RN = 'Zora Testresident', RP = '519-555-0987', ADDR =
     // Sam Reyes: the technician of the example project jobs j11-j13 (with resident data)
     await as(p, 'u_tech2');
     for (const id of ['j11', 'j12', 'j13']) { await safe(p, x => openJob(x), id); await W(p, 250); found.push(...(await leaks('u_tech2 job page ' + id))); }
-    for (const t of ['dashboard', 'jobs', 'calendar']) { await safe(p, x => { S.ui.jobsF = 'all'; go(x); }, t); await W(p, 300); found.push(...(await leaks('u_tech2 ' + t))); }
+    for (const t of ['dashboard', 'jobs', 'calendar']) { await safe(p, x => { S.ui.jobsF = 'all'; go(x); }, t); await W(p, 300); found.push(...(await leaks('u_tech2 ' + t, UP)));
+      if (t === 'jobs') fj.listPj = await safe(p, () => [...document.querySelectorAll('#main [data-projname]')].length); }
     for (const q of ['Hana', 'Victor', '0301', 'Unit 1']) { const r = await safe(p, x => { openPalette(); const i = document.querySelector('#palIn'); i.value = x; i.dispatchEvent(new Event('input')); const t = document.querySelector('#palRes').innerText; closeOverlay(); return t; }, q); BAD.filter(x => String(r).includes(x)).forEach(x => found.push('u_tech2 search "' + q + '": ' + x)); }
     const tn2 = await safe(p, () => S.notifications.map(n => n.message).join(' || ')); BAD.filter(x => String(tn2).includes(x)).forEach(x => found.push('u_tech2 notices: ' + x));
-    check(`${vn} F1 technicians (Jordan Cole: new job; Sam Reyes: example project jobs): job page (all tabs, inside the address window), Today, My jobs, calendar, archive, search and notices show NO unit label, resident name / phone or project name`, fj.page && found.length === 0, { found, fj });
+    check(`${vn} F1 technicians (Jordan Cole: new job; Sam Reyes: example project jobs): job page (all tabs, inside the address window) shows the project name, unit label, resident INITIALS and a "Call resident" tel: link only (P5); never the full resident name; Today, My jobs, calendar, archive, search and notices show NO unit label or resident data (project name allowed in list rows)`,
+      fj.page && found.length === 0 && fj.p5 && /Richmond Towers/.test(fj.p5.chip || '') && fj.p5.unit === UNIT && fj.p5.name === 'Resident Z. T.' && fj.p5.call === 'tel:' + RP && fj.listPj > 0, { found, fj });
     // ======================= G. Notices: job ref only =======================
     const nAll = (await notes(p)).filter(n => !n0.has(n.id));
     const nBad = nAll.filter(n => /Richmond Towers|Fresh test project|Suite Q|Unit \d|Unit C|Zora|Hana|Victor|0987|030\d|0311/.test(n.message));

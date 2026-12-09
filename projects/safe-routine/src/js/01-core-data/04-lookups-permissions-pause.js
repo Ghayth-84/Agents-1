@@ -287,8 +287,11 @@ function streetCity(a){
 function custView(j, c, addr){
   if (c===undefined) c = j ? customerById(j.customerId) : null;
   const full = custFullRole(), open = full || custWindowOpen(j);
+  /* Projects P5 (owner OQ4): on a project job the customer is the PAYING customer (e.g. the building manager). People who are
+     not office / Solo never get that phone (no call button anywhere); they get "Call resident" (resView) instead. */
+  const pjHide = !!j && !!j.projectId && !full;
   const a = String(addr!==undefined ? (addr||"") : j ? (j.siteAddress||"") : (c?.address||""));
-  const phone = String(c?.phone||"").trim(), call = open && !!phone && S.role!=="accountant";
+  const phone = String(c?.phone||"").trim(), call = open && !!phone && S.role!=="accountant" && !pjHide;
   const masked = open ? a : (streetCity(a) || (a.trim() ? "Address hidden" : ""));
   const past = !open && !!j && !custDone(j) && !!(j.scheduledAt && validDate(j.scheduledAt)) && Date.now() >= validDate(j.scheduledAt).getTime();
   return {full, open, name: c ? (full ? String(c.name||"") : nameInitials(c.name)) : "",
@@ -301,6 +304,23 @@ function custView(j, c, addr){
       : (j && !(j.scheduledAt && validDate(j.scheduledAt))) ? "No visit time: the full address shows when you tap “Start driving”."
       : past ? "The visit time has passed: the full address shows again when the office gives a new time, or when you tap “Start driving”."
       : "The full address, map and call button show from 24 hours before the visit."};
+}
+/* Projects P5 (owner decisions OQ1, OQ5, OQ8, OQ9 — ROADMAP "P5 decisions"): what this person may see of a project job's unit
+   and resident. Same window as the customer details (custView / custWindowOpen), never a second copy of the window rules.
+   Not a project job: in:false, nothing. Office (owner, dispatcher, Team Leader) and Solo: unit label, full resident name and
+   phone, call. Accountant (OQ5): the unit label only (billing), NO resident name, phone or call. Everyone else (technician,
+   G3 helper, a technician who is the job's named supervisor — OQ8): only inside the window, the unit label, the resident's
+   INITIALS and a "Call resident" button (the number is not written out); outside the window nothing (OQ1).
+   NOT SECURITY: screen only, like custView (the job record with the resident data is still on the phone). */
+function resView(j){
+  const none = {in:false, full:false, open:false, unit:"", name:"", phone:"", canCall:false, tel:"", why:""};
+  if (!j || !j.projectId) return none;
+  const cv = custView(j), full = cv.full;
+  const unit = String(j.unitLabel||"").trim(), nm = String(j.residentName||"").trim(), ph = String(j.residentPhone||"").trim();
+  if (S.role==="accountant") return Object.assign({}, none, {in:true, full, open:cv.open, unit});
+  if (full) return {in:true, full, open:cv.open, unit, name:nm, phone:ph, canCall:!!ph, tel:ph ? "tel:"+ph : "", why:""};
+  if (!cv.open) return Object.assign({}, none, {in:true, why:cv.why});
+  return {in:true, full, open:true, unit, name:nm ? nameInitials(nm) : "", phone:"", canCall:!!ph, tel:ph ? "tel:"+ph : "", why:""};
 }
 /* This person's jobs (visibleJobs: a technician's own jobs; never widened to jobs where they are only the named supervisor)
    with the window open. Computed once per screen draw (cleared in renderMain), not once per row or per keystroke. */

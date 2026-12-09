@@ -94,7 +94,9 @@ function renderHome(){
     /* Pause build: a paused job comes after today's other jobs (it waits for "Resume"); shown with Resume when it is the only one. */
     const next = mine.find(j=>j.status!=="completion_review" && !isPaused(j)) || mine.find(isPaused);
     if (next){
-      const cv = custView(next);
+      /* Projects P5 (OQ4): on a project job the paying customer's call is hidden (custView); inside the window the card calls
+         the resident instead (resView). Outside the window: no call button. */
+      const cv = custView(next), rv = resView(next);
       const adv = soloCanFinish(next) ? "Finish & close" : can.advance(next) ? STATUS[next.status].next : canResume(next) ? "Resume" : "";
       const advNo = !adv && ocxAdvBlocked(next);
       const pulseKey = next.id+"|"+next.status, calm = UPNEXT_PULSED===pulseKey; UPNEXT_PULSED = pulseKey;
@@ -104,7 +106,8 @@ function renderHome(){
         <div class="nxaddr">${esc(cv.address)}${next.jobType?" · "+esc(cap(next.jobType)):""}</div>${cv.why?`<div class="hint" data-custwhy>${esc(cv.why)}</div>`:""}
         <div class="nxact"><button class="btn primary lg" id="nxOpen">Open<span class="nxjob"> job</span> ${icon("chev","sm")}</button><span data-nxadvno></span>${adv?`<button class="btn go lg" id="nxAdv" ${soloCanFinish(next)||isPaused(next)?"data-online":""}>${esc(adv)}</button>`:""}
           ${cv.canNav?`<a class="roundbtn" href="${esc(cv.navUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Navigate">${icon("nav")}</a>`:""}
-          ${cv.canCall?`<a class="roundbtn" href="${esc(cv.tel)}" aria-label="${esc(cv.phone?"Call "+cv.phone:"Call customer")}">${icon("phone")}</a>`:""}</div></div>`);
+          ${cv.canCall?`<a class="roundbtn" href="${esc(cv.tel)}" aria-label="${esc(cv.phone?"Call "+cv.phone:"Call customer")}">${icon("phone")}</a>`:""}
+          ${rv.in && rv.canCall && !rv.full?`<a class="roundbtn" href="${esc(rv.tel)}" data-rescall aria-label="Call resident" title="Call resident">${icon("phone")}</a>`:""}</div></div>`);
       { const ph = $("[data-nxadvno]", nj); if (advNo) ph.replaceWith(ocxAdvNoEl(next, true)); else ph.remove(); }
       $("#nxOpen", nj).addEventListener("click", ()=>openJob(next.id));
       { const nb = $("#nxAdv", nj); nb?.addEventListener("click", withBusy(nb, ()=> isPaused(next) ? resumeJob(next) : advanceJob(next))); }
@@ -190,7 +193,7 @@ function listRows(list, rowFn, show){
 function jobRow(j, withNav){
   const cv = custView(j); const n = jobUnseen(j.id); const hz = jobHazards(j).length;
   const r = el(`<button type="button" class="jrow"><span class="jt"><b class="mono">${esc(fmtTime(j.scheduledAt))}</b><span>${esc(fmtDay(j.scheduledAt))}</span></span>
-    <span class="ltx"><b>${esc(cv.name||j.refNumber)}${j.priority==="emergency"?` <span class="pill bad">Emergency</span>`:""}${j.canceled?` <span class="pill bad">Canceled</span>`:""}${hz?` <span class="pill bad">Red tag</span>`:""}${jobTechNoTssa(j)?" "+techNoTssaPill(j):""}${creqPill(j)?" "+creqPill(j):""}</b><span>${pathBadge(j)} ${esc(j.refNumber)} · ${esc(cv.address)}</span></span>
+    <span class="ltx"><b>${esc(cv.name||j.refNumber)}${j.priority==="emergency"?` <span class="pill bad">Emergency</span>`:""}${j.canceled?` <span class="pill bad">Canceled</span>`:""}${hz?` <span class="pill bad">Red tag</span>`:""}${jobTechNoTssa(j)?" "+techNoTssaPill(j):""}${creqPill(j)?" "+creqPill(j):""}</b><span>${pathBadge(j)} ${esc(j.refNumber)} · ${esc(cv.address)}${projListTag(j)}</span></span>
     ${n?`<span class="count">${n}</span>`:""}${jobPill(j)}</button>`);
   r.addEventListener("click", ()=>openJob(j.id));
   if (!withNav || !cv.canNav) return r;

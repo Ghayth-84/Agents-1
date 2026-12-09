@@ -443,6 +443,11 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface2)}
 .pillbtn{display:inline-flex; align-items:center; gap:6px; flex:none; padding:8px 12px; border-radius:30px; background:var(--surface2); border:1px solid var(--border); color:var(--text); font-size:13px; font-weight:600; text-decoration:none; white-space:nowrap}
 .pillbtn:hover{text-decoration:none; background:var(--surface3)}
 .pillbtn.static{cursor:default}
+/* Projects P5: the project chip + unit / resident / call of a project job (job page header). Long names wrap, never scroll. */
+.jhproj{display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; min-width:0}
+.jhproj .pillbtn{flex:0 1 auto; max-width:100%; min-width:0; white-space:normal; overflow-wrap:anywhere; padding:4px 10px; font-size:12px; text-align:left}
+.jhproj button.pillbtn{cursor:pointer; font-family:inherit}
+.jhproj .pillbtn > span{min-width:0}
 .jobhead .steps .lb{display:none}
 .jobhead .steps .s.cur .lb{display:block}
 .jobbar{flex-wrap:nowrap}
@@ -2734,8 +2739,11 @@ function streetCity(a){
 function custView(j, c, addr){
   if (c===undefined) c = j ? customerById(j.customerId) : null;
   const full = custFullRole(), open = full || custWindowOpen(j);
+  /* Projects P5 (owner OQ4): on a project job the customer is the PAYING customer (e.g. the building manager). People who are
+     not office / Solo never get that phone (no call button anywhere); they get "Call resident" (resView) instead. */
+  const pjHide = !!j && !!j.projectId && !full;
   const a = String(addr!==undefined ? (addr||"") : j ? (j.siteAddress||"") : (c?.address||""));
-  const phone = String(c?.phone||"").trim(), call = open && !!phone && S.role!=="accountant";
+  const phone = String(c?.phone||"").trim(), call = open && !!phone && S.role!=="accountant" && !pjHide;
   const masked = open ? a : (streetCity(a) || (a.trim() ? "Address hidden" : ""));
   const past = !open && !!j && !custDone(j) && !!(j.scheduledAt && validDate(j.scheduledAt)) && Date.now() >= validDate(j.scheduledAt).getTime();
   return {full, open, name: c ? (full ? String(c.name||"") : nameInitials(c.name)) : "",
@@ -2748,6 +2756,23 @@ function custView(j, c, addr){
       : (j && !(j.scheduledAt && validDate(j.scheduledAt))) ? "No visit time: the full address shows when you tap “Start driving”."
       : past ? "The visit time has passed: the full address shows again when the office gives a new time, or when you tap “Start driving”."
       : "The full address, map and call button show from 24 hours before the visit."};
+}
+/* Projects P5 (owner decisions OQ1, OQ5, OQ8, OQ9 — ROADMAP "P5 decisions"): what this person may see of a project job's unit
+   and resident. Same window as the customer details (custView / custWindowOpen), never a second copy of the window rules.
+   Not a project job: in:false, nothing. Office (owner, dispatcher, Team Leader) and Solo: unit label, full resident name and
+   phone, call. Accountant (OQ5): the unit label only (billing), NO resident name, phone or call. Everyone else (technician,
+   G3 helper, a technician who is the job's named supervisor — OQ8): only inside the window, the unit label, the resident's
+   INITIALS and a "Call resident" button (the number is not written out); outside the window nothing (OQ1).
+   NOT SECURITY: screen only, like custView (the job record with the resident data is still on the phone). */
+function resView(j){
+  const none = {in:false, full:false, open:false, unit:"", name:"", phone:"", canCall:false, tel:"", why:""};
+  if (!j || !j.projectId) return none;
+  const cv = custView(j), full = cv.full;
+  const unit = String(j.unitLabel||"").trim(), nm = String(j.residentName||"").trim(), ph = String(j.residentPhone||"").trim();
+  if (S.role==="accountant") return Object.assign({}, none, {in:true, full, open:cv.open, unit});
+  if (full) return {in:true, full, open:cv.open, unit, name:nm, phone:ph, canCall:!!ph, tel:ph ? "tel:"+ph : "", why:""};
+  if (!cv.open) return Object.assign({}, none, {in:true, why:cv.why});
+  return {in:true, full, open:true, unit, name:nm ? nameInitials(nm) : "", phone:"", canCall:!!ph, tel:ph ? "tel:"+ph : "", why:""};
 }
 /* This person's jobs (visibleJobs: a technician's own jobs; never widened to jobs where they are only the named supervisor)
    with the window open. Computed once per screen draw (cleared in renderMain), not once per row or per keystroke. */
@@ -3957,8 +3982,10 @@ function openPalette(){
     const match = (...vals)=> !q || vals.filter(Boolean).some(v=>String(v).toLowerCase().includes(q));
     navFor(S.role).forEach(([k,label,ic])=>{ if (match(label)) items.push({g:"Screens", ic, t:label, s:"", go:()=>go(k)}); });
     /* Privacy P1: match and show only what custView lets this person see (initials / street for a technician). */
-    visibleJobs().filter(j=>{ const cv = custView(j); return match(j.refNumber, cv.name, cv.address, userById(j.technicianId)?.name, j.jobType); }).slice(0,8)
-      .forEach(j=> items.push({g:"Jobs", ic:isClosed(j)?"archive":"wrench", t:`${j.refNumber} · ${custView(j).name}`, s:`${jobStatusText(j)} · ${fmtDay(j.scheduledAt)}`, go:()=>openJob(j.id)}));
+    /* Projects P5 (OQ3): a technician's job rows also show (and match) the project NAME — never the unit label or resident data. */
+    const pjN = j=> custFullRole() ? "" : projNameOf(j);
+    visibleJobs().filter(j=>{ const cv = custView(j); return match(j.refNumber, cv.name, cv.address, userById(j.technicianId)?.name, j.jobType, pjN(j)); }).slice(0,8)
+      .forEach(j=> items.push({g:"Jobs", ic:isClosed(j)?"archive":"wrench", t:`${j.refNumber} · ${custView(j).name}`, s:`${jobStatusText(j)} · ${fmtDay(j.scheduledAt)}${pjN(j)?" · "+pjN(j):""}`, go:()=>openJob(j.id)}));
     if ((!isField() || isSolo()) && S.role!=="accountant") S.customers.filter(c=>match(c.name, c.address, c.phone)).slice(0,6)
       .forEach(c=> items.push({g:"Customers", ic:"contact", t:c.name, s:c.address||"", go:()=>openCustomer(c.id)}));
     /* Projects (round P1, Q15): office, Solo and accountant — the projects this person may see; only while typing. */
@@ -4119,7 +4146,9 @@ function renderHome(){
     /* Pause build: a paused job comes after today's other jobs (it waits for "Resume"); shown with Resume when it is the only one. */
     const next = mine.find(j=>j.status!=="completion_review" && !isPaused(j)) || mine.find(isPaused);
     if (next){
-      const cv = custView(next);
+      /* Projects P5 (OQ4): on a project job the paying customer's call is hidden (custView); inside the window the card calls
+         the resident instead (resView). Outside the window: no call button. */
+      const cv = custView(next), rv = resView(next);
       const adv = soloCanFinish(next) ? "Finish & close" : can.advance(next) ? STATUS[next.status].next : canResume(next) ? "Resume" : "";
       const advNo = !adv && ocxAdvBlocked(next);
       const pulseKey = next.id+"|"+next.status, calm = UPNEXT_PULSED===pulseKey; UPNEXT_PULSED = pulseKey;
@@ -4129,7 +4158,8 @@ function renderHome(){
         <div class="nxaddr">${esc(cv.address)}${next.jobType?" · "+esc(cap(next.jobType)):""}</div>${cv.why?`<div class="hint" data-custwhy>${esc(cv.why)}</div>`:""}
         <div class="nxact"><button class="btn primary lg" id="nxOpen">Open<span class="nxjob"> job</span> ${icon("chev","sm")}</button><span data-nxadvno></span>${adv?`<button class="btn go lg" id="nxAdv" ${soloCanFinish(next)||isPaused(next)?"data-online":""}>${esc(adv)}</button>`:""}
           ${cv.canNav?`<a class="roundbtn" href="${esc(cv.navUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Navigate">${icon("nav")}</a>`:""}
-          ${cv.canCall?`<a class="roundbtn" href="${esc(cv.tel)}" aria-label="${esc(cv.phone?"Call "+cv.phone:"Call customer")}">${icon("phone")}</a>`:""}</div></div>`);
+          ${cv.canCall?`<a class="roundbtn" href="${esc(cv.tel)}" aria-label="${esc(cv.phone?"Call "+cv.phone:"Call customer")}">${icon("phone")}</a>`:""}
+          ${rv.in && rv.canCall && !rv.full?`<a class="roundbtn" href="${esc(rv.tel)}" data-rescall aria-label="Call resident" title="Call resident">${icon("phone")}</a>`:""}</div></div>`);
       { const ph = $("[data-nxadvno]", nj); if (advNo) ph.replaceWith(ocxAdvNoEl(next, true)); else ph.remove(); }
       $("#nxOpen", nj).addEventListener("click", ()=>openJob(next.id));
       { const nb = $("#nxAdv", nj); nb?.addEventListener("click", withBusy(nb, ()=> isPaused(next) ? resumeJob(next) : advanceJob(next))); }
@@ -4215,7 +4245,7 @@ function listRows(list, rowFn, show){
 function jobRow(j, withNav){
   const cv = custView(j); const n = jobUnseen(j.id); const hz = jobHazards(j).length;
   const r = el(`<button type="button" class="jrow"><span class="jt"><b class="mono">${esc(fmtTime(j.scheduledAt))}</b><span>${esc(fmtDay(j.scheduledAt))}</span></span>
-    <span class="ltx"><b>${esc(cv.name||j.refNumber)}${j.priority==="emergency"?` <span class="pill bad">Emergency</span>`:""}${j.canceled?` <span class="pill bad">Canceled</span>`:""}${hz?` <span class="pill bad">Red tag</span>`:""}${jobTechNoTssa(j)?" "+techNoTssaPill(j):""}${creqPill(j)?" "+creqPill(j):""}</b><span>${pathBadge(j)} ${esc(j.refNumber)} · ${esc(cv.address)}</span></span>
+    <span class="ltx"><b>${esc(cv.name||j.refNumber)}${j.priority==="emergency"?` <span class="pill bad">Emergency</span>`:""}${j.canceled?` <span class="pill bad">Canceled</span>`:""}${hz?` <span class="pill bad">Red tag</span>`:""}${jobTechNoTssa(j)?" "+techNoTssaPill(j):""}${creqPill(j)?" "+creqPill(j):""}</b><span>${pathBadge(j)} ${esc(j.refNumber)} · ${esc(cv.address)}${projListTag(j)}</span></span>
     ${n?`<span class="count">${n}</span>`:""}${jobPill(j)}</button>`);
   r.addEventListener("click", ()=>openJob(j.id));
   if (!withNav || !cv.canNav) return r;
@@ -4404,6 +4434,7 @@ function renderJob(id){
       <div style="min-width:0">
         <h1 class="jhname">${esc(cv.name||"No customer")}</h1>
         <div class="jhsub row wrap">${jobPill(j)}${["high","emergency"].includes(j.priority)?prioPill(j.priority):""}${isLate(j)?`<span class="pill bad">Late</span>`:""}${j.canceled?`<span class="pill bad">Canceled</span>`:""}<span>${esc(fmtDate(j.scheduledAt))} · ${esc(cap(j.jobType))}</span></div>
+        ${projJobHeadHtml(j)}
       </div>
       <div class="row" id="headActions"></div>
     </div>
@@ -4421,6 +4452,8 @@ function renderJob(id){
     <div class="steps" aria-label="Progress">${STATUSES.map((st,i)=>`<div class="s ${i<idx||closed?"done":i===idx?"cur":""}"><div class="bar"></div><div class="lb">${esc(STATUS[st].label)}</div></div>`).join("")}</div>
   </div>`);
   $("#eqLink", head)?.addEventListener("click", ev=>{ ev.preventDefault(); openEquipment(e.id); });
+  /* Projects P5 (OQ9): the "Project: name" chip opens the project page (only rendered as a button for people who may see it). */
+  $("[data-projchip][data-open]", head)?.addEventListener("click", ()=>openProject(j.projectId));
   const ha = $("#headActions", head);
   if (can.editJob(j) && !closed){ const b = el(`<button class="btn sm" aria-label="Edit job" title="Edit job">${icon("pencil","sm")}<span class="edl"> Edit</span></button>`); b.addEventListener("click", ()=>openJobForm(j)); ha.appendChild(b); }
   /* Projects P4: move the job into / out of / between projects (office only, same gate as the save — 12c-project-actions.js). */
@@ -4892,14 +4925,15 @@ function openJobForm(j, pre){
   /* Projects round P2 (PROJECTS-PLAN "Job form"): a NEW job may be "Part of a project" — only an open + active project this
      person may edit. The customer is then locked to the project's paying customer; the site address stays the unit's own full
      address; every job rule is unchanged. An existing project job keeps its project; only the office (and Solo, own jobs) sees and
-     changes its unit label / resident fields (technicians see nothing of this in P2 — the technician view is round P5). */
+     changes its unit label / resident fields. Round P5 (owner OQ1, OQ5): the technician sees the unit label, the resident's
+     initials and a "Call resident" button only inside the customer window (resView); the accountant sees no resident data. */
   const projPick = !editing && can.createProject() && can.createJob() ? objList(S.projects).filter(p=>can.editProject(p) && projEditable(p) && projSoloAddOk(p)).sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""))) : [];
   const preProj = pv.projectId && projPick.some(p=>p.id===pv.projectId) ? pv.projectId : "";
   const projOfJob = editing && j.projectId && can.createProject() ? j.projectId : null;
   const projUnitHtml = x=> `<div class="field"><label>Unit label</label><input name="unitLabel" maxlength="60" value="${esc(x?.unitLabel||"")}" placeholder="e.g. Unit 12"></div>
       <div class="field"><label>Resident name (optional)</label><input name="residentName" maxlength="120" value="${esc(x?.residentName||"")}"></div>
       <div class="field"><label>Resident phone (optional)</label><input name="residentPhone" type="tel" maxlength="40" value="${esc(x?.residentPhone||"")}"></div>
-      <div class="hint" style="grid-column:1/-1">Unit label and resident: office only for now. The service address below is the unit's own full address.</div>`;
+      <div class="hint" style="grid-column:1/-1">The technician sees the unit label, the resident's initials and a "Call resident" button only from 24 hours before the visit until the job is done. The accountant sees no resident data. The service address below is the unit's own full address.</div>`;
   const projHtml = projPick.length ? `<div class="field" style="grid-column:1/-1" data-jobkind><label>Job or part of a project?</label><select name="projKind"><option value="">A single job (default)</option><option value="project">Part of a project</option></select></div>
     <div class="grid g2" style="grid-column:1/-1" data-projfields hidden><div class="field" style="grid-column:1/-1"><label>Project *</label><select name="projectId"><option value="">Choose a project…</option>${projPick.map(p=>`<option value="${esc(p.id)}">${esc(p.name||"(no name)")}</option>`).join("")}</select><div class="hint">Open projects you can add jobs to. The customer is the project's paying customer.</div></div>${projUnitHtml(null)}</div>`
     : projOfJob ? `<div class="field" style="grid-column:1/-1" data-jobproj><label>Project</label><div>${esc(projectById(projOfJob)?.name||"Project not found")}</div><div class="hint">Part of a project: the customer is the project's paying customer.</div></div>
@@ -13058,7 +13092,7 @@ function calEvEl(it, place){
   const label = `${j.refNumber}, ${pathLabel(jobPath(j))} path, ${fmtTime(v.scheduledAt)} to ${fmtTime(end)}, ${calJobLabel(j)}, ${cv.name||"no customer"}, ${it.sup ? "supervised job (can't be moved), technician "+(t?.name||"not named") : (t?.name||"unassigned")}${isPaused(j)?", paused":""}${flagWhy?", "+flagWhy:""}${pend?", saving":""}`;
   const style = place ? `top:${place.top}px;height:${place.h}px;left:calc(${place.left}% + 2px);width:calc(${place.w}% - 4px);` : "";
   return el(`<div class="cev${it.sup?" sup":""}${isClosed(j)?" closed":""}${flagWhy?" flag":""}${pend?" pending":""}" data-id="${esc(j.id)}" ${drag?"data-drag":""} ${it.sup?"data-sup":""} tabindex="0" role="button" aria-label="${esc(label)}" title="${esc(label)}" style="--c:var(--${st});${style}">
-    <span class="cevh"><b>${esc(j.refNumber)}${pathBadge(j)}</b>${calStDot(j)}</span><span>${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(end))}${isPaused(j)?" · Paused":""}</span><span>${esc(cv.name)}</span>${jobTechNoTssa(v)?`<span data-technotssa style="color:var(--bad);font-weight:650">No TSSA no. — reassign</span>`:""}${it.sup?`<span>Supervising ${esc(t?.name||"")}</span>`:gasLicRules(j)&&v.supervisorId?`<span>Sup.: ${esc(firstName(userById(v.supervisorId)?.name))}</span>`:""}
+    <span class="cevh"><b>${esc(j.refNumber)}${pathBadge(j)}</b>${calStDot(j)}</span><span>${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(end))}${isPaused(j)?" · Paused":""}</span><span>${esc(cv.name)}${projListTag(j)}</span>${jobTechNoTssa(v)?`<span data-technotssa style="color:var(--bad);font-weight:650">No TSSA no. — reassign</span>`:""}${it.sup?`<span>Supervising ${esc(t?.name||"")}</span>`:gasLicRules(j)&&v.supervisorId?`<span>Sup.: ${esc(firstName(userById(v.supervisorId)?.name))}</span>`:""}
     ${drag && place ? `<span class="crs" data-rs aria-hidden="true"></span>` : ""}</div>`);
 }
 /* Side-by-side layout for overlapping jobs in one column. */
@@ -13136,7 +13170,7 @@ function calListEl(c, lanes, phone){
     items.sort((a,b)=>ts(a.v.scheduledAt)-ts(b.v.scheduledAt)).forEach(it=>{
       const j = it.j, v = it.v, t = userById(v.technicianId);
       const r = el(`<div class="clrow"><span class="t">${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(endIso(v.scheduledAt, durOf(v))))}</span>
-        <span class="x"><b>${esc(j.refNumber)}</b> ${pathBadge(j)} · ${esc(custView(j).name)}${isClosed(j)?` <span class="pill slate">Closed</span>`:""}${supMissing(v)?` <span class="pill bad">Supervisor needed</span>`:""}<span>${it.un?`<span class="pill warn">Unassigned</span>`:esc(t?.name||"")}${it.sup?" · you supervise":""}${gasLicRules(j)?" · needs "+esc(needOf(v)):""}${v.supervisorId?" · supervisor "+esc(supText(v)):""}</span><span>${esc(custView(j).address)}</span></span>
+        <span class="x"><b>${esc(j.refNumber)}</b> ${pathBadge(j)} · ${esc(custView(j).name)}${projListTag(j)}${isClosed(j)?` <span class="pill slate">Closed</span>`:""}${supMissing(v)?` <span class="pill bad">Supervisor needed</span>`:""}<span>${it.un?`<span class="pill warn">Unassigned</span>`:esc(t?.name||"")}${it.sup?" · you supervise":""}${gasLicRules(j)?" · needs "+esc(needOf(v)):""}${v.supervisorId?" · supervisor "+esc(supText(v)):""}</span><span>${esc(custView(j).address)}</span></span>
         <button type="button" class="btn sm" data-open>Details</button>${!it.sup && calCanDrag(j)?`<button type="button" class="btn sm" data-move>Move / Reassign</button>`:""}</div>`);
       $("[data-open]", r).addEventListener("click", ()=>calJobSheet(j));
       $("[data-move]", r)?.addEventListener("click", ()=>calMoveForm(j));
@@ -13692,7 +13726,12 @@ setInterval(()=>{ const pph = calPph(), m = minOfDay(new Date()); $$(".cgnow").f
    projectId / unitLabel / residentName / residentPhone), the project page's job list and "Add job", the no-team visibility rule.
    P3 = "Add units" (many project jobs at once): src/js/12b-project-units.js. P4 = close, billing, reopen, inactive / reactivate and
    moving a job into / out of a project: src/js/12c-project-actions.js (projP4Decorate adds its buttons to the project page).
-   Technicians see nothing of this (no menu item, no page). */
+   P5 = what a technician sees of a project job (owner decisions OQ1-OQ9, ROADMAP "P5 decisions"): no menu item, no project page;
+   on the job page a "Project: name" chip (projJobHeadHtml, below; "Part of a project" when the project record is not loaded — OQ6)
+   and, only inside the customer window, the unit label, the resident's initials and "Call resident" (resView, 01-core-data/04);
+   in the lists (Today, My jobs, calendar, search) the project NAME only (projListTag), never the unit label or resident data.
+   The paying customer's phone is never shown to them on a project job (custView pjHide). The office job page shows the full
+   block (unit, full resident name, phone) and the chip opens the project page; the accountant sees no resident data (OQ5). */
 const PROJ_BILLING = {project:"One invoice for the whole project", job:"One invoice per job"};
 const PROJ_OFFICE = ["owner","dispatcher","supervisor"];
 /* Who may open the Projects screen: the office roles, Solo (own projects) and the accountant (read only). */
@@ -13858,6 +13897,35 @@ function renderProjectPage(id){
   /* P4: close / reopen / inactive / billing buttons, the owner's reopen mark, "Move…" on each job row (12c-project-actions.js). */
   projP4Decorate(wrap, p);
   return wrap;
+}
+/* ---- Projects P5: the job page's project block + the project name in a technician's list rows. Global function declarations
+   (this file loads after 03-dashboards / 04-job-detail / 11-calendar-teams, which call them at render time). ---- */
+/* The project name to show for a job; "Part of a project" when the project record is not loaded (OQ6: the real server sends a
+   technician only {id, name} of the projects that hold his own jobs). Not a project job: "". */
+function projNameOf(j){
+  if (!j || !j.projectId) return "";
+  const n = String(projectById(j.projectId)?.name||"").trim();
+  return n || "Part of a project";
+}
+/* OQ3 (owner): the project NAME in a technician's list rows (Today, My jobs, calendar, search). Office / Solo / accountant lists
+   are unchanged. Never the unit label or resident data in a list. */
+function projListTag(j){
+  if (custFullRole() || !j || !j.projectId) return "";
+  return `<span class="faint" data-projname> · ${esc(projNameOf(j))}</span>`;
+}
+/* The job page header block of a project job: the "Project: name" chip (a button that opens the project page for a person who
+   may see that project — OQ9; otherwise static, OQ2), then unit / resident / "Call resident" as resView allows. */
+function projJobHeadHtml(j){
+  if (!j || !j.projectId) return "";
+  const p = projectById(j.projectId), name = String(p?.name||"").trim(), rv = resView(j);
+  const label = name ? "Project: "+name : "Part of a project";
+  const chip = p && projVisible(p)
+    ? `<button type="button" class="pillbtn jhpjchip" data-projchip data-open title="Open the project page">${icon("clipboard","sm")} <span>${esc(label)}</span></button>`
+    : `<span class="pillbtn static jhpjchip" data-projchip>${icon("clipboard","sm")} <span>${esc(label)}</span></span>`;
+  const unit = rv.unit ? `<span class="pillbtn static" data-resunit>${icon("pin","sm")} <span>${esc(rv.unit)}</span></span>` : "";
+  const who = rv.name ? `<span class="pillbtn static" data-resname>${icon("user","sm")} <span>Resident ${esc(rv.name)}</span></span>` : "";
+  const call = rv.canCall ? `<a class="pillbtn" href="${esc(rv.tel)}" data-rescall>${icon("phone","sm")} <span>${esc(rv.full && rv.phone ? "Call resident "+rv.phone : "Call resident")}</span></a>` : "";
+  return `<div class="jhproj" data-jobproject>${chip}${unit}${who}${call}</div>`;
 }
 /* Teams this person may put a project in: owner — every team in use; dispatcher / Team Leader — the teams they manage;
    Solo — none. The project's current team is kept as a choice when editing; a current team missing from S.teams (removed, not

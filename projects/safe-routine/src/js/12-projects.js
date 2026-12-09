@@ -10,7 +10,12 @@
    projectId / unitLabel / residentName / residentPhone), the project page's job list and "Add job", the no-team visibility rule.
    P3 = "Add units" (many project jobs at once): src/js/12b-project-units.js. P4 = close, billing, reopen, inactive / reactivate and
    moving a job into / out of a project: src/js/12c-project-actions.js (projP4Decorate adds its buttons to the project page).
-   Technicians see nothing of this (no menu item, no page). */
+   P5 = what a technician sees of a project job (owner decisions OQ1-OQ9, ROADMAP "P5 decisions"): no menu item, no project page;
+   on the job page a "Project: name" chip (projJobHeadHtml, below; "Part of a project" when the project record is not loaded — OQ6)
+   and, only inside the customer window, the unit label, the resident's initials and "Call resident" (resView, 01-core-data/04);
+   in the lists (Today, My jobs, calendar, search) the project NAME only (projListTag), never the unit label or resident data.
+   The paying customer's phone is never shown to them on a project job (custView pjHide). The office job page shows the full
+   block (unit, full resident name, phone) and the chip opens the project page; the accountant sees no resident data (OQ5). */
 const PROJ_BILLING = {project:"One invoice for the whole project", job:"One invoice per job"};
 const PROJ_OFFICE = ["owner","dispatcher","supervisor"];
 /* Who may open the Projects screen: the office roles, Solo (own projects) and the accountant (read only). */
@@ -176,6 +181,35 @@ function renderProjectPage(id){
   /* P4: close / reopen / inactive / billing buttons, the owner's reopen mark, "Move…" on each job row (12c-project-actions.js). */
   projP4Decorate(wrap, p);
   return wrap;
+}
+/* ---- Projects P5: the job page's project block + the project name in a technician's list rows. Global function declarations
+   (this file loads after 03-dashboards / 04-job-detail / 11-calendar-teams, which call them at render time). ---- */
+/* The project name to show for a job; "Part of a project" when the project record is not loaded (OQ6: the real server sends a
+   technician only {id, name} of the projects that hold his own jobs). Not a project job: "". */
+function projNameOf(j){
+  if (!j || !j.projectId) return "";
+  const n = String(projectById(j.projectId)?.name||"").trim();
+  return n || "Part of a project";
+}
+/* OQ3 (owner): the project NAME in a technician's list rows (Today, My jobs, calendar, search). Office / Solo / accountant lists
+   are unchanged. Never the unit label or resident data in a list. */
+function projListTag(j){
+  if (custFullRole() || !j || !j.projectId) return "";
+  return `<span class="faint" data-projname> · ${esc(projNameOf(j))}</span>`;
+}
+/* The job page header block of a project job: the "Project: name" chip (a button that opens the project page for a person who
+   may see that project — OQ9; otherwise static, OQ2), then unit / resident / "Call resident" as resView allows. */
+function projJobHeadHtml(j){
+  if (!j || !j.projectId) return "";
+  const p = projectById(j.projectId), name = String(p?.name||"").trim(), rv = resView(j);
+  const label = name ? "Project: "+name : "Part of a project";
+  const chip = p && projVisible(p)
+    ? `<button type="button" class="pillbtn jhpjchip" data-projchip data-open title="Open the project page">${icon("clipboard","sm")} <span>${esc(label)}</span></button>`
+    : `<span class="pillbtn static jhpjchip" data-projchip>${icon("clipboard","sm")} <span>${esc(label)}</span></span>`;
+  const unit = rv.unit ? `<span class="pillbtn static" data-resunit>${icon("pin","sm")} <span>${esc(rv.unit)}</span></span>` : "";
+  const who = rv.name ? `<span class="pillbtn static" data-resname>${icon("user","sm")} <span>Resident ${esc(rv.name)}</span></span>` : "";
+  const call = rv.canCall ? `<a class="pillbtn" href="${esc(rv.tel)}" data-rescall>${icon("phone","sm")} <span>${esc(rv.full && rv.phone ? "Call resident "+rv.phone : "Call resident")}</span></a>` : "";
+  return `<div class="jhproj" data-jobproject>${chip}${unit}${who}${call}</div>`;
 }
 /* Teams this person may put a project in: owner — every team in use; dispatcher / Team Leader — the teams they manage;
    Solo — none. The project's current team is kept as a choice when editing; a current team missing from S.teams (removed, not

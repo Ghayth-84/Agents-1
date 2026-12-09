@@ -82,14 +82,15 @@ function openJobForm(j, pre){
   /* Projects round P2 (PROJECTS-PLAN "Job form"): a NEW job may be "Part of a project" — only an open + active project this
      person may edit. The customer is then locked to the project's paying customer; the site address stays the unit's own full
      address; every job rule is unchanged. An existing project job keeps its project; only the office (and Solo, own jobs) sees and
-     changes its unit label / resident fields (technicians see nothing of this in P2 — the technician view is round P5). */
+     changes its unit label / resident fields. Round P5 (owner OQ1, OQ5): the technician sees the unit label, the resident's
+     initials and a "Call resident" button only inside the customer window (resView); the accountant sees no resident data. */
   const projPick = !editing && can.createProject() && can.createJob() ? objList(S.projects).filter(p=>can.editProject(p) && projEditable(p) && projSoloAddOk(p)).sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""))) : [];
   const preProj = pv.projectId && projPick.some(p=>p.id===pv.projectId) ? pv.projectId : "";
   const projOfJob = editing && j.projectId && can.createProject() ? j.projectId : null;
   const projUnitHtml = x=> `<div class="field"><label>Unit label</label><input name="unitLabel" maxlength="60" value="${esc(x?.unitLabel||"")}" placeholder="e.g. Unit 12"></div>
       <div class="field"><label>Resident name (optional)</label><input name="residentName" maxlength="120" value="${esc(x?.residentName||"")}"></div>
       <div class="field"><label>Resident phone (optional)</label><input name="residentPhone" type="tel" maxlength="40" value="${esc(x?.residentPhone||"")}"></div>
-      <div class="hint" style="grid-column:1/-1">Unit label and resident: office only for now. The service address below is the unit's own full address.</div>`;
+      <div class="hint" style="grid-column:1/-1">The technician sees the unit label, the resident's initials and a "Call resident" button only from 24 hours before the visit until the job is done. The accountant sees no resident data. The service address below is the unit's own full address.</div>`;
   const projHtml = projPick.length ? `<div class="field" style="grid-column:1/-1" data-jobkind><label>Job or part of a project?</label><select name="projKind"><option value="">A single job (default)</option><option value="project">Part of a project</option></select></div>
     <div class="grid g2" style="grid-column:1/-1" data-projfields hidden><div class="field" style="grid-column:1/-1"><label>Project *</label><select name="projectId"><option value="">Choose a project…</option>${projPick.map(p=>`<option value="${esc(p.id)}">${esc(p.name||"(no name)")}</option>`).join("")}</select><div class="hint">Open projects you can add jobs to. The customer is the project's paying customer.</div></div>${projUnitHtml(null)}</div>`
     : projOfJob ? `<div class="field" style="grid-column:1/-1" data-jobproj><label>Project</label><div>${esc(projectById(projOfJob)?.name||"Project not found")}</div><div class="hint">Part of a project: the customer is the project's paying customer.</div></div>
