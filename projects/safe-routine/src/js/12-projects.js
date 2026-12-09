@@ -140,7 +140,7 @@ function renderProjectPage(id){
       <div class="card"><div class="card-h"><h3>Project</h3>${projStatusPill(p)}</div><div class="stack tight" data-projinfo>
         ${row("Paying customer", esc(cust?.name||"Customer not found"))}
         ${row("Site address", p.siteAddress ? esc(p.siteAddress) : `<span class="faint">Not given</span>`)}
-        ${row("Billing", `<span data-billv>${esc(PROJ_BILLING[p.billing]||PROJ_BILLING.project)}</span><div class="hint">Only the owner or the accountant can change this.</div>`)}
+        ${row("Billing", `<span data-billv>${esc(PROJ_BILLING[p.billing]||PROJ_BILLING.project)}</span><div class="hint">Only the owner or the accountant can change this (Solo: on their own projects).</div>`)}
         ${isSolo() && !p.teamId ? "" : row("Team", team ? esc(team) : `<span class="faint">No team</span>`)}
         ${row("Notes (office only)", p.notes ? `<span style="white-space:pre-wrap">${esc(p.notes)}</span>` : `<span class="faint">None</span>`)}
         ${row("Created", esc((p.createdBy||"?")+" · "+fmtDate(p.createdAt)))}
@@ -224,7 +224,7 @@ function projectForm(p){
       <div class="hint">${hasJobs ? "The paying customer can't be changed once the project has jobs." : custs.length ? "The condo corporation, property manager or company that pays." : "No customers yet — add the paying customer under Customers first."}</div></div>
     <div class="field"><label for="pjSite">Site address (optional)</label><input id="pjSite" name="site" maxlength="300" value="${esc(p?.siteAddress||"")}"><div class="hint">The building or site. Each job keeps its own full address.</div></div>
     ${isSolo() ? "" : `<div class="field"><label for="pjTeam">${noTeamOk?"Team (optional)":"Team"}</label><select id="pjTeam" name="team">${noTeamOk?`<option value="">No team</option>`:""}${teams.map(t=>`<option value="${esc(t.id)}" ${p?.teamId===t.id?"selected":""}>${esc(t.name||t.id)}</option>`).join("")}</select><div class="hint">The dispatchers and Team Leaders of this team see the project.</div>${teamHint?`<div class="hint" data-teamhint>${esc(teamHint)}</div>`:""}</div>`}
-    <div class="field"><label>Billing</label><div data-projbilling>${esc(PROJ_BILLING[p?.billing]||PROJ_BILLING.project)}${p?"":" (default)"}</div><div class="hint">${p ? "Only the owner or the accountant can change this, on the project page." : "Only the owner or the accountant can change this later, on the project page."}</div></div>
+    <div class="field"><label>Billing</label><div data-projbilling>${esc(PROJ_BILLING[p?.billing]||PROJ_BILLING.project)}${p?"":" (default)"}</div><div class="hint">${p ? "Only the owner or the accountant (Solo: on their own projects) can change this, on the project page." : "Only the owner or the accountant (Solo: on their own projects) can change this later, on the project page."}</div></div>
     <div class="field"><label for="pjNotes">Notes</label><textarea id="pjNotes" name="notes" maxlength="2000">${esc(p?.notes||"")}</textarea><div class="hint">Office only. Not shown to technicians.</div></div>
     </div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" data-online>Save</button></div></form>`);

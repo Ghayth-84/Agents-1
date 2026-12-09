@@ -13805,7 +13805,7 @@ function renderProjectPage(id){
       <div class="card"><div class="card-h"><h3>Project</h3>${projStatusPill(p)}</div><div class="stack tight" data-projinfo>
         ${row("Paying customer", esc(cust?.name||"Customer not found"))}
         ${row("Site address", p.siteAddress ? esc(p.siteAddress) : `<span class="faint">Not given</span>`)}
-        ${row("Billing", `<span data-billv>${esc(PROJ_BILLING[p.billing]||PROJ_BILLING.project)}</span><div class="hint">Only the owner or the accountant can change this.</div>`)}
+        ${row("Billing", `<span data-billv>${esc(PROJ_BILLING[p.billing]||PROJ_BILLING.project)}</span><div class="hint">Only the owner or the accountant can change this (Solo: on their own projects).</div>`)}
         ${isSolo() && !p.teamId ? "" : row("Team", team ? esc(team) : `<span class="faint">No team</span>`)}
         ${row("Notes (office only)", p.notes ? `<span style="white-space:pre-wrap">${esc(p.notes)}</span>` : `<span class="faint">None</span>`)}
         ${row("Created", esc((p.createdBy||"?")+" · "+fmtDate(p.createdAt)))}
@@ -13889,7 +13889,7 @@ function projectForm(p){
       <div class="hint">${hasJobs ? "The paying customer can't be changed once the project has jobs." : custs.length ? "The condo corporation, property manager or company that pays." : "No customers yet — add the paying customer under Customers first."}</div></div>
     <div class="field"><label for="pjSite">Site address (optional)</label><input id="pjSite" name="site" maxlength="300" value="${esc(p?.siteAddress||"")}"><div class="hint">The building or site. Each job keeps its own full address.</div></div>
     ${isSolo() ? "" : `<div class="field"><label for="pjTeam">${noTeamOk?"Team (optional)":"Team"}</label><select id="pjTeam" name="team">${noTeamOk?`<option value="">No team</option>`:""}${teams.map(t=>`<option value="${esc(t.id)}" ${p?.teamId===t.id?"selected":""}>${esc(t.name||t.id)}</option>`).join("")}</select><div class="hint">The dispatchers and Team Leaders of this team see the project.</div>${teamHint?`<div class="hint" data-teamhint>${esc(teamHint)}</div>`:""}</div>`}
-    <div class="field"><label>Billing</label><div data-projbilling>${esc(PROJ_BILLING[p?.billing]||PROJ_BILLING.project)}${p?"":" (default)"}</div><div class="hint">${p ? "Only the owner or the accountant can change this, on the project page." : "Only the owner or the accountant can change this later, on the project page."}</div></div>
+    <div class="field"><label>Billing</label><div data-projbilling>${esc(PROJ_BILLING[p?.billing]||PROJ_BILLING.project)}${p?"":" (default)"}</div><div class="hint">${p ? "Only the owner or the accountant (Solo: on their own projects) can change this, on the project page." : "Only the owner or the accountant (Solo: on their own projects) can change this later, on the project page."}</div></div>
     <div class="field"><label for="pjNotes">Notes</label><textarea id="pjNotes" name="notes" maxlength="2000">${esc(p?.notes||"")}</textarea><div class="hint">Office only. Not shown to technicians.</div></div>
     </div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" data-online>Save</button></div></form>`);
@@ -14420,12 +14420,18 @@ function openUnitsForm(pid){
      for the owner (on the project and the Projects list) until the owner taps "Seen" (D7) and sends ONE owner notice
      (notifyOnce "pjro_"+op, toRole owner) with no project name. Technicians never see any of this.
    - Inactive / reactivate (Q3, D3): the project editors, reason required; only an OPEN project can be made inactive.
-   - Move a JOB into / out of / between projects (Q2, D1, D2, D8, D9, W1–W3, W5): office only (can.createJob + jobInScope; the
-     accountant and technicians never), can.editProject on the source, can.editProject + projEditable on the FRESH target.
+   - Move a JOB into / out of / between projects (Q2, D1, D2, D8, D9, W1–W3, W5): office only (can.createJob + can.editJob — a
+     named supervisor outside their teams may NOT move it; the accountant and technicians never; Solo: own jobs between own
+     projects), can.editProject on the source, can.editProject + projEditable on the FRESH target. A Solo-made project is never a
+     target for anyone but Solo (owner, after the P4 review: "a Solo project stays that Solo's own"). A move that would SWITCH the
+     customer is refused while the job waits for review or the job / its appliance has an open red tag (the job form's rule and
+     message; owner, after the P4 review); a move that keeps the customer stays allowed.
      Refused for a closed job, a job whose office cancel waits for the technician, a closed or inactive target; allowed out of an
      inactive source. Into a project with another paying customer: the job's customer switches after a confirm step (old and new
      shown); the appliance and its red tags are NOT changed (said on the confirm step); an office-only line goes in the job's
-     timeline. Out of a project: unit label and resident name / phone are cleared (logged without the values). Written through
+     timeline. Out of a project: unit label and resident name / phone are cleared (logged without the values). Between two
+     projects (any paying customer): unit label and resident name / phone are KEPT and move with the job (owner, after the P4
+     review — no deletion until the lawyer answers B15); the confirm step says so. Written through
      pzTx (called, never changed) with the once("status:"+id) lock. No notice to the technician. Entry points: the job page
      "Project…" button and the "Move…" button on each job row of the project page (not the job form).
    All forms are online only. Follow-ups (audit lines, the owner notice, the timeline line) run once per form (_audited /
@@ -14445,8 +14451,9 @@ function pjApply(id, r){
 }
 /* One project write from a form: W4 — our own earlier write (lastOp) is recognised BEFORE any status check, so a retry after a
    timeout is never refused; then check(fresh) → a refusal message or null; then the patch. Returns null (a toast was shown) or
-   {rec, late, cur}. late = the earlier try had already arrived (nothing written now). */
-async function pjWrite(p, op, check, mkPatch){
+   {rec, late, cur}. late = the earlier try had already arrived (nothing written now). onStop (optional): called after a refusal
+   (nothing was written), so the form can unlock its inputs (review item 8). */
+async function pjWrite(p, op, check, mkPatch, onStop){
   const r = await projTx(p.id, cur=>{
     if (cur.lastOp===op) return {};
     const fresh = Object.assign({}, cur, {id:p.id});
@@ -14454,7 +14461,7 @@ async function pjWrite(p, op, check, mkPatch){
     return {patch:Object.assign(mkPatch(fresh), {lastOp:op})};
   });
   if (r.gone){ toast("This project no longer exists.", "bad"); render(); return null; }
-  if (r.stop){ toast(r.stop, "bad"); return null; }
+  if (r.stop){ toast(r.stop, "bad"); if (onStop) onStop(); return null; }
   if (!r.ok) return null;
   const late = !r.patch;
   return {rec:pjApply(p.id, r), late, cur:r.cur||{}};
@@ -14465,10 +14472,13 @@ async function pjFreshJobs(pid){
     return js.docs.filter(d=>SAFE_ID.test(String(d.id))).map(d=>Object.assign({id:d.id}, (typeof d.data==="function" ? d.data() : null)||{})).filter(j=>j.projectId===pid); }
   catch(e){ console.error("project jobs read failed", e); return null; }
 }
-/* Open jobs of the project: the refs of the ones this person may see, and only a number for the others (Q11 a). */
+/* Open jobs of the project: the refs of the ones this person may see, and only a number for the others (Q11 a). The scope is
+   checked on each (fresh) record itself — the same rule as visibleJobs — so a job not yet synced to this phone is not counted
+   as "outside your teams" (review item 5). */
+const pjSees = j=> isField() ? j.technicianId===S.userId : jobInScope(j);
 function pjOpenSplit(jobs){
-  const seen = new Set(visibleJobs().map(j=>j.id)), open = jobs.filter(j=>!isClosed(j));
-  return {mine:open.filter(j=>seen.has(j.id)).sort(byTime), out:open.filter(j=>!seen.has(j.id)).length, n:open.length};
+  const open = jobs.filter(j=>!isClosed(j));
+  return {mine:open.filter(pjSees).sort(byTime), out:open.filter(j=>!pjSees(j)).length, n:open.length};
 }
 const pjOpenText = s=> `${s.n} job(s) of this project ${s.n===1?"is":"are"} not closed yet${s.mine.length?": "+s.mine.slice(0, 10).map(j=>j.refNumber||j.id).join(", ")+(s.mine.length>10?"…":""):""}${s.out?`${s.mine.length?" and":" —"} ${s.out} outside your teams`:""}. A project can close only when every job in it is closed (a canceled job waiting for the technician's confirmation is not closed yet).`;
 /* D10: open red tags on the project's jobs or their appliances (a warning only — the red tags stay open). */
@@ -14491,11 +14501,16 @@ function projCloseForm(p){
   showModal(b);
   onSubmit(b, ()=> once("proj:"+p.id, async ()=>{
     if (!roleGate(can.closeProject(p), "You can't close this project.")) return;
+    /* Review item 7: a retry whose earlier try already reached the server (lastOp) is recognised BEFORE the job pre-check, so a
+       job changed since then can't refuse it (pjWrite then finds lastOp and writes nothing). */
+    const op0 = b._pzOp && b._pzOp.u===(S.userId||null) ? b._pzOp.op : null;
+    let landed = false;
+    if (op0){ const c0 = await createCheck("projects/"+p.id); landed = c0.state==="yes" && (c0.data||{}).lastOp===op0; }
     const fresh = await pjFreshJobs(p.id);
-    if (!fresh){ toast("Couldn't check the project's jobs. Nothing was saved.", "bad"); return; }
-    const f = pjOpenSplit(fresh);
-    if (f.n){ $("[data-pjclosestate]", b).innerHTML = `<div class="callout bad" data-pjcloseopen>${icon("alert","sm")}<div>${esc(pjOpenText(f))}</div></div>`; $("[data-pjclosesave]", b).disabled = true; toast(pjOpenText(f)+" Nothing was saved.", "bad"); return; }
-    const op = pzFormOp(b), who = me(), at = now(), nt = pjOpenTags(fresh);
+    if (!fresh && !landed){ toast("Couldn't check the project's jobs. Nothing was saved.", "bad"); return; }
+    const f = pjOpenSplit(fresh||[]);
+    if (f.n && !landed){ $("[data-pjclosestate]", b).innerHTML = `<div class="callout bad" data-pjcloseopen>${icon("alert","sm")}<div>${esc(pjOpenText(f))}</div></div>`; $("[data-pjclosesave]", b).disabled = true; toast(pjOpenText(f)+" Nothing was saved.", "bad"); return; }
+    const op = pzFormOp(b), who = me(), at = now(), nt = pjOpenTags(fresh||[]);
     if (!b._was || b._was.op!==op) b._was = {op, active:p.active!==false};
     const w = await pjWrite(p, op, c=>{
       if (!can.closeProject(c)) return projViewOnly(c) ? PROJ_VIEW_ONLY : "This project is no longer in your teams — nothing was saved.";
@@ -14538,7 +14553,8 @@ function projBillingForm(p){
       if (!can.billProject(c)) return "Only the owner or the accountant can change the billing choice — nothing was saved.";
       if ((Object.hasOwn(PROJ_BILLING, c.billing) ? c.billing : "project")===v) return `The billing is already “${PROJ_BILLING[v]}” (changed on another device) — nothing was saved.`;
       return null;
-    }, c=>{ b._was.billing = Object.hasOwn(PROJ_BILLING, c.billing) ? c.billing : "project"; return {billing:v, billingAt:at, billingBy:who?.name||"", billingById:S.userId||null}; });
+    }, c=>{ b._was.billing = Object.hasOwn(PROJ_BILLING, c.billing) ? c.billing : "project"; return {billing:v, billingAt:at, billingBy:who?.name||"", billingById:S.userId||null}; },
+    ()=>{ b._tried = false; b.billing.disabled = false; b._pzOp = null; }); /* refused: nothing written — the choice is free again */
     if (!w) return;
     if (b._audited!==op){ if (await auditAdd({type:"project", projectId:p.id, what:`Billing changed — ${pjName(w.rec)}: ${PROJ_BILLING[b._was.billing]} → ${PROJ_BILLING[v]}.`})) b._audited = op; }
     b._pzOp = null; closeOverlay(); toast("Billing saved."); render();
@@ -14565,7 +14581,8 @@ function projReopenForm(p){
       if (!can.reopenProject(c)) return "You can no longer reopen this project (role or teams changed) — nothing was saved.";
       if (c.status!=="closed") return "This project is not closed any more (reopened on another device) — nothing was saved.";
       return null;
-    }, ()=>({status:"open", closedAt:null, closedBy:null, closedById:null, reopenedAt:at, reopenedBy:who?.name||"", reopenedById:S.userId||null, reopenReason:reason, reopenRole:role, reopenSeenAt:null, reopenSeenById:null}));
+    }, ()=>({status:"open", closedAt:null, closedBy:null, closedById:null, reopenedAt:at, reopenedBy:who?.name||"", reopenedById:S.userId||null, reopenReason:reason, reopenRole:role, reopenSeenAt:null, reopenSeenById:null}),
+    ()=>{ b.r.readOnly = false; b._pzOp = null; }); /* refused: nothing written — the reason can be edited again */
     if (!w) return;
     if (b._audited!==op){ if (await auditAdd({type:"project", projectId:p.id, what:`Project reopened — ${pjName(w.rec)}: closed → open (by the ${ROLE_LABELS[w.rec.reopenRole]||w.rec.reopenRole||"?"}). Reason: ${w.rec.reopenReason||reason}`})) b._audited = op; }
     let told = true;
@@ -14620,7 +14637,8 @@ function projInactiveForm(p, on){
       if (!on && c.active!==false) return "This project is already active (changed on another device) — nothing was saved.";
       return null;
     }, ()=> on ? {active:false, inactiveAt:at, inactiveBy:who?.name||"", inactiveById:S.userId||null, inactiveReason:reason}
-      : {active:true, reactivatedAt:at, reactivatedBy:who?.name||"", reactivatedById:S.userId||null, reactivateReason:reason});
+      : {active:true, reactivatedAt:at, reactivatedBy:who?.name||"", reactivatedById:S.userId||null, reactivateReason:reason},
+    ()=>{ b.r.readOnly = false; b._pzOp = null; }); /* refused: nothing written — the reason can be edited again */
     if (!w) return;
     if (b._audited!==op){ if (await auditAdd({type:"project", projectId:p.id, what: on ? `Project made inactive — ${pjName(w.rec)}: active → inactive. Reason: ${reason}` : `Project reactivated — ${pjName(w.rec)}: inactive → active. Reason: ${reason}`})) b._audited = op; }
     b._pzOp = null; closeOverlay(); toast(on ? "Project made inactive." : "Project reactivated."); render();
@@ -14629,15 +14647,24 @@ function projInactiveForm(p, on){
 
 /* ---- Move a JOB into / out of / between projects ---- */
 const pjMvSrcOk = j=>{ if (!j.projectId) return true; const s = projectById(j.projectId); return !!s && can.editProject(s) && s.status!=="closed"; };
-/* W1 + S1: office only (can.createJob: owner, dispatcher, Team Leader, Solo — never the accountant or a technician), the job in
-   scope and not closed, the source project editable (an inactive source is fine — D9; a closed one: reopen it first). */
-const pjMvMay = j=> !!j && !!S.userId && !isClosed(j) && can.createJob() && jobInScope(j) && pjMvSrcOk(j);
-const pjMvTargets = j=> objList(S.projects).filter(q=> q.id!==j.projectId && projVisible(q) && can.editProject(q) && projEditable(q))
+/* W1 + S1: office only (can.createJob: owner, dispatcher, Team Leader, Solo — never the accountant or a technician), the job
+   editable by this person (can.editJob: team scope — a named supervisor outside their teams may not; Solo: own jobs) and not
+   closed, the source project editable (an inactive source is fine — D9; a closed one: reopen it first). */
+const pjMvMay = j=> !!j && !!S.userId && !isClosed(j) && can.createJob() && can.editJob(j) && pjMvSrcOk(j);
+/* A Solo-made project is a target only for Solo (their own — can.editProject), never for a company job (owner decision). */
+const pjMvTgtOk = q=> isSolo() || !projBySolo(q);
+const pjMvTargets = j=> objList(S.projects).filter(q=> q.id!==j.projectId && projVisible(q) && can.editProject(q) && projEditable(q) && pjMvTgtOk(q))
   .sort((a,b)=>String(a.name||"").localeCompare(String(b.name||"")));
 /* The job page button and the project page row button are shown only when a move is possible (D8: not while an office cancel
    waits for the technician). */
 const pjMvShow = j=> pjMvMay(j) && !ocxPending(j) && (!!j.projectId || pjMvTargets(j).length>0);
 const PJ_MV_PENDING = "This job's office cancel is waiting for the technician's confirmation — it can't be moved now. Nothing was saved.";
+/* The job form's customer-change guards (02-job-form-readings.js), same rule and same message, for a move that switches the
+   customer (owner, after the P4 review). tagLock there is local to the form, so the same test is written here. */
+const pjTagLock = j=> gasRules(j) && openHazards(h=>h.jobId===j.id || (!!j.equipmentId && h.equipmentId===j.equipmentId)).length>0;
+const pjMvKeepText = x=> `The ${x.hadUnit && x.hadRes ? "unit label and the resident name / phone" : x.hadUnit ? "unit label" : "resident name / phone"} move with the job (they are kept${x.sw ? ", also with the new paying customer" : ""}).`;
+const pjSwStop = j=> j.status==="completion_review" ? "The customer can't be changed while the job is waiting for review. Send it back first."
+  : pjTagLock(j) ? "This job or its equipment has an open red tag. The customer can't be changed until the red tag is removed." : null;
 function jobMoveForm(j, toPid){
   if (!roleGate(pjMvMay(j), isClosed(j||{}) ? "A closed job can't be moved." : "You can't move this job.")) return;
   if (ocxPending(j)){ toast(PJ_MV_PENDING, "bad"); return; }
@@ -14662,7 +14689,7 @@ function jobMoveForm(j, toPid){
     if (to!=="none" && !tgt) return null;
     const sw = !!tgt && tgt.customerId!==j.customerId;
     return {to, tgt, sw, oldCust:j.customerId||null, newCust: sw ? tgt.customerId : (j.customerId||null),
-      clearUnit: !tgt, clearRes: !tgt || sw, hadRes: !!(j.residentName || j.residentPhone)};
+      clearUnit: !tgt, clearRes: !tgt, hadRes: !!(j.residentName || j.residentPhone), hadUnit: !!j.unitLabel};
   };
   const info = ()=>{
     const x = plan(b.to.value), box = $("[data-pjmvinfo]", b);
@@ -14670,33 +14697,43 @@ function jobMoveForm(j, toPid){
     if (!x){ box.innerHTML = ""; return; }
     const li = [];
     if (x.clearUnit) li.push("The unit label and the resident name / phone are cleared. The customer stays the same.");
-    else if (x.clearRes && x.hadRes) li.push("The resident name / phone are cleared (the paying customer changes).");
+    else if (x.hadUnit || x.hadRes) li.push(pjMvKeepText(x));
     if (x.sw) li.push(`The customer changes from ${custName(x.oldCust)} to ${custName(x.newCust)} (the project's paying customer) — you confirm this on the next step.`);
     if (!li.length) li.push("Only the project changes. Customer, address, time and technician stay the same.");
     box.innerHTML = `<div class="callout" data-pjmvwhat>${icon("clipboard","sm")}<div>${li.map(t=>`<div>${esc(t)}</div>`).join("")}</div></div>`;
   };
   b.to.addEventListener("change", ()=>{ b._cfm = null; info(); });
+  /* Fresh read of a project for the move. quiet: the re-check after a saved move shows no "nothing was sent" error (item 4). */
+  const rd = async (id, quiet)=>{ const c = await createCheck("projects/"+id); if (c.state==="unknown"){ if (!quiet) createUnknown("projects/"+id, c); return undefined; } return c.state==="yes" ? Object.assign({}, c.data||{}, {id}) : null; };
   info();
   onSubmit(b, ()=> once("status:"+j.id, async ()=>{
     const to = b.to.value; if (!to){ fieldErr(b.to, "Choose where the job goes."); return; }
     const x = b._plan && b._tried ? b._plan : plan(to);
     if (!x){ fieldErr(b.to, "That project is not available any more. Choose again."); return; }
-    if (!pjMvMay(j)){ toast(isClosed(j) ? "This job was closed meanwhile — it can't be moved. Nothing was saved." : "You can no longer move this job. Nothing was saved.", "bad"); closeOverlay(); render(); return; }
-    if (ocxPending(j)){ toast(PJ_MV_PENDING, "bad"); closeOverlay(); render(); return; }
+    /* Review item 7: on a retry (b._tried) the local pre-checks are skipped — the job write runs them again on the server copy,
+       AFTER pzTx's `late` test, so a retry whose earlier try already arrived is never refused here. */
+    if (!b._tried){
+      if (!pjMvMay(j)){ toast(isClosed(j) ? "This job was closed meanwhile — it can't be moved. Nothing was saved." : "You can no longer move this job. Nothing was saved.", "bad"); closeOverlay(); render(); return; }
+      if (ocxPending(j)){ toast(PJ_MV_PENDING, "bad"); closeOverlay(); render(); return; }
+      if (x.tgt && !pjMvTgtOk(x.tgt)){ toast("A job can't be moved into a Solo user's project. Nothing was saved.", "bad"); return; }
+      if (x.sw){ const st = pjSwStop(j); if (st){ toast(st, "bad"); return; } }
+    }
     /* D1 / W5: the confirm step — old and new customer; the appliance and its red tags are not changed. */
     if (x.sw && b._cfm!==to){
       b._cfm = to;
       const c = $("[data-pjmvcfm]", b);
       c.innerHTML = `<div class="callout warn" data-pjmvconfirm>${icon("alert","sm")}<div><b>The customer of ${esc(j.refNumber||"this job")} changes.</b>
         <div>Old customer: <b data-pjmvold>${esc(custName(x.oldCust))}</b></div><div>New customer: <b data-pjmvnew>${esc(custName(x.newCust))}</b> (the paying customer of ${esc(pjName(x.tgt))})</div>
-        <div data-pjmvappl>The appliance and its red tags are NOT changed — they are safety records and stay as they are. An office-only line is added to the job's timeline.</div></div></div>`;
+        <div data-pjmvappl>The appliance and its red tags are NOT changed — they are safety records and stay as they are. An office-only line is added to the job's timeline.</div>
+        ${x.hadUnit || x.hadRes ? `<div data-pjmvkeep>${esc(pjMvKeepText(x))}</div>` : ""}</div></div>`;
       c.hidden = false; $("[data-pjmvsave]", b).textContent = "Confirm and move"; try{ c.scrollIntoView({block:"nearest"}); }catch(e){}
       return;
     }
     const srcId = j.projectId||null, tid = x.tgt ? x.tgt.id : null;
     /* W1 / W2: the source and the target are read FRESH (the target must be open, active and editable by this person). The
        checks run inside the job write, AFTER pzTx's `late` test — so a retry whose earlier try already arrived is never refused. */
-    const rd = async id=>{ const c = await createCheck("projects/"+id); if (c.state==="unknown"){ createUnknown("projects/"+id, c); return undefined; } return c.state==="yes" ? Object.assign({}, c.data||{}, {id}) : null; };
+    /* The red tags are read fresh before a customer switch (as the job form does). */
+    if (x.sw && !(await freshHazards({noRender:true}))) return;
     const fsrc = srcId ? await rd(srcId) : null; if (fsrc===undefined) return;
     const ftgt = tid ? await rd(tid) : null; if (ftgt===undefined) return;
     const op = pzFormOp(b), ref = j.refNumber||j.id;
@@ -14706,13 +14743,15 @@ function jobMoveForm(j, toPid){
       if (isClosed(c)) return `${c.refNumber||ref} was closed meanwhile — a closed job can't be moved. Nothing was saved.`;
       if (ocxPending(c)) return PJ_MV_PENDING;
       if ((c.projectId||null)!==srcId) return `${c.refNumber||ref} was moved on another device meanwhile — nothing was saved.`;
-      if (!jobInScope(c) || !can.createJob()) return "You can no longer move this job (role or teams changed). Nothing was saved.";
+      if (!can.editJob(c) || !can.createJob()) return "You can no longer move this job (role or teams changed). Nothing was saved.";
+      if (x.sw){ const st = pjSwStop(c); if (st) return st; }
       if (srcId && !fsrc) return "The job's project no longer exists. Nothing was saved.";
       if (srcId && fsrc.status==="closed") return "The job's project was closed meanwhile — reopen it first. Nothing was saved.";
       if (srcId && !can.editProject(fsrc)) return "You can no longer change the job's project. Nothing was saved.";
       if (tid && !ftgt) return "That project no longer exists. Nothing was saved.";
       if (tid && !projEditable(ftgt)) return "That project was closed or made inactive meanwhile — a job can't be moved into it. Nothing was saved.";
       if (tid && !can.editProject(ftgt)) return "You can't add jobs to that project. Nothing was saved.";
+      if (tid && !pjMvTgtOk(ftgt)) return "A job can't be moved into a Solo user's project. Nothing was saved.";
       if (tid && ftgt.customerId!==x.newCust) return "The project's paying customer changed meanwhile. Open the move again and check the customer. Nothing was saved.";
       if ((c.customerId||null)!==x.oldCust) return `The customer of ${c.refNumber||ref} was changed on another device meanwhile — nothing was saved.`;
       const patch = {projectId:tid, pjMoveOp:op};
@@ -14724,13 +14763,13 @@ function jobMoveForm(j, toPid){
     if (!r.ok){ if (r.why && r.why!=="gone") toast(r.why, "bad"); if (r.why){ closeOverlay(); render(); } return; }
     /* Follow-ups, each once per form (also after a retry that found the earlier write — r.late). */
     const nm = id=> pjName(projectById(id)) ;
-    const extra = (x.sw ? ` Customer changed: ${custName(x.oldCust)} → ${custName(x.newCust)}.` : "") + (x.clearUnit ? " Unit label and resident details cleared." : x.clearRes && x.hadRes ? " Resident details cleared." : "");
+    const extra = (x.sw ? ` Customer changed: ${custName(x.oldCust)} → ${custName(x.newCust)}.` : "") + (x.clearUnit ? " Unit label and resident details cleared." : "");
     if (srcId && b._aud1!==op){ if (await auditAdd({type:"project", projectId:srcId, jobId:j.id, what:`Job ${ref} moved out of the project ${nm(srcId)} → ${tid ? "the project "+nm(tid) : "no project (a single job)"}.${extra}`})) b._aud1 = op; }
     if (tid && b._aud2!==op){ if (await auditAdd({type:"project", projectId:tid, jobId:j.id, what:`Job ${ref} moved into the project ${nm(tid)}${srcId ? " from the project "+nm(srcId) : " (was a single job)"}.${extra}`})) b._aud2 = op; }
     if (x.sw) await pzLineOnce(j.id, "pjmv_"+op, "edited", {note:`Customer changed from ${custName(x.oldCust)} to ${custName(x.newCust)} because of a move into a project`, office:true});
     b._pzOp = null; closeOverlay();
     /* W2: re-check after the write — the target closed / made inactive on another device at the same moment. */
-    const ft = tid ? await rd(tid) : null;
+    const ft = tid ? await rd(tid, true) : null;
     if (tid && ft && !projEditable(ft)) toast(`${ref} was moved, but the project was closed or made inactive on another device at the same moment. Check the project.`, "bad", 15000);
     else toast(`${ref} moved${r.late ? " (an earlier try had already reached the server)" : ""}.`);
     render();

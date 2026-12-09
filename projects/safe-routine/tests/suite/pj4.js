@@ -225,8 +225,8 @@ const ftext = (p, sel) => safe(p, s => (document.querySelector('#overlays ' + s)
     const f3i = await ftext(p, '[data-pjmvinfo]');
     await submit(p, 'form[data-pjmove]', 600);
     const f3 = { c: await ftext(p, '[data-pjmvconfirm]'), btn: await ftext(p, '[data-pjmvsave]'), j: await dbJob(p, 'mj1') };
-    check(`${vn} F3 targets: open, active projects the owner may edit (no closed / inactive ones); no "No project" for a single job`,
-      ['pM', 'pN', 'pB', 'pj1'].every(x => f3o.includes(x)) && !['pZ', 'pG', 'pH', 'pF', 'pj2', 'none'].some(x => f3o.includes(x)), f3o);
+    check(`${vn} F3 targets: open, active projects the owner may edit (no closed / inactive ones, no Solo-made ones); no "No project" for a single job`,
+      ['pM', 'pN', 'pB', 'pj1'].every(x => f3o.includes(x)) && !['pZ', 'pG', 'pH', 'pF', 'pj2', 'none', 'pS', 'pS2'].some(x => f3o.includes(x)), f3o);
     check(`${vn} F4 into a project with another paying customer: a confirm step shows old and new customer and that the appliance and red tags are NOT changed; nothing saved yet`,
       /changes from Nadia Ferreira to Whitmore Property Group/.test(f3i) && /Old customer: Nadia Ferreira/.test(f3.c) && /New customer: Whitmore Property Group/.test(f3.c) && /appliance and its red tags are NOT changed/.test(f3.c)
       && /Confirm and move/.test(f3.btn) && !f3.j.projectId && f3.j.customerId === 'c1', { f3i, f3 });
@@ -262,6 +262,20 @@ const ftext = (p, sel) => safe(p, s => (document.querySelector('#overlays ' + s)
     const f9 = { j: await dbJob(p, 'mj1'), m: (await audits(p, 'pM')).slice(-1)[0]?.what, n: (await audits(p, 'pN')).map(a => a.what) };
     check(`${vn} F9 between projects (same customer, no confirm step): projectId pN, unit label kept; one audit line on EACH project`,
       f9.j.projectId === 'pN' && f9.j.unitLabel === 'Unit 4' && /moved out of the project Move target → the project Move other/.test(f9.m) && f9.n.length === 1 && /moved into the project Move other from the project Move target/.test(f9.n[0]), f9);
+    // BETWEEN projects with ANOTHER paying customer (owner, after the P4 review): unit label + resident KEPT, the confirm step says so
+    await addProj(p, 'pW', PROJ('Move cust', { customerId: 'c1' }));
+    await srvUpd(p, 'jobs/mj1', { residentName: 'Resi Two', residentPhone: '519-555-0888' }); await safe(p, () => Object.assign(jobById('mj1'), { residentName: 'Resi Two', residentPhone: '519-555-0888' }));
+    await safe(p, () => jobMoveForm(jobById('mj1'))); await W(p, 300);
+    await typeIn(p, 'form[data-pjmove]', 'to', 'pW'); await W(p, 100);
+    const f9bi = await ftext(p, '[data-pjmvinfo]');
+    await submit(p, 'form[data-pjmove]', 500);
+    const f9bc = await ftext(p, '[data-pjmvconfirm]');
+    await submit(p, 'form[data-pjmove]', 1000);
+    const f9b = { j: await dbJob(p, 'mj1'), a: (await audits(p, 'pW')).map(a => a.what), f9bi, f9bc };
+    check(`${vn} F9b between projects with another paying customer: the confirm step says the unit label and resident move with the job; customer → c1, unit label + resident name / phone KEPT; no "cleared" in the audit`,
+      /unit label and the resident name \/ phone move with the job/.test(f9bc) && /move with the job/.test(f9bi) && !/cleared/.test(f9bi)
+      && f9b.j.projectId === 'pW' && f9b.j.customerId === 'c1' && f9b.j.unitLabel === 'Unit 4' && f9b.j.residentName === 'Resi Two' && f9b.j.residentPhone === '519-555-0888'
+      && f9b.a.length === 1 && !/cleared/.test(f9b.a[0]), f9b);
     // refusals
     await addJob(p, 'mj2', JOB('JOB-7162', Object.assign({}, DONE)));
     await addJob(p, 'mj3', JOB('JOB-7163', Object.assign({}, PENDING)));
@@ -299,6 +313,78 @@ const ftext = (p, sel) => safe(p, s => (document.querySelector('#overlays ' + s)
     // accountant / technician forced
     for (const u of ['u_acct', 'u_tech1']) { await as(p, u); await clearToasts(p); await safe(p, () => jobMoveForm(jobById('mj4'))); await W(p, 200);
       check(`${vn} F14 ${u}: a forced move call opens nothing`, !(await form(p, 'form[data-pjmove]')), await toasts(p)); }
+    // ======================= G. Review fixes: permission, customer-switch guards, Solo projects =======================
+    // G1 (review item 1): a Team Leader who is only the NAMED supervisor of another team's job may not move it (can.editJob)
+    await as(p, 'u_owner');
+    await addJob(p, 'sj1', JOB('JOB-7181', { technicianId: 'u_tech2', teamId: 't_elec', requiredTrade: 'electrical', supervisorId: 'u_super' }));
+    await addJob(p, 'sj2', JOB('JOB-7182'));
+    await as(p, 'u_super');
+    const g1 = {};
+    for (const id of ['sj1', 'sj2']) { await safe(p, id => openJob(id), id); await W(p, 400); g1[id] = await safe(p, () => !!document.querySelector('#main [data-pjmovejob]')); }
+    await clearToasts(p); await safe(p, () => jobMoveForm(jobById('sj1'))); await W(p, 200);
+    g1.form = await form(p, 'form[data-pjmove]'); g1.t = await toasts(p); g1.j = (await dbJob(p, 'sj1')).projectId || null; await closeAll(p);
+    check(`${vn} G1 Team Leader, named supervisor only on another team's job: no "Project…" button, a forced call is refused (own-team job: button shown)`,
+      g1.sj2 && !g1.sj1 && !g1.form && /You can't move this job/.test(g1.t) && g1.j === null, g1);
+    // G2 (owner decision): a customer switch is refused while the job waits for review / has an open red tag; keeping the customer is allowed
+    await as(p, 'u_owner');
+    await addJob(p, 'rv1', JOB('JOB-7191', { customerId: 'c1', status: 'completion_review', submittedAt: NOW }));
+    await addJob(p, 'rt1', JOB('JOB-7192', { customerId: 'c1', equipmentId: 'e2' })); // hz1 is open on e2
+    const g2 = {};
+    for (const id of ['rv1', 'rt1']) {
+      await safe(p, id => jobMoveForm(jobById(id)), id); await W(p, 300); await typeIn(p, 'form[data-pjmove]', 'to', 'pM'); await clearToasts(p);
+      await submit(p, 'form[data-pjmove]', 700);
+      g2[id] = { t: await toasts(p), cfm: await form(p, '[data-pjmvconfirm]'), j: (await dbJob(p, id)).projectId || null };
+      await typeIn(p, 'form[data-pjmove]', 'to', 'pW'); await clearToasts(p); await submit(p, 'form[data-pjmove]', 1000);
+      const jj = await dbJob(p, id); g2[id].keep = { pid: jj.projectId, c: jj.customerId, form: await form(p, 'form[data-pjmove]') };
+      await closeAll(p);
+    }
+    check(`${vn} G2 customer switch refused while the job waits for review (job form's message), no confirm step, nothing saved; the same job may move to a project with the SAME customer`,
+      /The customer can't be changed while the job is waiting for review\. Send it back first\./.test(g2.rv1.t) && !g2.rv1.cfm && g2.rv1.j === null && g2.rv1.keep.pid === 'pW' && g2.rv1.keep.c === 'c1' && !g2.rv1.keep.form, g2.rv1);
+    check(`${vn} G3 customer switch refused while the job's appliance has an open red tag (job form's message), nothing saved; keeping the customer is allowed`,
+      /This job or its equipment has an open red tag\. The customer can't be changed until the red tag is removed\./.test(g2.rt1.t) && !g2.rt1.cfm && g2.rt1.j === null && g2.rt1.keep.pid === 'pW' && g2.rt1.keep.c === 'c1', g2.rt1);
+    // in the job write: the job sent for review on another device after the confirm step
+    await addJob(p, 'rv2', JOB('JOB-7193', { customerId: 'c1' }));
+    await safe(p, () => jobMoveForm(jobById('rv2'))); await W(p, 300); await typeIn(p, 'form[data-pjmove]', 'to', 'pM');
+    await submit(p, 'form[data-pjmove]', 500); // confirm step
+    await srvUpd(p, 'jobs/rv2', { status: 'completion_review', submittedAt: NOW }); await clearToasts(p);
+    await submit(p, 'form[data-pjmove]', 1000);
+    const g4 = { j: await dbJob(p, 'rv2'), t: await toasts(p) }; await closeAll(p);
+    check(`${vn} G4 the job went to review on another device after the confirm step: refused in the job write (fresh copy), customer and project unchanged`,
+      !g4.j.projectId && g4.j.customerId === 'c1' && /waiting for review/.test(g4.t), g4);
+    // a red tag added on another device after the confirm step: the red tags are read fresh before the write
+    await addJob(p, 'rt2', JOB('JOB-7194', { customerId: 'c1', equipmentId: 'e3' }));
+    await safe(p, () => jobMoveForm(jobById('rt2'))); await W(p, 300); await typeIn(p, 'form[data-pjmove]', 'to', 'pM');
+    await submit(p, 'form[data-pjmove]', 500);
+    await safe(p, async () => { await db.doc('hazards/hzG5').set({ jobId: null, equipmentId: 'e3', customerId: 'c1', hazardLevel: 'not_immediate', description: 'test', status: 'open', by: 'Test', byId: 'u_owner', at: new Date().toISOString() }); });
+    await clearToasts(p); await submit(p, 'form[data-pjmove]', 1000);
+    const g5 = { j: await dbJob(p, 'rt2'), t: await toasts(p) }; await closeAll(p);
+    await safe(p, async () => { await db.doc('hazards/hzG5').update({ status: 'resolved' }); S.hazards = S.hazards.filter(h => h.id !== 'hzG5'); });
+    check(`${vn} G5 a red tag added on another device after the confirm step: refused (fresh red tags), nothing saved`,
+      !g5.j.projectId && g5.j.customerId === 'c1' && /open red tag/.test(g5.t), g5);
+    // G6 (owner decision): a Solo-made project is never a target for a company job, not even for the owner
+    await addJob(p, 'sx1', JOB('JOB-7201'));
+    await clearToasts(p);
+    await safe(p, () => { jobMoveForm(jobById('sx1')); const s = document.querySelector('#overlays form[data-pjmove] select[name=to]'); s.insertAdjacentHTML('beforeend', '<option value="pS">x</option>'); s.value = 'pS'; s.dispatchEvent(new Event('change', { bubbles: true })); });
+    await submit(p, 'form[data-pjmove]', 900);
+    const g6 = { t: await toasts(p), j: (await dbJob(p, 'sx1')).projectId || null }; await closeAll(p);
+    await addProj(p, 'pX', PROJ('Turns Solo'));
+    await safe(p, () => jobMoveForm(jobById('sx1'))); await W(p, 300); await typeIn(p, 'form[data-pjmove]', 'to', 'pX');
+    await srvUpd(p, 'projects/pX', { createdById: 'u_solo', teamId: null }); await clearToasts(p);
+    await submit(p, 'form[data-pjmove]', 1000);
+    g6.tx = { t: await toasts(p), j: (await dbJob(p, 'sx1')).projectId || null }; await closeAll(p);
+    check(`${vn} G6 owner: a forced move into a Solo user's project is refused (on the screen, and in the job write on fresh data); nothing saved`,
+      /Solo user's project/.test(g6.t) && g6.j === null && /Solo user's project/.test(g6.tx.t) && g6.tx.j === null, g6);
+    // G7 (owner decision): Solo moves their own job between their own projects
+    await addJob(p, 'so1', JOB('JOB-7211', { technicianId: 'u_solo', teamId: null, projectId: 'pS' }));
+    await as(p, 'u_solo'); await page(p, 'pS');
+    const g7 = { btn: await safe(p, () => !!document.querySelector('#main [data-pjmovebtn="so1"]')) };
+    await click(p, '[data-pjmovebtn="so1"]'); await W(p, 300);
+    g7.o = await safe(p, () => [...document.querySelectorAll('#overlays form[data-pjmove] select[name=to] option')].map(o => o.value));
+    await typeIn(p, 'form[data-pjmove]', 'to', 'pS2'); await submit(p, 'form[data-pjmove]', 1000);
+    g7.j = (await dbJob(p, 'so1')).projectId;
+    check(`${vn} G7 Solo: "Move…" on own job; targets = own projects only (no company project); moved pS → pS2`,
+      g7.btn && g7.o.includes('pS2') && !g7.o.some(x => ['pM', 'pN', 'pW', 'pj1'].includes(x)) && g7.j === 'pS2', g7);
+    await closeAll(p);
     // ======================= H. Retry after a timeout: exactly one audit line / one notice =======================
     await as(p, 'u_owner');
     await addProj(p, 'pR', PROJ('Retry close'));
