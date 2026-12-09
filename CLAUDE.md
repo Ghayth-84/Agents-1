@@ -30,6 +30,7 @@ The agents cannot talk to each other. The main session carries each report to th
 - Commit each fix round separately so it can be undone.
 - Never publish/update a live page or artifact, open a pull request, or merge without the owner's explicit OK.
 - Never commit while an agent is still editing files.
+- Parallel work (owner's instruction): run as many agents at once as the work needs, but only one agent may write to a file at a time. Read-only agents (plan, research, review) can run alongside. After each agent finishes, a checker agent reviews its work. When a batch is finished, one final check covers all of it together (review of the combined changes, plus the full test suite).
 
 ## Projects
 - `projects/water-heater-simulator/` — 3-D G2 Module 18 water-heater trainer (single HTML file, Three.js r128). It is a copy of a claude.ai artifact; changes here do not change the live page until it is republished with the owner's OK.
