@@ -129,6 +129,8 @@ const NEVER = ['Hana', 'Okafor', '519-555-0221', '0221'];
       rows[k] = await safe(p, () => [...document.querySelectorAll('#main [data-projname]')].map(x => x.textContent.trim()));
     }
     await safe(p, () => go('calendar')); await W(p, 400); await scan('calendar');
+    // Near midnight p5in (1 h ahead) falls on tomorrow: only require the Today row when p5in is scheduled today.
+    rows.todayHas = await safe(p, () => dKey(new Date(jobById('p5in').scheduledAt)) === dKey(new Date()));
     rows.cal = await safe(p, () => ({ pj: [...document.querySelectorAll('#main [data-projname]')].map(x => x.textContent.trim()), ev: !!document.querySelector('#main [data-id="p5in"]') }));
     await safe(p, () => go('archive')); await W(p, 300); await scan('archive');
     const pal = {};
@@ -145,17 +147,21 @@ const NEVER = ['Hana', 'Okafor', '519-555-0221', '0221'];
     check(`${vn} F2 Today, My jobs (today + all), calendar, archive, search ("Hana", "0301", "Unit 1", "Okafor"), notices, timeline: no full resident name, no resident phone (except the Up next call), no unit label, no paying customer phone`,
       found.length === 0 && pal.Hana === 0 && pal['0301'] === 0 && pal.Okafor === 0 && pal['Unit 1'] === 0, { found, pal });
     check(`${vn} F3 (OQ3) the project NAME shows in the technician's list rows: My jobs (today + all), calendar, search`,
-      rows.today.includes('· Richmond Towers (example)') && rows.all.filter(x => x === '· Richmond Towers (example)').length >= 4 && (!rows.cal.ev || rows.cal.pj.includes('· Richmond Towers (example)')) && pal.rich === true, rows);
+      (rows.todayHas === false || rows.today.includes('· Richmond Towers (example)')) && rows.all.filter(x => x === '· Richmond Towers (example)').length >= 4 && (!rows.cal.ev || rows.cal.pj.includes('· Richmond Towers (example)')) && pal.rich === true, rows);
     // F4 (OQ3 "search"): the My jobs search box also finds a technician's job by the project NAME (like the palette); never by
     // the resident's name / phone.
     const jq = async q => { await safe(p, q => { S.ui.jobsF = 'all'; S.ui.jobsQ = ''; go('jobs'); }, q); await W(p, 300);
       await safe(p, q => { const i = document.querySelector('#main #q'); i.value = q; i.dispatchEvent(new Event('input')); }, q); await W(p, 200);
       return safe(p, () => [...document.querySelectorAll('#main .jrow')].map(r => r.textContent)); };
     const f4 = { rich: await jq('Richmond Towers'), hana: await jq('Hana'), ph: await jq('0301') };
+    // Unit label must never be a search key: give the in-window copy (its address has no unit) a unique label for one query.
+    const ul0 = await safe(p, () => { const j = jobById('p5in'); const o = j.unitLabel; j.unitLabel = 'Unit 7Q'; return o; });
+    f4.unit = await jq('7Q');
+    await safe(p, o => { jobById('p5in').unitLabel = o; }, ul0);
     await safe(p, () => { S.ui.jobsQ = ''; });
     if (!f4.rich.every(t => t.includes('Richmond Towers (example)'))) console.log('F4 rows', JSON.stringify(f4.rich));
-    check(`${vn} F4 (OQ3) My jobs search "Richmond Towers" finds the technician's project jobs (all rows are project rows); "Hana" / "0301" find nothing`,
-      f4.rich.length >= 4 && f4.rich.every(t => t.includes('Richmond Towers (example)')) && f4.rich.some(t => /JOB-95/.test(t)) && f4.hana.length === 0 && f4.ph.length === 0, { rich: f4.rich.length, hana: f4.hana.length, ph: f4.ph.length });
+    check(`${vn} F4 (OQ3) My jobs search "Richmond Towers" finds the technician's project jobs (all rows are project rows); "Hana" / "0301" / a unit label ("7Q") find nothing`,
+      f4.rich.length >= 4 && f4.rich.every(t => t.includes('Richmond Towers (example)')) && f4.rich.some(t => /JOB-95/.test(t)) && f4.hana.length === 0 && f4.ph.length === 0 && Array.isArray(f4.unit) && f4.unit.length === 0, { rich: f4.rich.length, hana: f4.hana.length, ph: f4.ph.length, unit: f4.unit && f4.unit.length });
     // F5: the calendar event's aria-label (role=button hides the inner text from screen readers) carries the project name for a
     // technician; the office label is unchanged.
     const calAria = async (u, id) => { await as(p, u); await safe(p, id => { S.ui.cal = { view: 'day', tech: 'u_tech2', date: dKey(new Date(jobById(id).scheduledAt)) }; go('calendar'); }, id); await W(p, 400);
