@@ -425,6 +425,9 @@ show in the office so the management will know."
 - P3 decisions (owner, Dec 2026): overlap between two units of the same batch always blocks the save, even when the
   company rule is "warning". After a failed save, only the units that were sent (tried) stay locked; units never sent
   stay editable and are re-checked on "Try again".
+- Job numbers (owner decision, Dec 2026, recommended): the JOB number is automatic. On save, a typed number is kept
+  only if it is above every number already on the server; otherwise the app takes the next free number and tells the
+  user. This stops two jobs sharing a number when a unit batch is being saved on another device.
 - SERVER RULES (before the real server, from the P1 review): today every device downloads every project, notes
   included; hiding from technicians is on screen only (same as customers today). The server must send technicians
   no project records, send project notes to office roles and the accountant only, and limit Team Leaders/dispatchers to their scope.
