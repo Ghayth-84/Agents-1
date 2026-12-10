@@ -568,6 +568,10 @@ show in the office so the management will know."
       with the real login and roles.
     - Workers are told once ("Opening customer details is recorded: who and when") plus a line in Help.
       Workers seeing their own log lines: later, with the real login.
+    - After the review (owner, Dec 2026): the one-time notice shows for 9 seconds, with a close button to close it
+      sooner. A log line the server refuses for good is dropped after 5 tries, and a small "line refused and dropped"
+      record (ids only) is written so the owner knows something was lost; the other lines keep being sent.
+      The Expenses CSV export is logged too (every CSV export).
     - SERVER RULE (before the real server): access-log records are create-only, written with the server time, never
       changed or deleted by anyone in the app; reads by owner (and manager if shown). Logging from the phone is a
       deterrent, not proof: real logging needs the server to hand out customer details and write the log line itself.
