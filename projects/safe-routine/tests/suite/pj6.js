@@ -206,13 +206,14 @@ const FP0 = { jobs: 'ute7oz', proj: 'lf3k86', users: '18wizb', teams: 'pko45x', 
       const jobs = [...document.querySelectorAll('#palRes .it')].map(e => e.textContent).filter(t => /JOB-1021/.test(t)); closeOverlay(); return { ph, jobs }; });
     // P6 review (owner): with text in the box the "Projects" group comes before the job rows — "Lakeview Condos" + Enter opens pj3.
     await closeAll(p);
-    const palE = await safe(p, () => { openPalette(); const i = document.querySelector('#palIn'); i.value = 'Lakeview Condos'; i.dispatchEvent(new Event('input'));
+    await safe(p, () => go('dashboard')); await W(p, 300);
+    const palE = await safe(p, () => { const before = document.querySelector('#main [data-projpage]')?.dataset.projpage || null; openPalette(); const i = document.querySelector('#palIn'); i.value = 'Lakeview Condos'; i.dispatchEvent(new Event('input'));
       const g = [...document.querySelectorAll('#palRes .grp')].map(x => x.textContent), first = document.querySelector('#palRes .it')?.textContent.replace(/\s+/g, ' ').trim();
       i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-      return { g, first, page: document.querySelector('#main [data-projpage]')?.dataset.projpage }; });
+      return { before, g, first, page: document.querySelector('#main [data-projpage]')?.dataset.projpage }; });
     await closeAll(p);
     check(`${vn} L5b search palette (owner): "Lakeview Condos" lists Projects before Jobs; Enter (first item) opens the project page pj3, not JOB-1014`,
-      palE && Array.isArray(palE.g) && palE.g.includes('Jobs') && palE.g.indexOf('Projects') >= 0 && palE.g.indexOf('Projects') < palE.g.indexOf('Jobs') && /^Lakeview Condos \(example\)/.test(palE.first || '') && palE.page === 'pj3', palE);
+      palE && Array.isArray(palE.g) && palE.g.includes('Jobs') && palE.g.indexOf('Projects') >= 0 && palE.g.indexOf('Projects') < palE.g.indexOf('Jobs') && /^Lakeview Condos \(example\)/.test(palE.first || '') && palE.before === null && palE.page === 'pj3', palE);
     await as(p, 'u_tech1');
     const palT = await safe(p, () => { openPalette(); const ph = document.querySelector('#palIn').getAttribute('placeholder'); closeOverlay(); return ph; });
     check(`${vn} L5 search palette: owner placeholder "Search jobs, projects, customers, equipment, screens…" and a project-name search finds the job (with the name); technician placeholder unchanged`,

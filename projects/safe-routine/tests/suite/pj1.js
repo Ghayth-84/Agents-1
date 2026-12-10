@@ -263,13 +263,14 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     check(`${vn} G1 search palette (office): typing finds the project and opens its page; nothing extra with an empty search`, pal.g.includes('Projects') && pal.hit && pal.page === 'pj1' && !pal.g0.includes('Projects'), pal);
     // P6 review (owner): typing a project name and pressing Enter (first item) opens the project page, not a job.
     await closeAll(p);
-    const palE = await safe(p, () => { openPalette(); const i = document.querySelector('#palIn'); i.value = 'Richmond Towers'; i.dispatchEvent(new Event('input'));
-      const g = [...document.querySelectorAll('#palRes .grp')].map(x => x.textContent), jobs = g.includes('Jobs');
+    await safe(p, () => go('dashboard')); await W(p, 300);
+    const palE = await safe(p, () => { const before = document.querySelector('#main [data-projpage]')?.dataset.projpage || null; openPalette(); const i = document.querySelector('#palIn'); i.value = 'Richmond Towers'; i.dispatchEvent(new Event('input'));
+      const g = [...document.querySelectorAll('#palRes .grp')].map(x => x.textContent), jobs = g.includes('Jobs'), first = document.querySelector('#palRes .it')?.textContent.replace(/\s+/g, ' ').trim();
       i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-      return { g, jobs, page: document.querySelector('#main [data-projpage]')?.dataset.projpage }; });
+      return { before, g, jobs, first, page: document.querySelector('#main [data-projpage]')?.dataset.projpage }; });
     await closeAll(p);
     check(`${vn} G1b search palette (owner): "Richmond Towers" lists the Projects group before the job rows; Enter opens the project page pj1`,
-      palE && palE.g && palE.g.indexOf('Projects') >= 0 && palE.jobs && palE.g.indexOf('Projects') < palE.g.indexOf('Jobs') && palE.page === 'pj1', palE);
+      palE && palE.g && palE.g.indexOf('Projects') >= 0 && palE.jobs && palE.g.indexOf('Projects') < palE.g.indexOf('Jobs') && /^Richmond Towers/.test(palE.first || '') && palE.before === null && palE.page === 'pj1', palE);
     const palA = await palProj(p, '310 Richmond');
     check(`${vn} G2 search palette also matches the site address`, palA.items && palA.items.some(t => /Richmond Towers/.test(t)), palA);
     await as(p, 'u_super');
