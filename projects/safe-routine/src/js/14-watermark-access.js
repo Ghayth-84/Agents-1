@@ -60,10 +60,13 @@ document.addEventListener("visibilitychange", ()=>{ if (!document.hidden) wmTick
    and a Manager role — there is no Manager role yet.
    SERVER RULE (before the real server): accesslog records are create-only; "at" is set to the server time; byId must equal
    the signed-in user (auth.uid); no update, no delete by anyone in the app; list reads (the Access log screen) and reads of
-   other people's records by the owner (and the manager when shown) only. One exception, needed by the read-first retry
-   (accPut): a non-owner may read ONE record by its id only when the id carries their own user id in the writer place
-   (ax_<day>_<uid>_…, ax_exp_<uid>_…, ax_drop_<uid>_…) AND (resource == null || resource.data.byId == request.auth.uid).
-   Every id this phone makes has that form (axLog, axDrop), so a worker can never test whether someone else opened a page.
+   other people's records by the owner (and the manager, when that role exists and the owner shows it) only. One exception,
+   needed by the read-first retry (accPut): a non-owner may read ONE record by its id only when their own user id is exactly
+   the WRITER segment of the id (ax_<day>_<uid>_<kind>_<target>, ax_exp_<uid>_<random>, ax_drop_<uid>_<line>; not just
+   "the id contains it") AND (resource == null || resource.data.byId == request.auth.uid). The server must parse the id by
+   this fixed format, and must not allow user ids that make the segments ambiguous (e.g. a user id with "_" in it: "u_a"
+   would then match ids of "u_a_b"). Every id this phone makes has that form (axLog, axDrop), so a worker can never test
+   whether someone else opened a page.
    Real login (later): send only the signed-in person's own lines (rec.byId === the signed-in user) and keep the others on
    the phone until that person signs in; otherwise they are refused (byId rule) and dropped (review round 2, finding 5).
    Logging from the phone is a deterrent, not proof: real logging needs the server to hand out customer details and write the
@@ -102,16 +105,39 @@ function axBootDone(){
   AX_BOOTED = true; AX_Q = axQStored();
   if (mode==="live" && AX_Q.some(e=>e.m==="preview")){ AX_Q.forEach(e=>{ if (e.m==="preview") AX_GONE.add(e.id); }); AX_Q = AX_Q.filter(e=>e.m!=="preview"); axQSave(); }
 }
+/* Another tab stored its queue: its new lines are merged in, from the event's own value (a fresh read could already hold
+   this tab's newer copy without them — review round 3, W2). Stored again only when something was added. */
 window.addEventListener("storage", ev=>{
-  if (ev.key!==AX_Q_KEY || AX_Q===null) return;
-  const have = new Set(AX_Q.map(e=>e.id));
-  axQStored().forEach(e=>{ if (!AX_GONE.has(e.id) && !have.has(e.id)){ AX_Q.push(e); have.add(e.id); } });
+  if (ev.key!==AX_Q_KEY || AX_Q===null || !AX_BOOTED) return;
+  let a = [];
+  try{ a = JSON.parse(ev.newValue||"[]"); }catch(e){ a = []; }
+  if (!Array.isArray(a)) return;
+  const have = new Set(AX_Q.map(e=>e.id)); let added = 0;
+  a.filter(axQOk).forEach(e=>{ if (!AX_GONE.has(e.id) && !have.has(e.id)){ AX_Q.push(e); have.add(e.id); added++; } });
+  if (added){ axCap(AX_Q); axQSave(); }
 });
-/* true = the line is in the queue (in memory). Over the cap, the oldest line goes. */
+/* The queue is full (owner decision, round 3): at most AX_Q_MAX log lines; past that the line made FIRST (creation time, not
+   queue order: failed lines move to the end) goes, and a "dropped" record (why "full") takes note of it. At most AX_DROP_MAX
+   "dropped" records wait; past that the first-made one goes with no new record (no loops). Each step removes one line, so
+   this always ends. */
+const AX_DROP_MAX = 50;
+const axMade = e=> Number.isFinite(e.c) ? e.c : (Date.parse(e.rec && e.rec.at) || 0);
+function axCap(q){
+  for (;;){
+    const isDrop = e=> e.rec && e.rec.kind==="dropped", lines = q.filter(e=>!isDrop(e)), drops = q.filter(isDrop);
+    const list = lines.length > AX_Q_MAX ? lines : drops.length > AX_DROP_MAX ? drops : null;
+    if (!list) return;
+    const x = list.reduce((a, b)=> axMade(b) < axMade(a) ? b : a);
+    q.splice(q.indexOf(x), 1); AX_GONE.add(x.id);
+    console.warn("access log queue full: line dropped", x.id);
+    if (!isDrop(x)){ const d = axDropEntry(x, "full"); if (d && !q.some(e=>e.id===d.id)){ q.push(d); AX_DONE.add(d.id); } }
+  }
+}
+/* true = the line is in the queue (in memory). c = the time it was made (for the cap). */
 function axQAdd(id, rec){
   const q = axQ();
-  if (!q.some(e=>e.id===id)) q.push({id, rec, m:mode});
-  while (q.length > AX_Q_MAX) AX_GONE.add(q.shift().id);
+  if (!q.some(e=>e.id===id)) q.push({id, rec, m:mode, c:Date.now()});
+  axCap(q);
   axQSave();
   return q.some(e=>e.id===id);
 }
@@ -145,7 +171,8 @@ function axJob(j, cv){
 function axExport(what, n){ axLog("export", {what, n}, false); }
 /* The kind of a failure: "hard" = refused for good (a real database code: permission-denied, invalid-argument …), counted
    and dropped after 5; "net" = no answer / no signal / a copy from the cache / a temporary code (writeFailKind "network");
-   "other" = refused with no known code (the live host's codes are not known yet): never counted, never dropped. */
+   "other" = refused with no known code (the live host's codes are not known yet): treated like "hard" (owner decision,
+   round 3: tried every 30 s, counted, dropped after 5 with the record). "net" is never counted or dropped. */
 const axFailKind = e=> hardRefused(writeFailKind(e), e) ? "hard" : writeFailKind(e)==="network" ? "net" : "other";
 /* Silent create-only write: read first (an earlier try may have arrived), then set. No toast; LAST_WRITE, NET and the network
    chip are not changed. "ok", or the failure kind ("hard" / "net" / "other"); the line stays queued. */
@@ -157,29 +184,36 @@ async function accPut(id, rec){
   try{ await writeLimit(db.doc(path).set(rec)); return "ok"; }
   catch(e){ console.error("access log write failed", path, e); return axFailKind(e); }
 }
-/* Owner decision (after the review): a line the server refuses for good is dropped after 5 refusals, and a small "dropped"
+/* Owner decision (after the review; round 3: also a line refused with no known reason): a refused line is dropped after 5 refusals, and a small "dropped"
    record (ids only: the dropped line's id, its kind, byId, day, time) is queued so the owner knows a line was lost.
    A "dropped" record that is itself refused 5 times is dropped with no further record (no loops). */
+/* The queue entry of the "dropped" record for line e (why: "refused" | "full"), or null (e is itself a "dropped" record,
+   or the record is already made). */
+function axDropEntry(e, why){
+  if (!e.rec || e.rec.kind==="dropped") return null;
+  const r = e.rec, by = typeof r.byId==="string" ? r.byId : "x";
+  const id = `ax_drop_${by}_${e.id.slice(3)}`;
+  if (!SAFE_ID.test(id) || AX_DONE.has(id)) return null;
+  const rec = {at:now(), day:axDay(), byId:typeof r.byId==="string" ? r.byId : null, by:null, role:null, kind:"dropped", view:null,
+    customerId:null, jobId:null, projectId:null, teamId:null, what:AX_KINDS[r.kind] ? r.kind : null, n:null,
+    lineId:e.id, lineAt:typeof r.at==="string" ? r.at : null, lineDay:typeof r.day==="string" ? r.day : null, why, v:1};
+  return {id, rec, m:e.m, c:Date.now()};
+}
 function axDrop(e){
   axQDel(e.id);
   console.warn(`access log line dropped after ${AX_HARD_MAX} refusals`, e.id);
-  if (!e.rec || e.rec.kind==="dropped") return;
-  const r = e.rec, by = typeof r.byId==="string" ? r.byId : "x";
-  const id = `ax_drop_${by}_${e.id.slice(3)}`;
-  if (!SAFE_ID.test(id) || AX_DONE.has(id)) return;
-  const rec = {at:now(), day:axDay(), byId:typeof r.byId==="string" ? r.byId : null, by:null, role:null, kind:"dropped", view:null,
-    customerId:null, jobId:null, projectId:null, teamId:null, what:AX_KINDS[r.kind] ? r.kind : null, n:null,
-    lineId:e.id, lineAt:typeof r.at==="string" ? r.at : null, lineDay:typeof r.day==="string" ? r.day : null, v:1};
-  if (axQAdd(id, rec)) AX_DONE.add(id);
+  const d = axDropEntry(e, "refused");
+  if (d){ const q = axQ(); q.push(d); AX_DONE.add(d.id); axCap(q); axQSave(); }
 }
 /* Sends the queue one line at a time. force: also before the retry wait is over (a new entry, back online, person switch).
-   - A line refused for good waits AX_RETRY_MS before its next try (e.nt), also in a forced pass: so at most one refusal is
-     counted per line per 30 s and 5 refusals take at least 2 minutes (review round 2, finding 1). A forced pass still sends
-     new lines (and lines that only got no answer) at once.
+   - A refused line ("hard", or "other" = refused with no known reason: owner decision, round 3) waits AX_RETRY_MS before its
+     next try (e.nt), also in a forced pass: so at most one refusal is counted per line per 30 s and 5 refusals take at
+     least 2 minutes (review round 2, finding 1). A forced pass still sends new lines (and lines that only got no answer) at
+     once. A next-try time more than 60 s ahead (the phone clock was moved back) counts as due.
    - A failed line (any kind) goes to the END of the queue: the lines behind it are tried next, now and in the next pass, so
      no line is starved by others that keep failing (review W2; round 2, finding 2).
    - The pass stops early only when the phone goes offline, or when AX_WAIT_MAX lines in a row got no answer ("net": the
-     rest would wait the same). A refusal with no known code does not stop it. */
+     rest would wait the same). A refusal does not stop it. */
 async function axFlush(force){
   if (!AX_BOOTED || AX_RUN || !db || mode==="loading" || isOffline()) return;
   if (!force && Date.now() < AX_NEXT) return;
@@ -189,13 +223,13 @@ async function axFlush(force){
     let failed = false, waits = 0;
     for (let i = 0; i < AX_Q_MAX*2; i++){
       if (isOffline()){ failed = true; break; }
-      const t0 = Date.now();
-      const e = axQ().find(x=>x.m===mode && !tried.has(x.id) && !(x.nt > t0)); if (!e) break;
+      const t0 = Date.now(), due = x=> !(x.nt > t0) || x.nt > t0+2*AX_RETRY_MS;
+      const e = axQ().find(x=>x.m===mode && !tried.has(x.id) && due(x)); if (!e) break;
       tried.add(e.id);
       const r = await accPut(e.id, e.rec);
       if (r==="ok"){ axQDel(e.id); waits = 0; continue; }
       failed = true;
-      if (r==="hard"){
+      if (r==="hard" || r==="other"){
         e.nt = Date.now()+AX_RETRY_MS; /* the next counted try: not before 30 s */
         e.t = (Number.isFinite(e.t) ? e.t : 0)+1;
         console.warn(`access log line refused by the server (${e.t} of ${AX_HARD_MAX})`, e.id);
@@ -271,7 +305,7 @@ function renderAccess(){
     <div><button class="btn ghost sm" id="axClr" type="button">Clear filters</button></div></div>`));
   if (AX_ERR) $("#f", wrap).appendChild(el(`<div class="callout bad" style="margin-bottom:10px">${icon("alert","sm")}<div>Couldn't load the access log. Check the connection and open this screen again.</div></div>`));
   const whatOf = r=>{
-    if (r.kind==="dropped") return `Refused by the server and dropped: ${AX_KINDS[r.what]||"a line"}${r.lineDay ? " from "+r.lineDay : ""}`;
+    if (r.kind==="dropped") return `${r.why==="full" ? "Queue on the phone full, dropped" : "Refused by the server and dropped"}: ${AX_KINDS[r.what]||"a line"}${r.lineDay ? " from "+r.lineDay : ""}`;
     if (r.kind==="export") return `Export: ${AX_WHAT[r.what]||String(r.what||"CSV")}${Number.isFinite(r.n) ? ` (${r.n} rows)` : ""}`;
     const j = r.jobId ? jobById(r.jobId) : null, c = r.customerId ? customerById(r.customerId) : null;
     if (r.kind==="job") return `${j ? j.refNumber : "Job "+(r.jobId||"?")}${c ? " · "+c.name : ""}`;

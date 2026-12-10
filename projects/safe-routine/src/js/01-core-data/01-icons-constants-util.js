@@ -248,10 +248,13 @@ function mapsUrl(addr){ return "https://www.google.com/maps/search/?api=1&query=
 const MAX_TOASTS = 2, MAX_KEEP = 4;
 let TOAST_N = 0, ACTION_START = 0, BUSY_N = 0, ACTION_N = 0;
 const markActionStart = ()=>{ if (!BUSY_N) ACTION_START = TOAST_N; };
-/* kind "info" (e.g. the one-time access-log notice): an information icon and a close button. It never removes other toasts,
-   and other toasts never remove it: it stays its full time unless the person closes it. Its timer waits while the close
-   button has the pointer or the keyboard focus. */
+/* kind "info" (e.g. the one-time access-log notice): an information icon and a close button. Other toasts never remove it:
+   it stays its full time unless the person closes it. Its timer waits while the close button has the pointer or the keyboard
+   focus. When it is added and too many toasts show, it removes only plain success toasts (no error, no action button).
+   Trimming (all kinds) never removes the notice or a toast with an action button (Undo); when only those and errors are
+   left, one more toast is allowed before an error from an earlier action goes (as before). */
 const isInfoToast = x=> x.classList.contains("info");
+const hasToastAction = x=> !!x.querySelector(".toastbtn");
 function toast(msg, kind, ms){
   const info = kind==="info";
   const t = el(`<div class="toast ${kind||""}">${icon(kind==="bad"?"alert":info?"info":"check","sm")}<span>${esc(msg)}</span>${info?`<button type="button" class="toastx" aria-label="Close this notice">${icon("x","sm")}</button>`:""}</div>`);
@@ -271,9 +274,9 @@ function toast(msg, kind, ms){
     const rest = [...box.children].filter(x=>x!==t);
     /* Other success toasts go first; the info notice is never dropped. Only the notice and errors left: one more toast is
        allowed before an error from an earlier action goes (as without the notice). */
-    const ok = rest.filter(x=>!isInfoToast(x)), plain = ok.find(x=>!x.classList.contains("bad"));
+    const ok = rest.filter(x=>!isInfoToast(x)), plain = ok.find(x=>!x.classList.contains("bad") && !hasToastAction(x));
     if (plain){ plain.remove(); continue; }
-    if (info || (rest.length > ok.length && box.children.length <= MAX_TOASTS+1)) break;
+    if (info || (rest.some(x=>isInfoToast(x) || hasToastAction(x)) && box.children.length <= MAX_TOASTS+1)) break;
     const drop = ok.find(x=>!x._keep && (!x._act || (x._at||0) <= ACTION_START || x._val)) || (box.children.length > MAX_KEEP ? ok[0] : null);
     if (!drop) break; drop.remove();
   }
@@ -287,7 +290,7 @@ function infoToastTimer(t, ms){
   const close = ()=>{ clearTimeout(tm); const had = t.contains(document.activeElement); t.remove();
     if (!had) return;
     if (before && before!==document.body && before.isConnected && typeof before.focus==="function") before.focus({preventScroll:true});
-    else { const m = $("#main"); if (m){ if (!m.hasAttribute("tabindex")) m.setAttribute("tabindex", "-1"); m.focus({preventScroll:true}); } } };
+    else { const m = $("#main"); if (m){ if (!m.hasAttribute("tabindex")){ m.setAttribute("tabindex", "-1"); m.addEventListener("blur", ()=>m.removeAttribute("tabindex"), {once:true}); } m.focus({preventScroll:true}); } } };
   const run = ()=>{ clearTimeout(tm); start = Date.now(); tm = setTimeout(close, Math.max(0, left)); };
   const hold = ()=>{ if (held++ === 0){ clearTimeout(tm); left -= Date.now()-start; } };
   const resume = ()=>{ if (held > 0 && --held === 0) run(); };
