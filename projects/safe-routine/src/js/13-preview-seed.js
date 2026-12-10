@@ -4,7 +4,7 @@ function fakePhoto(label, hue){
   return "data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg);
 }
 /* The fixed example job ids (seedPreview). Real jobs get "job…" ids (uid("job")), so these never name a real job. */
-const PV_SEED_JOB_IDS = new Set(["j1","j2","j3","j4","j5","j6","j7","j8","j9","j10","j11","j12","j13"]);
+const PV_SEED_JOB_IDS = new Set(["j1","j2","j3","j4","j5","j6","j7","j8","j9","j10","j11","j12","j13","j14","j15","j17","j18","j19","j20","j21"]);
 async function seedPreview(){
   const at = (days, hours)=> new Date(Date.now()+days*DAY+(hours||0)*3600000).toISOString();
   const todayAt = h=>{ const d = new Date(); d.setHours(h, h%1?30:0, 0, 0); return d.toISOString(); };
@@ -69,6 +69,21 @@ async function seedPreview(){
   jobs.j11 = pjJob("JOB-1011", "Unit 101", {scheduledAt:dayAt(8, 10), residentName:"Hana Okafor (example)", residentPhone:"519-555-0301"});
   jobs.j12 = pjJob("JOB-1012", "Unit 102", {scheduledAt:dayAt(8, 13), residentName:"Victor Lindqvist (example)", residentPhone:"519-555-0302"});
   jobs.j13 = pjJob("JOB-1013", "Unit 201", {scheduledAt:dayAt(9, 10)});
+  /* Projects round P6: example jobs in the example projects pj3–pj6 (pj7, the Solo project, has no jobs — owner decision).
+     Made-up units and residents (519-555-0321…0325). j14 is Chris Doyle's job today at 8:00 (before his j9 at 10:00, so it
+     becomes his "Up next", inside the window: "Call resident"); j15 is outside the window. j17 / j18 are Jordan Cole's, 18–19
+     days ahead (his "Up next" stays j2). j18 is on the Whitmore furnace e2, which has the open red tag hz1. pj5's jobs are closed. */
+  const p6Job = (ref, pid, addr, unit, extra)=> Object.assign({refNumber:ref, customerId:"c3", siteAddress:`${addr}, ${unit}, London, ON`, createdAt:at(-5), technicianId:"u_handy", teamId:"t_maint", priority:"normal", requiredTrade:"carpentry", jobType:"repair", status:"assigned", leakTest:{status:"not_set"},
+    projectId:pid, unitLabel:unit, residentName:null, residentPhone:null}, extra);
+  jobs.j14 = p6Job("JOB-1014", "pj3", "55 Lakeview Dr", "Unit 3B", {scheduledAt:todayAt(8), residentName:"Grace Liu (example)", residentPhone:"519-555-0321"});
+  jobs.j15 = p6Job("JOB-1015", "pj3", "55 Lakeview Dr", "Unit 4A", {scheduledAt:dayAt(4, 9), residentName:"Omar Said (example)", residentPhone:"519-555-0322"});
+  jobs.j17 = p6Job("JOB-1017", "pj3", "55 Lakeview Dr", "Unit 2C", {scheduledAt:dayAt(18, 7), technicianId:"u_tech1", teamId:"t_north", requiredTrade:"hvac", jobType:"maintenance", residentName:"Daniel Osei (example)", residentPhone:"519-555-0323"});
+  jobs.j18 = p6Job("JOB-1018", "pj4", "310 Richmond St", "Mechanical room", {scheduledAt:dayAt(19, 7), createdAt:at(-1, 2), technicianId:"u_tech1", teamId:"t_north", requiredTrade:"hvac", jobType:"inspection", equipmentId:"e2"});
+  jobs.j19 = p6Job("JOB-1019", "pj5", "18 Elm Ct", "Unit 1", {scheduledAt:at(-20), createdAt:at(-22), closedAt:at(-20, 3), status:"completed", residentName:"Mei Tanaka (example)", residentPhone:"519-555-0324",
+    leakTest:{status:"skipped", reason:"No gas work", at:at(-20, 2), by:"Chris Doyle"}, review:{decision:"approved", by:"Dana Whitfield", at:at(-20, 3)}});
+  jobs.j20 = p6Job("JOB-1020", "pj5", "18 Elm Ct", "Unit 2", {scheduledAt:at(-19), createdAt:at(-22), closedAt:at(-19, 3), status:"completed",
+    leakTest:{status:"skipped", reason:"No gas work", at:at(-19, 2), by:"Chris Doyle"}, review:{decision:"approved", by:"Dana Whitfield", at:at(-19, 3)}});
+  jobs.j21 = p6Job("JOB-1021", "pj6", "40 Birch St", "Unit 12", {scheduledAt:dayAt(27, 8), createdAt:at(-6), residentName:"Ali Haddad (example)", residentPhone:"519-555-0325"});
   for (const [id,j] of Object.entries(jobs)) await put("jobs", id, j);
   const add = (p, d)=> db.collection(p).add(d);
   const ev = async (id, list)=>{ for (const e of list) await add(`jobs/${id}/events`, e); };
@@ -84,9 +99,38 @@ async function seedPreview(){
     notes:"Book the boiler room visit with the front desk a week ahead.", teamId:"t_north", createdAt:at(-5), createdBy:"Dana Whitfield", createdById:"u_owner", closedAt:null, closedBy:null, closedById:null});
   await put("projects", "pj2", {name:"Oxford St townhomes (example)", customerId:"c3", siteAddress:"Oxford St E, London, ON", status:"closed", active:true, billing:"job", billingAt:at(-40), billingBy:"Dana Whitfield", billingById:"u_owner",
     notes:"", teamId:"t_elec", createdAt:at(-45), createdBy:"Dana Whitfield", createdById:"u_owner", closedAt:at(-10), closedBy:"Dana Whitfield", closedById:"u_owner"});
+  /* Projects round P6: more example projects (flat records, the field names of 12-projects.js / 12c-project-actions.js).
+     pj3 open (billing per job, changed by the accountant), pj4 no team, reopened by the dispatcher (the owner has not tapped
+     "Seen" yet), pj5 closed, pj6 inactive, pj7 the Solo user's own project (no jobs). The Audit log lines and the owner notice
+     use the same wording as the real actions. */
+  const pjBase = {customerId:"c3", siteAddress:null, status:"open", active:true, billing:"project", billingAt:null, billingBy:null, billingById:null, notes:"", teamId:null,
+    createdAt:at(-10), createdBy:"Dana Whitfield", createdById:"u_owner", closedAt:null, closedBy:null, closedById:null};
+  const pjMore = {
+    pj3:{name:"Lakeview Condos (example)", siteAddress:"55 Lakeview Dr, London, ON", teamId:"t_maint", billing:"job", billingAt:at(-2), billingBy:"Farah Haddad", billingById:"u_acct",
+      notes:"Units are booked through the property office (example).", createdAt:at(-6)},
+    pj4:{name:"Whitmore boiler rooms (example)", siteAddress:"310 Richmond St, London, ON", createdAt:at(-20),
+      reopenedAt:at(-1), reopenedBy:"Marcus Ibe", reopenedById:"u_dispatch", reopenReason:"The board asked for one more boiler check (example).", reopenRole:"dispatcher", reopenSeenAt:null, reopenSeenById:null},
+    pj5:{name:"Elm Court duplexes (example)", siteAddress:"18 Elm Ct, London, ON", teamId:"t_maint", status:"closed", createdAt:at(-25), closedAt:at(-12), closedBy:"Dana Whitfield", closedById:"u_owner"},
+    pj6:{name:"Birch St rowhouses (example)", siteAddress:"40 Birch St, London, ON", teamId:"t_maint", active:false, createdAt:at(-8),
+      inactiveAt:at(-4), inactiveBy:"Marcus Ibe", inactiveById:"u_dispatch", inactiveReason:"Waiting for the condo board's approval (example)."},
+    pj7:{name:"Hyde Park basement suites (example)", customerId:"c4", siteAddress:"27 Hyde Park Rd, London, ON", billing:"job", billingAt:at(-3), billingBy:"Ryan Tate", billingById:"u_solo",
+      createdAt:at(-5), createdBy:"Ryan Tate", createdById:"u_solo"},
+  };
+  for (const [id,p] of Object.entries(pjMore)) await put("projects", id, Object.assign({}, pjBase, p));
+  const pjAudit = (projectId, at0, by, byId, what)=> add("auditlog", {at:at0, by, byId, type:"project", projectId, what});
+  await pjAudit("pj3", at(-2), "Farah Haddad", "u_acct", "Billing changed — Lakeview Condos (example): One invoice for the whole project → One invoice per job.");
+  await pjAudit("pj4", at(-8), "Dana Whitfield", "u_owner", "Project closed — Whitmore boiler rooms (example): open → closed.");
+  await pjAudit("pj4", at(-1), "Marcus Ibe", "u_dispatch", "Project reopened — Whitmore boiler rooms (example): closed → open (by the Dispatcher). Reason: The board asked for one more boiler check (example).");
+  await pjAudit("pj5", at(-12), "Dana Whitfield", "u_owner", "Project closed — Elm Court duplexes (example): open → closed.");
+  await pjAudit("pj6", at(-4), "Marcus Ibe", "u_dispatch", "Project made inactive — Birch St rowhouses (example): active → inactive. Reason: Waiting for the condo board's approval (example).");
+  await pjAudit("pj7", at(-3), "Ryan Tate", "u_solo", "Billing changed — Hyde Park basement suites (example): One invoice for the whole project → One invoice per job.");
+  /* The owner's notice after the dispatcher's reopen (the same fields as notifyOnce "pjro_…" writes; no project name). */
+  await put("notifications", "pjro_seed1", {message:"A project was reopened by a dispatcher. Open it to see which one and why.", at:at(-1), readBy:[], fromId:"u_dispatch", toRole:"owner", projectId:"pj4", kind:"pjro", level:"none"});
   await add("jobs/j9/notes", {text:"Kitchen cabinet install. Cabinets delivered to the garage. Customer home after 9.", by:"Marcus Ibe", byId:"u_dispatch", at:at(-1)});
   await add("jobs/j10/notes", {text:"Kitchen faucet leaking at the base — replace the faucet.", by:"Marcus Ibe", byId:"u_dispatch", at:at(-1)});
-  for (const id of ["j3","j5","j6","j7","j8","j9","j10","j11","j12","j13"]) await ev(id, [{type:"created", at:jobs[id].createdAt, by:"Marcus Ibe"}]);
+  for (const id of ["j3","j5","j6","j7","j8","j9","j10","j11","j12","j13","j14","j15","j17","j18","j21"]) await ev(id, [{type:"created", at:jobs[id].createdAt, by:"Marcus Ibe"}]);
+  for (const id of ["j19","j20"]){ const d = id==="j19" ? -20 : -19;
+    await ev(id, [{type:"created", at:jobs[id].createdAt, by:"Marcus Ibe"},{type:"status", status:"en_route", at:at(d,-0.5), by:"Chris Doyle"},{type:"status", status:"working", at:at(d,0.2), by:"Chris Doyle"},{type:"status", status:"completion_review", at:at(d,2), by:"Chris Doyle"},{type:"status", status:"completed", note:"Approved and closed", at:at(d,3), by:"Dana Whitfield"}]); }
   await add("jobs/j1/notes", {text:"Annual maintenance. Cleaned flame sensor, replaced filter, combustion within spec.", by:"Jordan Cole", byId:"u_tech1", at:at(-14,-1.5)});
   await add("jobs/j1/media", {url:fakePhoto("Furnace — after", 210), category:"After", by:"Jordan Cole", byId:"u_tech1", at:at(-14,-1.4)});
   await add("jobs/j2/notes", {text:"Customer wants the outdoor unit on the east side, away from the bedroom window.", by:"Marcus Ibe", byId:"u_dispatch", at:at(-2)});

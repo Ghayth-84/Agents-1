@@ -106,12 +106,13 @@ const useTx = p => safe(p, () => { window.__txN = 0; db.runTransaction = async f
       await safe(p, () => { S.view.jobId = null; go('dashboard'); }); await W(p, 400);
       await safe(p, () => document.querySelector('#nxOpen').click()); await W(p, 300);
       const un1 = await safe(p, () => S.view.jobId);
-      await upd(p, 'j5', { technicianId: 'u_tech2' }); await upd(p, 'j10', { technicianId: 'u_tech2' });
+      // P6 example data: Jordan Cole also has the project jobs j17 / j18 (18-19 days ahead) — moved away too, so j2 is alone.
+      await upd(p, 'j5', { technicianId: 'u_tech2' }); await upd(p, 'j10', { technicianId: 'u_tech2' }); await upd(p, 'j17', { technicianId: 'u_tech2' }); await upd(p, 'j18', { technicianId: 'u_tech2' });
       await safe(p, () => { S.view.jobId = null; go('dashboard'); }); await W(p, 400);
       const un2 = await safe(p, () => ({ adv: document.querySelector('#nxAdv')?.textContent.trim() || '', meta: document.querySelector('.upnext .nxmeta')?.textContent || '' }));
       await p.click('#nxAdv'); await W(p, 900);
       const d7 = await jobDoc(p, 'j2');
-      await upd(p, 'j5', { technicianId: 'u_tech1' }); await upd(p, 'j10', { technicianId: 'u_tech1' });
+      await upd(p, 'j5', { technicianId: 'u_tech1' }); await upd(p, 'j10', { technicianId: 'u_tech1' }); await upd(p, 'j17', { technicianId: 'u_tech1' }); await upd(p, 'j18', { technicianId: 'u_tech1' });
       check(vn + ' E11 Up next: a job paused today comes after the other job of the day (JOB-1005); alone it is shown with "Resume", which resumes it', un1 === 'j5' && un2.adv === 'Resume' && /Paused/.test(un2.meta) && d7.paused === null, { un1, un2, p: d7.paused });
       // P6 — CHANGED in PZ3 (ROADMAP "Claude's choices after fix round PZ2": a technician with no valid gas licence for the job is
       // treated like a G3, which replaces the P6 exception): the Pause button is shown disabled with the reason, no form opens.

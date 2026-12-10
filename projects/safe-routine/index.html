@@ -3972,7 +3972,7 @@ async function eachLimit(list, n, fn){
 /* Command palette */
 function openPalette(){
   const ov = el(`<div class="overlay"><div class="palette" role="dialog" aria-label="Search">
-    <div class="pin">${icon("search")}<input id="palIn" placeholder="Search jobs, customers, equipment, screens…" autocomplete="off"><kbd class="tiny faint">Esc</kbd></div>
+    <div class="pin">${icon("search")}<input id="palIn" placeholder="${projSeeRole()?"Search jobs, projects, customers, equipment, screens…":"Search jobs, customers, equipment, screens…"}" autocomplete="off"><kbd class="tiny faint">Esc</kbd></div>
     <div class="res" id="palRes"></div></div></div>`);
   ov.addEventListener("click", e=>{ if (e.target===ov) closeOverlay(); });
   clearOverlays(); $("#overlays").appendChild(ov);
@@ -3982,8 +3982,8 @@ function openPalette(){
     const match = (...vals)=> !q || vals.filter(Boolean).some(v=>String(v).toLowerCase().includes(q));
     navFor(S.role).forEach(([k,label,ic])=>{ if (match(label)) items.push({g:"Screens", ic, t:label, s:"", go:()=>go(k)}); });
     /* Privacy P1: match and show only what custView lets this person see (initials / street for a technician). */
-    /* Projects P5 (OQ3): a technician's job rows also show (and match) the project NAME — never the unit label or resident data. */
-    const pjN = j=> custFullRole() ? "" : projNameOf(j);
+    /* Projects P5 (OQ3) / P6: job rows also show (and match) the project NAME (every role since P6) — never the unit label or resident data. */
+    const pjN = j=> projNameOf(j);
     visibleJobs().filter(j=>{ const cv = custView(j); return match(j.refNumber, cv.name, cv.address, userById(j.technicianId)?.name, j.jobType, pjN(j)); }).slice(0,8)
       .forEach(j=> items.push({g:"Jobs", ic:isClosed(j)?"archive":"wrench", t:`${j.refNumber} · ${custView(j).name}`, s:`${jobStatusText(j)} · ${fmtDay(j.scheduledAt)}${pjN(j)?" · "+pjN(j):""}`, go:()=>openJob(j.id)}));
     if ((!isField() || isSolo()) && S.role!=="accountant") S.customers.filter(c=>match(c.name, c.address, c.phone)).slice(0,6)
@@ -4020,12 +4020,13 @@ const jobPill = j=> statusPill(j.status)+pausePill(j);
 const jobStatusText = j=> (STATUS[j.status]?.label||j.status)+(isPaused(j)?" · Paused":"");
 function prioPill(p){ return `<span class="pill nodot ${PRIO_C[p]||"slate"}">${esc(cap(p))}</span>`; }
 function kpi(label, num, ic, foot, alert){ return `<div class="card kpi ${alert?"alert":""}"><div class="lbl">${icon(ic,"sm")} ${esc(label)}</div><div class="num">${esc(num)}</div>${foot?`<div class="foot">${esc(foot)}</div>`:""}</div>`; }
+/* P6 (owner): the Dispatch board / By day cards and the List table (the office's job lists) show "· project name" (projListTag). */
 function jobCard(j){
   const cv = custView(j), t = userById(j.technicianId), n = jobUnseen(j.id);
   const hz = openHazards(h=>h.jobId===j.id || (j.equipmentId && h.equipmentId===j.equipmentId)).length;
   const card = el(`<div class="jobcard prio-${esc(j.priority)}" tabindex="0" role="button">
     <div class="t1"><span class="ref">${esc(j.refNumber)}</span><span class="row">${n?`<span class="count" title="New activity">${n} new</span>`:""}${jobPill(j)}</span></div>
-    <div><div class="cust">${esc(cv.name||"No customer")}</div><div class="addr">${icon("pin","sm")}<span>${esc(cv.address)} · ${esc(cap(j.jobType))}</span></div></div>
+    <div><div class="cust">${esc(cv.name||"No customer")}${projListTag(j)}</div><div class="addr">${icon("pin","sm")}<span>${esc(cv.address)} · ${esc(cap(j.jobType))}</span></div></div>
     <div class="row wrap">${j.canceled?`<span class="pill bad">Canceled</span>`:""}${["high","emergency"].includes(j.priority)?prioPill(j.priority):""}${isLate(j)?`<span class="pill bad">Late</span>`:""}${hz?`<span class="pill bad">${icon("tag","sm")} Red tag</span>`:""}${techNoTssaPill(j)}${creqPill(j)}</div>
     <div class="t3"><span class="row small dim">${icon("clock","sm")} ${esc(fmtDate(j.scheduledAt))}</span><span class="row small">${t?avatar(t,"sm")+`<span class="dim">${esc(firstName(t.name))}</span>`:`<span class="pill warn">Unassigned</span>`}</span></div>
   </div>`);
@@ -4041,7 +4042,7 @@ function jobTable(list, emptyMsg){
   if (!list.length) return el(`<div class="card">${emptyState("wrench", emptyMsg||"No jobs.")}</div>`);
   const t = el(`<div class="card pad0"><div class="tablewrap"><table><thead><tr><th>Ref</th><th>When</th><th>Customer</th><th>Technician</th><th>Type</th><th>Status</th></tr></thead><tbody></tbody></table></div></div>`);
   list.forEach(j=>{
-    const tr = el(`<tr class="click"><td class="mono">${esc(j.refNumber)}</td><td>${esc(fmtDate(j.scheduledAt))}</td><td>${esc(custView(j).name||"—")}</td><td>${esc(userById(j.technicianId)?.name||"Unassigned")}${jobTechNoTssa(j)?" "+techNoTssaPill(j):""}${creqPill(j)?" "+creqPill(j):""}</td><td>${esc(cap(j.jobType))}</td><td>${jobPill(j)}</td></tr>`);
+    const tr = el(`<tr class="click"><td class="mono">${esc(j.refNumber)}</td><td>${esc(fmtDate(j.scheduledAt))}</td><td>${esc(custView(j).name||"—")}${projListTag(j)}</td><td>${esc(userById(j.technicianId)?.name||"Unassigned")}${jobTechNoTssa(j)?" "+techNoTssaPill(j):""}${creqPill(j)?" "+creqPill(j):""}</td><td>${esc(cap(j.jobType))}</td><td>${jobPill(j)}</td></tr>`);
     tr.addEventListener("click", ()=>openJob(j.id)); $("tbody", t).appendChild(tr);
   });
   return t;
@@ -4147,7 +4148,8 @@ function renderHome(){
     const next = mine.find(j=>j.status!=="completion_review" && !isPaused(j)) || mine.find(isPaused);
     if (next){
       /* Projects P5 (OQ4): on a project job the paying customer's call is hidden (custView); inside the window the card calls
-         the resident instead (resView). Outside the window: no call button. */
+         the resident instead (resView). Outside the window: no call button. P6 (owner): "· project name" on the card (never the
+         unit label or resident data). */
       const cv = custView(next), rv = resView(next);
       const adv = soloCanFinish(next) ? "Finish & close" : can.advance(next) ? STATUS[next.status].next : canResume(next) ? "Resume" : "";
       const advNo = !adv && ocxAdvBlocked(next);
@@ -4155,7 +4157,7 @@ function renderHome(){
       const nj = el(`<div class="upnext compact${calm?" nopulse":""}">
         <div class="row" style="gap:8px;min-width:0"><span class="upnext-tag">${icon("nav","sm")} Up next</span><span class="nxmeta">${esc(fmtDate(next.scheduledAt))} · ${esc(jobStatusText(next))}</span>${next.canceled?`<span class="pill bad">Canceled</span>`:""}</div>
         <div class="nxname">${esc(cv.name||next.refNumber||"")}</div>
-        <div class="nxaddr">${esc(cv.address)}${next.jobType?" · "+esc(cap(next.jobType)):""}</div>${cv.why?`<div class="hint" data-custwhy>${esc(cv.why)}</div>`:""}
+        <div class="nxaddr">${esc(cv.address)}${next.jobType?" · "+esc(cap(next.jobType)):""}${next.projectId?`<span data-nxproj> · ${esc(projNameOf(next))}</span>`:""}</div>${cv.why?`<div class="hint" data-custwhy>${esc(cv.why)}</div>`:""}
         <div class="nxact"><button class="btn primary lg" id="nxOpen">Open<span class="nxjob"> job</span> ${icon("chev","sm")}</button><span data-nxadvno></span>${adv?`<button class="btn go lg" id="nxAdv" ${soloCanFinish(next)||isPaused(next)?"data-online":""}>${esc(adv)}</button>`:""}
           ${cv.canNav?`<a class="roundbtn" href="${esc(cv.navUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Navigate">${icon("nav")}</a>`:""}
           ${cv.canCall?`<a class="roundbtn" href="${esc(cv.tel)}" aria-label="${esc(cv.phone?"Call "+cv.phone:"Call customer")}">${icon("phone")}</a>`:""}
@@ -4259,15 +4261,15 @@ function renderJobsList(){
   /* Pause build: a paused job stays in "Today" for its technician until it is resumed ("continue next day"). */
   const pick = {today:j=>!isClosed(j) && (todayJob(j) || isLate(j) || isPaused(j)), open:j=>!isClosed(j), closed:isClosed, all:()=>true};
   const wrap = el(`<div class="lpage"><div class="pagehead"><div><h1>${isField()?"My jobs":"Jobs"}</h1><div class="sub">${isField() && f==="today" ? "My day: today's visits in time order. Go = navigate." : "Today and open jobs first."}</div></div>${can.createJob()?`<button class="btn primary" id="nj">${icon("plus","sm")} New job</button>`:""}</div>
-    <input class="in lsearch" id="q" data-nodraft="1" placeholder="Search customer, address, ref…" value="${esc(S.ui.jobsQ||"")}" aria-label="Search jobs">
+    <input class="in lsearch" id="q" data-nodraft="1" placeholder="Search customer, address, ref, project…" value="${esc(S.ui.jobsQ||"")}" aria-label="Search jobs">
     <div class="seg lchips">${[["today","Today"],["open","Open"],["closed","Closed"],["all","All"]].map(([k,l])=>`<button data-f="${k}" class="${f===k?"active":""}">${l} <span class="faint">${base.filter(pick[k]).length}</span></button>`).join("")}</div>
     <div id="list"></div></div>`);
   $("#nj", wrap)?.addEventListener("click", ()=>openJobForm());
   $$("[data-f]", wrap).forEach(b=>b.addEventListener("click", ()=>{ S.ui.jobsF = b.dataset.f; render(); }));
   const draw = ()=>{
-    /* Projects P5 (OQ3): a technician also finds his job by the project NAME (like the palette); never by unit label / resident. */
+    /* Projects P5 (OQ3) / P6 (owner): everyone also finds a job by the project NAME (like the palette); never by unit label / resident. */
     const q = String(S.ui.jobsQ||"").trim().toLowerCase();
-    const list = base.filter(pick[f]).filter(j=>!q || (cv=>[j.refNumber, cv.name, cv.address, j.jobType, custFullRole() ? "" : projNameOf(j)])(custView(j)).filter(Boolean).some(v=>String(v).toLowerCase().includes(q)))
+    const list = base.filter(pick[f]).filter(j=>!q || (cv=>[j.refNumber, cv.name, cv.address, j.jobType, projNameOf(j)])(custView(j)).filter(Boolean).some(v=>String(v).toLowerCase().includes(q)))
       .sort((a,b)=> (isClosed(a)-isClosed(b)) || (todayJob(b)-todayJob(a)) || (isClosed(a) ? byTimeDesc(a,b) : byTime(a,b)));
     const box = $("#list", wrap); box.innerHTML = "";
     if (!list.length){ box.appendChild(el(`<div class="card">${emptyState("calendar", f==="today"?"No jobs today.":"No jobs match.")}</div>`)); return; }
@@ -9560,7 +9562,7 @@ function renderArchive(){
   const techs = [...new Set(base.map(j=>j.technicianId).filter(Boolean))];
   const more = !!(f.from || f.to || f.tech);
   const wrap = el(`<div class="lpage"><div class="pagehead"><div><h1>${own?"My archive":"Archive"}</h1><div class="sub">Closed jobs, newest first. Read-only and private to the trade team.</div></div><button class="btn" id="csv">${icon("download","sm")} Export CSV</button></div>
-    <input class="in lsearch" id="q" data-nodraft="1" value="${esc(f.q)}" placeholder="Search ref, customer, address" aria-label="Search the archive">
+    <input class="in lsearch" id="q" data-nodraft="1" value="${esc(f.q)}" placeholder="Search ref, customer, address, project" aria-label="Search the archive">
     <div class="seg lchips"><button data-t="" class="${!f.type?"active":""}">All types</button>${JOB_TYPES.map(t=>`<button data-t="${t}" class="${f.type===t?"active":""}">${cap(t)}</button>`).join("")}</div>
     <details class="lmore" ${more?"open":""}><summary>More filters${more?" (on)":""}</summary><div class="grid g3" style="align-items:end;margin-top:8px">
       <div class="field"><label>From</label><input type="date" id="from" data-nodraft="1" value="${esc(f.from)}"></div>
@@ -9585,7 +9587,8 @@ function renderArchive(){
   const draw = ()=>{
     const q = f.q.trim().toLowerCase();
     current = base.filter(j=>{
-      if (q && !(cv=>[j.refNumber, cv.name, cv.address])(custView(j)).filter(Boolean).some(v=>String(v).toLowerCase().includes(q))) return false;
+      /* P6: also the project NAME (every role; never the unit label or resident data). */
+      if (q && !(cv=>[j.refNumber, cv.name, cv.address, projNameOf(j)])(custView(j)).filter(Boolean).some(v=>String(v).toLowerCase().includes(q))) return false;
       if (f.tech && j.technicianId!==f.tech) return false;
       if (f.type && j.jobType!==f.type) return false;
       const d = ts(j.scheduledAt);
@@ -13080,7 +13083,7 @@ function calTrayEl(){
   const trl = $(".trl", t);
   if (!list.length) trl.appendChild(el(`<div class="hint" style="padding:4px">None.</div>`));
   list.forEach(j=>{ const v = calView(j);
-    trl.appendChild(el(`<div class="ctray${CAL_PENDING.has(j.id)?" pending":""}" tabindex="0" role="button" data-id="${esc(j.id)}" ${calCanDrag(j)?"data-drag":""} aria-label="${esc(`${j.refNumber}, unassigned, ${fmtDate(v.scheduledAt)}. Open to assign.`)}"><b>${esc(j.refNumber)}</b><span>${esc(fmtDate(v.scheduledAt))} · ${durOf(v)} min</span><span>${pathBadge(j)} ${esc(custView(j).name)}${gasLicRules(j)?" · needs "+esc(needOf(j)):""}</span></div>`)); });
+    trl.appendChild(el(`<div class="ctray${CAL_PENDING.has(j.id)?" pending":""}" tabindex="0" role="button" data-id="${esc(j.id)}" ${calCanDrag(j)?"data-drag":""} aria-label="${esc(`${j.refNumber}, unassigned, ${fmtDate(v.scheduledAt)}. Open to assign.`)}"><b>${esc(j.refNumber)}</b><span>${esc(fmtDate(v.scheduledAt))} · ${durOf(v)} min</span><span>${pathBadge(j)} ${esc(custView(j).name)}${projListTag(j)}${gasLicRules(j)?" · needs "+esc(needOf(j)):""}</span></div>`)); });
   return t;
 }
 function calEvEl(it, place){
@@ -13090,8 +13093,8 @@ function calEvEl(it, place){
   const flagWhy = [miss?g3SupIssue(v):"", hz?"open red tag":"", jobTechNoTssa(v)?ASSIGN_NO_TSSA.toLowerCase():""].filter(Boolean).join(", ");
   const st = calJobC(j), pend = CAL_PENDING.has(j.id);
   const end = endIso(v.scheduledAt, durOf(v));
-  /* Projects P5 (OQ3): the project name is in the aria-label too (a technician only), so screen readers get it; escaped below. */
-  const label = `${j.refNumber}, ${pathLabel(jobPath(j))} path, ${fmtTime(v.scheduledAt)} to ${fmtTime(end)}, ${calJobLabel(j)}, ${cv.name||"no customer"}${custFullRole()||!j.projectId?"":", project "+projNameOf(j)}, ${it.sup ? "supervised job (can't be moved), technician "+(t?.name||"not named") : (t?.name||"unassigned")}${isPaused(j)?", paused":""}${flagWhy?", "+flagWhy:""}${pend?", saving":""}`;
+  /* Projects P5 (OQ3) / P6: the project name is in the aria-label too (every role since P6), so screen readers get it; escaped below. */
+  const label = `${j.refNumber}, ${pathLabel(jobPath(j))} path, ${fmtTime(v.scheduledAt)} to ${fmtTime(end)}, ${calJobLabel(j)}, ${cv.name||"no customer"}${!j.projectId?"":", project "+projNameOf(j)}, ${it.sup ? "supervised job (can't be moved), technician "+(t?.name||"not named") : (t?.name||"unassigned")}${isPaused(j)?", paused":""}${flagWhy?", "+flagWhy:""}${pend?", saving":""}`;
   const style = place ? `top:${place.top}px;height:${place.h}px;left:calc(${place.left}% + 2px);width:calc(${place.w}% - 4px);` : "";
   return el(`<div class="cev${it.sup?" sup":""}${isClosed(j)?" closed":""}${flagWhy?" flag":""}${pend?" pending":""}" data-id="${esc(j.id)}" ${drag?"data-drag":""} ${it.sup?"data-sup":""} tabindex="0" role="button" aria-label="${esc(label)}" title="${esc(label)}" style="--c:var(--${st});${style}">
     <span class="cevh"><b>${esc(j.refNumber)}${pathBadge(j)}</b>${calStDot(j)}</span><span>${esc(fmtTime(v.scheduledAt))}–${esc(fmtTime(end))}${isPaused(j)?" · Paused":""}</span><span>${esc(cv.name)}${projListTag(j)}</span>${jobTechNoTssa(v)?`<span data-technotssa style="color:var(--bad);font-weight:650">No TSSA no. — reassign</span>`:""}${it.sup?`<span>Supervising ${esc(t?.name||"")}</span>`:gasLicRules(j)&&v.supervisorId?`<span>Sup.: ${esc(firstName(userById(v.supervisorId)?.name))}</span>`:""}
@@ -13731,7 +13734,8 @@ setInterval(()=>{ const pph = calPph(), m = minOfDay(new Date()); $$(".cgnow").f
    P5 = what a technician sees of a project job (owner decisions OQ1-OQ9, ROADMAP "P5 decisions"): no menu item, no project page;
    on the job page a "Project: name" chip (projJobHeadHtml, below; "Part of a project" when the project record is not loaded — OQ6)
    and, only inside the customer window, the unit label, the resident's initials and "Call resident" (resView, 01-core-data/04);
-   in the lists (Today, My jobs, calendar, search) the project NAME only (projListTag), never the unit label or resident data.
+   in the lists (Today, My jobs, calendar, search) the project NAME only (projListTag), never the unit label or resident data
+   (P6: the office lists show the project name too).
    The paying customer's phone is never shown to them on a project job (custView pjHide). The office job page shows the full
    block (unit, full resident name, phone) and the chip opens the project page; the accountant sees no resident data (OQ5). */
 const PROJ_BILLING = {project:"One invoice for the whole project", job:"One invoice per job"};
@@ -13878,7 +13882,7 @@ function renderProjectPage(id){
       <div class="card"><div class="card-h"><h3>Project</h3>${projStatusPill(p)}</div><div class="stack tight" data-projinfo>
         ${row("Paying customer", esc(cust?.name||"Customer not found"))}
         ${row("Site address", p.siteAddress ? esc(p.siteAddress) : `<span class="faint">Not given</span>`)}
-        ${row("Billing", `<span data-billv>${esc(PROJ_BILLING[p.billing]||PROJ_BILLING.project)}</span><div class="hint">Only the owner or the accountant can change this (Solo: on their own projects).</div>`)}
+        ${row("Billing", `<span data-billv>${esc(PROJ_BILLING[p.billing]||PROJ_BILLING.project)}</span>${can.billProject(p) ? "" : `<div class="hint">Only the owner or the accountant can change this (Solo: on their own projects).</div>`}`)}
         ${isSolo() && !p.teamId ? "" : row("Team", team ? esc(team) : `<span class="faint">No team</span>`)}
         ${row("Notes (office only)", p.notes ? `<span style="white-space:pre-wrap">${esc(p.notes)}</span>` : `<span class="faint">None</span>`)}
         ${row("Created", esc((p.createdBy||"?")+" · "+fmtDate(p.createdAt)))}
@@ -13895,7 +13899,7 @@ function renderProjectPage(id){
   const jb = $("[data-projjobs]", wrap);
   if (!pjobs.length) jb.appendChild(el(`<div>${emptyState("wrench", c.outside ? "No jobs of this project in your teams." : addJob ? "No jobs in this project yet. Use “Add job” to add one." : "No jobs in this project yet.")}</div>`));
   /* The office page only (technicians never open it): the unit label is shown under each job row. */
-  else jb.appendChild(listRows(pjobs, j=>{ const r = jobRow(j); r.dataset.pjob = j.id; if (j.unitLabel) $(".ltx", r)?.appendChild(el(`<span class="faint" data-unitlabel>${esc(j.unitLabel)}</span>`)); return r; }));
+  else jb.appendChild(listRows(pjobs, j=>{ const r = jobRow(j); r.dataset.pjob = j.id; $("[data-projname]", r)?.remove(); if (j.unitLabel) $(".ltx", r)?.appendChild(el(`<span class="faint" data-unitlabel>${esc(j.unitLabel)}</span>`)); return r; }));
   /* P4: close / reopen / inactive / billing buttons, the owner's reopen mark, "Move…" on each job row (12c-project-actions.js). */
   projP4Decorate(wrap, p);
   return wrap;
@@ -13909,10 +13913,11 @@ function projNameOf(j){
   const n = String(projectById(j.projectId)?.name||"").trim();
   return n || "Part of a project";
 }
-/* OQ3 (owner): the project NAME in a technician's list rows (Today, My jobs, calendar, search). Office / Solo / accountant lists
-   are unchanged. Never the unit label or resident data in a list. */
+/* OQ3 (owner): the project NAME in a technician's list rows (Today, My jobs, calendar, search). P6 (owner, Dec 2026): the office
+   lists, Solo and the accountant show it too (Jobs, Archive, the calendar boxes / list / Unassigned tray). Never the unit label or
+   resident data in a list. The project page's own job list leaves it out (renderProjectPage: it is that project's name). */
 function projListTag(j){
-  if (custFullRole() || !j || !j.projectId) return "";
+  if (!j || !j.projectId) return "";
   return `<span class="faint" data-projname> · ${esc(projNameOf(j))}</span>`;
 }
 /* The job page header block of a project job: the "Project: name" chip (a button that opens the project page for a person who
@@ -14510,7 +14515,7 @@ function openUnitsForm(pid){
     /* Joint re-review W2: the mode changed since the form was drawn ("Finish" ↔ "Try again"): redraw it in the new mode and
        write nothing — the person presses again after reading it. "Finish" never writes a unit. */
     if (nn!==noNew){ noNew = nn; drawStatus();
-      toast(nn ? `This project is ${puNoNewWhy(p0)} now, so no new units can be added — nothing was saved. Press “Finish” to save the follow-up steps of the units already sent, or “Forget it”.`
+      toast(nn ? `This project is ${puNoNewWhy(p0)} now, so no new units can be added — nothing was saved. Press “Finish” to save the follow-up steps of the units already sent, or press “Forget it” to remove the unfinished save from this phone.`
         : "This project is open again — nothing was saved. Check the units and press “Try again”.", "bad");
       return; }
     if (!frozen){
@@ -15063,7 +15068,7 @@ function fakePhoto(label, hue){
   return "data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg);
 }
 /* The fixed example job ids (seedPreview). Real jobs get "job…" ids (uid("job")), so these never name a real job. */
-const PV_SEED_JOB_IDS = new Set(["j1","j2","j3","j4","j5","j6","j7","j8","j9","j10","j11","j12","j13"]);
+const PV_SEED_JOB_IDS = new Set(["j1","j2","j3","j4","j5","j6","j7","j8","j9","j10","j11","j12","j13","j14","j15","j17","j18","j19","j20","j21"]);
 async function seedPreview(){
   const at = (days, hours)=> new Date(Date.now()+days*DAY+(hours||0)*3600000).toISOString();
   const todayAt = h=>{ const d = new Date(); d.setHours(h, h%1?30:0, 0, 0); return d.toISOString(); };
@@ -15128,6 +15133,21 @@ async function seedPreview(){
   jobs.j11 = pjJob("JOB-1011", "Unit 101", {scheduledAt:dayAt(8, 10), residentName:"Hana Okafor (example)", residentPhone:"519-555-0301"});
   jobs.j12 = pjJob("JOB-1012", "Unit 102", {scheduledAt:dayAt(8, 13), residentName:"Victor Lindqvist (example)", residentPhone:"519-555-0302"});
   jobs.j13 = pjJob("JOB-1013", "Unit 201", {scheduledAt:dayAt(9, 10)});
+  /* Projects round P6: example jobs in the example projects pj3–pj6 (pj7, the Solo project, has no jobs — owner decision).
+     Made-up units and residents (519-555-0321…0325). j14 is Chris Doyle's job today at 8:00 (before his j9 at 10:00, so it
+     becomes his "Up next", inside the window: "Call resident"); j15 is outside the window. j17 / j18 are Jordan Cole's, 18–19
+     days ahead (his "Up next" stays j2). j18 is on the Whitmore furnace e2, which has the open red tag hz1. pj5's jobs are closed. */
+  const p6Job = (ref, pid, addr, unit, extra)=> Object.assign({refNumber:ref, customerId:"c3", siteAddress:`${addr}, ${unit}, London, ON`, createdAt:at(-5), technicianId:"u_handy", teamId:"t_maint", priority:"normal", requiredTrade:"carpentry", jobType:"repair", status:"assigned", leakTest:{status:"not_set"},
+    projectId:pid, unitLabel:unit, residentName:null, residentPhone:null}, extra);
+  jobs.j14 = p6Job("JOB-1014", "pj3", "55 Lakeview Dr", "Unit 3B", {scheduledAt:todayAt(8), residentName:"Grace Liu (example)", residentPhone:"519-555-0321"});
+  jobs.j15 = p6Job("JOB-1015", "pj3", "55 Lakeview Dr", "Unit 4A", {scheduledAt:dayAt(4, 9), residentName:"Omar Said (example)", residentPhone:"519-555-0322"});
+  jobs.j17 = p6Job("JOB-1017", "pj3", "55 Lakeview Dr", "Unit 2C", {scheduledAt:dayAt(18, 7), technicianId:"u_tech1", teamId:"t_north", requiredTrade:"hvac", jobType:"maintenance", residentName:"Daniel Osei (example)", residentPhone:"519-555-0323"});
+  jobs.j18 = p6Job("JOB-1018", "pj4", "310 Richmond St", "Mechanical room", {scheduledAt:dayAt(19, 7), createdAt:at(-1, 2), technicianId:"u_tech1", teamId:"t_north", requiredTrade:"hvac", jobType:"inspection", equipmentId:"e2"});
+  jobs.j19 = p6Job("JOB-1019", "pj5", "18 Elm Ct", "Unit 1", {scheduledAt:at(-20), createdAt:at(-22), closedAt:at(-20, 3), status:"completed", residentName:"Mei Tanaka (example)", residentPhone:"519-555-0324",
+    leakTest:{status:"skipped", reason:"No gas work", at:at(-20, 2), by:"Chris Doyle"}, review:{decision:"approved", by:"Dana Whitfield", at:at(-20, 3)}});
+  jobs.j20 = p6Job("JOB-1020", "pj5", "18 Elm Ct", "Unit 2", {scheduledAt:at(-19), createdAt:at(-22), closedAt:at(-19, 3), status:"completed",
+    leakTest:{status:"skipped", reason:"No gas work", at:at(-19, 2), by:"Chris Doyle"}, review:{decision:"approved", by:"Dana Whitfield", at:at(-19, 3)}});
+  jobs.j21 = p6Job("JOB-1021", "pj6", "40 Birch St", "Unit 12", {scheduledAt:dayAt(27, 8), createdAt:at(-6), residentName:"Ali Haddad (example)", residentPhone:"519-555-0325"});
   for (const [id,j] of Object.entries(jobs)) await put("jobs", id, j);
   const add = (p, d)=> db.collection(p).add(d);
   const ev = async (id, list)=>{ for (const e of list) await add(`jobs/${id}/events`, e); };
@@ -15143,9 +15163,38 @@ async function seedPreview(){
     notes:"Book the boiler room visit with the front desk a week ahead.", teamId:"t_north", createdAt:at(-5), createdBy:"Dana Whitfield", createdById:"u_owner", closedAt:null, closedBy:null, closedById:null});
   await put("projects", "pj2", {name:"Oxford St townhomes (example)", customerId:"c3", siteAddress:"Oxford St E, London, ON", status:"closed", active:true, billing:"job", billingAt:at(-40), billingBy:"Dana Whitfield", billingById:"u_owner",
     notes:"", teamId:"t_elec", createdAt:at(-45), createdBy:"Dana Whitfield", createdById:"u_owner", closedAt:at(-10), closedBy:"Dana Whitfield", closedById:"u_owner"});
+  /* Projects round P6: more example projects (flat records, the field names of 12-projects.js / 12c-project-actions.js).
+     pj3 open (billing per job, changed by the accountant), pj4 no team, reopened by the dispatcher (the owner has not tapped
+     "Seen" yet), pj5 closed, pj6 inactive, pj7 the Solo user's own project (no jobs). The Audit log lines and the owner notice
+     use the same wording as the real actions. */
+  const pjBase = {customerId:"c3", siteAddress:null, status:"open", active:true, billing:"project", billingAt:null, billingBy:null, billingById:null, notes:"", teamId:null,
+    createdAt:at(-10), createdBy:"Dana Whitfield", createdById:"u_owner", closedAt:null, closedBy:null, closedById:null};
+  const pjMore = {
+    pj3:{name:"Lakeview Condos (example)", siteAddress:"55 Lakeview Dr, London, ON", teamId:"t_maint", billing:"job", billingAt:at(-2), billingBy:"Farah Haddad", billingById:"u_acct",
+      notes:"Units are booked through the property office (example).", createdAt:at(-6)},
+    pj4:{name:"Whitmore boiler rooms (example)", siteAddress:"310 Richmond St, London, ON", createdAt:at(-20),
+      reopenedAt:at(-1), reopenedBy:"Marcus Ibe", reopenedById:"u_dispatch", reopenReason:"The board asked for one more boiler check (example).", reopenRole:"dispatcher", reopenSeenAt:null, reopenSeenById:null},
+    pj5:{name:"Elm Court duplexes (example)", siteAddress:"18 Elm Ct, London, ON", teamId:"t_maint", status:"closed", createdAt:at(-25), closedAt:at(-12), closedBy:"Dana Whitfield", closedById:"u_owner"},
+    pj6:{name:"Birch St rowhouses (example)", siteAddress:"40 Birch St, London, ON", teamId:"t_maint", active:false, createdAt:at(-8),
+      inactiveAt:at(-4), inactiveBy:"Marcus Ibe", inactiveById:"u_dispatch", inactiveReason:"Waiting for the condo board's approval (example)."},
+    pj7:{name:"Hyde Park basement suites (example)", customerId:"c4", siteAddress:"27 Hyde Park Rd, London, ON", billing:"job", billingAt:at(-3), billingBy:"Ryan Tate", billingById:"u_solo",
+      createdAt:at(-5), createdBy:"Ryan Tate", createdById:"u_solo"},
+  };
+  for (const [id,p] of Object.entries(pjMore)) await put("projects", id, Object.assign({}, pjBase, p));
+  const pjAudit = (projectId, at0, by, byId, what)=> add("auditlog", {at:at0, by, byId, type:"project", projectId, what});
+  await pjAudit("pj3", at(-2), "Farah Haddad", "u_acct", "Billing changed — Lakeview Condos (example): One invoice for the whole project → One invoice per job.");
+  await pjAudit("pj4", at(-8), "Dana Whitfield", "u_owner", "Project closed — Whitmore boiler rooms (example): open → closed.");
+  await pjAudit("pj4", at(-1), "Marcus Ibe", "u_dispatch", "Project reopened — Whitmore boiler rooms (example): closed → open (by the Dispatcher). Reason: The board asked for one more boiler check (example).");
+  await pjAudit("pj5", at(-12), "Dana Whitfield", "u_owner", "Project closed — Elm Court duplexes (example): open → closed.");
+  await pjAudit("pj6", at(-4), "Marcus Ibe", "u_dispatch", "Project made inactive — Birch St rowhouses (example): active → inactive. Reason: Waiting for the condo board's approval (example).");
+  await pjAudit("pj7", at(-3), "Ryan Tate", "u_solo", "Billing changed — Hyde Park basement suites (example): One invoice for the whole project → One invoice per job.");
+  /* The owner's notice after the dispatcher's reopen (the same fields as notifyOnce "pjro_…" writes; no project name). */
+  await put("notifications", "pjro_seed1", {message:"A project was reopened by a dispatcher. Open it to see which one and why.", at:at(-1), readBy:[], fromId:"u_dispatch", toRole:"owner", projectId:"pj4", kind:"pjro", level:"none"});
   await add("jobs/j9/notes", {text:"Kitchen cabinet install. Cabinets delivered to the garage. Customer home after 9.", by:"Marcus Ibe", byId:"u_dispatch", at:at(-1)});
   await add("jobs/j10/notes", {text:"Kitchen faucet leaking at the base — replace the faucet.", by:"Marcus Ibe", byId:"u_dispatch", at:at(-1)});
-  for (const id of ["j3","j5","j6","j7","j8","j9","j10","j11","j12","j13"]) await ev(id, [{type:"created", at:jobs[id].createdAt, by:"Marcus Ibe"}]);
+  for (const id of ["j3","j5","j6","j7","j8","j9","j10","j11","j12","j13","j14","j15","j17","j18","j21"]) await ev(id, [{type:"created", at:jobs[id].createdAt, by:"Marcus Ibe"}]);
+  for (const id of ["j19","j20"]){ const d = id==="j19" ? -20 : -19;
+    await ev(id, [{type:"created", at:jobs[id].createdAt, by:"Marcus Ibe"},{type:"status", status:"en_route", at:at(d,-0.5), by:"Chris Doyle"},{type:"status", status:"working", at:at(d,0.2), by:"Chris Doyle"},{type:"status", status:"completion_review", at:at(d,2), by:"Chris Doyle"},{type:"status", status:"completed", note:"Approved and closed", at:at(d,3), by:"Dana Whitfield"}]); }
   await add("jobs/j1/notes", {text:"Annual maintenance. Cleaned flame sensor, replaced filter, combustion within spec.", by:"Jordan Cole", byId:"u_tech1", at:at(-14,-1.5)});
   await add("jobs/j1/media", {url:fakePhoto("Furnace — after", 210), category:"After", by:"Jordan Cole", byId:"u_tech1", at:at(-14,-1.4)});
   await add("jobs/j2/notes", {text:"Customer wants the outdoor unit on the east side, away from the bedroom window.", by:"Marcus Ibe", byId:"u_dispatch", at:at(-2)});

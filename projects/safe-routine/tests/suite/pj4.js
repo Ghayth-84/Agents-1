@@ -162,8 +162,9 @@ const ftext = (p, sel) => safe(p, s => (document.querySelector('#overlays ' + s)
     const d4 = await safe(p, () => myNotifs().filter(n => n.kind === 'pjro' || /reopened/.test(n.message)).length);
     check(`${vn} D4 technician: does not get the reopen notice`, d4 === 0, d4);
     await as(p, 'u_owner'); await safe(p, () => { S.ui.projF = 'all'; openProject(null); }); await W(p, 300);
-    const d5 = await safe(p, () => ({ row: !!document.querySelector('#main [data-proj="pB"] [data-pjromarkrow]'), other: !!document.querySelector('#main [data-proj="pj1"] [data-pjromarkrow]'), n: myNotifs().filter(n => n.kind === 'pjro').length }));
-    check(`${vn} D5 owner: the Projects list marks the project "Reopened by a dispatcher — not seen"; the owner has the notice`, d5.row && !d5.other && d5.n === 1, d5);
+    const d5 = await safe(p, () => ({ row: !!document.querySelector('#main [data-proj="pB"] [data-pjromarkrow]'), other: !!document.querySelector('#main [data-proj="pj1"] [data-pjromarkrow]'), n: myNotifs().filter(n => n.kind === 'pjro' && n.projectId === 'pB').length, seed: myNotifs().filter(n => n.kind === 'pjro' && n.projectId !== 'pB').map(n => n.id).join() }));
+    // P6: the example data has its own reopen notice (pjro_seed1, example project pj4); this test's reopen adds one for pB.
+    check(`${vn} D5 owner: the Projects list marks the project "Reopened by a dispatcher — not seen"; the owner has the notice (one for pB, besides the example notice pjro_seed1)`, d5.row && !d5.other && d5.n === 1 && d5.seed === 'pjro_seed1', d5);
     await safe(p, () => { openNotifications(); const n = myNotifs().find(x => x.kind === 'pjro'); openNotice(n); }); await W(p, 400);
     const d6 = await safe(p, () => ({ pg: document.querySelector('#main [data-projpage]')?.dataset.projpage, mark: document.querySelector('#main [data-pjromark]')?.textContent.replace(/\s+/g, ' ') }));
     check(`${vn} D6 opening the notice opens the project page; the mark shows who and the reason, with "Seen"`, d6.pg === 'pB' && /Reopened by a dispatcher \(Marcus Ibe\)/.test(d6.mark) && /Two more units were ordered/.test(d6.mark) && /Seen/.test(d6.mark), d6);

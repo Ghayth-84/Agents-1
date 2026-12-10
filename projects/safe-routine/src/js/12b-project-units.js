@@ -449,7 +449,7 @@ function openUnitsForm(pid){
     /* Joint re-review W2: the mode changed since the form was drawn ("Finish" ↔ "Try again"): redraw it in the new mode and
        write nothing — the person presses again after reading it. "Finish" never writes a unit. */
     if (nn!==noNew){ noNew = nn; drawStatus();
-      toast(nn ? `This project is ${puNoNewWhy(p0)} now, so no new units can be added — nothing was saved. Press “Finish” to save the follow-up steps of the units already sent, or “Forget it”.`
+      toast(nn ? `This project is ${puNoNewWhy(p0)} now, so no new units can be added — nothing was saved. Press “Finish” to save the follow-up steps of the units already sent, or press “Forget it” to remove the unfinished save from this phone.`
         : "This project is open again — nothing was saved. Check the units and press “Try again”.", "bad");
       return; }
     if (!frozen){

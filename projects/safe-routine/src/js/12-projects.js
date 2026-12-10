@@ -13,7 +13,8 @@
    P5 = what a technician sees of a project job (owner decisions OQ1-OQ9, ROADMAP "P5 decisions"): no menu item, no project page;
    on the job page a "Project: name" chip (projJobHeadHtml, below; "Part of a project" when the project record is not loaded — OQ6)
    and, only inside the customer window, the unit label, the resident's initials and "Call resident" (resView, 01-core-data/04);
-   in the lists (Today, My jobs, calendar, search) the project NAME only (projListTag), never the unit label or resident data.
+   in the lists (Today, My jobs, calendar, search) the project NAME only (projListTag), never the unit label or resident data
+   (P6: the office lists show the project name too).
    The paying customer's phone is never shown to them on a project job (custView pjHide). The office job page shows the full
    block (unit, full resident name, phone) and the chip opens the project page; the accountant sees no resident data (OQ5). */
 const PROJ_BILLING = {project:"One invoice for the whole project", job:"One invoice per job"};
@@ -160,7 +161,7 @@ function renderProjectPage(id){
       <div class="card"><div class="card-h"><h3>Project</h3>${projStatusPill(p)}</div><div class="stack tight" data-projinfo>
         ${row("Paying customer", esc(cust?.name||"Customer not found"))}
         ${row("Site address", p.siteAddress ? esc(p.siteAddress) : `<span class="faint">Not given</span>`)}
-        ${row("Billing", `<span data-billv>${esc(PROJ_BILLING[p.billing]||PROJ_BILLING.project)}</span><div class="hint">Only the owner or the accountant can change this (Solo: on their own projects).</div>`)}
+        ${row("Billing", `<span data-billv>${esc(PROJ_BILLING[p.billing]||PROJ_BILLING.project)}</span>${can.billProject(p) ? "" : `<div class="hint">Only the owner or the accountant can change this (Solo: on their own projects).</div>`}`)}
         ${isSolo() && !p.teamId ? "" : row("Team", team ? esc(team) : `<span class="faint">No team</span>`)}
         ${row("Notes (office only)", p.notes ? `<span style="white-space:pre-wrap">${esc(p.notes)}</span>` : `<span class="faint">None</span>`)}
         ${row("Created", esc((p.createdBy||"?")+" · "+fmtDate(p.createdAt)))}
@@ -177,7 +178,7 @@ function renderProjectPage(id){
   const jb = $("[data-projjobs]", wrap);
   if (!pjobs.length) jb.appendChild(el(`<div>${emptyState("wrench", c.outside ? "No jobs of this project in your teams." : addJob ? "No jobs in this project yet. Use “Add job” to add one." : "No jobs in this project yet.")}</div>`));
   /* The office page only (technicians never open it): the unit label is shown under each job row. */
-  else jb.appendChild(listRows(pjobs, j=>{ const r = jobRow(j); r.dataset.pjob = j.id; if (j.unitLabel) $(".ltx", r)?.appendChild(el(`<span class="faint" data-unitlabel>${esc(j.unitLabel)}</span>`)); return r; }));
+  else jb.appendChild(listRows(pjobs, j=>{ const r = jobRow(j); r.dataset.pjob = j.id; $("[data-projname]", r)?.remove(); if (j.unitLabel) $(".ltx", r)?.appendChild(el(`<span class="faint" data-unitlabel>${esc(j.unitLabel)}</span>`)); return r; }));
   /* P4: close / reopen / inactive / billing buttons, the owner's reopen mark, "Move…" on each job row (12c-project-actions.js). */
   projP4Decorate(wrap, p);
   return wrap;
@@ -191,10 +192,11 @@ function projNameOf(j){
   const n = String(projectById(j.projectId)?.name||"").trim();
   return n || "Part of a project";
 }
-/* OQ3 (owner): the project NAME in a technician's list rows (Today, My jobs, calendar, search). Office / Solo / accountant lists
-   are unchanged. Never the unit label or resident data in a list. */
+/* OQ3 (owner): the project NAME in a technician's list rows (Today, My jobs, calendar, search). P6 (owner, Dec 2026): the office
+   lists, Solo and the accountant show it too (Jobs, Archive, the calendar boxes / list / Unassigned tray). Never the unit label or
+   resident data in a list. The project page's own job list leaves it out (renderProjectPage: it is that project's name). */
 function projListTag(j){
-  if (custFullRole() || !j || !j.projectId) return "";
+  if (!j || !j.projectId) return "";
   return `<span class="faint" data-projname> · ${esc(projNameOf(j))}</span>`;
 }
 /* The job page header block of a project job: the "Project: name" chip (a button that opens the project page for a person who

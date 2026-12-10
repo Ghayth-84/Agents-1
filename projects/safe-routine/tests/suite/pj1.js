@@ -63,27 +63,30 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     // ======================= B. List (owner): filters, search, rows =======================
     await as(p, 'u_owner'); await safe(p, () => go('projects')); await W(p, 300);
     const c0 = await chips(p); const r0 = await rows(p);
-    check(`${vn} B1 owner list: default filter Open; chip counts Open 1 / Closed 1 / Inactive 0 / All 2`, c0 === 'open:1*,closed:1,inactive:0,all:2', c0);
+    // P6: example projects pj3-pj7 (open pj3, pj4, pj7; closed pj5; inactive pj6).
+    check(`${vn} B1 owner list: default filter Open; chip counts Open 4 / Closed 2 / Inactive 1 / All 7 (P6 example data)`, c0 === 'open:4*,closed:2,inactive:1,all:7', c0);
     // P1 review: office roles see the FULL site address in the list (as on the project page). Technicians never see projects.
     // P2: the example project pj1 has 3 example jobs (j11-j13, all open).
-    check(`${vn} B2 Open shows the open example project: name, paying customer, full site address, "3 open" (P2 example jobs)`,
-      r0.length === 1 && r0[0].id === 'pj1' && /Richmond Towers \(example\)/.test(r0[0].t) && /Whitmore Property Group/.test(r0[0].t) && /310 Richmond St, London, ON/.test(r0[0].t) && /3 open/.test(r0[0].t) && r0[0].pills.join() === 'open', r0);
+    const r0p = Array.isArray(r0) ? r0.find(r => r.id === 'pj1') : null;
+    check(`${vn} B2 Open shows the open example projects (P6: pj1, pj3, pj4, pj7); pj1: name, paying customer, full site address, "3 open" (P2 example jobs)`,
+      r0.length === 4 && r0.map(r => r.id).sort().join() === 'pj1,pj3,pj4,pj7' && r0p && /Richmond Towers \(example\)/.test(r0p.t) && /Whitmore Property Group/.test(r0p.t) && /310 Richmond St, London, ON/.test(r0p.t) && /3 open/.test(r0p.t) && r0p.pills.join() === 'open', r0);
     await chip(p, 'closed'); const r1 = await rows(p);
     await chip(p, 'all'); const r2 = await rows(p);
     await chip(p, 'inactive'); const r3 = await rows(p); const e3 = await safe(p, () => document.querySelector('#main [data-projempty]')?.textContent.trim());
-    check(`${vn} B3 Closed: the closed project with a "Closed" pill and its full site address (street name kept); All: both; Inactive: empty message`,
-      r1.length === 1 && r1[0].id === 'pj2' && /Closed/.test(r1[0].t) && /Oxford St E, London, ON/.test(r1[0].t) && r2.map(r => r.id).sort().join() === 'pj1,pj2' && r3.length === 0 && /No projects match/.test(e3 || ''), { r1, r2, r3, e3 });
+    const r1p = Array.isArray(r1) ? r1.find(r => r.id === 'pj2') : null;
+    check(`${vn} B3 Closed: the closed projects (pj2, pj5 — P6) with a "Closed" pill and pj2's full site address (street name kept); All: all 7; Inactive: only pj6 with an "Inactive" pill`,
+      r1.length === 2 && r1.map(r => r.id).sort().join() === 'pj2,pj5' && r1p && /Closed/.test(r1p.t) && /Oxford St E, London, ON/.test(r1p.t) && r2.map(r => r.id).sort().join() === 'pj1,pj2,pj3,pj4,pj5,pj6,pj7' && r3.length === 1 && r3[0].id === 'pj6' && /Inactive/.test(r3[0].t) && !e3, { r1, r2, r3, e3 });
     await chip(p, 'all'); await search(p, 'oxford'); const s1 = await rows(p);
     await search(p, 'whitmore'); const s2 = await rows(p);
     await search(p, 'zzzz'); const s3 = await rows(p);
     await search(p, '');
-    check(`${vn} B4 search by project name, customer name; no match = empty`, s1.length === 1 && s1[0].id === 'pj2' && s2.length === 2 && s3.length === 0, { s1, s2, s3 });
+    check(`${vn} B4 search by project name, customer name (P6: Whitmore pays for pj1-pj6); no match = empty`, s1.length === 1 && s1[0].id === 'pj2' && s2.length === 6 && !s2.some(r => r.id === 'pj7') && s3.length === 0, { s1, s2, s3 });
     const lay = await noHScroll(p);
     check(`${vn} B5 list: no horizontal scroll`, lay.ok, lay);
     await chip(p, 'open');
     // ======================= C. Count pills (computed from j.projectId; P2: the 3 example jobs of pj1 are open) =======================
     const cnt = await safe(p, () => {
-      const seed = S.projects.map(x => projCounts(x));
+      const seed = ['pj1', 'pj2'].map(i => projCounts(projectById(i)));
       const base = { customerId: 'c3', siteAddress: '310 Richmond St, London, ON', requiredTrade: 'hvac', jobType: 'repair', priority: 'normal', scheduledAt: new Date().toISOString(), leakTest: { status: 'not_set' }, projectId: 'pj1' };
       const add = [
         Object.assign({}, base, { id: 'tpj_a', refNumber: 'JOB-9001', status: 'completed', technicianId: 'u_tech1' }),
@@ -97,12 +100,12 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
       const own = projCounts(projectById('pj1')); render();
       const pills = [...document.querySelectorAll('#main [data-proj="pj1"] [data-pc]')].map(x => x.dataset.pc + '=' + x.textContent.trim() + (x.classList.contains('bad') ? '(red)' : ''));
       setUser('u_super', true); const sup = projCounts(projectById('pj1')); go('projects');
-      return { seed, own, pills, sup };
+      return { seed, own, pills, sup, n: S.projects.length };
     });
     await W(p, 300);
     cnt.supPills = await safe(p, () => [...document.querySelectorAll('#main [data-proj="pj1"] [data-pc]')].map(x => x.dataset.pc));
     await safe(p, () => { S.jobs = S.jobs.filter(j => !/^tpj_/.test(j.id)); setUser('u_owner', true); }); await W(p, 200);
-    const seedOk = Array.isArray(cnt.seed) && cnt.seed.length === 2 && cnt.seed[0].total === 3 && cnt.seed[0].open === 3 && cnt.seed[0].outside === 0 && cnt.seed[0].done + cnt.seed[0].canceled + cnt.seed[0].redtag + cnt.seed[0].paused + cnt.seed[0].unsafe === 0
+    const seedOk = Array.isArray(cnt.seed) && cnt.seed.length === 2 && cnt.n === 7 && cnt.seed[0].total === 3 && cnt.seed[0].open === 3 && cnt.seed[0].outside === 0 && cnt.seed[0].done + cnt.seed[0].canceled + cnt.seed[0].redtag + cnt.seed[0].paused + cnt.seed[0].unsafe === 0
       && cnt.seed[1].total === 0 && cnt.seed[1].outside === 0 && cnt.seed[1].done + cnt.seed[1].open + cnt.seed[1].canceled + cnt.seed[1].redtag + cnt.seed[1].paused + cnt.seed[1].unsafe === 0;
     check(`${vn} C1 seed projects: pj1 = 3 open example jobs (P2), pj2 = every count 0`, seedOk, cnt.seed);
     check(`${vn} C2 owner counts (6 test jobs + 3 example jobs): done 1, open 7, canceled 1, red tag 1, paused 1, left unsafe 2 (paused unsafe + cancel left unsafe)`,
@@ -149,7 +152,7 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     await safe(p, async () => { await loadAll(); render(); }); await W(p, 200);
     await safe(p, () => go('projects')); await W(p, 200);
     const r4 = await rows(p); const c4 = await chips(p);
-    check(`${vn} D8 read again from the database (loadAll): the new project is in the Open list (Open 2)`, r4.some(r => r.id === d.id && /Maple Court condos/.test(r.t) && /Nadia Ferreira/.test(r.t)) && /^open:2\*/.test(c4), { r4, c4 });
+    check(`${vn} D8 read again from the database (loadAll): the new project is in the Open list (Open 5 with the P6 example projects)`, r4.some(r => r.id === d.id && /Maple Court condos/.test(r.t) && /Nadia Ferreira/.test(r.t)) && /^open:5\*/.test(c4), { r4, c4 });
     await safe(p, () => goBack()); await W(p, 100);
     // retry-safe: a second Save of the SAME form (after a failed / unknown first try) uses the same id
     const rt = await safe(p, async () => {
@@ -200,13 +203,14 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     // P2 (owner decision): the "Retry test" project has NO team (made by the owner) — it follows the company rule "Who sees
     // unassigned jobs" (default: owner + team dispatchers / Team Leaders), so this Team Leader (manages North crew) sees it too.
     const retryId = (await allProj(p)).find(x => x.name === 'Retry test')?.id;
-    check(`${vn} F1 Team Leader: sees projects of the teams they manage (pj1 + the new North project) and the no-team project (unassigned rule), not pj2 (Electrical crew); direct open of pj2 shows the list`,
-      sv.map(r => r.id).sort().join() === [d.id, 'pj1', retryId].sort().join() && sv2.page === false && sv2.list === true, { sv, sv2 });
+    // P6 example data: pj3 (Maintenance crew) is seen through its North crew job JOB-1017; pj4 has no team (unassigned rule).
+    check(`${vn} F1 Team Leader: sees projects of the teams they manage (pj1 + the new North project), the no-team projects (unassigned rule: Retry test, pj4) and pj3 (one job in their team), not pj2 (Electrical crew), pj5, pj6; direct open of pj2 shows the list`,
+      sv.map(r => r.id).sort().join() === [d.id, 'pj1', retryId, 'pj3', 'pj4'].sort().join() && sv2.page === false && sv2.list === true, { sv, sv2 });
     // sv3.team is the NEW project form (projectForm() with no project): "No team" is still offered on create (H1 checks Edit).
     check(`${vn} F2 Team Leader: may edit pj1 (own team); team choices = own teams only`, sv3.ed && sv3.team === ',t_north', sv3);
     await as(p, 'u_dispatch'); await safe(p, () => go('projects')); await W(p, 200); await chip(p, 'all');
     const dv = await rows(p);
-    check(`${vn} F3 dispatcher (manages all three teams): sees all three team projects and the no-team project`, dv.map(r => r.id).sort().join() === [d.id, 'pj1', 'pj2', retryId].sort().join(), dv);
+    check(`${vn} F3 dispatcher (manages all three teams): sees all the team projects and the no-team projects (P6: pj3-pj6 too), not the Solo project pj7`, dv.map(r => r.id).sort().join() === [d.id, 'pj1', 'pj2', 'pj3', 'pj4', 'pj5', 'pj6', retryId].sort().join(), dv);
     // negative: the dispatcher no longer manages the Electrical crew → pj2 (Electrical crew, no jobs, made by the owner) is hidden
     let dvN, dpN;
     try {
@@ -220,10 +224,10 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     await safe(p, () => openProject('pj1')); await W(p, 200);
     const ap = await safe(p, () => { const w = document.querySelector('#main [data-projpage]'); return w && { ed: !!w.querySelector('#edProj'), notes: /Notes/.test(w.textContent) || /boiler room/.test(w.textContent) }; });
     const allN = (await allProj(p)).length;
-    check(`${vn} F4 accountant: read-only list of all projects, no "New project", no Edit, sees the office notes (owner, Dec 2026)`, av.length === allN && allN === 4 && !aAdd && ap && !ap.ed && ap.notes, { av: av.length, aAdd, ap });
+    check(`${vn} F4 accountant: read-only list of all projects, no "New project", no Edit, sees the office notes (owner, Dec 2026)`, av.length === allN && allN === 9 && !aAdd && ap && !ap.ed && ap.notes, { av: av.length, aAdd, ap });
     await as(p, 'u_solo'); await safe(p, () => go('projects')); await W(p, 200); await chip(p, 'all');
-    const so0 = await safe(p, () => ({ rows: document.querySelectorAll('#main [data-proj]').length, empty: document.querySelector('#main [data-projempty]')?.textContent.trim() }));
-    check(`${vn} F5 Solo: no projects of others; empty message`, so0.rows === 0 && /No projects yet/.test(so0.empty || ''), so0);
+    const so0 = await safe(p, () => ({ rows: document.querySelectorAll('#main [data-proj]').length, ids: [...document.querySelectorAll('#main [data-proj]')].map(r => r.dataset.proj).join(), empty: document.querySelector('#main [data-projempty]')?.textContent.trim() }));
+    check(`${vn} F5 Solo: no projects of others — only the own example project pj7 (P6)`, so0.rows === 1 && so0.ids === 'pj7' && !so0.empty, so0);
     await p.click('#addProj'); await W(p, 300);
     const soTeam = await safe(p, () => !!document.querySelector('#overlays select[name=team]'));
     await p.fill('#pjName', 'Solo block'); await p.selectOption('#pjCust', 'c4'); await p.click('#overlays [data-projform] button.primary'); await W(p, 800);
@@ -238,7 +242,8 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     const pal = await safe(p, () => { openPalette(); const i = document.querySelector('#palIn');
       const g0 = [...document.querySelectorAll('#palRes .grp')].map(x => x.textContent);
       i.value = 'Richmond'; i.dispatchEvent(new Event('input'));
-      const g = [...document.querySelectorAll('#palRes .grp')].map(x => x.textContent), it = [...document.querySelectorAll('#palRes .it')].find(x => /Richmond Towers/.test(x.textContent));
+      // P6: office job rows in the palette show the project name too — pick the item in the "Projects" group.
+      let grp = ''; const g = [...document.querySelectorAll('#palRes .grp')].map(x => x.textContent), it = [...document.querySelectorAll('#palRes > *')].find(x => { if (x.classList.contains('grp')) { grp = x.textContent; return false; } return grp === 'Projects' && /Richmond Towers/.test(x.textContent); });
       if (it) it.click(); return { g0, g, hit: !!it, page: document.querySelector('#main [data-projpage]')?.dataset.projpage }; });
     check(`${vn} G1 search palette (office): typing finds the project and opens its page; nothing extra with an empty search`, pal.g.includes('Projects') && pal.hit && pal.page === 'pj1' && !pal.g0.includes('Projects'), pal);
     const palA = await palProj(p, '310 Richmond');

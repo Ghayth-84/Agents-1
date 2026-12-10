@@ -349,7 +349,7 @@ function renderArchive(){
   const techs = [...new Set(base.map(j=>j.technicianId).filter(Boolean))];
   const more = !!(f.from || f.to || f.tech);
   const wrap = el(`<div class="lpage"><div class="pagehead"><div><h1>${own?"My archive":"Archive"}</h1><div class="sub">Closed jobs, newest first. Read-only and private to the trade team.</div></div><button class="btn" id="csv">${icon("download","sm")} Export CSV</button></div>
-    <input class="in lsearch" id="q" data-nodraft="1" value="${esc(f.q)}" placeholder="Search ref, customer, address" aria-label="Search the archive">
+    <input class="in lsearch" id="q" data-nodraft="1" value="${esc(f.q)}" placeholder="Search ref, customer, address, project" aria-label="Search the archive">
     <div class="seg lchips"><button data-t="" class="${!f.type?"active":""}">All types</button>${JOB_TYPES.map(t=>`<button data-t="${t}" class="${f.type===t?"active":""}">${cap(t)}</button>`).join("")}</div>
     <details class="lmore" ${more?"open":""}><summary>More filters${more?" (on)":""}</summary><div class="grid g3" style="align-items:end;margin-top:8px">
       <div class="field"><label>From</label><input type="date" id="from" data-nodraft="1" value="${esc(f.from)}"></div>
@@ -374,7 +374,8 @@ function renderArchive(){
   const draw = ()=>{
     const q = f.q.trim().toLowerCase();
     current = base.filter(j=>{
-      if (q && !(cv=>[j.refNumber, cv.name, cv.address])(custView(j)).filter(Boolean).some(v=>String(v).toLowerCase().includes(q))) return false;
+      /* P6: also the project NAME (every role; never the unit label or resident data). */
+      if (q && !(cv=>[j.refNumber, cv.name, cv.address, projNameOf(j)])(custView(j)).filter(Boolean).some(v=>String(v).toLowerCase().includes(q))) return false;
       if (f.tech && j.technicianId!==f.tech) return false;
       if (f.type && j.jobType!==f.type) return false;
       const d = ts(j.scheduledAt);

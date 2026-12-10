@@ -686,7 +686,7 @@ async function eachLimit(list, n, fn){
 /* Command palette */
 function openPalette(){
   const ov = el(`<div class="overlay"><div class="palette" role="dialog" aria-label="Search">
-    <div class="pin">${icon("search")}<input id="palIn" placeholder="Search jobs, customers, equipment, screens…" autocomplete="off"><kbd class="tiny faint">Esc</kbd></div>
+    <div class="pin">${icon("search")}<input id="palIn" placeholder="${projSeeRole()?"Search jobs, projects, customers, equipment, screens…":"Search jobs, customers, equipment, screens…"}" autocomplete="off"><kbd class="tiny faint">Esc</kbd></div>
     <div class="res" id="palRes"></div></div></div>`);
   ov.addEventListener("click", e=>{ if (e.target===ov) closeOverlay(); });
   clearOverlays(); $("#overlays").appendChild(ov);
@@ -696,8 +696,8 @@ function openPalette(){
     const match = (...vals)=> !q || vals.filter(Boolean).some(v=>String(v).toLowerCase().includes(q));
     navFor(S.role).forEach(([k,label,ic])=>{ if (match(label)) items.push({g:"Screens", ic, t:label, s:"", go:()=>go(k)}); });
     /* Privacy P1: match and show only what custView lets this person see (initials / street for a technician). */
-    /* Projects P5 (OQ3): a technician's job rows also show (and match) the project NAME — never the unit label or resident data. */
-    const pjN = j=> custFullRole() ? "" : projNameOf(j);
+    /* Projects P5 (OQ3) / P6: job rows also show (and match) the project NAME (every role since P6) — never the unit label or resident data. */
+    const pjN = j=> projNameOf(j);
     visibleJobs().filter(j=>{ const cv = custView(j); return match(j.refNumber, cv.name, cv.address, userById(j.technicianId)?.name, j.jobType, pjN(j)); }).slice(0,8)
       .forEach(j=> items.push({g:"Jobs", ic:isClosed(j)?"archive":"wrench", t:`${j.refNumber} · ${custView(j).name}`, s:`${jobStatusText(j)} · ${fmtDay(j.scheduledAt)}${pjN(j)?" · "+pjN(j):""}`, go:()=>openJob(j.id)}));
     if ((!isField() || isSolo()) && S.role!=="accountant") S.customers.filter(c=>match(c.name, c.address, c.phone)).slice(0,6)
@@ -734,12 +734,13 @@ const jobPill = j=> statusPill(j.status)+pausePill(j);
 const jobStatusText = j=> (STATUS[j.status]?.label||j.status)+(isPaused(j)?" · Paused":"");
 function prioPill(p){ return `<span class="pill nodot ${PRIO_C[p]||"slate"}">${esc(cap(p))}</span>`; }
 function kpi(label, num, ic, foot, alert){ return `<div class="card kpi ${alert?"alert":""}"><div class="lbl">${icon(ic,"sm")} ${esc(label)}</div><div class="num">${esc(num)}</div>${foot?`<div class="foot">${esc(foot)}</div>`:""}</div>`; }
+/* P6 (owner): the Dispatch board / By day cards and the List table (the office's job lists) show "· project name" (projListTag). */
 function jobCard(j){
   const cv = custView(j), t = userById(j.technicianId), n = jobUnseen(j.id);
   const hz = openHazards(h=>h.jobId===j.id || (j.equipmentId && h.equipmentId===j.equipmentId)).length;
   const card = el(`<div class="jobcard prio-${esc(j.priority)}" tabindex="0" role="button">
     <div class="t1"><span class="ref">${esc(j.refNumber)}</span><span class="row">${n?`<span class="count" title="New activity">${n} new</span>`:""}${jobPill(j)}</span></div>
-    <div><div class="cust">${esc(cv.name||"No customer")}</div><div class="addr">${icon("pin","sm")}<span>${esc(cv.address)} · ${esc(cap(j.jobType))}</span></div></div>
+    <div><div class="cust">${esc(cv.name||"No customer")}${projListTag(j)}</div><div class="addr">${icon("pin","sm")}<span>${esc(cv.address)} · ${esc(cap(j.jobType))}</span></div></div>
     <div class="row wrap">${j.canceled?`<span class="pill bad">Canceled</span>`:""}${["high","emergency"].includes(j.priority)?prioPill(j.priority):""}${isLate(j)?`<span class="pill bad">Late</span>`:""}${hz?`<span class="pill bad">${icon("tag","sm")} Red tag</span>`:""}${techNoTssaPill(j)}${creqPill(j)}</div>
     <div class="t3"><span class="row small dim">${icon("clock","sm")} ${esc(fmtDate(j.scheduledAt))}</span><span class="row small">${t?avatar(t,"sm")+`<span class="dim">${esc(firstName(t.name))}</span>`:`<span class="pill warn">Unassigned</span>`}</span></div>
   </div>`);
@@ -755,7 +756,7 @@ function jobTable(list, emptyMsg){
   if (!list.length) return el(`<div class="card">${emptyState("wrench", emptyMsg||"No jobs.")}</div>`);
   const t = el(`<div class="card pad0"><div class="tablewrap"><table><thead><tr><th>Ref</th><th>When</th><th>Customer</th><th>Technician</th><th>Type</th><th>Status</th></tr></thead><tbody></tbody></table></div></div>`);
   list.forEach(j=>{
-    const tr = el(`<tr class="click"><td class="mono">${esc(j.refNumber)}</td><td>${esc(fmtDate(j.scheduledAt))}</td><td>${esc(custView(j).name||"—")}</td><td>${esc(userById(j.technicianId)?.name||"Unassigned")}${jobTechNoTssa(j)?" "+techNoTssaPill(j):""}${creqPill(j)?" "+creqPill(j):""}</td><td>${esc(cap(j.jobType))}</td><td>${jobPill(j)}</td></tr>`);
+    const tr = el(`<tr class="click"><td class="mono">${esc(j.refNumber)}</td><td>${esc(fmtDate(j.scheduledAt))}</td><td>${esc(custView(j).name||"—")}${projListTag(j)}</td><td>${esc(userById(j.technicianId)?.name||"Unassigned")}${jobTechNoTssa(j)?" "+techNoTssaPill(j):""}${creqPill(j)?" "+creqPill(j):""}</td><td>${esc(cap(j.jobType))}</td><td>${jobPill(j)}</td></tr>`);
     tr.addEventListener("click", ()=>openJob(j.id)); $("tbody", t).appendChild(tr);
   });
   return t;

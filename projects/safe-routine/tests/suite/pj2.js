@@ -57,8 +57,9 @@ const UNIT = 'Suite Q-17', RN = 'Zora Testresident', RP = '519-555-0987', ADDR =
       const firstField = f.querySelector('.fstep .field');
       return { kind: f.projKind && [...f.projKind.options].map(o => o.value + '=' + o.textContent).join('|'), val: f.projKind?.value, first: firstField && firstField.hasAttribute('data-jobkind'),
         projOpts: f.projectId && [...f.projectId.options].map(o => o.value).join(','), hidden: f.querySelector('[data-projfields]')?.hidden, cust: f.customerId.disabled }; });
-    check(`${vn} A1 New job form: first choice "A single job (default) / Part of a project"; default single; project fields hidden; only open + active projects (pj1, not closed pj2)`,
-      a1.kind === '=A single job (default)|project=Part of a project' && a1.val === '' && a1.first && a1.projOpts === ',pj1' && a1.hidden === true && a1.cust === false, a1);
+    // P6 example data: open + active pj3 and pj4 are offered too; not closed pj2 / pj5, inactive pj6, or the Solo user's pj7.
+    check(`${vn} A1 New job form: first choice "A single job (default) / Part of a project"; default single; project fields hidden; only open + active projects (pj1, pj3, pj4 — not closed pj2 / pj5, inactive pj6, Solo-made pj7)`,
+      a1.kind === '=A single job (default)|project=Part of a project' && a1.val === '' && a1.first && a1.projOpts === ',pj3,pj1,pj4' && a1.hidden === true && a1.cust === false, a1);
     const a2 = await fillJob(p, { kind: 'project', proj: 'pj1' });
     const a2b = await safe(p, () => { const f = [...document.querySelectorAll('#overlays form')].pop(); return { addr: f.siteAddress.value, hint: f.querySelector('[data-projcust]')?.textContent, unit: !!f.unitLabel, rn: !!f.residentName, rp: !!f.residentPhone }; });
     check(`${vn} A2 "Part of a project" + pj1: project fields shown; customer locked to the paying customer (Whitmore, c3); empty address starts from the project's site address`,

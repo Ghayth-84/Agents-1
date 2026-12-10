@@ -95,7 +95,8 @@ function renderHome(){
     const next = mine.find(j=>j.status!=="completion_review" && !isPaused(j)) || mine.find(isPaused);
     if (next){
       /* Projects P5 (OQ4): on a project job the paying customer's call is hidden (custView); inside the window the card calls
-         the resident instead (resView). Outside the window: no call button. */
+         the resident instead (resView). Outside the window: no call button. P6 (owner): "· project name" on the card (never the
+         unit label or resident data). */
       const cv = custView(next), rv = resView(next);
       const adv = soloCanFinish(next) ? "Finish & close" : can.advance(next) ? STATUS[next.status].next : canResume(next) ? "Resume" : "";
       const advNo = !adv && ocxAdvBlocked(next);
@@ -103,7 +104,7 @@ function renderHome(){
       const nj = el(`<div class="upnext compact${calm?" nopulse":""}">
         <div class="row" style="gap:8px;min-width:0"><span class="upnext-tag">${icon("nav","sm")} Up next</span><span class="nxmeta">${esc(fmtDate(next.scheduledAt))} · ${esc(jobStatusText(next))}</span>${next.canceled?`<span class="pill bad">Canceled</span>`:""}</div>
         <div class="nxname">${esc(cv.name||next.refNumber||"")}</div>
-        <div class="nxaddr">${esc(cv.address)}${next.jobType?" · "+esc(cap(next.jobType)):""}</div>${cv.why?`<div class="hint" data-custwhy>${esc(cv.why)}</div>`:""}
+        <div class="nxaddr">${esc(cv.address)}${next.jobType?" · "+esc(cap(next.jobType)):""}${next.projectId?`<span data-nxproj> · ${esc(projNameOf(next))}</span>`:""}</div>${cv.why?`<div class="hint" data-custwhy>${esc(cv.why)}</div>`:""}
         <div class="nxact"><button class="btn primary lg" id="nxOpen">Open<span class="nxjob"> job</span> ${icon("chev","sm")}</button><span data-nxadvno></span>${adv?`<button class="btn go lg" id="nxAdv" ${soloCanFinish(next)||isPaused(next)?"data-online":""}>${esc(adv)}</button>`:""}
           ${cv.canNav?`<a class="roundbtn" href="${esc(cv.navUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Navigate">${icon("nav")}</a>`:""}
           ${cv.canCall?`<a class="roundbtn" href="${esc(cv.tel)}" aria-label="${esc(cv.phone?"Call "+cv.phone:"Call customer")}">${icon("phone")}</a>`:""}
@@ -207,15 +208,15 @@ function renderJobsList(){
   /* Pause build: a paused job stays in "Today" for its technician until it is resumed ("continue next day"). */
   const pick = {today:j=>!isClosed(j) && (todayJob(j) || isLate(j) || isPaused(j)), open:j=>!isClosed(j), closed:isClosed, all:()=>true};
   const wrap = el(`<div class="lpage"><div class="pagehead"><div><h1>${isField()?"My jobs":"Jobs"}</h1><div class="sub">${isField() && f==="today" ? "My day: today's visits in time order. Go = navigate." : "Today and open jobs first."}</div></div>${can.createJob()?`<button class="btn primary" id="nj">${icon("plus","sm")} New job</button>`:""}</div>
-    <input class="in lsearch" id="q" data-nodraft="1" placeholder="Search customer, address, ref…" value="${esc(S.ui.jobsQ||"")}" aria-label="Search jobs">
+    <input class="in lsearch" id="q" data-nodraft="1" placeholder="Search customer, address, ref, project…" value="${esc(S.ui.jobsQ||"")}" aria-label="Search jobs">
     <div class="seg lchips">${[["today","Today"],["open","Open"],["closed","Closed"],["all","All"]].map(([k,l])=>`<button data-f="${k}" class="${f===k?"active":""}">${l} <span class="faint">${base.filter(pick[k]).length}</span></button>`).join("")}</div>
     <div id="list"></div></div>`);
   $("#nj", wrap)?.addEventListener("click", ()=>openJobForm());
   $$("[data-f]", wrap).forEach(b=>b.addEventListener("click", ()=>{ S.ui.jobsF = b.dataset.f; render(); }));
   const draw = ()=>{
-    /* Projects P5 (OQ3): a technician also finds his job by the project NAME (like the palette); never by unit label / resident. */
+    /* Projects P5 (OQ3) / P6 (owner): everyone also finds a job by the project NAME (like the palette); never by unit label / resident. */
     const q = String(S.ui.jobsQ||"").trim().toLowerCase();
-    const list = base.filter(pick[f]).filter(j=>!q || (cv=>[j.refNumber, cv.name, cv.address, j.jobType, custFullRole() ? "" : projNameOf(j)])(custView(j)).filter(Boolean).some(v=>String(v).toLowerCase().includes(q)))
+    const list = base.filter(pick[f]).filter(j=>!q || (cv=>[j.refNumber, cv.name, cv.address, j.jobType, projNameOf(j)])(custView(j)).filter(Boolean).some(v=>String(v).toLowerCase().includes(q)))
       .sort((a,b)=> (isClosed(a)-isClosed(b)) || (todayJob(b)-todayJob(a)) || (isClosed(a) ? byTimeDesc(a,b) : byTime(a,b)));
     const box = $("#list", wrap); box.innerHTML = "";
     if (!list.length){ box.appendChild(el(`<div class="card">${emptyState("calendar", f==="today"?"No jobs today.":"No jobs match.")}</div>`)); return; }

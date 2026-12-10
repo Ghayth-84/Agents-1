@@ -163,13 +163,13 @@ const NEVER = ['Hana', 'Okafor', '519-555-0221', '0221'];
     check(`${vn} F4 (OQ3) My jobs search "Richmond Towers" finds the technician's project jobs (all rows are project rows); "Hana" / "0301" / a unit label ("7Q") find nothing`,
       f4.rich.length >= 4 && f4.rich.every(t => t.includes('Richmond Towers (example)')) && f4.rich.some(t => /JOB-95/.test(t)) && f4.hana.length === 0 && f4.ph.length === 0 && Array.isArray(f4.unit) && f4.unit.length === 0, { rich: f4.rich.length, hana: f4.hana.length, ph: f4.ph.length, unit: f4.unit && f4.unit.length });
     // F5: the calendar event's aria-label (role=button hides the inner text from screen readers) carries the project name for a
-    // technician; the office label is unchanged.
+    // technician; P6 (owner, Dec 2026): the office label carries it too.
     const calAria = async (u, id) => { await as(p, u); await safe(p, id => { S.ui.cal = { view: 'day', tech: 'u_tech2', date: dKey(new Date(jobById(id).scheduledAt)) }; go('calendar'); }, id); await W(p, 400);
       return safe(p, id => document.querySelector(`#main .cev[data-id="${id}"]`)?.getAttribute('aria-label') ?? null, id); };
     const f5 = { tech: await calAria('u_tech2', 'p5in'), owner: await calAria('u_owner', 'p5in') };
     await as(p, 'u_tech2');
-    check(`${vn} F5 calendar event aria-label: technician hears ", project Richmond Towers (example)"; owner's label has no project part`,
-      typeof f5.tech === 'string' && f5.tech.includes(', project Richmond Towers (example)') && typeof f5.owner === 'string' && !/project/i.test(f5.owner), f5);
+    check(`${vn} F5 calendar event aria-label: technician hears ", project Richmond Towers (example)"; P6: the owner's label has it too`,
+      typeof f5.tech === 'string' && f5.tech.includes(', project Richmond Towers (example)') && typeof f5.owner === 'string' && f5.owner.includes(', project Richmond Towers (example)'), f5);
     // ======================= R. The REAL seed address shape (unit typed inside the site address) =======================
     // Owner, "After the P5 review": the technician's lists show the office's full address (with the unit) inside the window
     // only; never before it. Copies keep j11's address "310 Richmond St, Unit 101, London, ON".
