@@ -578,8 +578,10 @@ show in the office so the management will know."
       can check whether an earlier try already arrived: a non-owner may read ONE record by its id only if their own user
       id is exactly the WRITER place of the id (every log line id has the writer's id in a fixed place, e.g.
       ax_<day>_<writer id>_<kind>_<target>; "the id contains it" is not enough) and the record does not exist yet or is
-      their own (resource == null || resource.data.byId == request.auth.uid). The server must read the id by this fixed
-      format and must not allow user ids that make the places unclear (e.g. a user id with "_" in it). Everything else
+      their own (resource == null || resource.data.byId == request.auth.uid). The server reads the id by this fixed
+      format. The writer place must be the sign-in user id (auth.uid, which has no "_"); today's preview ids (u_owner,
+      user_xxxxxxxx) have a "_" and will be replaced at real login. For export ids (ax_exp_<writer id>_<random>) the
+      server also checks that <random> is exactly 8 letters or digits ([a-z0-9]{8}). Everything else
       (lists, other people's lines) is for the owner (and the manager, when that role exists and the owner shows it), so
       nobody can test whether someone else opened a page. Logging from the phone is a
       deterrent, not proof: real logging needs the server to hand out customer details and write the log line itself.

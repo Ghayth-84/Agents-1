@@ -12,12 +12,15 @@
 // failures never block or get dropped; A20 every id carries the writer id.
 // Round 3: A18 new line sent at once; A19 'net' stop + move-to-end; A21 no-code refusals spaced/counted/dropped; A22 queue
 // full -> first-made line dropped with a record; A23 storage-event merge; A24 live->preview fall-back; A25 Undo toast kept.
-// M1-M18: mutation proofs — the built page is changed by string replacement and the matching check must FAIL.
+// Round 4: A20 export ids end in 8 a-z0-9; A22 clock back + drop-record cap; A23 no save when nothing new; A25 Undo + 3 errors;
+// A26 auth / HTTP 503 never dropped; A27 next-try clamp; A24 as a function; A28 seed throws -> access log still starts.
+// M1-M23: mutation proofs — the built page is changed by string replacement and the matching check must FAIL.
 // Phone (390x844) + desktop (1280x800).
 const fs = require('fs');
 const { chromium } = require('playwright');
 const BASE = fs.readFileSync(require('./paths').APP, 'utf8').replace('const WRITE_TIMEOUT = 20000;', 'const WRITE_TIMEOUT = 1500;');
 const W = (p, ms) => p.waitForTimeout(ms);
+let CUR_HTML = null;
 const results = [];
 const check = (name, ok, info) => { results.push({ name, ok: !!ok }); console.log((ok ? 'PASS ' : 'FAIL ') + name + (info !== undefined ? ' :: ' + JSON.stringify(info) : '')); };
 const safe = async (p, fn, arg) => { try { return await p.evaluate(fn, arg); } catch (e) { return { err: String(e.message || e).slice(0, 200) }; } };
@@ -395,7 +398,11 @@ async function chkA18(p, vn) {
 // a plain-text error with no known code).
 const failIds = (p, ids, kind) => safe(p, ([ids, kind]) => { window.__origDoc = window.__origDoc || db.doc.bind(db);
   db.doc = path => { const r = window.__origDoc(path); const m = /^accesslog\/(.+)$/.exec(String(path));
-    if (m && ids.includes(m[1])) r.get = async () => { if (kind === 'net') { const e = new Error('The service is currently unavailable.'); e.code = 'unavailable'; throw e; } throw new Error('HTTP 503 Service Unavailable'); };
+    if (m && ids.includes(m[1])) r.get = async () => {
+      if (kind === 'net') { const e = new Error('The service is currently unavailable.'); e.code = 'unavailable'; throw e; }
+      if (kind === 'auth') { const e = new Error('The sign-in has expired.'); e.code = 'unauthenticated'; throw e; }
+      if (kind === '503') throw new Error('HTTP 503 Service Unavailable');
+      throw new Error('Something odd happened (test)'); /* no code, no recognizable reason */ };
     return r; }; }, [ids, kind]);
 // A19 (round 2 finding 2; round 3 S2): 3 lines at the head with NO ANSWER ("net"): the first pass stops after them (3 in a row),
 // they move to the end, so the next pass sends lines 4 and 5; "net" lines are never counted or dropped.
@@ -421,7 +428,7 @@ async function chkA19(p, vn) {
   check(`${vn} A19 3 lines with no answer at the head: the first pass stops after them (lines 4 and 5 not tried yet); they move to the end, so the next pass sends lines 4 and 5; 6 more passes: never counted or dropped; sent when the server answers`, ok, { q0, on1: ids.map(id => on1.includes(id)), on2: ids.map(id => on2.includes(id)), q2, on3: ids.map(id => on3.includes(id)) });
   return ok;
 }
-// A21 (owner decision, round 3): a line refused with NO known reason ("HTTP 503", no code) is treated like a refusal for good:
+// A21 (owner decision, round 3): a line refused with NO recognizable reason (no code, an unknown message) is treated like a refusal for good:
 // tried once per 30 s (forced passes do not count again), counted, and after 5 tries dropped with a "dropped" record (why refused).
 async function chkA21(p, vn) {
   await as(p, 'u_owner'); await clearQ(p);
@@ -439,7 +446,7 @@ async function chkA21(p, vn) {
     return { inQ: axQ().some(x => x.id === bad), rec: d ? d.data() : null }; }, [bad, dropId]);
   await unrefuse(p);
   const ok = js.length === 1 && t1 === 1 && t4 === 4 && !end.inQ && !!end.rec && end.rec.kind === 'dropped' && end.rec.why === 'refused' && end.rec.lineId === bad;
-  check(`${vn} A21 a line refused with no known code: 5 forced passes within 30 s count 1; counted every 30 s (4); the 5th try drops it with a "dropped" record (why refused)`, ok, { t1, t4, end });
+  check(`${vn} A21 a line refused with no recognizable reason: 5 forced passes within 30 s count 1; counted every 30 s (4); the 5th try drops it with a "dropped" record (why refused)`, ok, { t1, t4, end });
   return ok;
 }
 // A22 (owner decision, round 3): the queue is full (300 lines): the line made FIRST goes (not the first in queue order), and a
@@ -458,8 +465,36 @@ async function chkA22(p, vn) {
     const out = { n: ids.length, lines: ids.filter(id => !id.startsWith('ax_drop_')).length, gone0: !ids.includes('ax_20990101_u_owner_customer_cap0'), has1: ids.includes('ax_20990101_u_owner_customer_cap1'), hasNew: ids.includes('ax_20990101_u_owner_customer_capnew'),
       drops: drops.map(e => ({ id: e.id, why: e.rec.why, lineId: e.rec.lineId, cust: e.rec.customerId })) };
     axQ().forEach(e => AX_GONE.add(e.id)); axQ().splice(0); axQSave(); AX_RUN = false; return out; });
-  const ok = r.n === 301 && r.lines === 300 && r.gone0 && r.has1 && r.hasNew && r.drops.length === 1 && r.drops[0].why === 'full' && r.drops[0].lineId === 'ax_20990101_u_owner_customer_cap0' && r.drops[0].cust === null;
-  check(`${vn} A22 queue full (300): the line made first goes even though it is last in the queue; a "dropped" record (why full, ids only) is queued; 300 lines stay`, ok, r);
+  // The phone clock moved back 1 hour, the queue full: the new line still counts as the newest (the first-made line goes).
+  const back = await safe(p, () => {
+    AX_RUN = true; const t = Date.now() - 600000, real = Date.now;
+    const rec = i => ({ at: new Date(t + i * 1000).toISOString(), day: '2099-01-01', byId: 'u_owner', by: 'Dana Whitfield', role: 'owner', kind: 'customer', view: 'full', customerId: 'c1', jobId: null, projectId: null, teamId: null, what: null, n: null, v: 1 });
+    const q = axQ();
+    for (let i = 0; i < AX_Q_MAX; i++) q.push({ id: `ax_20990101_u_owner_customer_bk${i}`, rec: rec(i), m: mode, c: t + i * 1000 });
+    q.forEach(axStampSeen);
+    const n0 = real() - 3600000; Date.now = () => n0;
+    try { axQAdd('ax_20990101_u_owner_customer_bknew', rec(999)); } finally { Date.now = real; }
+    const ids = axQ().map(e => e.id);
+    const out = { hasNew: ids.includes('ax_20990101_u_owner_customer_bknew'), gone0: !ids.includes('ax_20990101_u_owner_customer_bk0'), lines: ids.filter(id => !id.startsWith('ax_drop_')).length };
+    axQ().forEach(e => AX_GONE.add(e.id)); axQ().splice(0); axQSave(); AX_RUN = false; return out; });
+  // 300 lines + 50 waiting "dropped" records, one more line: the line made first goes with a "full" record, and the first-made
+  // "dropped" record goes with NO new record (50 stay).
+  const dc = await safe(p, () => {
+    AX_RUN = true; const t = Date.now() - 7200000;
+    const rec = i => ({ at: new Date(t + i * 1000).toISOString(), day: '2099-01-01', byId: 'u_owner', by: 'Dana Whitfield', role: 'owner', kind: 'customer', view: 'full', customerId: 'c1', jobId: null, projectId: null, teamId: null, what: null, n: null, v: 1 });
+    const drec = i => ({ at: new Date(t + i * 1000).toISOString(), day: '2099-01-01', byId: 'u_owner', by: null, role: null, kind: 'dropped', view: null, customerId: null, jobId: null, projectId: null, teamId: null, what: 'customer', n: null, lineId: 'ax_x' + i, lineAt: null, lineDay: null, why: 'refused', v: 1 });
+    const q = axQ();
+    for (let i = 0; i < AX_DROP_MAX; i++) q.push({ id: `ax_drop_u_owner_old${i}`, rec: drec(i), m: mode, c: t + i * 1000 });
+    for (let i = 0; i < AX_Q_MAX; i++) q.push({ id: `ax_20990101_u_owner_customer_dc${i}`, rec: rec(100 + i), m: mode, c: t + (100 + i) * 1000 });
+    q.forEach(axStampSeen);
+    axQAdd('ax_20990101_u_owner_customer_dcnew', rec(999));
+    const drops = axQ().filter(e => e.rec.kind === 'dropped');
+    const out = { lines: axQ().filter(e => e.rec.kind !== 'dropped').length, drops: drops.length, old0: drops.some(e => e.id === 'ax_drop_u_owner_old0'), full: drops.filter(e => e.rec.why === 'full').map(e => e.rec.lineId) };
+    axQ().forEach(e => AX_GONE.add(e.id)); axQ().splice(0); axQSave(); AX_RUN = false; return out; });
+  const ok = r.n === 301 && r.lines === 300 && r.gone0 && r.has1 && r.hasNew && r.drops.length === 1 && r.drops[0].why === 'full' && r.drops[0].lineId === 'ax_20990101_u_owner_customer_cap0' && r.drops[0].cust === null
+    && back.hasNew && back.gone0 && back.lines === 300
+    && dc.lines === 300 && dc.drops === 50 && !dc.old0 && dc.full.length === 1 && dc.full[0] === 'ax_20990101_u_owner_customer_dc0';
+  check(`${vn} A22 queue full (300): the line made first goes even though it is last in the queue; a "dropped" record (why full, ids only) is queued; 300 lines stay; with the clock moved back 1 h the new line still stays; 50 waiting "dropped" records + one more: the first-made "dropped" record goes with no new record`, ok, { r, back, dc });
   return ok;
 }
 // A23 (round 3, W2): another tab's queue (storage event): its new line is merged from the event's value, even when this
@@ -472,9 +507,15 @@ async function chkA23(p, vn) {
     axQSave(); /* this tab's copy (without the other tab's line) is what storage holds now */
     window.dispatchEvent(new StorageEvent('storage', { key: 'sr_accq', newValue: JSON.stringify([line]), oldValue: '[]' }));
     const out = { mem: axQ().some(e => e.id === line.id), stored: (localStorage.getItem('sr_accq') || '').includes(line.id) };
+    // The same event again (nothing new) and a line already sent here (AX_GONE): nothing is stored.
+    let saves = 0; const si = Storage.prototype.setItem; Storage.prototype.setItem = function (k) { if (k === 'sr_accq') saves++; return si.apply(this, arguments); };
+    try { AX_GONE.add('ax_20990101_u_tech1_customer_gone');
+      const gone = Object.assign({}, line, { id: 'ax_20990101_u_tech1_customer_gone' });
+      window.dispatchEvent(new StorageEvent('storage', { key: 'sr_accq', newValue: JSON.stringify([line, gone]), oldValue: '[]' })); } finally { Storage.prototype.setItem = si; }
+    out.savesWhenNothingNew = saves; out.goneBack = axQ().some(e => e.id === 'ax_20990101_u_tech1_customer_gone');
     axQ().forEach(e => AX_GONE.add(e.id)); axQ().splice(0); axQSave(); AX_RUN = false; return out; });
-  const ok = r.mem === true && r.stored === true;
-  check(`${vn} A23 another tab's new line (storage event) is merged from the event's value and stored again`, ok, r);
+  const ok = r.mem === true && r.stored === true && r.savesWhenNothingNew === 0 && r.goneBack === false;
+  check(`${vn} A23 another tab's new line (storage event) is merged from the event's value and stored again; nothing new (or a line already sent) -> not stored again`, ok, r);
   return ok;
 }
 // A25 (round 3, S3): a toast with an action button (Undo) is not removed by later success toasts or by the notice.
@@ -488,9 +529,94 @@ async function chkA25(p, vn) {
     toast(AX_NOTE, 'info', 9000);
     const all = [...document.querySelectorAll('#toasts .toast')];
     const out = { afterSuccess: a, afterNote: !!document.querySelector('#toasts .toastbtn'), note: all.some(t => t.classList.contains('info')), n: all.length };
-    all.forEach(t => t.remove()); return out; });
-  const ok = r.afterSuccess && r.afterNote && r.note && r.n <= 3;
-  check(`${vn} A25 an Undo toast stays when 2 success toasts and then the notice follow (3 toasts at most)`, ok, r);
+    all.forEach(t => t.remove());
+    // An Undo toast, then 3 different errors within its 6 s: the Undo toast stays.
+    toastAction('Moved (test 2).', 'Undo', async () => {});
+    toast('Error one (test)', 'bad'); toast('Error two (test)', 'bad'); toast('Error three (test)', 'bad');
+    out.afterErrors = !!document.querySelector('#toasts .toastbtn'); out.n2 = document.querySelectorAll('#toasts .toast').length;
+    document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); return out; });
+  const ok = r.afterSuccess && r.afterNote && r.note && r.n <= 3 && r.afterErrors && r.n2 <= 5;
+  check(`${vn} A25 an Undo toast stays when 2 success toasts and then the notice follow (3 toasts at most), and when 3 different errors follow`, ok, r);
+  return ok;
+}
+// A26 (round 4): failures with a KNOWN temporary reason are never counted or dropped: an expired sign-in (code
+// "unauthenticated") and a temporary server answer named only in the message ("HTTP 503 Service Unavailable").
+async function chkA26(p, vn) {
+  await as(p, 'u_acct'); await clearQ(p);
+  const day = (await today(p)).replace(/-/g, '');
+  const js = await safe(p, day => S.jobs.filter(j => jobInScope(j)).map(j => j.id).filter(id => !AX_DONE.has(`ax_${day}_u_acct_job_${id}`)).slice(0, 2), day);
+  const ids = js.map(j => `ax_${day}_u_acct_job_${j}`), res = {};
+  for (const [i, kind] of [[0, 'auth'], [1, '503']]) {
+    await failIds(p, [ids[i]], kind);
+    await safe(p, id => openJob(id), js[i]); await W(p, 400);
+    await flushLate(p, 8); // 8 tries, 30 s apart
+    res[kind] = await safe(p, ([id]) => { const e = axQ().find(x => x.id === id); return { inQ: !!e, t: e ? (e.t || 0) : null, drop: axQ().some(x => x.id === 'ax_drop_u_acct_' + id.slice(3)) }; }, [ids[i]]);
+    await unrefuse(p);
+  }
+  await flush(p, 1);
+  const on = (await ax(p)).map(r => r.id), drops = on.filter(id => id.startsWith('ax_drop_u_acct_'));
+  const ok = js.length === 2 && res.auth.inQ && res.auth.t === 0 && !res.auth.drop && res['503'].inQ && res['503'].t === 0 && !res['503'].drop && ids.every(id => on.includes(id)) && drops.length === 0;
+  check(`${vn} A26 an expired sign-in (unauthenticated) and an "HTTP 503" answer: 8 tries each, never counted, never dropped, no "dropped" record; sent once the server accepts`, ok, { res, sent: ids.map(id => on.includes(id)), drops });
+  return ok;
+}
+// A27 (round 3 S5): a next-try time more than 60 s ahead (the phone clock was moved back) counts as due; one 20 s ahead waits.
+async function chkA27(p, vn) {
+  await as(p, 'u_owner'); await clearQ(p);
+  const r = await safe(p, async () => {
+    AX_RUN = true; const n = Date.now();
+    const rec = c => ({ at: new Date(n).toISOString(), day: '2099-01-02', byId: 'u_owner', by: 'Dana Whitfield', role: 'owner', kind: 'customer', view: 'full', customerId: c, jobId: null, projectId: null, teamId: null, what: null, n: null, v: 1 });
+    const q = axQ();
+    q.push({ id: 'ax_20990102_u_owner_customer_far', rec: rec('c1'), m: mode, c: n, nt: n + 600000, t: 1 });
+    q.push({ id: 'ax_20990102_u_owner_customer_near', rec: rec('c2'), m: mode, c: n + 1, nt: n + 20000, t: 1 });
+    AX_RUN = false; await axFlush(true);
+    const on = (await db.collection('accesslog').get()).docs.map(d => d.id);
+    const out = { far: on.includes('ax_20990102_u_owner_customer_far'), near: on.includes('ax_20990102_u_owner_customer_near') };
+    axQ().forEach(e => AX_GONE.add(e.id)); axQ().splice(0); axQSave(); return out; });
+  const ok = r.far === true && r.near === false;
+  check(`${vn} A27 next try 10 min ahead (clock moved back) -> tried now and sent; 20 s ahead -> still waits`, ok, r);
+  return ok;
+}
+// Opens a page in a new context of the same browser with an init script and (optionally) a changed page.
+async function bootPage(p, init, html) {
+  const ctx = await p.context().browser().newContext({ viewport: { width: 1280, height: 800 } });
+  await ctx.addInitScript(init);
+  const q = await ctx.newPage(); const log = [];
+  q.on('pageerror', e => log.push('pageerror: ' + e.message));
+  await q.route('**/*', r => { const u = r.request().url(); if (u.startsWith('http://sr.test')) return r.fulfill({ status: 200, contentType: 'text/html', body: html || CUR_HTML || BASE }); if (/qrcode\.min\.js/.test(u)) return r.fulfill({ status: 200, contentType: 'application/javascript', body: '' }); return r.abort(); });
+  await q.goto('http://sr.test/', { waitUntil: 'load' }); await W(q, 2000);
+  return { ctx, q, log };
+}
+// A24 (round 3, S2): a live boot whose data cannot load falls back to the example data (preview): the preview lines stay
+// (sent to the example database), the live line stays queued (never sent to the example data).
+async function chkA24(p, vn) {
+  const { ctx, q, log } = await bootPage(p, () => {
+    const rec = c => ({ at: '2099-01-01T00:00:00.000Z', day: '2099-01-01', byId: 'u_owner', by: 'Dana Whitfield', role: 'owner', kind: 'customer', view: 'full', customerId: c, jobId: null, projectId: null, teamId: null, what: null, n: null, v: 1 });
+    if (!sessionStorage.getItem('__a24')) { sessionStorage.setItem('__a24', '1');
+      localStorage.setItem('sr_accq', JSON.stringify([{ id: 'ax_20990101_u_owner_customer_c1', rec: rec('c1'), m: 'preview' }, { id: 'ax_20990101_u_owner_customer_c2', rec: rec('c2'), m: 'live' }]));
+      localStorage.setItem('sr_user', 'u_owner'); localStorage.setItem('sr_role', 'owner'); }
+    const broken = () => { throw new Error('live database not reachable (test)'); };
+    window.claude = { use: async n => { if (n !== 'db') throw new Error('not in this test: ' + n); return { collection: broken, doc: broken }; } };
+  });
+  const a24 = await safe(q, async () => { const on = (await db.collection('accesslog').get()).docs.map(d => d.id);
+    return { mode, fb: PREVIEW_FALLBACK, booted: AX_BOOTED, mem: axQ().map(e => e.id + ':' + e.m), pvSent: on.includes('ax_20990101_u_owner_customer_c1'), liveSent: on.includes('ax_20990101_u_owner_customer_c2') }; });
+  await ctx.close();
+  const ok = a24.mode === 'preview' && a24.fb === true && a24.booted === true && a24.pvSent === true && a24.liveSent === false && a24.mem.includes('ax_20990101_u_owner_customer_c2:live') && !log.length;
+  check(`${vn} A24 live boot that falls back to the example data: the preview line is kept (sent to the example database), the live line stays queued and is not sent`, ok, { a24, log: log.slice(0, 3) });
+  return ok;
+}
+// A28 (round 3 S6 / round 4 item 8): the example data throws while it is made -> the access log still starts (AX_BOOTED), on
+// the plain preview path and on the live fall-back path; the error is not hidden (boot still stops with it).
+async function chkA28(p, vn) {
+  const html = BASE.replace('async function seedPreview(){', 'async function seedPreview(){ if (window.__seedThrow) throw new Error("seed failed (test)");');
+  const out = {};
+  for (const path of ['preview', 'fallback']) {
+    const { ctx, q, log } = await bootPage(p, path === 'preview' ? () => { window.__seedThrow = true; }
+      : () => { window.__seedThrow = true; const broken = () => { throw new Error('live database not reachable (test)'); }; window.claude = { use: async n => { if (n !== 'db') throw new Error('x'); return { collection: broken, doc: broken }; } }; }, html);
+    out[path] = { booted: await safe(q, () => AX_BOOTED), mode: await safe(q, () => mode), errShown: log.some(l => /seed failed \(test\)/.test(l)) };
+    await ctx.close();
+  }
+  const ok = html !== BASE && out.preview.booted === true && out.preview.errShown && out.fallback.booted === true && out.fallback.errShown;
+  check(`${vn} A28 the example data throws while it is made (plain preview and live fall-back): the access log still starts; the error is still reported`, ok, out);
   return ok;
 }
 // For the mutation run: make a customer, a job and an export line first, then check the ids.
@@ -505,9 +631,10 @@ async function chkA20(p, vn) {
   const recs = await ax(p);
   const bad = recs.filter(r => { const by = r.byId; if (!by) return true;
     const re = new RegExp('^ax_(exp_|drop_)?(\\d{8}_)?' + by.replace(/[^\w-]/g, '') + '_'); return !re.test(r.id); }).map(r => r.id + ' by ' + r.byId);
+  recs.filter(r => r.kind === 'export').forEach(r => { if (!new RegExp('^ax_exp_' + r.byId + '_[a-z0-9]{8}$').test(r.id)) bad.push('export id ' + r.id); });
   const kinds = [...new Set(recs.map(r => r.kind))].sort();
   const ok = recs.length > 0 && bad.length === 0 && kinds.includes('export') && kinds.includes('customer') && kinds.includes('job');
-  check(`${vn} A20 every access-log id carries the writer's user id (ax_<day>_<uid>_…, ax_exp_<uid>_…, ax_drop_<uid>_…): ${recs.length} records, kinds ${kinds.join('/')}`, ok, { bad: bad.slice(0, 5), kinds });
+  check(`${vn} A20 every access-log id carries the writer's user id (ax_<day>_<uid>_…, ax_exp_<uid>_<8 a-z0-9>, ax_drop_<uid>_…): ${recs.length} records, kinds ${kinds.join('/')}`, ok, { bad: bad.slice(0, 5), kinds });
   return ok;
 }
 
@@ -526,9 +653,14 @@ const MUTS = [
   ['M13 a failed line is not moved to the end (3 lines with no answer at the head block the rest every pass) -> A19 fails', 'const q = axQ(), k = q.indexOf(e); if (k>=0){ q.splice(k, 1); q.push(e); }', '', chkA19],
   ['M16 a refusal with no known code is not counted or spaced (round-2 behaviour) -> A21 fails', 'if (r==="hard" || r==="other"){', 'if (r==="hard"){', chkA21],
   ['M17 the storage merge reads storage again instead of the event value -> A23 fails', 'try{ a = JSON.parse(ev.newValue||"[]"); }catch(e){ a = []; }', 'a = axQStored();', chkA23],
-  ['M18 trimming may drop a toast with an action button (Undo) -> A25 fails', 'plain = ok.find(x=>!x.classList.contains("bad") && !hasToastAction(x));', 'plain = ok.find(x=>!x.classList.contains("bad"));', chkA25],
-  ['M14 the too-many-toasts trimming may drop the notice -> A12 fails', 'const ok = rest.filter(x=>!isInfoToast(x)), plain', 'const ok = rest, plain', chkA12],
-  ['M15 export ids without the writer id (uid("ax")) -> A20 fails', 'uid(`ax_exp_${u.id}`)', 'uid("ax")', chkA20x],
+  ['M18 trimming may drop a toast with an action button (Undo) -> A25 fails', 'const ok = rest.filter(x=>!isInfoToast(x) && !hasToastAction(x)), plain', 'const ok = rest.filter(x=>!isInfoToast(x)), plain', chkA25],
+  ['M14 the too-many-toasts trimming may drop the notice -> A12 fails', 'const ok = rest.filter(x=>!isInfoToast(x) && !hasToastAction(x)), plain', 'const ok = rest.filter(x=>!hasToastAction(x)), plain', chkA12],
+  ['M15 export ids without the writer id (uid("ax")) -> A20 fails', '`ax_exp_${u.id}_${axRnd8()}`', 'uid("ax")', chkA20x],
+  ['M19 an expired sign-in ("auth") counted like an unknown refusal -> A26 fails', 'if (k==="network" || k==="auth") return "net";', 'if (k==="network") return "net";', chkA26],
+  ['M20 a temporary server answer in the message ("HTTP 503") not recognized -> A26 fails', 'return AX_TEMP_RX.test(String(e?.message||e||"")) ? "net" : "other";', 'return "other";', chkA26],
+  ['M21 a next-try time far ahead is not treated as due -> A27 fails', ' || x.nt > t0+2*AX_RETRY_MS;', ';', chkA27],
+  ['M22 the cap drops the first line in queue order (not the first made) -> A22 fails', 'const x = list.reduce((a, b)=> axMade(b) < axMade(a) ? b : a);', 'const x = list[0];', chkA22],
+  ['M23 preview lines are cleaned out in any mode (also after a fall-back) -> A24 fails', 'if (mode==="live" && AX_Q.some(e=>e.m==="preview"))', 'if (AX_Q.some(e=>e.m==="preview"))', chkA24],
   ['M6 "Access log" in the dispatcher menu -> A6 fails', '["feedback","Feedback","message"]],\n    supervisor:', '["feedback","Feedback","message"],["access","Access log","eye"]],\n    supervisor:', chkA6],
 ];
 
@@ -668,6 +800,8 @@ const MUTS = [
     await chkA22(p, vn);
     await chkA23(p, vn);
     await chkA25(p, vn);
+    await chkA26(p, vn);
+    await chkA27(p, vn);
     await chkW9(p, vn);
     await chkA10(p, vn);
     await chkA11(p, vn, ctx);
@@ -720,33 +854,18 @@ const MUTS = [
     check(`desktop A16 boot in live mode: the preview line is removed from the stored queue (never sent); the live line is sent`, ok, { a16, log: log.slice(0, 3) });
     await ctx.close();
   }
-  // A24 (round 3, S2): a live boot whose data cannot load falls back to the example data (preview): the preview lines stay
-  // (sent to the example database), the live line stays queued (never sent to the example data).
   {
-    const ctx = await b.newContext({ viewport: { width: 1280, height: 800 } });
-    await ctx.addInitScript(() => {
-      const rec = c => ({ at: '2099-01-01T00:00:00.000Z', day: '2099-01-01', byId: 'u_owner', by: 'Dana Whitfield', role: 'owner', kind: 'customer', view: 'full', customerId: c, jobId: null, projectId: null, teamId: null, what: null, n: null, v: 1 });
-      if (!sessionStorage.getItem('__a24')) { sessionStorage.setItem('__a24', '1');
-        localStorage.setItem('sr_accq', JSON.stringify([{ id: 'ax_20990101_u_owner_customer_c1', rec: rec('c1'), m: 'preview' }, { id: 'ax_20990101_u_owner_customer_c2', rec: rec('c2'), m: 'live' }]));
-        localStorage.setItem('sr_user', 'u_owner'); localStorage.setItem('sr_role', 'owner'); }
-      const broken = () => { throw new Error('live database not reachable (test)'); };
-      window.claude = { use: async n => { if (n !== 'db') throw new Error('not in this test: ' + n); return { collection: broken, doc: broken }; } };
-    });
-    const p = await ctx.newPage(); const log = [];
-    p.on('pageerror', e => log.push('pageerror: ' + e.message));
-    await p.route('**/*', r => { const u = r.request().url(); if (u.startsWith('http://sr.test')) return r.fulfill({ status: 200, contentType: 'text/html', body: BASE }); if (/qrcode\.min\.js/.test(u)) return r.fulfill({ status: 200, contentType: 'application/javascript', body: '' }); return r.abort(); });
-    await p.goto('http://sr.test/', { waitUntil: 'load' }); await W(p, 2000);
-    const a24 = await safe(p, async () => { const on = (await db.collection('accesslog').get()).docs.map(d => d.id);
-      return { mode, fb: PREVIEW_FALLBACK, booted: AX_BOOTED, mem: axQ().map(e => e.id + ':' + e.m), pvSent: on.includes('ax_20990101_u_owner_customer_c1'), liveSent: on.includes('ax_20990101_u_owner_customer_c2') }; });
-    const ok = a24.mode === 'preview' && a24.fb === true && a24.booted === true && a24.pvSent === true && a24.liveSent === false && a24.mem.includes('ax_20990101_u_owner_customer_c2:live') && !log.length;
-    check(`desktop A24 live boot that falls back to the example data: the preview line is kept (sent to the example database), the live line stays queued and is not sent`, ok, { a24, log: log.slice(0, 3) });
+    const ctx = await b.newContext({ viewport: { width: 1280, height: 800 } }); const p = await ctx.newPage();
+    await chkA24(p, 'desktop');
+    await chkA28(p, 'desktop');
     await ctx.close();
   }
   // ---------------- Mutation proofs (desktop): each check must FAIL on the changed page ----------------
   console.log('==== mutations (each check below must FAIL)');
   for (const [name, from, to, fn] of MUTS) {
     if (!BASE.includes(from)) { check(`${name} (mutation text found in the built page)`, false, from.slice(0, 60)); continue; }
-    const { ctx, page: p } = await open(b, { width: 1280, height: 800 }, BASE.replace(from, to));
+    CUR_HTML = BASE.replace(from, to); /* a check that opens its own pages (bootPage) uses the changed page too */
+    const { ctx, page: p } = await open(b, { width: 1280, height: 800 }, CUR_HTML);
     const n0 = results.length;
     const r = await fn(p, 'MUT', ctx);
     results.splice(n0); // the inner check's PASS / FAIL line above is the mutated run, not a result of this suite

@@ -76,7 +76,8 @@ async function boot(){
       if (bu) lsRemove(SETUP_BLOCKED_KEY);
     }
   } else {
-    db = new MemDB(); mode = "preview"; await seedPreview(); await loadAll(); axBootDone();
+    /* finally: the access log starts even if the example data fails (the error is not hidden: it still stops boot). */
+    db = new MemDB(); mode = "preview"; try{ await seedPreview(); await loadAll(); } finally{ axBootDone(); }
   }
   restoreUser();
 }
