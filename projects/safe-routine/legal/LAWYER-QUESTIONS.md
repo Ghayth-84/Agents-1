@@ -305,6 +305,9 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   resident data, the app records it (who, when, which screen) for the owner and manager, and tells the worker
   "Screenshot recorded". On Android we may block screenshots on those screens. Is this "electronic monitoring" that
   must be in the employer's written policy (ESA Part XI.1)? Must workers be told in advance? How long to keep the log?
+- Note (2026-12-10): the records go to a private "Screenshots" folder (who, when, which screen, which job / customer /
+  project). The image itself is never copied. The owner always sees it; the manager sees it unless the owner hides it.
+  Is it allowed for the manager to read these records about other workers? Does the image-free record still need the policy?
 - Lawyer's answer:
 
 **D6. Confidentiality pledge at sign-up**
@@ -456,6 +459,7 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-10: D5 note added (Screenshots folder, owner can hide it from the manager).
 - 2026-12-09: B13 note on what technicians, G3s and the accountant see of residents (P5).
 - 2026-12-09: D7 added (employee technician using a private Personal workspace).
 - 2026-12-09: B15 note changed (owner decision: a move between projects keeps the resident fields, also when the paying

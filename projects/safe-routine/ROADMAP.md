@@ -546,6 +546,11 @@ show in the office so the management will know."
 - Owner decided (Claude's recommendation (a)): when the native app detects a screenshot of customer/resident data,
   it is LOGGED (owner + manager see the log) and the worker sees "Screenshot recorded". No instant alert to others.
   Build with the native app step. Lawyer: D5.
+- Screenshot folder (owner, Dec 2026, Claude's recommendation): each detected screenshot adds an entry to a private
+  "Screenshots" folder: who, when, which screen, which job / customer / project. The screenshot IMAGE itself is NEVER
+  copied (the app cannot get it without reading the worker's photo library, and a copy would spread the data).
+  The owner sees the folder always. The manager sees it by default; the owner has a setting to show or hide it from
+  the manager (default: shown; the change is logged). Build with the native app step (web pages cannot detect screenshots).
 - Build soon (small round after Projects, Claude's recommendation, owner "follow your recommendation"):
   - Watermark: the viewer's name + date, faint, on screens that show customer/resident data.
   - Access log: who opened which customer's full details, and when (office can read it).
