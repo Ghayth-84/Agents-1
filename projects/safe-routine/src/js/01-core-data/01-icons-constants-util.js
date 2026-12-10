@@ -37,6 +37,7 @@ const ICONS = {
   alert:'<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4.2M12 17.2h.01"/>',
   lock:'<rect x="4" y="11" width="16" height="10" rx="2.2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/>',
   x:'<path d="M18 6 6 18M6 6l12 12"/>',
+  info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/>',
   more:'<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
   gauge:'<path d="m12 14 4.5-4.5"/><path d="M3.4 19a10 10 0 1 1 17.2 0"/><circle cx="12" cy="14" r="1.3"/>',
   flame:'<path d="M12 22c4 0 7-3 7-7.2 0-4.8-4.6-7-5-12.3-2.8 2-4 5-3.9 7.3C9 8.8 8 7.6 8 5.8 5.9 7.9 5 10.8 5 14.8 5 19 8 22 12 22z"/>',
@@ -247,21 +248,25 @@ function mapsUrl(addr){ return "https://www.google.com/maps/search/?api=1&query=
 const MAX_TOASTS = 2, MAX_KEEP = 4;
 let TOAST_N = 0, ACTION_START = 0, BUSY_N = 0, ACTION_N = 0;
 const markActionStart = ()=>{ if (!BUSY_N) ACTION_START = TOAST_N; };
+/* kind "info" (e.g. the one-time access-log notice): an information icon and a close button; it never removes other toasts. */
 function toast(msg, kind, ms){
-  const t = el(`<div class="toast ${kind||""}">${icon(kind==="bad"?"alert":"check","sm")}<span>${esc(msg)}</span></div>`);
+  const info = kind==="info";
+  const t = el(`<div class="toast ${kind||""}">${icon(kind==="bad"?"alert":info?"info":"check","sm")}<span>${esc(msg)}</span>${info?`<button type="button" class="toastx" aria-label="Close this notice">${icon("x","sm")}</button>`:""}</div>`);
+  if (info) $(".toastx", t).addEventListener("click", ()=>t.remove());
   const box = $("#toasts"); t._at = ++TOAST_N; t._act = BUSY_N > 0;
   /* The same message already showing (e.g. a retry with the same mistake) is replaced, not shown twice. */
   $$(".toast", box).forEach(x=>{ if (x.classList.contains("bad")===(kind==="bad") && x.textContent===t.textContent) x.remove(); });
   /* A success (e.g. after a form was saved and closed) clears only error toasts shown BEFORE the current action started —
      they belonged to earlier tries. Errors from this action (e.g. "Saved, but … couldn't be recorded") stay. */
   /* Form check messages (fieldErr, e.g. "Give a reason.") are cleared by any later success. */
-  if (kind!=="bad") $$(".toast.bad", box).forEach(x=>{ if (!x._keep && (x._val || (x._at||0) <= ACTION_START)) x.remove(); });
+  if (kind!=="bad" && !info) $$(".toast.bad", box).forEach(x=>{ if (!x._keep && (x._val || (x._at||0) <= ACTION_START)) x.remove(); });
   if (kind==="bad") box.appendChild(t); else box.insertBefore(t, $(".toast.bad", box));
   setTimeout(()=>t.remove(), ms || (kind==="bad" ? 4200 : 2600));
   /* Never remove the toast just added: drop an older success toast first, then errors from earlier actions.
      Errors from the current action stay (up to MAX_KEEP toasts in all); only past that the oldest goes. */
   while (box.children.length > MAX_TOASTS){
     const rest = [...box.children].filter(x=>x!==t);
+    if (info){ const d = rest.find(x=>!x.classList.contains("bad")); if (!d) break; d.remove(); continue; }
     const drop = rest.find(x=>!x.classList.contains("bad")) || rest.find(x=>!x._keep && (!x._act || (x._at||0) <= ACTION_START || x._val)) || (box.children.length > MAX_KEEP ? rest[0] : null);
     if (!drop) break; drop.remove();
   }

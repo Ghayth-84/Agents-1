@@ -15,6 +15,18 @@ function wmScreenOff(){
   const allowed = navFor(S.role).some(([k])=>k===S.view.tab);
   return allowed && WM_OFF_TABS.includes(S.view.tab);
 }
+/* The text runs at -30° through the middle of the 320x200 tile; about 330 px of it fits inside the tile (anything past the
+   edge is cut off). Long text gets a smaller font (down to 9 px); still too long (very wide letters) -> squeezed to fit. */
+const WM_FONT = "Arial, Helvetica, sans-serif", WM_FIT_W = 330;
+let WM_CTX;
+function wmFit(txt){
+  let w = 0;
+  try{ WM_CTX = WM_CTX || document.createElement("canvas").getContext("2d"); WM_CTX.font = `600 14px ${WM_FONT}`; w = WM_CTX.measureText(txt).width; }
+  catch(e){ w = Array.from(txt).length*9; }
+  if (!(w > WM_FIT_W)) return {size:14, squeeze:false};
+  const size = Math.max(9, Math.floor(14*WM_FIT_W/w*10)/10);
+  return {size, squeeze: w*size/14 > WM_FIT_W};
+}
 function renderWm(){
   const w = document.getElementById("wm"); if (!w) return;
   const u = S.userId ? me() : null, root = document.documentElement.style;
@@ -29,7 +41,8 @@ function renderWm(){
   const name = Array.from(String(u.name||"").trim()).slice(0, WM_NAME_MAX).join(""), day = wmToday(), key = name+"|"+day;
   if (key===WM_KEY) return;
   WM_KEY = key;
-  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='320' height='200' viewBox='0 0 320 200'><text x='160' y='100' text-anchor='middle' dominant-baseline='middle' transform='rotate(-30 160 100)' font-family='Arial, Helvetica, sans-serif' font-size='14' font-weight='600' fill='#000'>${wmXml(name)} · ${wmXml(day)}</text></svg>`;
+  const txt = name+" · "+day, fit = wmFit(txt);
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='320' height='200' viewBox='0 0 320 200'><text x='160' y='100' text-anchor='middle' dominant-baseline='middle' transform='rotate(-30 160 100)' font-family='${WM_FONT}' font-size='${fit.size}' font-weight='600' fill='#000'${fit.squeeze ? ` textLength='${WM_FIT_W}' lengthAdjust='spacingAndGlyphs'` : ""}>${wmXml(txt)}</text></svg>`;
   root.setProperty("--wm", `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
 }
 /* A new local day: the date on the watermark changes (checked every minute and when the app comes back to the front). */
@@ -39,20 +52,24 @@ document.addEventListener("visibilitychange", ()=>{ if (!document.hidden) wmTick
 
 /* Access log. Records hold ids only: never a customer / resident name, address or phone.
    Events: a customer page drawn (any role that reaches it); a job page drawn with full details (office: view "full";
-   technician / G3: only inside the visit window, view "window"; the lock cards never log); every Archive / Audit / Access log
-   CSV export. Once per person per customer / job per local day (fixed id with the day in it); exports: every time.
+   technician / G3: only inside the visit window, view "window"; the lock cards never log); every CSV export (Archive, Audit,
+   Access log, Expenses). Once per person per customer / job per local day (fixed id with the day in it); exports: every time.
    Solo: nothing. The owner's own opens are logged. Lists, calendar, Dispatch, search, Up next, equipment and project pages
    are NOT logged (the watermark covers them).
    Who reads it: the owner only for now. The manager part (shown by default, the owner can hide it) comes with the real login
    and a Manager role — there is no Manager role yet.
    SERVER RULE (before the real server): accesslog records are create-only; "at" is set to the server time; byId must equal
-   the signed-in user (auth.uid); no update, no delete by anyone in the app; reads by the owner (and the manager when shown).
+   the signed-in user (auth.uid); no update, no delete by anyone in the app; list reads (the Access log screen) by the owner
+   (and the manager when shown) only. One exception, needed by the read-first retry (accPut): a writer may read ONE accesslog
+   record by its id when it does not exist yet or when resource.data.byId == request.auth.uid
+   (allow get: if resource == null || resource.data.byId == request.auth.uid). Without it every non-owner line is refused.
    Logging from the phone is a deterrent, not proof: real logging needs the server to hand out customer details and write the
    log line itself. */
-const AX_COL = "accesslog", AX_Q_KEY = "sr_accq", AX_Q_MAX = 300, AX_RETRY_MS = 30000;
+const AX_COL = "accesslog", AX_Q_KEY = "sr_accq", AX_Q_MAX = 300, AX_RETRY_MS = 30000, AX_HARD_MAX = 5, AX_WAIT_MAX = 3;
 const AX_NOTE = "Opening customer details is recorded (who and when).";
-const AX_DONE = new Set(); /* ids already handled on this page (sent or queued): a re-render costs nothing */
-let AX_RUN = false, AX_NEXT = 0;
+const AX_DONE = new Set(); /* ids handled on this page (in the queue in memory, or sent): a re-render costs nothing */
+const AX_GONE = new Set(); /* ids sent or dropped on this page: an old stored copy never brings them back */
+let AX_RUN = false, AX_NEXT = 0, AX_Q = null, AX_LS_BAD = false;
 const axDay = ()=> wmToday();
 const axOn = ()=> !!S.userId && !!me() && S.role!=="solo" && !!db && mode!=="loading";
 function axRec(kind, o){
@@ -60,23 +77,47 @@ function axRec(kind, o){
   return {at:now(), day:axDay(), byId:u.id, by:String(u.name||""), role:S.role, kind, view:o.view||null, customerId:o.customerId||null,
     jobId:o.jobId||null, projectId:o.projectId||null, teamId:o.teamId||null, what:o.what||null, n:Number.isFinite(o.n) ? o.n : null, v:1};
 }
-/* The queue on this phone (ids and times only). Every entry waits here until the server has it. */
-function axQ(){
-  try{ const a = JSON.parse(lsGet(AX_Q_KEY)||"[]");
-    return Array.isArray(a) ? a.filter(e=> e && typeof e.id==="string" && SAFE_ID.test(e.id) && /^ax_/.test(e.id) && e.rec && typeof e.rec==="object" && typeof e.m==="string") : []; }
+/* The queue on this phone (ids and times only). Every entry waits here until the server has it.
+   Review W3: the copy in memory is the truth while the page is open; the stored copy (localStorage "sr_accq") is best effort,
+   so a phone with full or blocked storage still sends its lines while the page is open. Lines another tab stored are merged in. */
+const axQOk = e=> !!e && typeof e.id==="string" && SAFE_ID.test(e.id) && /^ax_/.test(e.id) && !!e.rec && typeof e.rec==="object" && typeof e.m==="string";
+function axQStored(){
+  try{ const a = JSON.parse(lsGet(AX_Q_KEY)||"[]"); return Array.isArray(a) ? a.filter(axQOk) : []; }
   catch(e){ return []; }
 }
-function axQSave(list){ try{ localStorage.setItem(AX_Q_KEY, JSON.stringify(list.slice(-AX_Q_MAX))); }catch(e){ console.error("access log queue", e); } }
-function axQAdd(id, rec){ const q = axQ(); if (q.some(e=>e.id===id)) return; q.push({id, rec, m:mode}); axQSave(q); }
-function axQDel(id){ axQSave(axQ().filter(e=>e.id!==id)); }
+function axQ(){
+  const first = AX_Q===null, q = first ? [] : AX_Q;
+  axQStored().forEach(e=>{ if (!AX_GONE.has(e.id) && !q.some(x=>x.id===e.id)) q.push(e); });
+  if (mode==="loading") return q; /* not kept before the mode is known */
+  AX_Q = q;
+  /* Review S8: live mode never sends lines made in the example data (preview): they are removed once, at the start. */
+  if (first && mode==="live" && q.some(e=>e.m==="preview")){
+    q.forEach(e=>{ if (e.m==="preview") AX_GONE.add(e.id); });
+    AX_Q = q.filter(e=>e.m!=="preview"); axQSave();
+  }
+  return AX_Q;
+}
+function axQSave(){
+  try{ localStorage.setItem(AX_Q_KEY, JSON.stringify(AX_Q||[])); AX_LS_BAD = false; }
+  catch(e){ if (!AX_LS_BAD) console.error("access log queue not stored (kept in memory while the page is open)", e); AX_LS_BAD = true; }
+}
+/* true = the line is in the queue (in memory). Over the cap, the oldest line goes. */
+function axQAdd(id, rec){
+  const q = axQ();
+  if (!q.some(e=>e.id===id)) q.push({id, rec, m:mode});
+  while (q.length > AX_Q_MAX) AX_GONE.add(q.shift().id);
+  axQSave();
+  return q.some(e=>e.id===id);
+}
+function axQDel(id){ AX_GONE.add(id); AX_Q = axQ().filter(e=>e.id!==id); axQSave(); }
 function axLog(kind, o, once){
   try{
     if (!axOn()) return false;
     const u = me(), target = o.customerId && kind==="customer" ? o.customerId : o.jobId;
     const id = once ? `ax_${axDay().replace(/-/g,"")}_${u.id}_${kind}_${target}` : uid("ax");
     if (!SAFE_ID.test(id) || AX_DONE.has(id)) return false;
-    AX_DONE.add(id);
-    axQAdd(id, axRec(kind, o));
+    if (!axQAdd(id, axRec(kind, o))) return false;
+    AX_DONE.add(id); /* only once the line is in the queue (W3) */
     setTimeout(()=>axFlush(true), 0);
     return true;
   }catch(e){ console.error("access log", e); return false; }
@@ -91,42 +132,81 @@ function axJob(j, cv){
   const pid = j.projectId && resView(j).in ? j.projectId : null;
   axLog("job", {jobId:j.id, customerId:j.customerId||null, projectId:pid, teamId:j.teamId||null, view}, true);
 }
-/* A CSV export (every time): what = "archive" | "audit" | "access", n = number of rows (header not counted). */
+/* A CSV export (every time): what = "archive" | "audit" | "access" | "expenses", n = number of rows (header not counted).
+   Callers log only after a successful download: Promise.resolve(downloadFile(…)).then(ok=>…), so a downloadFile that gives
+   back no promise (replaced in a test, or a future sync version) never throws "reading 'then'" (CI r39e). */
 function axExport(what, n){ axLog("export", {what, n}, false); }
+/* A refusal for good: a real database code (permission-denied, invalid-argument …). A time-out, no signal, a copy from the
+   cache or an unknown error is NOT one (tried again, never counted). */
+const axHard = e=> hardRefused(writeFailKind(e), e);
 /* Silent create-only write: read first (an earlier try may have arrived), then set. No toast; LAST_WRITE, NET and the network
-   chip are not changed. "ok" / "fail" (stays queued). */
+   chip are not changed. "ok" / "hard" (refused for good, counted) / "fail" (no answer etc.; stays queued, not counted). */
 async function accPut(id, rec){
   const path = AX_COL+"/"+id;
   const chk = await createCheck(path);
   if (chk.state==="yes") return "ok";
-  if (chk.state!=="no") return "fail";
+  if (chk.state!=="no") return axHard(chk.error) ? "hard" : "fail";
   try{ await writeLimit(db.doc(path).set(rec)); return "ok"; }
-  catch(e){ console.error("access log write failed", path, e); return "fail"; }
+  catch(e){ console.error("access log write failed", path, e); return axHard(e) ? "hard" : "fail"; }
 }
-/* Sends the queue one at a time. force: also before the retry wait is over (a new entry, back online, person switch). */
+/* Owner decision (after the review): a line the server refuses for good is dropped after 5 refusals, and a small "dropped"
+   record (ids only: the dropped line's id, its kind, byId, day, time) is queued so the owner knows a line was lost.
+   A "dropped" record that is itself refused 5 times is dropped with no further record (no loops). */
+function axDrop(e){
+  axQDel(e.id);
+  console.warn(`access log line dropped after ${AX_HARD_MAX} refusals`, e.id);
+  if (!e.rec || e.rec.kind==="dropped") return;
+  const id = "ax_drop_"+e.id.slice(3);
+  if (!SAFE_ID.test(id) || AX_DONE.has(id)) return;
+  const r = e.rec, rec = {at:now(), day:axDay(), byId:typeof r.byId==="string" ? r.byId : null, by:null, role:null, kind:"dropped", view:null,
+    customerId:null, jobId:null, projectId:null, teamId:null, what:AX_KINDS[r.kind] ? r.kind : null, n:null,
+    lineId:e.id, lineAt:typeof r.at==="string" ? r.at : null, lineDay:typeof r.day==="string" ? r.day : null, v:1};
+  if (axQAdd(id, rec)) AX_DONE.add(id);
+}
+/* Sends the queue one line at a time. force: also before the retry wait is over (a new entry, back online, person switch).
+   Review W2: a failed line never blocks the others: the pass goes on with the next line. It stops early only when the phone
+   goes offline or AX_WAIT_MAX lines in a row got no answer (the rest would wait the same); the next pass is after 30 s. */
 async function axFlush(force){
   if (AX_RUN || !db || mode==="loading" || isOffline()) return;
   if (!force && Date.now() < AX_NEXT) return;
   AX_RUN = true;
   try{
-    for (let i = 0; i < AX_Q_MAX; i++){
-      const e = axQ().find(x=>x.m===mode); if (!e) break;
+    const tried = new Set();
+    let failed = false, waits = 0;
+    for (let i = 0; i < AX_Q_MAX*2; i++){
+      if (isOffline()){ failed = true; break; }
+      const e = axQ().find(x=>x.m===mode && !tried.has(x.id)); if (!e) break;
+      tried.add(e.id);
       const r = await accPut(e.id, e.rec);
-      if (r!=="ok"){ AX_NEXT = Date.now()+AX_RETRY_MS; break; }
-      axQDel(e.id); AX_NEXT = 0;
+      if (r==="ok"){ axQDel(e.id); waits = 0; continue; }
+      failed = true;
+      if (r==="hard"){
+        waits = 0; e.t = (Number.isFinite(e.t) ? e.t : 0)+1;
+        console.warn(`access log line refused by the server (${e.t} of ${AX_HARD_MAX})`, e.id);
+        if (e.t >= AX_HARD_MAX) axDrop(e); else axQSave();
+      } else if (++waits >= AX_WAIT_MAX) break;
     }
+    AX_NEXT = failed ? Date.now()+AX_RETRY_MS : 0;
   }catch(e){ console.error("access log flush", e); }
   finally{ AX_RUN = false; }
 }
 window.addEventListener("online", ()=>axFlush(true));
 /* "Reset to example data" (preview): the example database is new, so the preview entries and the done list go. */
-function axReset(){ AX_DONE.clear(); AX_ROWS = null; AX_VIEW = null; axQSave(axQ().filter(e=>e.m!=="preview")); }
-/* Workers are told once: a one-time notice per person (this device), for every role that is logged (all except Solo). */
+function axReset(){
+  AX_DONE.clear(); AX_ROWS = null; AX_VIEW = null; AX_FULL = false;
+  const q = axQ(); q.forEach(e=>{ if (e.m==="preview") AX_GONE.add(e.id); });
+  AX_Q = q.filter(e=>e.m!=="preview"); axQSave();
+}
+/* Workers are told once: a one-time notice per person (this device), for every role that is logged (all except Solo).
+   Owner decision: an information notice for 9 seconds, with a close button; it never removes other notices (errors).
+   AX_NOTED: also when storage fails, it is shown once per person on this page, not on every render (W3). */
+const AX_NOTED = new Set();
 const axNoteKey = ()=> "sr_axnote_"+mode+"_"+(S.userId||"x");
 function axNotice(){
-  if (!S.userId || !me() || S.role==="solo" || lsGet(axNoteKey())) return;
-  lsSet(axNoteKey(), "1");
-  toast(AX_NOTE, "", 9000);
+  if (!S.userId || !me() || S.role==="solo") return;
+  const k = axNoteKey(); if (AX_NOTED.has(k) || lsGet(k)) return;
+  AX_NOTED.add(k); lsSet(k, "1");
+  toast(AX_NOTE, "info", 9000);
 }
 /* After every render: the watermark, the one-time notice, and the queue (only when its retry wait is over). */
 function afterRender(){
@@ -135,18 +215,21 @@ function afterRender(){
 }
 
 /* The Access log screen: owner only (navFor). Loaded when the screen is opened (not in loadAll, not in S). */
-let AX_ROWS = null, AX_VIEW = null, AX_ERR = false;
-const AX_KINDS = {customer:"Customer page", job:"Job page", export:"CSV export"};
-const AX_WHAT = {archive:"Archive CSV", audit:"Audit log CSV", access:"Access log CSV"};
+let AX_ROWS = null, AX_VIEW = null, AX_ERR = false, AX_FULL = false; /* AX_FULL: the read hit the 1000-line limit */
+const AX_LIMIT = 1000;
+const AX_KINDS = {customer:"Customer page", job:"Job page", export:"CSV export", dropped:"Line refused and dropped"};
+const AX_WHAT = {archive:"Archive CSV", audit:"Audit log CSV", access:"Access log CSV", expenses:"Expenses CSV"};
 async function axLoad(view){
   if (S.role!=="owner" || !me()) return;
-  try{ const snap = await db.collection(AX_COL).orderBy("at","desc").limit(1000).get();
+  try{ const snap = await db.collection(AX_COL).orderBy("at","desc").limit(AX_LIMIT).get();
+    AX_FULL = snap.docs.length >= AX_LIMIT;
     AX_ROWS = snap.docs.filter(d=>SAFE_ID.test(String(d.id))).map(d=>Object.assign({id:d.id}, d.data())); AX_ERR = false; }
-  catch(e){ console.error("access log read failed", e); AX_ROWS = []; AX_ERR = true; }
+  catch(e){ console.error("access log read failed", e); AX_ROWS = []; AX_ERR = true; AX_FULL = false; }
   if (S.view===view && S.view.tab==="access" && !S.view.jobId) render();
 }
-/* "Who opened this customer" (owner, customer page): the screen pre-filtered to this customer. */
-function openAccessFor(customerId){ S.ui.axF = {person:"", customer:customerId, kind:"", from:"", to:""}; go("access"); }
+/* "Who opened this customer" (owner, customer page): the screen pre-filtered to this customer.
+   go("access") (the menu) starts with no filter (02-navigation.js go), so the filter is set after it. */
+function openAccessFor(customerId){ go("access"); S.ui.axF = {person:"", customer:customerId, kind:"", from:"", to:""}; render(); }
 function renderAccess(){
   if (S.role!=="owner") return renderDashboard();
   const f = S.ui.axF = Object.assign({person:"", customer:"", kind:"", from:"", to:""}, S.ui.axF||{});
@@ -168,6 +251,7 @@ function renderAccess(){
     <div><button class="btn ghost sm" id="axClr" type="button">Clear filters</button></div></div>`));
   if (AX_ERR) $("#f", wrap).appendChild(el(`<div class="callout bad" style="margin-bottom:10px">${icon("alert","sm")}<div>Couldn't load the access log. Check the connection and open this screen again.</div></div>`));
   const whatOf = r=>{
+    if (r.kind==="dropped") return `Refused by the server and dropped: ${AX_KINDS[r.what]||"a line"}${r.lineDay ? " from "+r.lineDay : ""}`;
     if (r.kind==="export") return `Export: ${AX_WHAT[r.what]||String(r.what||"CSV")}${Number.isFinite(r.n) ? ` (${r.n} rows)` : ""}`;
     const j = r.jobId ? jobById(r.jobId) : null, c = r.customerId ? customerById(r.customerId) : null;
     if (r.kind==="job") return `${j ? j.refNumber : "Job "+(r.jobId||"?")}${c ? " · "+c.name : ""}`;
@@ -179,7 +263,7 @@ function renderAccess(){
     list = rows.filter(r=> (!f.person || r.byId===f.person) && (!f.customer || r.customerId===f.customer) && (!f.kind || r.kind===f.kind)
       && (!f.from || String(r.day||"") >= f.from) && (!f.to || String(r.day||"") <= f.to))
       .sort((a,b)=> tsSort(b.at)-tsSort(a.at));
-    $("#cnt", wrap).textContent = `${list.length} line(s)`;
+    $("#cnt", wrap).textContent = `${list.length} line(s)` + (AX_FULL ? " · Showing the newest 1000 records." : "");
     const t = $("#t", wrap); t.innerHTML = "";
     t.appendChild(list.length ? el(`<div class="card pad0"><div class="tablewrap"><table><thead><tr><th>Time</th><th>Person</th><th>What</th><th>View</th><th>Project</th></tr></thead><tbody>${list.map(r=>`<tr data-axrow="${esc(r.id)}"><td style="white-space:nowrap">${esc(fmtDate(r.at))}</td><td>${esc(r.by||userById(r.byId)?.name||"")} <span class="faint">(${esc(ROLE_LABELS[r.role]||r.role||"")})</span></td><td>${esc(whatOf(r))}</td><td>${esc(r.view||"")}</td><td>${esc(projOf(r))}</td></tr>`).join("")}</tbody></table></div></div>`)
       : el(`<div class="card">${emptyState("file", rows.length ? "No lines match these filters." : "Nothing logged yet.")}</div>`));

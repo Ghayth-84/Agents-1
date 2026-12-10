@@ -81,7 +81,8 @@ function pickPersonCard(){
 }
 /* The document never scrolls (full-screen frame); a new screen starts at the top of the #main scroller. */
 function scrollMainTop(){ if (RENDER_HELD){ SCROLL_WANTED = true; return; } const m = $("#main"); if (m) m.scrollTop = 0; }
-function go(tab){ S.view = {tab, jobId:null, jobTab:"overview", equipmentId:null, customerId:null}; closeOverlay(); render(); scrollMainTop(); }
+/* The Access log from the menu starts with no filter (review S6); "Who opened this customer" sets its filter after go. */
+function go(tab){ if (tab==="access") S.ui.axF = null; S.view = {tab, jobId:null, jobTab:"overview", equipmentId:null, customerId:null}; closeOverlay(); render(); scrollMainTop(); }
 function openJob(id, tab){
   const j = jobById(id); if (!j) return;
   S.view.jobId = id; S.view.jobTab = tab||"overview"; closeOverlay(); render(); scrollMainTop();

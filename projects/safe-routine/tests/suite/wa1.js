@@ -3,7 +3,12 @@
 // person switch / date change; light + dark; print; a hard name; no sideways scroll). A1-A9: the access log (once per person per
 // customer / job per day, technician only inside the visit window, project id, retry + offline queue, silent failures, the owner's
 // Access log screen + CSV, ids only, Archive CSV export record, the one-time notice + Help line).
-// M1-M6: mutation proofs — the built page is changed by string replacement and the matching check must FAIL.
+// Review round (wa fix): W9 a 40-character name fits the tile; A10 a refused line never blocks the others, dropped after 5 refusals
+// with a "dropped" record (no loops); A11 storage that refuses writes loses nothing; A12 the notice (info, 9 s, close button, keeps
+// error toasts); A13 the menu clears the customer filter; A14 the 1000-line hint; A15 Expenses CSV logged; A16 live boot drops
+// preview queue lines.
+// A17 a downloadFile with no promise throws nothing (CI r39e).
+// M1-M11: mutation proofs — the built page is changed by string replacement and the matching check must FAIL.
 // Phone (390x844) + desktop (1280x800).
 const fs = require('fs');
 const { chromium } = require('playwright');
@@ -47,9 +52,14 @@ async function chkW1(p, vn) {
   await as(p, 'u_owner'); await safe(p, () => openJob('j2')); await W(p, 400);
   const w = await wm(p), d = await today(p);
   const name = await safe(p, () => me().name);
-  const leak = await safe(p, ([enc]) => [...document.body.querySelectorAll('*')].some(e => [...e.attributes].some(a => /svg\+xml/.test(a.value) || a.value.includes(enc))), [encodeURIComponent(name)]);
+  // The tile (svg+xml), the encoded name, or the watermark text itself (name · date, plain) is in no attribute in <body>, and the
+  // plain watermark text is not in the body text. (The plain name alone is shown on purpose, e.g. the sidebar / an avatar title.)
+  const leak = await safe(p, ([enc, plain]) => [...document.body.querySelectorAll('*')].some(e => [...e.attributes].some(a => /svg\+xml/.test(a.value) || a.value.includes(enc) || a.value.includes(plain)))
+    || document.body.textContent.includes(plain), [encodeURIComponent(name), name + ' · ' + d]);
+  const nameAttrs = await safe(p, nm => [...document.body.querySelectorAll('*')].filter(e => [...e.attributes].some(a => a.value.includes(nm))).map(e => e.tagName + '.' + (e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className)).slice(0, 6), name);
   const ok = w.shown && w.aria === 'true' && w.pe === 'none' && w.op > 0 && w.op <= 0.1 && w.z > 120 && w.z < 200 && w.empty
     && w.v.includes(encodeURIComponent(name)) && w.v.includes(d) && !w.attrs.includes(name) && leak === false;
+  if (vn !== 'MUT') console.log(`  (info) ${vn} W1 elements with the plain name in an attribute (not the watermark): ${JSON.stringify(nameAttrs)}`);
   check(`${vn} W1 #wm on the owner's job page: shown, aria-hidden, pointer-events none, faint (<=0.1), above forms (z>120) and below toasts (z<200); no text; --wm on <html> has the encoded name + today; the name / tile is in no attribute in <body>`, ok, { w: Object.assign({}, w, { v: w.v.slice(0, 60) }), d, leak });
   return ok;
 }
@@ -119,8 +129,17 @@ async function chkA2(p, vn) {
   let g3r = null;
   if (g3) { await as(p, g3.u); await safe(p, id => openJob(id), g3.j); await W(p, 400); g3r = (await ax(p)).find(r => r.byId === g3.u && r.jobId === g3.j) || null; }
   const ok2 = !!g3 && !!g3r && g3r.view === 'window' && g3r.role === 'technician';
-  check(`${vn} A2 technician: own job inside the window -> kind job, view window; outside the window -> nothing; lock card (another technician's job, in its window) -> nothing; G3 own job -> view window`, ok && ok2, { t, docs: docs.map(r => r.jobId + ':' + r.view), shot, g3, g3r: g3r && g3r.view });
-  return ok && ok2;
+  // The other lock card: "This job is outside your teams" (an office person with team scope, a job of another team).
+  const ts = await safe(p, () => { const keep = [S.userId, S.role]; let out = null;
+    for (const u of activeUsers().filter(x => ['dispatcher', 'supervisor'].includes(x.role))) { S.userId = u.id; S.role = u.role;
+      const j = S.jobs.find(x => !jobInScope(x) && (!isField() || x.technicianId === u.id || supOnJob(x))); if (j) { out = { u: u.id, j: j.id }; break; } }
+    S.userId = keep[0]; S.role = keep[1]; return out; });
+  let tsr = null;
+  if (ts) { await as(p, ts.u); await safe(p, id => openJob(id), ts.j); await W(p, 400);
+    tsr = { card: await safe(p, () => /outside your teams/.test(document.querySelector('#main').innerText)), recs: (await ax(p)).filter(r => r.byId === ts.u && r.jobId === ts.j).length }; }
+  const ok3 = !!ts && !!tsr && tsr.card === true && tsr.recs === 0;
+  check(`${vn} A2 technician: own job inside the window -> kind job, view window; outside the window -> nothing; lock card (another technician's job, in its window) -> nothing; G3 own job -> view window; "outside your teams" lock card -> nothing`, ok && ok2 && ok3, { t, docs: docs.map(r => r.jobId + ':' + r.view), shot, g3, g3r: g3r && g3r.view, ts, tsr });
+  return ok && ok2 && ok3;
 }
 async function chkA4(p, vn, ctx) {
   // (a) The first set() hangs (it still arrives); the retry reads first, finds it and does not write again.
@@ -185,12 +204,153 @@ async function chkA6(p, vn) {
   return okOwner && okOthers;
 }
 
+// Waits until no flush is running, then runs one flush pass (force) and waits for it.
+const flush = (p, n) => safe(p, async n => { for (let i = 0; i < (n || 1); i++) { while (AX_RUN) await new Promise(r => setTimeout(r, 30)); await axFlush(true); } }, n || 1);
+// db.doc stub: get() of these access-log ids is refused for good (permission-denied); everything else is normal.
+const refuse = (p, test) => safe(p, src => { window.__origDoc = window.__origDoc || db.doc.bind(db); const t = new Function('id', 'return ' + src);
+  db.doc = path => { const r = window.__origDoc(path); const m = /^accesslog\/(.+)$/.exec(String(path)); if (m && t(m[1])) { r.get = async () => { const e = new Error('Missing or insufficient permissions.'); e.code = 'permission-denied'; throw e; }; } return r; }; }, test);
+const unrefuse = p => safe(p, () => { if (window.__origDoc) db.doc = window.__origDoc; window.__origDoc = null; });
+// A10 (review W2 + owner decision): a refused line never blocks the lines behind it; after 5 refusals it is dropped and a
+// "dropped" record (ids only) is written; a refused "dropped" record is dropped after 5 with no further record; time-outs never count.
+async function chkA10(p, vn) {
+  await as(p, 'u_owner'); await safe(p, async () => { while (AX_RUN) await new Promise(r => setTimeout(r, 30)); });
+  const day = (await today(p)).replace(/-/g, ''), idOf = j => `ax_${day}_u_owner_job_${j}`;
+  // Jobs the owner has not opened yet today on this page (fresh ids; the example data has only 4 customers).
+  const cs = await safe(p, day => S.jobs.filter(j => jobInScope(j)).map(j => j.id).filter(id => !AX_DONE.has(`ax_${day}_u_owner_job_${id}`)).slice(0, 4), day);
+  const openHeld = async ids => { await safe(p, () => { AX_RUN = true; }); for (const id of ids) { await safe(p, id => openJob(id), id); await W(p, 150); } await safe(p, () => { AX_RUN = false; }); };
+  const bad = idOf(cs[0]);
+  await refuse(p, `id === ${JSON.stringify(bad)}`);
+  // Three lines queued while no flush runs: the refused one first, then two good ones.
+  await openHeld(cs.slice(0, 3));
+  const q0 = await safe(p, () => axQ().map(e => e.id));
+  await flush(p, 1);
+  const pass1 = await safe(p, async ([bad, ids]) => { const on = (await db.collection('accesslog').get()).docs.map(d => d.id); const e = axQ().find(x => x.id === bad);
+    return { sent: ids.filter(id => on.includes(id)), badT: e ? e.t : null, inQ: axQ().map(x => x.id) }; }, [bad, cs.slice(1, 3).map(idOf)]);
+  const okPass = cs.length === 4 && q0.length === 3 && q0[0] === bad && pass1.sent.length === 2 && pass1.badT === 1;
+  await flush(p, 3);
+  const t4 = await safe(p, bad => (axQ().find(x => x.id === bad) || {}).t, bad);
+  await flush(p, 1);
+  const dropId = 'ax_drop_' + bad.slice(3);
+  const after5 = await safe(p, async ([bad, dropId]) => { const d = (await db.collection('accesslog').get()).docs.find(x => x.id === dropId);
+    return { inQ: axQ().some(x => x.id === bad), onServer: (await db.collection('accesslog').get()).docs.some(x => x.id === bad), rec: d ? d.data() : null }; }, [bad, dropId]);
+  const r = after5.rec;
+  const okDrop = t4 === 4 && !after5.inQ && !after5.onServer && !!r && r.kind === 'dropped' && r.lineId === bad && r.what === 'job' && r.byId === 'u_owner' && typeof r.lineAt === 'string' && r.lineDay === (await today(p))
+    && r.customerId === null && r.jobId === null && r.teamId === null && r.by === null && Object.values(r).every(v => v === null || typeof v !== 'object');
+  // A refused "dropped" record: dropped after 5 with no further record.
+  const bad2 = idOf(cs[3]), drop2 = 'ax_drop_' + bad2.slice(3);
+  await refuse(p, `id === ${JSON.stringify(bad2)} || id.startsWith('ax_drop_')`);
+  await openHeld([cs[3]]);
+  await flush(p, 12);
+  const loop = await safe(p, async ([bad2, drop2]) => { const on = (await db.collection('accesslog').get()).docs.map(d => d.id);
+    return { q: axQ().map(x => x.id).filter(id => id === bad2 || id.startsWith('ax_drop_')), on: on.filter(id => id === bad2 || id === drop2 || id.startsWith('ax_drop_drop')) }; }, [bad2, drop2]);
+  await unrefuse(p);
+  const okLoop = loop.q.length === 0 && loop.on.length === 0;
+  const ok = okPass && okDrop && okLoop;
+  check(`${vn} A10 a refused line never blocks the others (same pass: the 2 good lines behind it are sent, it has 1 try); after 5 refusals it is dropped and a "dropped" record (ids only: lineId, kind, byId, day, time) is written; a refused "dropped" record is dropped after 5 with no further record`, ok, { q0, pass1, t4, after5, loop });
+  return ok;
+}
+// A11 (review W3): localStorage refuses every write: lines are still kept (in memory) and sent; offline lines wait in memory; the
+// one-time notice is shown once, not on every render.
+async function chkA11(p, vn, ctx) {
+  await as(p, 'u_super'); await safe(p, async () => { while (AX_RUN) await new Promise(r => setTimeout(r, 30)); });
+  const c = await safe(p, () => { const day = dKey(new Date()).replace(/-/g, ''); const x = S.customers.find(c => !AX_DONE.has(`ax_${day}_u_super_customer_${c.id}`)); return x && x.id; });
+  await safe(p, () => { window.__setItem = Storage.prototype.setItem; Storage.prototype.setItem = function (k) { if (/^sr_acc|^sr_axnote/.test(k)) throw new DOMException('quota', 'QuotaExceededError'); return window.__setItem.apply(this, arguments); }; });
+  await safe(p, id => openCustomer(id), c); await W(p, 600);
+  const sent = (await ax(p)).filter(r => r.byId === 'u_super' && r.customerId === c && r.kind === 'customer').length;
+  // Offline: a job line waits in memory (the stored queue cannot hold it), sent when back online.
+  await ctx.setOffline(true); await W(p, 150);
+  const j = await safe(p, () => { const day = dKey(new Date()).replace(/-/g, ''); const x = S.jobs.find(j => jobInScope(j) && !AX_DONE.has(`ax_${day}_u_super_job_${j.id}`)); openJob(x.id); return x.id; }); await W(p, 400);
+  const offQ = await safe(p, id => ({ mem: axQ().filter(e => e.rec.jobId === id).length, stored: (localStorage.getItem('sr_accq') || '').includes(id) }), j);
+  await ctx.setOffline(false); await W(p, 900);
+  const late = (await ax(p)).filter(r => r.byId === 'u_super' && r.jobId === j).length;
+  // The notice when storage fails: a person who has not seen it yet -> shown once, not again on 5 re-renders.
+  await safe(p, () => { localStorage.removeItem('sr_axnote_' + mode + '_u_acct'); AX_NOTED.delete('sr_axnote_' + mode + '_u_acct'); window.__axN2 = 0;
+    window.__mo2 = new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.textContent && n.textContent.includes(AX_NOTE)) window.__axN2++; })));
+    window.__mo2.observe(document.getElementById('toasts'), { childList: true }); });
+  await as(p, 'u_acct'); await W(p, 150);
+  await safe(p, () => { for (let i = 0; i < 5; i++) render(); }); await W(p, 300);
+  const notes = await safe(p, () => { window.__mo2.disconnect(); return window.__axN2; });
+  await safe(p, () => { Storage.prototype.setItem = window.__setItem; });
+  const ok = !!c && sent === 1 && offQ.mem === 1 && offQ.stored === false && late === 1 && notes === 1;
+  check(`${vn} A11 storage refuses writes: the customer line is still sent once; an offline job line waits in memory (not stored) and is sent when back online; the one-time notice shows once, not on every render`, ok, { c, sent, offQ, late, notes });
+  return ok;
+}
+// A12 (owner decision): the one-time notice is an information notice (info icon, not the check icon) with a close button
+// (aria-label), shown for 9 s; it never removes error toasts that are showing.
+async function chkA12(p, vn) {
+  await as(p, 'u_owner');
+  await safe(p, () => { document.querySelectorAll('#toasts .toast').forEach(t => t.remove());
+    toast('First error (test)', 'bad'); toast('Second error (test)', 'bad'); ACTION_START = TOAST_N; /* a new action started: a success would clear them */
+    localStorage.removeItem('sr_axnote_' + mode + '_u_tech1'); AX_NOTED.delete('sr_axnote_' + mode + '_u_tech1'); });
+  await as(p, 'u_tech1'); await W(p, 200);
+  const st = await safe(p, () => { const all = [...document.querySelectorAll('#toasts .toast')]; const n = all.find(t => t.textContent.includes(AX_NOTE));
+    const b = n && n.querySelector('button.toastx');
+    return { errs: all.filter(t => t.classList.contains('bad')).map(t => t.textContent), info: !!n && n.classList.contains('info'), check: !!n && n.querySelector('svg').outerHTML === el(icon('check', 'sm')).outerHTML, infoIcon: !!n && n.querySelector('svg').outerHTML === el(icon('info', 'sm')).outerHTML,
+      btn: !!b, label: b ? b.getAttribute('aria-label') : null, live: document.getElementById('toasts').getAttribute('aria-live') }; });
+  await W(p, 8000);
+  const at8 = await safe(p, () => [...document.querySelectorAll('#toasts .toast')].some(t => t.textContent.includes(AX_NOTE)));
+  await W(p, 1500);
+  const at95 = await safe(p, () => [...document.querySelectorAll('#toasts .toast')].some(t => t.textContent.includes(AX_NOTE)));
+  // The close button closes it sooner.
+  await safe(p, () => { toast(AX_NOTE, 'info', 9000); }); await W(p, 100);
+  let closed = null;
+  try { await p.click('#toasts .toast.info button.toastx', { timeout: 2000 }); await W(p, 150); closed = await safe(p, () => !document.querySelector('#toasts .toast.info')); } catch (e) { closed = 'err ' + String(e.message).slice(0, 60); }
+  await safe(p, () => document.querySelectorAll('#toasts .toast').forEach(t => t.remove()));
+  const ok = st.errs.length === 2 && st.info && !st.check && st.infoIcon && st.btn && !!st.label && /close/i.test(st.label) && st.live === 'polite' && at8 === true && at95 === false && closed === true;
+  check(`${vn} A12 one-time notice: information toast (info icon, no check icon), close button with aria-label, in the aria-live area; still shown at 8 s, gone at 9.5 s; the close button closes it; 2 error toasts showing are NOT removed`, ok, { st, at8, at95, closed });
+  return ok;
+}
+// W9 (review S5): a 40-character name + date fits the 320x200 tile: the tile's SVG is drawn in the page and the corners of the
+// text box (turned -30°) are measured against the tile. Also shown: the old fixed 14 px font did not fit.
+async function chkW9(p, vn) {
+  await as(p, 'u_owner');
+  const r = await safe(p, () => {
+    const names = ['Maximilian Alexander Wolfeschlegelsteiner'.slice(0, 40), 'W'.repeat(40), 'Ann Lee'];
+    const u = me(), old = u.name, out = [];
+    const fits = svgSrc => { const host = document.createElement('div'); host.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden'; host.innerHTML = svgSrc; document.body.appendChild(host);
+      const t = host.querySelector('text'), b = t.getBBox(), a = -30 * Math.PI / 180, cx = 160, cy = 100;
+      const pts = [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height]].map(([x, y]) => [cx + (x - cx) * Math.cos(a) - (y - cy) * Math.sin(a), cy + (x - cx) * Math.sin(a) + (y - cy) * Math.cos(a)]);
+      host.remove(); const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]);
+      return { w: Math.round(b.width), minX: Math.round(Math.min(...xs)), maxX: Math.round(Math.max(...xs)), minY: Math.round(Math.min(...ys)), maxY: Math.round(Math.max(...ys)), ok: Math.min(...xs) >= 0 && Math.max(...xs) <= 320 && Math.min(...ys) >= 0 && Math.max(...ys) <= 200 }; };
+    for (const n of names) {
+      u.name = n; WM_KEY = null; renderWm();
+      const v = getComputedStyle(document.documentElement).getPropertyValue('--wm').trim(), mm = /^url\("data:image\/svg\+xml,([^"]*)"\)$/.exec(v);
+      const src = mm ? decodeURIComponent(mm[1]) : '';
+      const now14 = fits(src.replace(/font-size='[\d.]+'/, "font-size='14'").replace(/ textLength='[\d.]+' lengthAdjust='spacingAndGlyphs'/, ''));
+      out.push({ len: Array.from(n).length, size: (/font-size='([\d.]+)'/.exec(src) || [])[1], fit: fits(src), old14: now14 });
+    }
+    u.name = old; WM_KEY = null; renderWm(); return out; });
+  const ok = Array.isArray(r) && r.every(x => x.fit.ok) && r[0].old14.ok === false && r[2].size === '14' && +r[0].size >= 9;
+  check(`${vn} W9 a 40-character name + date fits inside the 320x200 tile (text box corners measured after the -30° turn; the old 14 px text did not fit); a short name keeps 14 px`, ok, r);
+  return ok;
+}
+
+// A17 (CI r39e): a downloadFile that gives back no promise (a test stub) -> the Archive / Audit CSV buttons throw no page error
+// and log no export (nothing confirmed the download).
+async function chkA17(p, vn) {
+  await as(p, 'u_owner');
+  const errs = []; const on = e => errs.push(String(e.message).slice(0, 120)); p.on('pageerror', on);
+  const x0 = (await ax(p)).filter(r => r.kind === 'export').length;
+  for (const tab of ['archive', 'audit']) { await safe(p, t => { window.__d0 = downloadFile; downloadFile = () => undefined; go(t); }, tab); await W(p, 250);
+    await safe(p, () => document.querySelector('#main #csv').click()); await W(p, 300); await safe(p, () => { downloadFile = window.__d0; }); }
+  p.off('pageerror', on);
+  const x = (await ax(p)).filter(r => r.kind === 'export').length - x0;
+  const ok = errs.length === 0 && x === 0;
+  check(`${vn} A17 Archive / Audit CSV with a downloadFile that returns no promise: no page error, no export logged`, ok, { errs, x });
+  return ok;
+}
+
 const MUTS = [
   ['M1 remove pointer-events:none from #wm -> W2 fails', '#wm{position:fixed; inset:0; z-index:130; pointer-events:none;', '#wm{position:fixed; inset:0; z-index:130;', chkW2],
   ['M2 remove aria-hidden from #wm -> W1 fails', '<div id="wm" aria-hidden="true" data-off data-nobody></div>', '<div id="wm" data-off data-nobody></div>', chkW1],
   ['M3 record id without the day -> A1 fails', 'const id = once ? `ax_${axDay().replace(/-/g,"")}_${u.id}_', 'const id = once ? `ax_${u.id}_', chkA1],
   ['M4 job hook above the scope checks -> A2 fails', '  if (!j){ S.view.jobId = null; return renderDashboard(); }\n  if (isField() && j.technicianId!==S.userId', '  if (!j){ S.view.jobId = null; return renderDashboard(); }\n  axJob(j, custView(j));\n  if (isField() && j.technicianId!==S.userId', chkA2],
-  ['M5 skip the read-first check -> A4 fails', '  const chk = await createCheck(path);\n  if (chk.state==="yes") return "ok";\n  if (chk.state!=="no") return "fail";\n  try{ await writeLimit(db.doc(path).set(rec));', '  try{ await writeLimit(db.doc(path).set(rec));', chkA4],
+  ['M5 skip the read-first check -> A4 fails', '  const chk = await createCheck(path);\n  if (chk.state==="yes") return "ok";\n  if (chk.state!=="no") return axHard(chk.error) ? "hard" : "fail";\n  try{ await writeLimit(db.doc(path).set(rec));', '  try{ await writeLimit(db.doc(path).set(rec));', chkA4],
+  ['M7 flush stops at the first failure -> A10 fails', '      failed = true;\n      if (r==="hard"){', '      failed = true; break;\n      if (r==="hard"){', chkA10],
+  ['M8 no "dropped" record after 5 refusals -> A10 fails', '  if (axQAdd(id, rec)) AX_DONE.add(id);\n}', '}', chkA10],
+  ['M9 the notice as a normal success toast (removes earlier error toasts, no close button) -> A12 fails', 'toast(AX_NOTE, "info", 9000);', 'toast(AX_NOTE, "", 9000);', chkA12],
+  ['M10 job hook above the team check -> A2 fails ("outside your teams" lock card logs)', "  /* Team privacy (A-3): a job outside this person's teams is not shown. */\n  if (!jobInScope(j))", "  axJob(j, custView(j));\n  /* Team privacy (A-3): a job outside this person's teams is not shown. */\n  if (!jobInScope(j))", chkA2],
+  ['M11 Archive CSV calls .then on downloadFile() directly (the CI r39e crash) -> A17 fails', 'Promise.resolve(downloadFile(`saferoutine-archive-${new Date().toISOString().slice(0,10)}.csv`, toCSV(rows))).then(', 'downloadFile(`saferoutine-archive-${new Date().toISOString().slice(0,10)}.csv`, toCSV(rows)).then(', chkA17],
   ['M6 "Access log" in the dispatcher menu -> A6 fails', '["feedback","Feedback","message"]],\n    supervisor:', '["feedback","Feedback","message"],["access","Access log","eye"]],\n    supervisor:', chkA6],
 ];
 
@@ -273,7 +433,15 @@ const MUTS = [
     const a5 = await safe(p, id => ({ lw: JSON.stringify(LAST_WRITE) === window.__lw, nb: NET.bad === window.__nb, toasts: [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).filter(t => !window.__t0.includes(t)), chip: !!document.querySelector('#netChip'), q: axQ().filter(e => e.rec.jobId === id).length }), a5j);
     await safe(p, () => { db.doc = window.__origDoc; axFlush(true); }); await W(p, 400);
     const a5q = await safe(p, () => axQ().length);
-    check(`${vn} A5 a refused access-log write: no toast, LAST_WRITE and NET.bad unchanged, no network chip; the line stays queued (sent later)`, a5.lw && a5.nb && a5.toasts.length === 0 && !a5.chip && a5.q === 1 && a5q === 0, { a5, a5q });
+    // A hanging read (no answer: the time-out path, WRITE_TIMEOUT 1500 here): also silent; the line stays queued, not counted as a refusal.
+    await safe(p, () => { window.__origDoc = db.doc.bind(db); db.doc = path => { const r = window.__origDoc(path); if (String(path).startsWith('accesslog/')) r.get = () => new Promise(() => {}); return r; };
+      window.__lw = JSON.stringify(LAST_WRITE); window.__nb = NET.bad; window.__t0 = [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).join('|'); });
+    const a5h = await safe(p, () => { const j = S.jobs.find(x => !isClosed(x) && jobInScope(x) && !axQ().some(e => e.rec.jobId === x.id) && !AX_DONE.has(`ax_${dKey(new Date()).replace(/-/g, '')}_${S.userId}_job_${x.id}`)); openJob(j.id); return j.id; }); await W(p, 2600);
+    const a5b = await safe(p, id => { const e = axQ().find(x => x.rec.jobId === id); return { lw: JSON.stringify(LAST_WRITE) === window.__lw, nb: NET.bad === window.__nb, toasts: [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).filter(t => !window.__t0.includes(t)), chip: !!document.querySelector('#netChip'), q: e ? 1 : 0, t: e ? (e.t || 0) : null, run: AX_RUN }; }, a5h);
+    await safe(p, () => { db.doc = window.__origDoc; }); await safe(p, async () => { while (AX_RUN) await new Promise(r => setTimeout(r, 50)); await axFlush(true); });
+    const a5hq = await safe(p, id => axQ().filter(e => e.rec.jobId === id).length, a5h), a5hd = (await ax(p)).filter(r => r.jobId === a5h && r.byId === 'u_acct').length;
+    check(`${vn} A5 a refused access-log write: no toast, LAST_WRITE and NET.bad unchanged, no network chip; the line stays queued (sent later); a hanging read (time-out): the same, not counted as a refusal (tries 0), sent later once`,
+      a5.lw && a5.nb && a5.toasts.length === 0 && !a5.chip && a5.q === 1 && a5q === 0 && a5b.lw && a5b.nb && a5b.toasts.length === 0 && !a5b.chip && a5b.q === 1 && a5b.t === 0 && a5hq === 0 && a5hd === 1, { a5, a5q, a5b, a5hq, a5hd });
     await chkA6(p, vn);
     // A7: ids only.
     const a7 = await safe(p, async () => { const recs = (await db.collection('accesslog').get()).docs.map(d => d.data()); const bad = new Set();
@@ -291,6 +459,35 @@ const MUTS = [
     const a8 = (await ax(p)).filter(r => r.kind === 'export' && r.what === 'archive');
     check(`${vn} A8 Archive CSV -> exactly one new export record (what archive, n = ${cnt} rows, owner)`, a8.length === a8b + 1 && a8.some(r => r.n === cnt && r.byId === 'u_owner' && r.customerId === null && r.jobId === null), { a8b, n: a8.map(r => r.n), cnt });
     await p.screenshot({ path: require('./paths').OUT + `/${vn}-access-screen.png` });
+    // A13 (review S6): "Who opened this customer" filters; opening Access log again from the menu clears that filter.
+    await as(p, 'u_owner'); await safe(p, () => openCustomer('c1')); await W(p, 200);
+    await safe(p, () => document.querySelector('#main #axWho').click()); await W(p, 400);
+    const a13a = await safe(p, () => ({ f: S.ui.axF.customer, sel: document.querySelector('#axC')?.value }));
+    await safe(p, () => { const b = [...document.querySelectorAll('#side .navlist button')].find(x => x.textContent.trim() === 'Access log' && x.offsetParent); if (b) b.click(); else go('access'); }); await W(p, 400);
+    const a13b = await safe(p, () => ({ f: S.ui.axF.customer, sel: document.querySelector('#axC')?.value, rows: document.querySelectorAll('#main [data-axrow]').length }));
+    const a13all = (await ax(p)).length;
+    check(`${vn} A13 "Who opened this customer" -> filtered to c1; Access log from the menu again -> no customer filter, all lines`, a13a.f === 'c1' && a13a.sel === 'c1' && a13b.f === '' && a13b.sel === '' && a13b.rows === a13all, { a13a, a13b, a13all });
+    // A14 (review S7): under 1000 lines -> no hint; 1000 lines came back -> "Showing the newest 1000 records."
+    const a14a = await safe(p, () => document.querySelector('#main #cnt')?.textContent || '');
+    await safe(p, () => { window.__oc = db.collection.bind(db); db.collection = n => n !== 'accesslog' ? window.__oc(n) : { orderBy: () => ({ limit: k => ({ get: async () => ({ docs: Array.from({ length: k }, (_, i) => ({ id: 'ax_t' + i, data: () => ({ at: new Date(Date.now() - i * 60000).toISOString(), day: dKey(new Date()), byId: 'u_owner', by: 'Dana Whitfield', role: 'owner', kind: 'customer', customerId: 'c1', view: 'full', v: 1 }) })) }) }) }) }; go('access'); });
+    await W(p, 600);
+    const a14b = await safe(p, () => ({ cnt: document.querySelector('#main #cnt')?.textContent || '', rows: document.querySelectorAll('#main [data-axrow]').length }));
+    await safe(p, () => { db.collection = window.__oc; go('dashboard'); });
+    check(`${vn} A14 fewer than 1000 lines -> no hint; 1000 lines -> "Showing the newest 1000 records."`, !/newest 1000/.test(a14a) && a14b.rows === 1000 && a14b.cnt.includes('Showing the newest 1000 records.'), { a14a, a14b });
+    // A15 (owner: every CSV export): the Expenses CSV is logged (what expenses, n rows).
+    await as(p, 'u_acct'); await safe(p, () => { downloadsApi = { save: async o => { window.__dl = o; } }; window.__dl = null; S.ui.expenseFilter = 'all'; go('expenses'); }); await W(p, 300);
+    const e0 = (await ax(p)).filter(r => r.kind === 'export' && r.what === 'expenses').length;
+    await safe(p, () => document.querySelector('#main #csv').click()); await W(p, 500);
+    const a15 = await safe(p, () => ({ lines: window.__dl ? window.__dl.data.split('\n').length - 1 : -1, file: window.__dl && window.__dl.filename }));
+    const e1 = (await ax(p)).filter(r => r.kind === 'export' && r.what === 'expenses');
+    await as(p, 'u_owner');
+    const a15lab = await safe(p, () => { S.ui.axF = null; go('access'); return new Promise(r => setTimeout(() => r([...document.querySelectorAll('#main [data-axrow]')].some(t => /Export: Expenses CSV/.test(t.textContent))), 500)); });
+    check(`${vn} A15 Expenses CSV -> one export record (what expenses, n = rows without the header, accountant); shown as "Export: Expenses CSV" on the Access log`, e1.length === e0 + 1 && e1.some(r => r.n === a15.lines && r.byId === 'u_acct' && r.role === 'accountant') && a15.lines > 0 && a15lab === true, { e0, n: e1.map(r => r.n), a15, a15lab });
+    await chkA17(p, vn);
+    await chkW9(p, vn);
+    await chkA10(p, vn);
+    await chkA11(p, vn, ctx);
+    await chkA12(p, vn);
     const errs = log.filter(l => /pageerror/.test(l));
     check(`${vn} Z1 no page errors`, errs.length === 0, errs.slice(0, 5));
     await ctx.close();
@@ -316,6 +513,27 @@ const MUTS = [
       check(`${vn} A9 one-time notice: once per person (first person on load, then each new person; not Solo; not again after switching back or reload); Help line on Knowledge (not for Solo)`, ok, { first, seq, afterReload, n2, help, helpSolo, errs: log2.filter(l => /pageerror/.test(l)) });
       await c2.close();
     }
+  }
+  // A16 (review S8): a real boot in live mode (window.claude.use("db") gives a database with the example team) removes the lines
+  // made in the example data (preview) from the stored queue; the live line is sent.
+  {
+    const ctx = await b.newContext({ viewport: { width: 1280, height: 800 } });
+    await ctx.addInitScript(() => {
+      const rec = c => ({ at: '2099-01-01T00:00:00.000Z', day: '2099-01-01', byId: 'u_owner', by: 'Dana Whitfield', role: 'owner', kind: 'customer', view: 'full', customerId: c, jobId: null, projectId: null, teamId: null, what: null, n: null, v: 1 });
+      if (!sessionStorage.getItem('__a16')) { sessionStorage.setItem('__a16', '1');
+        localStorage.setItem('sr_accq', JSON.stringify([{ id: 'ax_20990101_u_owner_customer_c1', rec: rec('c1'), m: 'preview' }, { id: 'ax_20990101_u_owner_customer_c2', rec: rec('c2'), m: 'live' }]));
+        localStorage.setItem('sr_user', 'u_owner'); localStorage.setItem('sr_role', 'owner'); }
+      window.claude = { use: async n => { if (n !== 'db') throw new Error('not in this test: ' + n); const m = new MemDB(); const keep = db; db = m; try { await seedPreview(); } finally { db = keep; } return m; } };
+    });
+    const p = await ctx.newPage(); const log = [];
+    p.on('pageerror', e => log.push('pageerror: ' + e.message));
+    await p.route('**/*', r => { const u = r.request().url(); if (u.startsWith('http://sr.test')) return r.fulfill({ status: 200, contentType: 'text/html', body: BASE }); if (/qrcode\.min\.js/.test(u)) return r.fulfill({ status: 200, contentType: 'application/javascript', body: '' }); return r.abort(); });
+    await p.goto('http://sr.test/', { waitUntil: 'load' }); await W(p, 2000);
+    const a16 = await safe(p, async () => { const on = (await db.collection('accesslog').get()).docs.map(d => d.id);
+      return { mode, user: S.userId, stored: localStorage.getItem('sr_accq'), mem: axQ().map(e => e.id), pv: on.includes('ax_20990101_u_owner_customer_c1'), live: on.includes('ax_20990101_u_owner_customer_c2') }; });
+    const ok = a16.mode === 'live' && a16.user === 'u_owner' && !String(a16.stored).includes('customer_c1') && !a16.mem.includes('ax_20990101_u_owner_customer_c1') && a16.pv === false && a16.live === true && !log.length;
+    check(`desktop A16 boot in live mode: the preview line is removed from the stored queue (never sent); the live line is sent`, ok, { a16, log: log.slice(0, 3) });
+    await ctx.close();
   }
   // ---------------- Mutation proofs (desktop): each check must FAIL on the changed page ----------------
   console.log('==== mutations (each check below must FAIL)');

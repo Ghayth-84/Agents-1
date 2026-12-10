@@ -205,6 +205,9 @@
 #toasts{position:fixed; z-index:200; right:calc(18px + env(safe-area-inset-right,0px)); bottom:calc(18px + env(safe-area-inset-bottom,0px)); display:flex; flex-direction:column; gap:8px; align-items:flex-end}
 .toast{background:var(--navy); color:#fff; padding:11px 15px; border-radius:12px; font-size:13.5px; box-shadow:var(--shadow-lg); max-width:340px; display:flex; gap:9px; align-items:flex-start; animation:pop .18s ease; border:1px solid var(--navy-line)}
 .toast.bad{background:#7a1d12}
+/* Information notice (e.g. the one-time access-log notice): a close button (32 px tap area). */
+.toastx{border:0; background:transparent; color:inherit; margin:-6px -8px -6px auto; padding:0; min-width:32px; min-height:32px; display:inline-flex; align-items:center; justify-content:center; border-radius:8px; cursor:pointer; flex:none}
+.toastx:hover,.toastx:focus-visible{background:rgba(255,255,255,.14)}
 /* A modal is open (desktop): toasts go to the top right, so they don't cover the modal's buttons. */
 body:has(#overlays .overlay) #toasts{top:calc(18px + env(safe-area-inset-top,0px)); bottom:auto}
 #setup{position:fixed; inset:0; z-index:150; background:var(--bg); overflow:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; display:flex; align-items:flex-start; justify-content:center; border-top:env(safe-area-inset-top,0px) solid var(--navy); padding:24px calc(16px + env(safe-area-inset-right,0px)) calc(24px + env(safe-area-inset-bottom,0px)) calc(16px + env(safe-area-inset-left,0px))}
