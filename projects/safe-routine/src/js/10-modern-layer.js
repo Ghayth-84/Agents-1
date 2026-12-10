@@ -58,7 +58,8 @@ function toastAction(msg, label, fn){
   const kill = setTimeout(()=>t.remove(), 6000);
   const b = $(".toastbtn", t);
   b.addEventListener("click", withBusy(b, async ()=>{ clearTimeout(kill); t.remove(); await fn(); }));
-  while (box.children.length > MAX_KEEP){ const x = [...box.children].find(y=>y!==t && !y.classList.contains("bad")); if (!x) break; x.remove(); }
+  /* Never the info notice (it stays its full time) and never an error. */
+  while (box.children.length > MAX_KEEP){ const x = [...box.children].find(y=>y!==t && !y.classList.contains("bad") && !isInfoToast(y)); if (!x) break; x.remove(); }
   return t;
 }
 /* ---------- success burst ---------- */

@@ -62,7 +62,9 @@ async function boot(){
   if (db){
     mode = "live";
     const ok = await loadAll();
-    if (!ok){ db = new MemDB(); mode = "preview"; PREVIEW_FALLBACK = true; await seedPreview(); await loadAll(); }
+    /* Access log (14-watermark-access.js): the queue starts only once the data has loaded and the mode is final. */
+    if (ok) axBootDone();
+    if (!ok){ db = new MemDB(); mode = "preview"; PREVIEW_FALLBACK = true; await seedPreview(); await loadAll(); axBootDone(); }
     /* Live db: never write example data. Empty team (and every read worked) = first start. */
     else if (!S.loadErrors.length && !S.users.length){ showSetup(); return; }
     /* This device's own setup owner was turned off as a duplicate: keep showing that, never log in as someone else. */
@@ -74,7 +76,7 @@ async function boot(){
       if (bu) lsRemove(SETUP_BLOCKED_KEY);
     }
   } else {
-    db = new MemDB(); mode = "preview"; await seedPreview(); await loadAll();
+    db = new MemDB(); mode = "preview"; await seedPreview(); await loadAll(); axBootDone();
   }
   restoreUser();
 }

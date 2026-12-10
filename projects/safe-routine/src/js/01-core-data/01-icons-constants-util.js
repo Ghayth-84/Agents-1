@@ -248,11 +248,14 @@ function mapsUrl(addr){ return "https://www.google.com/maps/search/?api=1&query=
 const MAX_TOASTS = 2, MAX_KEEP = 4;
 let TOAST_N = 0, ACTION_START = 0, BUSY_N = 0, ACTION_N = 0;
 const markActionStart = ()=>{ if (!BUSY_N) ACTION_START = TOAST_N; };
-/* kind "info" (e.g. the one-time access-log notice): an information icon and a close button; it never removes other toasts. */
+/* kind "info" (e.g. the one-time access-log notice): an information icon and a close button. It never removes other toasts,
+   and other toasts never remove it: it stays its full time unless the person closes it. Its timer waits while the close
+   button has the pointer or the keyboard focus. */
+const isInfoToast = x=> x.classList.contains("info");
 function toast(msg, kind, ms){
   const info = kind==="info";
   const t = el(`<div class="toast ${kind||""}">${icon(kind==="bad"?"alert":info?"info":"check","sm")}<span>${esc(msg)}</span>${info?`<button type="button" class="toastx" aria-label="Close this notice">${icon("x","sm")}</button>`:""}</div>`);
-  if (info) $(".toastx", t).addEventListener("click", ()=>t.remove());
+  if (info) infoToastTimer(t, ms || 9000);
   const box = $("#toasts"); t._at = ++TOAST_N; t._act = BUSY_N > 0;
   /* The same message already showing (e.g. a retry with the same mistake) is replaced, not shown twice. */
   $$(".toast", box).forEach(x=>{ if (x.classList.contains("bad")===(kind==="bad") && x.textContent===t.textContent) x.remove(); });
@@ -261,16 +264,37 @@ function toast(msg, kind, ms){
   /* Form check messages (fieldErr, e.g. "Give a reason.") are cleared by any later success. */
   if (kind!=="bad" && !info) $$(".toast.bad", box).forEach(x=>{ if (!x._keep && (x._val || (x._at||0) <= ACTION_START)) x.remove(); });
   if (kind==="bad") box.appendChild(t); else box.insertBefore(t, $(".toast.bad", box));
-  setTimeout(()=>t.remove(), ms || (kind==="bad" ? 4200 : 2600));
+  if (!info) setTimeout(()=>t.remove(), ms || (kind==="bad" ? 4200 : 2600));
   /* Never remove the toast just added: drop an older success toast first, then errors from earlier actions.
      Errors from the current action stay (up to MAX_KEEP toasts in all); only past that the oldest goes. */
   while (box.children.length > MAX_TOASTS){
     const rest = [...box.children].filter(x=>x!==t);
-    if (info){ const d = rest.find(x=>!x.classList.contains("bad")); if (!d) break; d.remove(); continue; }
-    const drop = rest.find(x=>!x.classList.contains("bad")) || rest.find(x=>!x._keep && (!x._act || (x._at||0) <= ACTION_START || x._val)) || (box.children.length > MAX_KEEP ? rest[0] : null);
+    /* Other success toasts go first; the info notice is never dropped. Only the notice and errors left: one more toast is
+       allowed before an error from an earlier action goes (as without the notice). */
+    const ok = rest.filter(x=>!isInfoToast(x)), plain = ok.find(x=>!x.classList.contains("bad"));
+    if (plain){ plain.remove(); continue; }
+    if (info || (rest.length > ok.length && box.children.length <= MAX_TOASTS+1)) break;
+    const drop = ok.find(x=>!x._keep && (!x._act || (x._at||0) <= ACTION_START || x._val)) || (box.children.length > MAX_KEEP ? ok[0] : null);
     if (!drop) break; drop.remove();
   }
   return t;
+}
+/* The info toast's timer (ms) and close button. The timer waits while the pointer is on the close button or it has the
+   keyboard focus. Closing (button or timer) while the focus is on the button gives the focus back to where it was before. */
+function infoToastTimer(t, ms){
+  const b = $(".toastx", t), before = document.activeElement;
+  let left = ms, start = Date.now(), tm = null, held = 0;
+  const close = ()=>{ clearTimeout(tm); const had = t.contains(document.activeElement); t.remove();
+    if (!had) return;
+    if (before && before!==document.body && before.isConnected && typeof before.focus==="function") before.focus({preventScroll:true});
+    else { const m = $("#main"); if (m){ if (!m.hasAttribute("tabindex")) m.setAttribute("tabindex", "-1"); m.focus({preventScroll:true}); } } };
+  const run = ()=>{ clearTimeout(tm); start = Date.now(); tm = setTimeout(close, Math.max(0, left)); };
+  const hold = ()=>{ if (held++ === 0){ clearTimeout(tm); left -= Date.now()-start; } };
+  const resume = ()=>{ if (held > 0 && --held === 0) run(); };
+  b.addEventListener("click", close);
+  b.addEventListener("pointerenter", hold); b.addEventListener("pointerleave", resume);
+  b.addEventListener("focus", hold); b.addEventListener("blur", resume);
+  run();
 }
 /* Form validation error: show it, then scroll the field into view and focus it (so it isn't hidden on a phone). */
 function fieldErr(input, msg){

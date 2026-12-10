@@ -205,8 +205,8 @@
 #toasts{position:fixed; z-index:200; right:calc(18px + env(safe-area-inset-right,0px)); bottom:calc(18px + env(safe-area-inset-bottom,0px)); display:flex; flex-direction:column; gap:8px; align-items:flex-end}
 .toast{background:var(--navy); color:#fff; padding:11px 15px; border-radius:12px; font-size:13.5px; box-shadow:var(--shadow-lg); max-width:340px; display:flex; gap:9px; align-items:flex-start; animation:pop .18s ease; border:1px solid var(--navy-line)}
 .toast.bad{background:#7a1d12}
-/* Information notice (e.g. the one-time access-log notice): a close button (32 px tap area). */
-.toastx{border:0; background:transparent; color:inherit; margin:-6px -8px -6px auto; padding:0; min-width:32px; min-height:32px; display:inline-flex; align-items:center; justify-content:center; border-radius:8px; cursor:pointer; flex:none}
+/* Information notice (e.g. the one-time access-log notice): a close button (40 px tap area). */
+.toastx{border:0; background:transparent; color:inherit; margin:-10px -12px -10px auto; padding:0; min-width:40px; min-height:40px; display:inline-flex; align-items:center; justify-content:center; border-radius:8px; cursor:pointer; flex:none}
 .toastx:hover,.toastx:focus-visible{background:rgba(255,255,255,.14)}
 /* A modal is open (desktop): toasts go to the top right, so they don't cover the modal's buttons. */
 body:has(#overlays .overlay) #toasts{top:calc(18px + env(safe-area-inset-top,0px)); bottom:auto}
@@ -277,6 +277,8 @@ body:has(#setup) #setup{padding-top:calc(var(--banner-h,0px) + 24px)}
   body:has(#overlays .overlay) #toasts{top:calc(10px + env(safe-area-inset-top,0px)); bottom:auto}
   /* ...and only the newest one shows there, with room kept above the form so it doesn't cover the first field. */
   body:has(#overlays .overlay) #toasts .toast:not(:last-child){display:none}
+  /* ...except the information notice: it shows too (above the newest), so an error never hides it. */
+  body:has(#overlays .overlay) #toasts .toast.info:not(:last-child){display:flex}
   /* Full-screen form on top: the toast sits just above its Save / Cancel footer instead, so it never covers the title or close button.
      (A small yes/no box or the More sheet on top: the toast stays at the top, away from its buttons.) */
   body:has(#overlays > .overlay:not(.sheet):last-child > .modal:not(.dialog)) #toasts{top:auto; bottom:calc(84px + env(safe-area-inset-bottom,0px))}

@@ -573,7 +573,11 @@ show in the office so the management will know."
       record (ids only) is written so the owner knows something was lost; the other lines keep being sent.
       The Expenses CSV export is logged too (every CSV export).
     - SERVER RULE (before the real server): access-log records are create-only, written with the server time, never
-      changed or deleted by anyone in the app; reads by owner (and manager if shown). Logging from the phone is a
+      changed or deleted by anyone in the app; reads by owner (and manager if shown). One exception, needed so a phone
+      can check whether an earlier try already arrived: a non-owner may read ONE record by its id only if the id contains
+      their own user id (every log line id has the writer's id in it) and the record does not exist yet or is their own
+      (resource == null || resource.data.byId == request.auth.uid). Everything else (lists, other people's lines) is
+      owner-only, so nobody can test whether someone else opened a page. Logging from the phone is a
       deterrent, not proof: real logging needs the server to hand out customer details and write the log line itself.
 - Confidentiality pledge (owner): at first sign-up each worker must accept a pledge: never take or share job
   information, customer/resident information, company information, and no screenshots of them. The acceptance is

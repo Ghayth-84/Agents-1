@@ -8,7 +8,9 @@
 // error toasts); A13 the menu clears the customer filter; A14 the 1000-line hint; A15 Expenses CSV logged; A16 live boot drops
 // preview queue lines.
 // A17 a downloadFile with no promise throws nothing (CI r39e).
-// M1-M11: mutation proofs — the built page is changed by string replacement and the matching check must FAIL.
+// Round 2: A12 notice kept its full time (trimming, focus, form open); A18 one counted refusal per 30 s; A19 no-code
+// failures never block or get dropped; A20 every id carries the writer id.
+// M1-M15: mutation proofs — the built page is changed by string replacement and the matching check must FAIL.
 // Phone (390x844) + desktop (1280x800).
 const fs = require('fs');
 const { chromium } = require('playwright');
@@ -206,6 +208,10 @@ async function chkA6(p, vn) {
 
 // Waits until no flush is running, then runs one flush pass (force) and waits for it.
 const flush = (p, n) => safe(p, async n => { for (let i = 0; i < (n || 1); i++) { while (AX_RUN) await new Promise(r => setTimeout(r, 30)); await axFlush(true); } }, n || 1);
+// The same, but each pass as if 30 s had passed since the last refusal (the next-try time of every line is cleared first).
+const flushLate = (p, n) => safe(p, async n => { for (let i = 0; i < (n || 1); i++) { while (AX_RUN) await new Promise(r => setTimeout(r, 30)); axQ().forEach(e => { e.nt = 0; }); await axFlush(true); } }, n || 1);
+// Empties the queue in memory (and its stored copy): a check starts from a known queue.
+const clearQ = p => safe(p, async () => { while (AX_RUN) await new Promise(r => setTimeout(r, 30)); axQ().forEach(e => AX_GONE.add(e.id)); axQ().splice(0); axQSave(); });
 // db.doc stub: get() of these access-log ids is refused for good (permission-denied); everything else is normal.
 const refuse = (p, test) => safe(p, src => { window.__origDoc = window.__origDoc || db.doc.bind(db); const t = new Function('id', 'return ' + src);
   db.doc = path => { const r = window.__origDoc(path); const m = /^accesslog\/(.+)$/.exec(String(path)); if (m && t(m[1])) { r.get = async () => { const e = new Error('Missing or insufficient permissions.'); e.code = 'permission-denied'; throw e; }; } return r; }; }, test);
@@ -213,7 +219,7 @@ const unrefuse = p => safe(p, () => { if (window.__origDoc) db.doc = window.__or
 // A10 (review W2 + owner decision): a refused line never blocks the lines behind it; after 5 refusals it is dropped and a
 // "dropped" record (ids only) is written; a refused "dropped" record is dropped after 5 with no further record; time-outs never count.
 async function chkA10(p, vn) {
-  await as(p, 'u_owner'); await safe(p, async () => { while (AX_RUN) await new Promise(r => setTimeout(r, 30)); });
+  await as(p, 'u_owner'); await clearQ(p);
   const day = (await today(p)).replace(/-/g, ''), idOf = j => `ax_${day}_u_owner_job_${j}`;
   // Jobs the owner has not opened yet today on this page (fresh ids; the example data has only 4 customers).
   const cs = await safe(p, day => S.jobs.filter(j => jobInScope(j)).map(j => j.id).filter(id => !AX_DONE.has(`ax_${day}_u_owner_job_${id}`)).slice(0, 4), day);
@@ -223,26 +229,26 @@ async function chkA10(p, vn) {
   // Three lines queued while no flush runs: the refused one first, then two good ones.
   await openHeld(cs.slice(0, 3));
   const q0 = await safe(p, () => axQ().map(e => e.id));
-  await flush(p, 1);
+  await flushLate(p, 1);
   const pass1 = await safe(p, async ([bad, ids]) => { const on = (await db.collection('accesslog').get()).docs.map(d => d.id); const e = axQ().find(x => x.id === bad);
     return { sent: ids.filter(id => on.includes(id)), badT: e ? e.t : null, inQ: axQ().map(x => x.id) }; }, [bad, cs.slice(1, 3).map(idOf)]);
   const okPass = cs.length === 4 && q0.length === 3 && q0[0] === bad && pass1.sent.length === 2 && pass1.badT === 1;
-  await flush(p, 3);
+  await flushLate(p, 3);
   const t4 = await safe(p, bad => (axQ().find(x => x.id === bad) || {}).t, bad);
-  await flush(p, 1);
-  const dropId = 'ax_drop_' + bad.slice(3);
+  await flushLate(p, 1);
+  const dropId = 'ax_drop_u_owner_' + bad.slice(3);
   const after5 = await safe(p, async ([bad, dropId]) => { const d = (await db.collection('accesslog').get()).docs.find(x => x.id === dropId);
     return { inQ: axQ().some(x => x.id === bad), onServer: (await db.collection('accesslog').get()).docs.some(x => x.id === bad), rec: d ? d.data() : null }; }, [bad, dropId]);
   const r = after5.rec;
   const okDrop = t4 === 4 && !after5.inQ && !after5.onServer && !!r && r.kind === 'dropped' && r.lineId === bad && r.what === 'job' && r.byId === 'u_owner' && typeof r.lineAt === 'string' && r.lineDay === (await today(p))
     && r.customerId === null && r.jobId === null && r.teamId === null && r.by === null && Object.values(r).every(v => v === null || typeof v !== 'object');
   // A refused "dropped" record: dropped after 5 with no further record.
-  const bad2 = idOf(cs[3]), drop2 = 'ax_drop_' + bad2.slice(3);
+  const bad2 = idOf(cs[3]), drop2 = 'ax_drop_u_owner_' + bad2.slice(3);
   await refuse(p, `id === ${JSON.stringify(bad2)} || id.startsWith('ax_drop_')`);
   await openHeld([cs[3]]);
-  await flush(p, 12);
+  await flushLate(p, 12);
   const loop = await safe(p, async ([bad2, drop2]) => { const on = (await db.collection('accesslog').get()).docs.map(d => d.id);
-    return { q: axQ().map(x => x.id).filter(id => id === bad2 || id.startsWith('ax_drop_')), on: on.filter(id => id === bad2 || id === drop2 || id.startsWith('ax_drop_drop')) }; }, [bad2, drop2]);
+    return { q: axQ().map(x => x.id).filter(id => id === bad2 || id.startsWith('ax_drop_')), on: on.filter(id => id === bad2 || id === drop2 || (id.startsWith('ax_drop_') && id.slice(8).includes('drop_'))) }; }, [bad2, drop2]);
   await unrefuse(p);
   const okLoop = loop.q.length === 0 && loop.on.length === 0;
   const ok = okPass && okDrop && okLoop;
@@ -276,32 +282,58 @@ async function chkA11(p, vn, ctx) {
   return ok;
 }
 // A12 (owner decision): the one-time notice is an information notice (info icon, not the check icon) with a close button
-// (aria-label), shown for 9 s; it never removes error toasts that are showing.
+// (aria-label, >= 40 px), shown for its full 9 s; it never removes error toasts, and later toasts never remove it.
+// The add time is taken in the page (MutationObserver), so the 7 s / 10 s checks have room on a slow runner.
+const noteAge = p => safe(p, () => { const n = [...document.querySelectorAll('#toasts .toast')].find(t => t.textContent.includes(AX_NOTE)); return { shown: !!n, age: window.__noteAt ? performance.now() - window.__noteAt : null }; });
 async function chkA12(p, vn) {
   await as(p, 'u_owner');
-  await safe(p, () => { document.querySelectorAll('#toasts .toast').forEach(t => t.remove());
+  await safe(p, () => { document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); window.__noteAt = 0;
+    if (window.__noteMo) window.__noteMo.disconnect();
+    window.__noteMo = new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.textContent && n.textContent.includes(AX_NOTE)) window.__noteAt = performance.now(); })));
+    window.__noteMo.observe(document.getElementById('toasts'), { childList: true });
     toast('First error (test)', 'bad'); toast('Second error (test)', 'bad'); ACTION_START = TOAST_N; /* a new action started: a success would clear them */
     localStorage.removeItem('sr_axnote_' + mode + '_u_tech1'); AX_NOTED.delete('sr_axnote_' + mode + '_u_tech1'); });
   await as(p, 'u_tech1'); await W(p, 200);
   const st = await safe(p, () => { const all = [...document.querySelectorAll('#toasts .toast')]; const n = all.find(t => t.textContent.includes(AX_NOTE));
-    const b = n && n.querySelector('button.toastx');
+    const b = n && n.querySelector('button.toastx'), r = b && b.getBoundingClientRect();
     return { errs: all.filter(t => t.classList.contains('bad')).map(t => t.textContent), info: !!n && n.classList.contains('info'), check: !!n && n.querySelector('svg').outerHTML === el(icon('check', 'sm')).outerHTML, infoIcon: !!n && n.querySelector('svg').outerHTML === el(icon('info', 'sm')).outerHTML,
-      btn: !!b, label: b ? b.getAttribute('aria-label') : null, live: document.getElementById('toasts').getAttribute('aria-live') }; });
-  await W(p, 8000);
-  const at8 = await safe(p, () => [...document.querySelectorAll('#toasts .toast')].some(t => t.textContent.includes(AX_NOTE)));
-  await W(p, 1500);
-  const at95 = await safe(p, () => [...document.querySelectorAll('#toasts .toast')].some(t => t.textContent.includes(AX_NOTE)));
-  // The close button closes it sooner.
-  await safe(p, () => { toast(AX_NOTE, 'info', 9000); }); await W(p, 100);
+      btn: !!b, label: b ? b.getAttribute('aria-label') : null, tap: r ? [Math.round(r.width), Math.round(r.height)] : null, live: document.getElementById('toasts').getAttribute('aria-live') }; });
+  // Later toasts while it shows: 3 quick success toasts and one more error; the notice stays, the errors stay.
+  await W(p, 1000);
+  await safe(p, () => { toast('Saved (test 1).'); toast('Saved (test 2).'); toast('Saved (test 3).'); toastAction('Moved (test).', 'Undo', async () => {}); toast('Third error (test)', 'bad'); });
+  await W(p, 200);
+  const trim = await safe(p, () => { const all = [...document.querySelectorAll('#toasts .toast')]; return { note: all.some(t => t.textContent.includes(AX_NOTE)), third: all.some(t => t.textContent.includes('Third error (test)')), n: all.length }; });
+  // Full time: still there at about 7 s after it was added, gone by about 10 s.
+  let a7 = await noteAge(p); while (a7.shown && a7.age !== null && a7.age < 7000) { await W(p, 250); a7 = await noteAge(p); }
+  let a10 = await noteAge(p); while (a10.shown && a10.age !== null && a10.age < 10000) { await W(p, 250); a10 = await noteAge(p); }
+  await safe(p, () => window.__noteMo.disconnect());
+  // The close button closes it sooner, and gives the focus back to where it was; its timer waits while it has the focus.
+  await safe(p, () => { document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); go('dashboard'); }); await W(p, 400);
+  const fb = await safe(p, () => {
+    const back = [...document.querySelectorAll('#main button')].find(b => b.offsetParent); back.setAttribute('data-wafocus', '1'); back.focus(); toast(AX_NOTE, 'info', 1200);
+    document.querySelector('#toasts .toast.info button.toastx').focus(); return !!back; });
+  await W(p, 2000);
+  const held = await safe(p, () => !!document.querySelector('#toasts .toast.info'));
+  await p.keyboard.press('Enter'); await W(p, 150);
+  const fc = await safe(p, () => ({ gone: !document.querySelector('#toasts .toast.info'), focus: document.activeElement && document.activeElement.getAttribute('data-wafocus') === '1' }));
+  await safe(p, () => { const b = document.querySelector('[data-wafocus]'); if (b) b.removeAttribute('data-wafocus'); toast(AX_NOTE, 'info', 9000); }); await W(p, 100);
   let closed = null;
   try { await p.click('#toasts .toast.info button.toastx', { timeout: 2000 }); await W(p, 150); closed = await safe(p, () => !document.querySelector('#toasts .toast.info')); } catch (e) { closed = 'err ' + String(e.message).slice(0, 60); }
-  await safe(p, () => document.querySelectorAll('#toasts .toast').forEach(t => t.remove()));
-  const ok = st.errs.length === 2 && st.info && !st.check && st.infoIcon && st.btn && !!st.label && /close/i.test(st.label) && st.live === 'polite' && at8 === true && at95 === false && closed === true;
-  check(`${vn} A12 one-time notice: information toast (info icon, no check icon), close button with aria-label, in the aria-live area; still shown at 8 s, gone at 9.5 s; the close button closes it; 2 error toasts showing are NOT removed`, ok, { st, at8, at95, closed });
+  // A form open (phone: only the newest toast shows): an error after the notice does not hide the notice.
+  await safe(p, () => { document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); go('feedback'); });
+  await W(p, 250); await safe(p, () => document.querySelector('#main #add').click()); await W(p, 250);
+  const form = await safe(p, () => { toast(AX_NOTE, 'info', 9000); toast('An error (test)', 'bad');
+    const vis = x => !!x && getComputedStyle(x).display !== 'none' && x.getBoundingClientRect().height > 0;
+    return { open: !!document.querySelector('#overlays form'), note: vis(document.querySelector('#toasts .toast.info')), err: vis(document.querySelector('#toasts .toast.bad')) }; });
+  await closeAll(p); await safe(p, () => document.querySelectorAll('#toasts .toast').forEach(t => t.remove()));
+  const ok = st.errs.length === 2 && st.info && !st.check && st.infoIcon && st.btn && !!st.label && /close/i.test(st.label) && st.live === 'polite' && st.tap && st.tap[0] >= 40 && st.tap[1] >= 40
+    && trim.note === true && trim.third === true && trim.n <= 3 && a7.shown === true && a7.age >= 7000 && a10.shown === false && a10.age !== null && a10.age <= 10500
+    && fb === true && held === true && fc.gone && fc.focus && closed === true && form.open && form.note && form.err;
+  check(`${vn} A12 one-time notice: information toast (info icon, no check icon), close button with aria-label (>= 40 px), in the aria-live area; 2 error toasts showing are NOT removed; 3 success toasts + an Undo toast + a new error later do not remove it (the new error shows too, 3 toasts at most); still shown at 7 s, gone by 10 s; its timer waits while the close button has the focus; Enter closes it and the focus goes back; a click closes it; with a form open both the notice and an error show`, ok, { st, trim, a7, a10, held, fc, closed, form });
   return ok;
 }
 // W9 (review S5): a 40-character name + date fits the 320x200 tile: the tile's SVG is drawn in the page and the corners of the
-// text box (turned -30°) are measured against the tile. Also shown: the old fixed 14 px font did not fit.
+// text box (turned -30°) are measured against the tile (same fonts as the page, whatever this machine has).
 async function chkW9(p, vn) {
   await as(p, 'u_owner');
   const r = await safe(p, () => {
@@ -316,27 +348,82 @@ async function chkW9(p, vn) {
       u.name = n; WM_KEY = null; renderWm();
       const v = getComputedStyle(document.documentElement).getPropertyValue('--wm').trim(), mm = /^url\("data:image\/svg\+xml,([^"]*)"\)$/.exec(v);
       const src = mm ? decodeURIComponent(mm[1]) : '';
-      const now14 = fits(src.replace(/font-size='[\d.]+'/, "font-size='14'").replace(/ textLength='[\d.]+' lengthAdjust='spacingAndGlyphs'/, ''));
-      out.push({ len: Array.from(n).length, size: (/font-size='([\d.]+)'/.exec(src) || [])[1], fit: fits(src), old14: now14 });
+      out.push({ len: Array.from(n).length, size: (/font-size='([\d.]+)'/.exec(src) || [])[1], fit: fits(src) });
     }
     u.name = old; WM_KEY = null; renderWm(); return out; });
-  const ok = Array.isArray(r) && r.every(x => x.fit.ok) && r[0].old14.ok === false && r[2].size === '14' && +r[0].size >= 9;
-  check(`${vn} W9 a 40-character name + date fits inside the 320x200 tile (text box corners measured after the -30° turn; the old 14 px text did not fit); a short name keeps 14 px`, ok, r);
+  const ok = Array.isArray(r) && r.every(x => x.fit.ok) && r[2].size === '14' && +r[0].size >= 9 && +r[1].size >= 9;
+  check(`${vn} W9 a 40-character name + date fits inside the 320x200 tile (text box corners measured after the -30° turn); a short name keeps 14 px`, ok, r);
   return ok;
 }
-
-// A17 (CI r39e): a downloadFile that gives back no promise (a test stub) -> the Archive / Audit CSV buttons throw no page error
-// and log no export (nothing confirmed the download).
+// A17 (CI r39e): a downloadFile that gives back no promise (a test stub) -> the Archive / Audit / Expenses CSV buttons throw no
+// page error and log no export (nothing confirmed the download).
 async function chkA17(p, vn) {
-  await as(p, 'u_owner');
   const errs = []; const on = e => errs.push(String(e.message).slice(0, 120)); p.on('pageerror', on);
   const x0 = (await ax(p)).filter(r => r.kind === 'export').length;
-  for (const tab of ['archive', 'audit']) { await safe(p, t => { window.__d0 = downloadFile; downloadFile = () => undefined; go(t); }, tab); await W(p, 250);
+  for (const [u, tab] of [['u_owner', 'archive'], ['u_owner', 'audit'], ['u_acct', 'expenses']]) { await as(p, u); await safe(p, t => { window.__d0 = downloadFile; downloadFile = () => undefined; go(t); }, tab); await W(p, 250);
     await safe(p, () => document.querySelector('#main #csv').click()); await W(p, 300); await safe(p, () => { downloadFile = window.__d0; }); }
   p.off('pageerror', on);
   const x = (await ax(p)).filter(r => r.kind === 'export').length - x0;
   const ok = errs.length === 0 && x === 0;
-  check(`${vn} A17 Archive / Audit CSV with a downloadFile that returns no promise: no page error, no export logged`, ok, { errs, x });
+  check(`${vn} A17 Archive / Audit / Expenses CSV with a downloadFile that returns no promise: no page error, no export logged`, ok, { errs, x });
+  return ok;
+}
+// A18 (round 2, finding 1): forced passes (a new event every second) count at most one refusal per line per 30 s.
+async function chkA18(p, vn) {
+  await as(p, 'u_super'); await clearQ(p);
+  const day = (await today(p)).replace(/-/g, '');
+  const js = await safe(p, day => S.jobs.filter(j => jobInScope(j)).map(j => j.id).filter(id => !AX_DONE.has(`ax_${day}_u_super_job_${id}`)).slice(0, 1), day);
+  const bad = `ax_${day}_u_super_job_${js[0]}`;
+  await refuse(p, `id === ${JSON.stringify(bad)}`);
+  await safe(p, id => openJob(id), js[0]); await W(p, 400);
+  await flush(p, 4); // 4 more forced passes at once (new events)
+  const t1 = await safe(p, bad => (axQ().find(x => x.id === bad) || {}).t, bad);
+  await flushLate(p, 1); // 30 s later
+  const t2 = await safe(p, bad => (axQ().find(x => x.id === bad) || {}).t, bad);
+  await unrefuse(p); await flushLate(p, 1);
+  const sent = (await ax(p)).some(r => r.id === bad);
+  const ok = js.length === 1 && t1 === 1 && t2 === 2 && sent;
+  check(`${vn} A18 a refused line: 5 forced passes within 30 s count 1 refusal; 30 s later the next counts (2); sent once the server accepts it`, ok, { js, t1, t2, sent });
+  return ok;
+}
+// A19 (round 2, finding 2): 3 lines at the head that fail with NO known code (e.g. "HTTP 503") do not block lines 4 and 5;
+// they are never counted or dropped, and go to the end of the queue.
+async function chkA19(p, vn) {
+  await as(p, 'u_dispatch'); await clearQ(p);
+  const day = (await today(p)).replace(/-/g, '');
+  const js = await safe(p, day => S.jobs.filter(j => jobInScope(j)).map(j => j.id).filter(id => !AX_DONE.has(`ax_${day}_u_dispatch_job_${id}`)).slice(0, 5), day);
+  const ids = js.map(j => `ax_${day}_u_dispatch_job_${j}`), bad = ids.slice(0, 3);
+  await safe(p, bad => { window.__origDoc = window.__origDoc || db.doc.bind(db);
+    db.doc = path => { const r = window.__origDoc(path); const m = /^accesslog\/(.+)$/.exec(String(path)); if (m && bad.includes(m[1])) { r.get = async () => { throw new Error('HTTP 503 Service Unavailable'); }; } return r; }; }, bad);
+  await safe(p, () => { AX_RUN = true; }); for (const j of js) { await safe(p, id => openJob(id), j); await W(p, 150); } await safe(p, () => { AX_RUN = false; });
+  const q0 = await safe(p, () => axQ().map(e => e.id));
+  await flush(p, 1);
+  const on1 = (await ax(p)).map(r => r.id);
+  const q1 = await safe(p, () => axQ().map(e => ({ id: e.id, t: e.t || 0 })));
+  await flushLate(p, 6);
+  const q2 = await safe(p, () => axQ().map(e => ({ id: e.id, t: e.t || 0 })));
+  await unrefuse(p); await flush(p, 1);
+  const on2 = (await ax(p)).map(r => r.id);
+  const ok = js.length === 5 && q0.join() === ids.join() && ids.slice(3).every(id => on1.includes(id)) && bad.every(id => !on1.includes(id))
+    && q1.length === 3 && q1.every(e => e.t === 0) && q2.length === 3 && q2.every(e => e.t === 0) && bad.every(id => on2.includes(id));
+  check(`${vn} A19 3 lines failing with no known code at the head: lines 4 and 5 are sent in the same pass; the 3 stay queued, never counted (6 more passes: tries 0, not dropped), sent when the server accepts them`, ok, { q0, on1: ids.map(id => on1.includes(id)), q1, q2, on2: ids.map(id => on2.includes(id)) });
+  return ok;
+}
+// For the mutation run: make a customer, a job and an export line first, then check the ids.
+async function chkA20x(p, vn) {
+  await as(p, 'u_owner'); await safe(p, () => openCustomer('c1')); await W(p, 300); await safe(p, () => openJob('j2')); await W(p, 300);
+  await safe(p, () => { downloadsApi = { save: async o => {} }; go('archive'); }); await W(p, 300); await safe(p, () => document.querySelector('#main #csv').click()); await W(p, 600);
+  return chkA20(p, vn);
+}
+// A20 (round 2, finding 3): every access-log id carries the writer's own user id (once-per-day lines, exports, dropped records),
+// so the server's get rule can allow a non-owner to read only their own ids.
+async function chkA20(p, vn) {
+  const recs = await ax(p);
+  const bad = recs.filter(r => { const by = r.kind === 'dropped' ? r.byId : r.byId; if (!by) return true;
+    const re = new RegExp('^ax_(exp_|drop_)?(\\d{8}_)?' + by.replace(/[^\w-]/g, '') + '_'); return !re.test(r.id); }).map(r => r.id + ' by ' + r.byId);
+  const kinds = [...new Set(recs.map(r => r.kind))].sort();
+  const ok = recs.length > 0 && bad.length === 0 && kinds.includes('export') && kinds.includes('customer') && kinds.includes('job');
+  check(`${vn} A20 every access-log id carries the writer's user id (ax_<day>_<uid>_…, ax_exp_<uid>_…, ax_drop_<uid>_…): ${recs.length} records, kinds ${kinds.join('/')}`, ok, { bad: bad.slice(0, 5), kinds });
   return ok;
 }
 
@@ -345,12 +432,16 @@ const MUTS = [
   ['M2 remove aria-hidden from #wm -> W1 fails', '<div id="wm" aria-hidden="true" data-off data-nobody></div>', '<div id="wm" data-off data-nobody></div>', chkW1],
   ['M3 record id without the day -> A1 fails', 'const id = once ? `ax_${axDay().replace(/-/g,"")}_${u.id}_', 'const id = once ? `ax_${u.id}_', chkA1],
   ['M4 job hook above the scope checks -> A2 fails', '  if (!j){ S.view.jobId = null; return renderDashboard(); }\n  if (isField() && j.technicianId!==S.userId', '  if (!j){ S.view.jobId = null; return renderDashboard(); }\n  axJob(j, custView(j));\n  if (isField() && j.technicianId!==S.userId', chkA2],
-  ['M5 skip the read-first check -> A4 fails', '  const chk = await createCheck(path);\n  if (chk.state==="yes") return "ok";\n  if (chk.state!=="no") return axHard(chk.error) ? "hard" : "fail";\n  try{ await writeLimit(db.doc(path).set(rec));', '  try{ await writeLimit(db.doc(path).set(rec));', chkA4],
+  ['M5 skip the read-first check -> A4 fails', '  const chk = await createCheck(path);\n  if (chk.state==="yes") return "ok";\n  if (chk.state!=="no") return axFailKind(chk.error);\n  try{ await writeLimit(db.doc(path).set(rec));', '  try{ await writeLimit(db.doc(path).set(rec));', chkA4],
   ['M7 flush stops at the first failure -> A10 fails', '      failed = true;\n      if (r==="hard"){', '      failed = true; break;\n      if (r==="hard"){', chkA10],
   ['M8 no "dropped" record after 5 refusals -> A10 fails', '  if (axQAdd(id, rec)) AX_DONE.add(id);\n}', '}', chkA10],
   ['M9 the notice as a normal success toast (removes earlier error toasts, no close button) -> A12 fails', 'toast(AX_NOTE, "info", 9000);', 'toast(AX_NOTE, "", 9000);', chkA12],
   ['M10 job hook above the team check -> A2 fails ("outside your teams" lock card logs)', "  /* Team privacy (A-3): a job outside this person's teams is not shown. */\n  if (!jobInScope(j))", "  axJob(j, custView(j));\n  /* Team privacy (A-3): a job outside this person's teams is not shown. */\n  if (!jobInScope(j))", chkA2],
   ['M11 Archive CSV calls .then on downloadFile() directly (the CI r39e crash) -> A17 fails', 'Promise.resolve(downloadFile(`saferoutine-archive-${new Date().toISOString().slice(0,10)}.csv`, toCSV(rows))).then(', 'downloadFile(`saferoutine-archive-${new Date().toISOString().slice(0,10)}.csv`, toCSV(rows)).then(', chkA17],
+  ['M12 forced passes ignore the next-try time (count every forced retry) -> A18 fails', '!tried.has(x.id) && !(x.nt > t0)', '!tried.has(x.id)', chkA18],
+  ['M13 every failure counts toward the 3-in-a-row stop (a no-code failure at the head blocks the rest) -> A19 fails', 'if (r==="net"){ if (++waits >= AX_WAIT_MAX) break; } else waits = 0;', 'if (++waits >= AX_WAIT_MAX) break;', chkA19],
+  ['M14 the too-many-toasts trimming may drop the notice -> A12 fails', 'const ok = rest.filter(x=>!isInfoToast(x)), plain', 'const ok = rest, plain', chkA12],
+  ['M15 export ids without the writer id (uid("ax")) -> A20 fails', 'uid(`ax_exp_${u.id}`)', 'uid("ax")', chkA20x],
   ['M6 "Access log" in the dispatcher menu -> A6 fails', '["feedback","Feedback","message"]],\n    supervisor:', '["feedback","Feedback","message"],["access","Access log","eye"]],\n    supervisor:', chkA6],
 ];
 
@@ -431,7 +522,7 @@ const MUTS = [
       window.__lw = JSON.stringify(LAST_WRITE); window.__nb = NET.bad; window.__t0 = [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).join('|'); });
     const a5j = await safe(p, () => { const j = S.jobs.find(x => !isClosed(x) && jobInScope(x)) || S.jobs[0]; openJob(j.id); return j.id; }); await W(p, 600);
     const a5 = await safe(p, id => ({ lw: JSON.stringify(LAST_WRITE) === window.__lw, nb: NET.bad === window.__nb, toasts: [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).filter(t => !window.__t0.includes(t)), chip: !!document.querySelector('#netChip'), q: axQ().filter(e => e.rec.jobId === id).length }), a5j);
-    await safe(p, () => { db.doc = window.__origDoc; axFlush(true); }); await W(p, 400);
+    await safe(p, () => { db.doc = window.__origDoc; axQ().forEach(e => { e.nt = 0; }); /* 30 s later */ axFlush(true); }); await W(p, 400);
     const a5q = await safe(p, () => axQ().length);
     // A hanging read (no answer: the time-out path, WRITE_TIMEOUT 1500 here): also silent; the line stays queued, not counted as a refusal.
     await safe(p, () => { window.__origDoc = db.doc.bind(db); db.doc = path => { const r = window.__origDoc(path); if (String(path).startsWith('accesslog/')) r.get = () => new Promise(() => {}); return r; };
@@ -484,10 +575,13 @@ const MUTS = [
     const a15lab = await safe(p, () => { S.ui.axF = null; go('access'); return new Promise(r => setTimeout(() => r([...document.querySelectorAll('#main [data-axrow]')].some(t => /Export: Expenses CSV/.test(t.textContent))), 500)); });
     check(`${vn} A15 Expenses CSV -> one export record (what expenses, n = rows without the header, accountant); shown as "Export: Expenses CSV" on the Access log`, e1.length === e0 + 1 && e1.some(r => r.n === a15.lines && r.byId === 'u_acct' && r.role === 'accountant') && a15.lines > 0 && a15lab === true, { e0, n: e1.map(r => r.n), a15, a15lab });
     await chkA17(p, vn);
+    await chkA18(p, vn);
+    await chkA19(p, vn);
     await chkW9(p, vn);
     await chkA10(p, vn);
     await chkA11(p, vn, ctx);
     await chkA12(p, vn);
+    await chkA20(p, vn);
     const errs = log.filter(l => /pageerror/.test(l));
     check(`${vn} Z1 no page errors`, errs.length === 0, errs.slice(0, 5));
     await ctx.close();
