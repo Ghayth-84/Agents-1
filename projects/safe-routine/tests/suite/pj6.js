@@ -154,10 +154,11 @@ const FP0 = { jobs: 'ute7oz', proj: 'lf3k86', users: '18wizb', teams: 'pko45x', 
       return safe(p, () => { const all = [...document.querySelectorAll('#main .jobcard, #main tbody tr')]; const f = re => all.find(x => re.test(x.textContent));
         const of = x => x && { pj: [...x.querySelectorAll('[data-projname]')].map(e => e.textContent.trim()), t: x.textContent.replace(/\s+/g, ' ').trim() };
         return { j14: of(f(/JOB-1014/)), j5: of(f(/JOB-1005/)), doc: document.documentElement.scrollWidth <= document.documentElement.clientWidth }; }); };
-    const lj = { board: await disp('board'), list: await disp('list') };
+    // P6 review S4: "By day" (jobGrid) draws jobCard rows too, so it is checked as well.
+    const lj = { board: await disp('board'), days: await disp('days'), list: await disp('list') };
     await safe(p, () => { S.ui.boardMode = 'board'; });
     const ljOk = x => x && x.j14 && x.j14.pj.join() === '· Lakeview Condos (example)' && !/Grace|Liu|0321/.test(x.j14.t) && x.j5 && x.j5.pj.length === 0 && x.doc;
-    check(`${vn} L1 owner Dispatch (board cards + List table): JOB-1014 shows "· Lakeview Condos (example)" (no resident data), a non-project job none; no horizontal scroll`, ljOk(lj.board) && ljOk(lj.list), lj);
+    check(`${vn} L1 owner Dispatch (board cards, By day cards + List table): JOB-1014 shows "· Lakeview Condos (example)" (no resident data), a non-project job none; no horizontal scroll`, ljOk(lj.board) && ljOk(lj.days) && ljOk(lj.list), lj);
     await as(p, 'u_tech1'); await safe(p, () => { S.ui.jobsF = 'all'; S.ui.jobsQ = ''; go('jobs'); }); await W(p, 300);
     const ph = await safe(p, () => document.querySelector('#main #q')?.getAttribute('placeholder'));
     await safe(p, () => { const i = document.querySelector('#main #q'); i.value = 'lakeview condos'; i.dispatchEvent(new Event('input')); }); await W(p, 200);
@@ -173,6 +174,16 @@ const FP0 = { jobs: 'ute7oz', proj: 'lf3k86', users: '18wizb', teams: 'pko45x', 
     check(`${vn} L2 owner Archive: JOB-1019 row "· Elm Court duplexes (example)"; placeholder mentions project; search "Elm Court" finds JOB-1019 and JOB-1020`,
       la19 && la19.pj.join() === '· Elm Court duplexes (example)' && !/Mei|Tanaka/.test(la19.t) && /project/.test(aph || '') && laq === 'JOB-1019,JOB-1020', { la19, aph, laq });
     await safe(p, () => { S.ui.archive = { q: '', from: '', to: '', tech: '', type: '' }; });
+    // P6 review S4: the accountant's job list (Archive) shows the project name of pj5's closed jobs; the project tag is ONLY
+    // the name (no unit label element, no unit in the tag) and the row has no resident name / phone. Note: the row's address is
+    // the job's full site address (custView: the accountant is a full-address role, as before P6), and on these example jobs
+    // that address string itself contains the unit ("18 Elm Ct, Unit 1, …") — that part is not the project tag.
+    await as(p, 'u_acct'); await safe(p, () => { S.ui.archive = { q: '', from: '', to: '', tech: '', type: '' }; go('archive'); }); await W(p, 300);
+    const aa = await safe(p, () => [...document.querySelectorAll('#main .jrow')].filter(r => /JOB-10(19|20)/.test(r.textContent)).map(r => ({ ref: (r.textContent.match(/JOB-\d+/) || [''])[0],
+      pj: [...r.querySelectorAll('[data-projname]')].map(x => x.textContent.trim()), unitEl: r.querySelectorAll('[data-unitlabel]').length, t: r.textContent.replace(/\s+/g, ' ').trim() })));
+    check(`${vn} L2b accountant Archive: JOB-1019 and JOB-1020 rows: the project tag is only "· Elm Court duplexes (example)" (no unit label element), no resident name or phone`,
+      Array.isArray(aa) && aa.map(r => r.ref).sort().join() === 'JOB-1019,JOB-1020' && aa.every(r => r.pj.join() === '· Elm Court duplexes (example)' && r.unitEl === 0 && !/Mei|Tanaka|0324|M\. T\./.test(r.t)), aa);
+    await as(p, 'u_owner');
     await safe(p, () => { S.ui.cal = { view: 'list', tech: 'u_handy', date: dKey(new Date(jobById('j14').scheduledAt)) }; go('calendar'); }); await W(p, 400);
     const lc = await safe(p, () => { const r = [...document.querySelectorAll('#main .clrow')].find(x => /JOB-1014/.test(x.textContent)); return r && { pj: [...r.querySelectorAll('[data-projname]')].map(x => x.textContent.trim()), t: r.textContent }; });
     await safe(p, () => { S.ui.cal = { view: 'day', tech: 'u_handy', date: dKey(new Date(jobById('j14').scheduledAt)) }; go('calendar'); }); await W(p, 400);
@@ -181,8 +192,11 @@ const FP0 = { jobs: 'ute7oz', proj: 'lf3k86', users: '18wizb', teams: 'pko45x', 
     let tr;
     try {
       await safe(p, () => { const j = jobById('j15'); j.technicianId = null; S.ui.cal = { view: 'day', date: dKey(new Date(j.scheduledAt)) }; go('calendar'); }); await W(p, 400);
-      tr = await safe(p, () => { const e = document.querySelector('#main [data-tray] .ctray[data-id="j15"]'); return e && { pj: [...e.querySelectorAll('[data-projname]')].map(x => x.textContent.trim()), t: e.textContent }; });
+      tr = await safe(p, () => { const e = document.querySelector('#main [data-tray] .ctray[data-id="j15"]'); return e && { pj: [...e.querySelectorAll('[data-projname]')].map(x => x.textContent.trim()), t: e.textContent, aria: e.getAttribute('aria-label') }; });
     } finally { await safe(p, () => { jobById('j15').technicianId = 'u_handy'; render(); }); await W(p, 200); }
+    // P6 review S1: the tray item has its own aria-label (role=button), so it names the project too (no unit, no resident).
+    check(`${vn} L3b Unassigned tray item aria-label: "JOB-1015, unassigned, <date>, project Lakeview Condos (example). Open to assign." (no unit / resident)`,
+      tr && /^JOB-1015, unassigned, .+, project Lakeview Condos \(example\)\. Open to assign\.$/.test(tr.aria || '') && !/Omar|Said|Unit 4A|0322/.test(tr.aria || ''), tr && tr.aria);
     check(`${vn} L3 owner calendar: list row and day box of JOB-1014 show "· Lakeview Condos (example)" (box aria-label too); the Unassigned tray shows it too; no resident data`,
       lc && lc.pj.join() === '· Lakeview Condos (example)' && !/Grace|Liu/.test(lc.t) && lb && lb.pj.join() === '· Lakeview Condos (example)' && /, project Lakeview Condos \(example\)/.test(lb.aria || '') && tr && tr.pj.join() === '· Lakeview Condos (example)' && !/Omar|Said|Unit 4A/.test(tr.t), { lc, lb, tr });
     await safe(p, () => openProject('pj3')); await W(p, 300);
@@ -190,6 +204,15 @@ const FP0 = { jobs: 'ute7oz', proj: 'lf3k86', users: '18wizb', teams: 'pko45x', 
     check(`${vn} L4 the project page's own job list does not repeat the project name (unit labels as before)`, lp && lp.rows === 3 && lp.pj === 0 && lp.units === 'Unit 2C,Unit 3B,Unit 4A', lp);
     const pal = await safe(p, () => { openPalette(); const i = document.querySelector('#palIn'); const ph = i.getAttribute('placeholder'); i.value = 'Birch St rowhouses'; i.dispatchEvent(new Event('input'));
       const jobs = [...document.querySelectorAll('#palRes .it')].map(e => e.textContent).filter(t => /JOB-1021/.test(t)); closeOverlay(); return { ph, jobs }; });
+    // P6 review (owner): with text in the box the "Projects" group comes before the job rows — "Lakeview Condos" + Enter opens pj3.
+    await closeAll(p);
+    const palE = await safe(p, () => { openPalette(); const i = document.querySelector('#palIn'); i.value = 'Lakeview Condos'; i.dispatchEvent(new Event('input'));
+      const g = [...document.querySelectorAll('#palRes .grp')].map(x => x.textContent), first = document.querySelector('#palRes .it')?.textContent.replace(/\s+/g, ' ').trim();
+      i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      return { g, first, page: document.querySelector('#main [data-projpage]')?.dataset.projpage }; });
+    await closeAll(p);
+    check(`${vn} L5b search palette (owner): "Lakeview Condos" lists Projects before Jobs; Enter (first item) opens the project page pj3, not JOB-1014`,
+      palE && Array.isArray(palE.g) && palE.g.includes('Jobs') && palE.g.indexOf('Projects') >= 0 && palE.g.indexOf('Projects') < palE.g.indexOf('Jobs') && /^Lakeview Condos \(example\)/.test(palE.first || '') && palE.page === 'pj3', palE);
     await as(p, 'u_tech1');
     const palT = await safe(p, () => { openPalette(); const ph = document.querySelector('#palIn').getAttribute('placeholder'); closeOverlay(); return ph; });
     check(`${vn} L5 search palette: owner placeholder "Search jobs, projects, customers, equipment, screens…" and a project-name search finds the job (with the name); technician placeholder unchanged`,

@@ -3981,6 +3981,10 @@ function openPalette(){
     const q = input.value.trim().toLowerCase(); items = [];
     const match = (...vals)=> !q || vals.filter(Boolean).some(v=>String(v).toLowerCase().includes(q));
     navFor(S.role).forEach(([k,label,ic])=>{ if (match(label)) items.push({g:"Screens", ic, t:label, s:"", go:()=>go(k)}); });
+    /* Projects (round P1, Q15): office, Solo and accountant — the projects this person may see; only while typing.
+       After the P6 review (owner): the "Projects" group comes BEFORE the job rows, so typing a project name + Enter opens the project. */
+    if (q) projectsVisible().filter(p=>match(p.name, customerById(p.customerId)?.name, p.siteAddress)).slice(0,6)
+      .forEach(p=> items.push({g:"Projects", ic:"clipboard", t:p.name||"(no name)", s:customerById(p.customerId)?.name||"", go:()=>openProject(p.id)}));
     /* Privacy P1: match and show only what custView lets this person see (initials / street for a technician). */
     /* Projects P5 (OQ3) / P6: job rows also show (and match) the project NAME (every role since P6) — never the unit label or resident data. */
     const pjN = j=> projNameOf(j);
@@ -3988,9 +3992,6 @@ function openPalette(){
       .forEach(j=> items.push({g:"Jobs", ic:isClosed(j)?"archive":"wrench", t:`${j.refNumber} · ${custView(j).name}`, s:`${jobStatusText(j)} · ${fmtDay(j.scheduledAt)}${pjN(j)?" · "+pjN(j):""}`, go:()=>openJob(j.id)}));
     if ((!isField() || isSolo()) && S.role!=="accountant") S.customers.filter(c=>match(c.name, c.address, c.phone)).slice(0,6)
       .forEach(c=> items.push({g:"Customers", ic:"contact", t:c.name, s:c.address||"", go:()=>openCustomer(c.id)}));
-    /* Projects (round P1, Q15): office, Solo and accountant — the projects this person may see; only while typing. */
-    projectsVisible().filter(p=>match(p.name, customerById(p.customerId)?.name, p.siteAddress)).slice(0,6)
-      .forEach(p=> items.push({g:"Projects", ic:"clipboard", t:p.name||"(no name)", s:customerById(p.customerId)?.name||"", go:()=>openProject(p.id)}));
     if (S.role!=="accountant") myEquipment().filter(e=>match(e.manufacturer, e.model, e.serial, e.type)).slice(0,6)
       .forEach(e=> items.push({g:"Equipment", ic:"box", t:`${e.manufacturer||""} ${e.model||""}`, s:`${e.type||""} · S/N ${e.serial||"—"}`, go:()=>openEquipment(e.id)}));
     if (!q) items = items.filter(i=>i.g!=="Customers" && i.g!=="Equipment" && i.g!=="Projects").slice(0,12);
@@ -13082,8 +13083,9 @@ function calTrayEl(){
   const t = el(`<div class="caltray" data-tray aria-label="Unassigned jobs"><h4>Unassigned (${list.length})</h4><div class="trl"></div></div>`);
   const trl = $(".trl", t);
   if (!list.length) trl.appendChild(el(`<div class="hint" style="padding:4px">None.</div>`));
+  /* P6 review: the tray item's aria-label names the project too (like the calendar box), escaped with the rest of the label. */
   list.forEach(j=>{ const v = calView(j);
-    trl.appendChild(el(`<div class="ctray${CAL_PENDING.has(j.id)?" pending":""}" tabindex="0" role="button" data-id="${esc(j.id)}" ${calCanDrag(j)?"data-drag":""} aria-label="${esc(`${j.refNumber}, unassigned, ${fmtDate(v.scheduledAt)}. Open to assign.`)}"><b>${esc(j.refNumber)}</b><span>${esc(fmtDate(v.scheduledAt))} · ${durOf(v)} min</span><span>${pathBadge(j)} ${esc(custView(j).name)}${projListTag(j)}${gasLicRules(j)?" · needs "+esc(needOf(j)):""}</span></div>`)); });
+    trl.appendChild(el(`<div class="ctray${CAL_PENDING.has(j.id)?" pending":""}" tabindex="0" role="button" data-id="${esc(j.id)}" ${calCanDrag(j)?"data-drag":""} aria-label="${esc(`${j.refNumber}, unassigned, ${fmtDate(v.scheduledAt)}${!j.projectId?"":", project "+projNameOf(j)}. Open to assign.`)}"><b>${esc(j.refNumber)}</b><span>${esc(fmtDate(v.scheduledAt))} · ${durOf(v)} min</span><span>${pathBadge(j)} ${esc(custView(j).name)}${projListTag(j)}${gasLicRules(j)?" · needs "+esc(needOf(j)):""}</span></div>`)); });
   return t;
 }
 function calEvEl(it, place){

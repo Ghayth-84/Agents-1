@@ -695,6 +695,10 @@ function openPalette(){
     const q = input.value.trim().toLowerCase(); items = [];
     const match = (...vals)=> !q || vals.filter(Boolean).some(v=>String(v).toLowerCase().includes(q));
     navFor(S.role).forEach(([k,label,ic])=>{ if (match(label)) items.push({g:"Screens", ic, t:label, s:"", go:()=>go(k)}); });
+    /* Projects (round P1, Q15): office, Solo and accountant — the projects this person may see; only while typing.
+       After the P6 review (owner): the "Projects" group comes BEFORE the job rows, so typing a project name + Enter opens the project. */
+    if (q) projectsVisible().filter(p=>match(p.name, customerById(p.customerId)?.name, p.siteAddress)).slice(0,6)
+      .forEach(p=> items.push({g:"Projects", ic:"clipboard", t:p.name||"(no name)", s:customerById(p.customerId)?.name||"", go:()=>openProject(p.id)}));
     /* Privacy P1: match and show only what custView lets this person see (initials / street for a technician). */
     /* Projects P5 (OQ3) / P6: job rows also show (and match) the project NAME (every role since P6) — never the unit label or resident data. */
     const pjN = j=> projNameOf(j);
@@ -702,9 +706,6 @@ function openPalette(){
       .forEach(j=> items.push({g:"Jobs", ic:isClosed(j)?"archive":"wrench", t:`${j.refNumber} · ${custView(j).name}`, s:`${jobStatusText(j)} · ${fmtDay(j.scheduledAt)}${pjN(j)?" · "+pjN(j):""}`, go:()=>openJob(j.id)}));
     if ((!isField() || isSolo()) && S.role!=="accountant") S.customers.filter(c=>match(c.name, c.address, c.phone)).slice(0,6)
       .forEach(c=> items.push({g:"Customers", ic:"contact", t:c.name, s:c.address||"", go:()=>openCustomer(c.id)}));
-    /* Projects (round P1, Q15): office, Solo and accountant — the projects this person may see; only while typing. */
-    projectsVisible().filter(p=>match(p.name, customerById(p.customerId)?.name, p.siteAddress)).slice(0,6)
-      .forEach(p=> items.push({g:"Projects", ic:"clipboard", t:p.name||"(no name)", s:customerById(p.customerId)?.name||"", go:()=>openProject(p.id)}));
     if (S.role!=="accountant") myEquipment().filter(e=>match(e.manufacturer, e.model, e.serial, e.type)).slice(0,6)
       .forEach(e=> items.push({g:"Equipment", ic:"box", t:`${e.manufacturer||""} ${e.model||""}`, s:`${e.type||""} · S/N ${e.serial||"—"}`, go:()=>openEquipment(e.id)}));
     if (!q) items = items.filter(i=>i.g!=="Customers" && i.g!=="Equipment" && i.g!=="Projects").slice(0,12);

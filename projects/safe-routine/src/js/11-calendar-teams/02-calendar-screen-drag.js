@@ -193,8 +193,9 @@ function calTrayEl(){
   const t = el(`<div class="caltray" data-tray aria-label="Unassigned jobs"><h4>Unassigned (${list.length})</h4><div class="trl"></div></div>`);
   const trl = $(".trl", t);
   if (!list.length) trl.appendChild(el(`<div class="hint" style="padding:4px">None.</div>`));
+  /* P6 review: the tray item's aria-label names the project too (like the calendar box), escaped with the rest of the label. */
   list.forEach(j=>{ const v = calView(j);
-    trl.appendChild(el(`<div class="ctray${CAL_PENDING.has(j.id)?" pending":""}" tabindex="0" role="button" data-id="${esc(j.id)}" ${calCanDrag(j)?"data-drag":""} aria-label="${esc(`${j.refNumber}, unassigned, ${fmtDate(v.scheduledAt)}. Open to assign.`)}"><b>${esc(j.refNumber)}</b><span>${esc(fmtDate(v.scheduledAt))} · ${durOf(v)} min</span><span>${pathBadge(j)} ${esc(custView(j).name)}${projListTag(j)}${gasLicRules(j)?" · needs "+esc(needOf(j)):""}</span></div>`)); });
+    trl.appendChild(el(`<div class="ctray${CAL_PENDING.has(j.id)?" pending":""}" tabindex="0" role="button" data-id="${esc(j.id)}" ${calCanDrag(j)?"data-drag":""} aria-label="${esc(`${j.refNumber}, unassigned, ${fmtDate(v.scheduledAt)}${!j.projectId?"":", project "+projNameOf(j)}. Open to assign.`)}"><b>${esc(j.refNumber)}</b><span>${esc(fmtDate(v.scheduledAt))} · ${durOf(v)} min</span><span>${pathBadge(j)} ${esc(custView(j).name)}${projListTag(j)}${gasLicRules(j)?" · needs "+esc(needOf(j)):""}</span></div>`)); });
   return t;
 }
 function calEvEl(it, place){

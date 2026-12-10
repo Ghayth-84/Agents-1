@@ -78,8 +78,10 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
       r1.length === 2 && r1.map(r => r.id).sort().join() === 'pj2,pj5' && r1p && /Closed/.test(r1p.t) && /Oxford St E, London, ON/.test(r1p.t) && r2.map(r => r.id).sort().join() === 'pj1,pj2,pj3,pj4,pj5,pj6,pj7' && r3.length === 1 && r3[0].id === 'pj6' && /Inactive/.test(r3[0].t) && !e3, { r1, r2, r3, e3 });
     await chip(p, 'all'); await search(p, 'oxford'); const s1 = await rows(p);
     await search(p, 'whitmore'); const s2 = await rows(p);
-    await search(p, 'zzzz'); const s3 = await rows(p);
+    await search(p, 'zzzz'); const s3 = await rows(p); const e4 = await safe(p, () => document.querySelector('#main [data-projempty]')?.textContent.replace(/\s+/g, ' ').trim());
     await search(p, '');
+    // P6 review W1: the Inactive filter is no longer empty (pj6), so the "No projects match." empty state is checked here.
+    check(`${vn} B3b a search that matches nothing shows the empty text "No projects match."`, Array.isArray(s3) && s3.length === 0 && e4 === 'No projects match.', { s3, e4 });
     check(`${vn} B4 search by project name, customer name (P6: Whitmore pays for pj1-pj6); no match = empty`, s1.length === 1 && s1[0].id === 'pj2' && s2.length === 6 && !s2.some(r => r.id === 'pj7') && s3.length === 0, { s1, s2, s3 });
     const lay = await noHScroll(p);
     check(`${vn} B5 list: no horizontal scroll`, lay.ok, lay);
@@ -228,6 +230,18 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     await as(p, 'u_solo'); await safe(p, () => go('projects')); await W(p, 200); await chip(p, 'all');
     const so0 = await safe(p, () => ({ rows: document.querySelectorAll('#main [data-proj]').length, ids: [...document.querySelectorAll('#main [data-proj]')].map(r => r.dataset.proj).join(), empty: document.querySelector('#main [data-projempty]')?.textContent.trim() }));
     check(`${vn} F5 Solo: no projects of others — only the own example project pj7 (P6)`, so0.rows === 1 && so0.ids === 'pj7' && !so0.empty, so0);
+    // P6 review W1: the Solo's own example project pj7 is taken out of the LOCAL copy only (db unchanged), the list is drawn
+    // again and must show the Solo empty text; pj7 is then put back at the same place and the list drawn again.
+    let so0e;
+    try {
+      so0e = await safe(p, () => { const i = S.projects.findIndex(x => x.id === 'pj7'); window.__pj7 = { i, rec: S.projects[i] }; if (i >= 0) S.projects.splice(i, 1); render();
+        return { had: i >= 0, rows: document.querySelectorAll('#main [data-proj]').length, empty: document.querySelector('#main [data-projempty]')?.textContent.replace(/\s+/g, ' ').trim() }; });
+    } finally {
+      await safe(p, () => { const k = window.__pj7; if (k && k.rec && !S.projects.some(x => x.id === 'pj7')) S.projects.splice(k.i, 0, k.rec); delete window.__pj7; render(); }); await W(p, 200);
+    }
+    const so0b = await safe(p, () => [...document.querySelectorAll('#main [data-proj]')].map(r => r.dataset.proj).join());
+    check(`${vn} F5b Solo with no projects (pj7 hidden in the local copy): the empty text "No projects yet. Use “New project” to make the first one."; pj7 restored`,
+      so0e && so0e.had && so0e.rows === 0 && so0e.empty === 'No projects yet. Use “New project” to make the first one.' && so0b === 'pj7', { so0e, so0b });
     await p.click('#addProj'); await W(p, 300);
     const soTeam = await safe(p, () => !!document.querySelector('#overlays select[name=team]'));
     await p.fill('#pjName', 'Solo block'); await p.selectOption('#pjCust', 'c4'); await p.click('#overlays [data-projform] button.primary'); await W(p, 800);
@@ -242,10 +256,20 @@ const FIRST4 = { owner: 'dashboard,schedule,review,redtags', dispatcher: 'dashbo
     const pal = await safe(p, () => { openPalette(); const i = document.querySelector('#palIn');
       const g0 = [...document.querySelectorAll('#palRes .grp')].map(x => x.textContent);
       i.value = 'Richmond'; i.dispatchEvent(new Event('input'));
-      // P6: office job rows in the palette show the project name too — pick the item in the "Projects" group.
-      let grp = ''; const g = [...document.querySelectorAll('#palRes .grp')].map(x => x.textContent), it = [...document.querySelectorAll('#palRes > *')].find(x => { if (x.classList.contains('grp')) { grp = x.textContent; return false; } return grp === 'Projects' && /Richmond Towers/.test(x.textContent); });
+      // P6 review (owner): job rows also show the project name, but the "Projects" group comes first — the FIRST item that
+      // mentions "Richmond Towers" is the project, and clicking it opens the project page.
+      const g = [...document.querySelectorAll('#palRes .grp')].map(x => x.textContent), it = [...document.querySelectorAll('#palRes .it')].find(x => /Richmond Towers/.test(x.textContent));
       if (it) it.click(); return { g0, g, hit: !!it, page: document.querySelector('#main [data-projpage]')?.dataset.projpage }; });
     check(`${vn} G1 search palette (office): typing finds the project and opens its page; nothing extra with an empty search`, pal.g.includes('Projects') && pal.hit && pal.page === 'pj1' && !pal.g0.includes('Projects'), pal);
+    // P6 review (owner): typing a project name and pressing Enter (first item) opens the project page, not a job.
+    await closeAll(p);
+    const palE = await safe(p, () => { openPalette(); const i = document.querySelector('#palIn'); i.value = 'Richmond Towers'; i.dispatchEvent(new Event('input'));
+      const g = [...document.querySelectorAll('#palRes .grp')].map(x => x.textContent), jobs = g.includes('Jobs');
+      i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      return { g, jobs, page: document.querySelector('#main [data-projpage]')?.dataset.projpage }; });
+    await closeAll(p);
+    check(`${vn} G1b search palette (owner): "Richmond Towers" lists the Projects group before the job rows; Enter opens the project page pj1`,
+      palE && palE.g && palE.g.indexOf('Projects') >= 0 && palE.jobs && palE.g.indexOf('Projects') < palE.g.indexOf('Jobs') && palE.page === 'pj1', palE);
     const palA = await palProj(p, '310 Richmond');
     check(`${vn} G2 search palette also matches the site address`, palA.items && palA.items.some(t => /Richmond Towers/.test(t)), palA);
     await as(p, 'u_super');
