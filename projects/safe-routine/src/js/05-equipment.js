@@ -320,7 +320,9 @@ function customerForm(c){
 function renderCustomerDetail(id){
   const c = customerById(id); if (!c){ S.view.customerId = null; return renderCustomers(); }
   const wrap = el(`<div><div class="pagehead"><div class="row">${avatar(c,"lg")}<div><h1>${esc(c.name)}</h1><div class="sub">${esc(c.address||"")}</div></div></div>
-    <div class="row wrap">${can.customers()?`<button class="btn" id="ed">${icon("pencil","sm")} Edit</button>`:""}${can.createJob()?`<button class="btn primary" id="nj">${icon("plus","sm")} New job</button>`:""}</div></div></div>`);
+    <div class="row wrap">${S.role==="owner"?`<button class="btn" id="axWho" type="button">${icon("eye","sm")} Who opened this customer</button>`:""}${can.customers()?`<button class="btn" id="ed">${icon("pencil","sm")} Edit</button>`:""}${can.createJob()?`<button class="btn primary" id="nj">${icon("plus","sm")} New job</button>`:""}</div></div></div>`);
+  axCustomer(c); /* access log: once per person per customer per day */
+  $("#axWho", wrap)?.addEventListener("click", ()=>openAccessFor(c.id));
   $("#ed", wrap)?.addEventListener("click", ()=>customerForm(c));
   $("#nj", wrap)?.addEventListener("click", ()=>openJobForm(null, {customerId:c.id}));
   { const bn = siteBanners(tagsAt({customerId:c.id})); if (bn){ bn.style.marginBottom = "12px"; wrap.appendChild(bn); } }
@@ -394,7 +396,7 @@ function renderArchive(){
     /* Review R39d W2: canceled jobs are labelled (an office cancel has no approver). */
     const cxCol = j=> !j.canceled ? "" : j.canceled.office===true ? `Canceled by the office (${j.canceled.by||""})` : `Canceled (${j.canceled.by||""})`;
     const rows = [["Ref","Scheduled","Closed","Customer","Address","Technician","Type","Priority","Approved by","Canceled"]].concat(current.map(j=>[j.refNumber, j.scheduledAt, j.closedAt||"", custView(j).name, custView(j).address, userById(j.technicianId)?.name||"", j.jobType, j.priority, j.review?.by||"", cxCol(j)]));
-    downloadFile(`saferoutine-archive-${new Date().toISOString().slice(0,10)}.csv`, toCSV(rows));
+    downloadFile(`saferoutine-archive-${new Date().toISOString().slice(0,10)}.csv`, toCSV(rows)).then(ok=>{ if (ok) axExport("archive", rows.length-1); });
   });
   draw(); return wrap;
 }
@@ -821,7 +823,7 @@ function renderAudit(){
     const t = $("#t", wrap); t.innerHTML = "";
     t.appendChild(list.length ? el(`<div class="card pad0"><div class="tablewrap"><table><thead><tr><th>Event time</th><th>Saved</th><th>What</th><th>By</th><th>Recorded by</th></tr></thead><tbody>${list.map(r=>`<tr><td style="white-space:nowrap">${esc(fmtDate(r.at))}</td><td style="white-space:nowrap">${esc(fmtDate(r.saved||r.at))}</td><td>${esc(r.what)}</td><td>${esc(r.by||"")}</td><td>${esc(r.rec||"")}</td></tr>`).join("")}</tbody></table></div></div>`) : el(`<div class="card">${emptyState("file","Nothing logged yet.")}</div>`)); };
   $("#q", wrap).addEventListener("input", e=>{ S.ui.auditQ = e.target.value; draw(); });
-  $("#csv", wrap).addEventListener("click", ()=>{ downloadFile("saferoutine-audit.csv", toCSV([["Event time","Saved","What","By","Recorded by"]].concat(list.map(r=>[r.at, r.saved||r.at, r.what, r.by, r.rec||""])))); });
+  $("#csv", wrap).addEventListener("click", ()=>{ const n = list.length; downloadFile("saferoutine-audit.csv", toCSV([["Event time","Saved","What","By","Recorded by"]].concat(list.map(r=>[r.at, r.saved||r.at, r.what, r.by, r.rec||""])))).then(ok=>{ if (ok) axExport("audit", n); }); });
   draw(); return wrap;
 }
 
@@ -838,6 +840,7 @@ function renderLaunch(){
     ["Photo and video retention", "Decide how long job photos are kept and who can delete them."],
     ["Real sign-in, role permissions and company data separation", "Not built in this prototype. Today anyone with the link can switch roles. “Viewing as” can pick any user, so the licence rules (G3/G2/G1) are not real security until a real login is added."],
     ["Server-side audit log", "The audit log must be written on the server so it can't be altered."],
+    ["Access log written by the server", "Who opened which customer / job page and every CSV export must be logged by the server (create-only, server time, the signed-in person), not by the phone. Today the phone writes it: a deterrent, not proof."],
     ["Calendar and team privacy", "Owner sees every technician; dispatchers / Team Leaders only their teams; technicians only themselves. Today this is a screen filter only — anyone with the data can still read other calendars. Needs real login and server-side rules."],
   ];
   const wrap = el(`<div><div class="pagehead"><div><h1>Launch readiness</h1><div class="sub">This screen has no launch button on purpose.</div></div></div>

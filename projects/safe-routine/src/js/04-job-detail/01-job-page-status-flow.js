@@ -15,6 +15,8 @@ function renderJob(id){
   /* Team privacy (A-3): a job outside this person's teams is not shown. */
   if (!jobInScope(j)) return el(`<div class="card">${emptyState("lock","This job is outside your teams.")}</div>`);
   const cv = custView(j), t = userById(j.technicianId), e = equipmentById(j.equipmentId), s = sub(id);
+  /* Access log: only here, after the lock cards above (they never log). Office: "full"; technician / G3: inside the visit window only. */
+  axJob(j, cv);
   const closed = isClosed(j);
   const wrap = el(`<div class="jobwrap"></div>`);
   const idx = STATUSES.indexOf(j.status);

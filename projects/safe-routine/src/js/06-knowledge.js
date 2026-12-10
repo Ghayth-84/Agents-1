@@ -139,7 +139,7 @@ async function openArticle(id){
 function renderKnowledge(){
   if (S.view.articleId) return renderArticle(S.view.articleId);
   const cat = Object.hasOwn(KB_CATS, S.ui.kbCat||"") ? S.ui.kbCat : "";
-  const wrap = el(`<div class="lpage"><div class="pagehead"><div><h1>Knowledge</h1><div class="sub">Short, practical articles for technicians. Drafts are not checked against the code — always follow the code and the manufacturer's instructions.</div></div></div>
+  const wrap = el(`<div class="lpage"><div class="pagehead"><div><h1>Knowledge</h1><div class="sub">Short, practical articles for technicians. Drafts are not checked against the code — always follow the code and the manufacturer's instructions.</div>${S.role!=="solo"?`<div class="hint" data-axhelp style="margin-top:4px">${icon("lock","sm")} Privacy: ${esc(AX_NOTE)} The owner can read this log.</div>`:""}</div></div>
     <input class="in lsearch" id="q" data-nodraft="1" placeholder="Search articles…" value="${esc(S.ui.kbQ||"")}" aria-label="Search articles">
     <div class="seg lchips"><button data-c="" class="${!cat?"active":""}">All</button>${Object.entries(KB_CATS).map(([k,v])=>`<button data-c="${esc(k)}" class="${cat===k?"active":""}">${esc(v)}</button>`).join("")}</div>
     <div id="l"></div></div>`);

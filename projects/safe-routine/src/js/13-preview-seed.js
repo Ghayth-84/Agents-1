@@ -171,6 +171,7 @@ async function resetExampleData(){
   lsRemove(D12_KEY()); lsRemove(D12_OD_KEY()); lsRemove("sr_d12q_preview"); lsRemove("sr_d12od_preview"); lsRemove("sr_pinned_pendwarn_preview");
   try{ const ks = []; for (let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if (k && /^sr_(pinned|opened)_preview_/.test(k)) ks.push(k); } ks.forEach(lsRemove); }catch(e){}
   NOTE_PIN.clear(); NOTE_PIN_FOR = ""; OPENED = new Set(); OPENED_FOR = "";
+  axReset(); /* access log: the preview queue and the "done today" list belong to the old example data */
   const keepUser = S.userId;
   /* Only drafts made in preview for this example data are removed (never a real or older draft). */
   const pvJobs = new Set(S.jobs.map(x=>x.id)), pvHz = new Set(S.hazards.map(x=>x.id));

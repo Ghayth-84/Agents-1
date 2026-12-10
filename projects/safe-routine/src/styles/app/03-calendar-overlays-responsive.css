@@ -291,3 +291,16 @@ body:has(#setup) #setup{padding-top:calc(var(--banner-h,0px) + 24px)}
 .cev span.pathb, .ctray span.pathb, .cmd span.pathb{display:inline-block; overflow:visible; font-size:9px; padding:0 3px; margin-left:4px; vertical-align:1px; color:var(--pc)}
 .ctray span.pathb{margin:0 3px 0 0}
 .pathchk{cursor:pointer} .pathchk input{width:auto; flex:none; margin-top:3px}
+/* Watermark (owner decision, Dec 2026): the viewer's name + date, drawn by a mask (--wm on <html>, set by renderWm) in the text
+   colour. Above forms, the drawer and the calendar drag label (100 / 101 / 120), below the setup screen (150), toasts (200), the
+   offline banner (250) and the burst (300). Never takes taps or text selection; aria-hidden in the page. */
+#wm{position:fixed; inset:0; z-index:130; pointer-events:none; user-select:none; -webkit-user-select:none; background-color:var(--text);
+  -webkit-mask-image:var(--wm); mask-image:var(--wm); -webkit-mask-repeat:repeat; mask-repeat:repeat; -webkit-mask-size:320px 200px; mask-size:320px 200px;
+  opacity:.07; forced-color-adjust:none}
+:root[data-theme="dark"] #wm{opacity:.06}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]) #wm{opacity:.06} }
+#wm[data-off]{display:none}
+/* A form, box, drawer, photo or the search box is open: always shown — never for Solo / nobody (data-nobody). */
+body:has(#overlays > .overlay) #wm[data-off]:not([data-nobody]){display:block}
+@media (max-width:600px){ #wm{-webkit-mask-size:240px 150px; mask-size:240px 150px} }
+@media print{ #wm{opacity:.12; -webkit-print-color-adjust:exact; print-color-adjust:exact} }

@@ -1,7 +1,7 @@
 /* ------------------------------ NAVIGATION ------------------------------ */
 function navFor(role){
   const N = {
-    owner:[["dashboard","Home","home"],["schedule","Dispatch","board"],["review","Review","checkcircle"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["paused","Paused","clock"],["projects","Projects","clipboard"],["customers","Customers","contact"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["users","Team","users"],["settings","Settings","settings"],["audit","Audit log","file"],["launch","Launch readiness","flag"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
+    owner:[["dashboard","Home","home"],["schedule","Dispatch","board"],["review","Review","checkcircle"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["paused","Paused","clock"],["projects","Projects","clipboard"],["customers","Customers","contact"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["users","Team","users"],["settings","Settings","settings"],["audit","Audit log","file"],["launch","Launch readiness","flag"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"],["access","Access log","eye"]],
     dispatcher:[["dashboard","Home","home"],["schedule","Dispatch","board"],["customers","Customers","contact"],["equipment","Equipment","box"],["calendar","Calendar","calendar"],["paused","Paused","clock"],["projects","Projects","clipboard"],["archive","Archive","archive"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
     supervisor:[["dashboard","Home","home"],["review","Review","checkcircle"],["help","Help requests","lifebuoy"],["schedule","Dispatch","board"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["paused","Paused","clock"],["projects","Projects","clipboard"],["customers","Customers","contact"],["equipment","Equipment","box"],["archive","Archive","archive"],["reports","Reports","chart"],["van","Van stock","box"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
     solo:[["dashboard","Home","home"],["jobs","My jobs","list"],["customers","Customers","contact"],["redtags","Red tags","tag"],["calendar","Calendar","calendar"],["projects","Projects","clipboard"],["van","Van stock","box"],["equipment","Equipment","box"],["expenses","Expenses","receipt"],["archive","My archive","archive"],["knowledge","Knowledge","book"],["feedback","Feedback","message"]],
@@ -49,6 +49,7 @@ function setUser(userId, silent){
   lsSet("sr_user", u.id); lsSet("sr_role", u.role);
   S.view = {tab:"dashboard", jobId:null, jobTab:"overview", equipmentId:null, customerId:null};
   render();
+  setTimeout(()=>axFlush(true), 0); /* access log: entries waiting on this phone */
   /* Offline round 1: this person's saved drafts (for the "unsaved entries" warning before leaving the page). */
   draftsRefresh();
   /* Round 2d W2: this person's pinned notices (not awaited). Round 2e W2: by-id reads always; the where() query only when the
@@ -128,6 +129,7 @@ let RENDER_HELD = 0, RENDER_WANTED = false, SCROLL_WANTED = false;
 function render(){
   if (RENDER_HELD){ RENDER_WANTED = true; return; }
   applyTheme(); renderSide(); renderTop(); renderBanner(); renderTabbar(); renderMain(); try{ pendLogNoteUpd(); pendWarnBanner(); }catch(e){ console.error(e); }
+  afterRender(); /* watermark, one-time access-log notice, access-log queue (14-watermark-access.js) */
 }
 /* Same protection as renderMain: an error in one record shows a short message instead of stopping the app. */
 function safeDraw(sel, fn, what){
@@ -305,7 +307,7 @@ function renderMain(){
     else {
       const map = { dashboard:renderDashboard, schedule:renderDispatch, review:renderReview, help:renderHelp, customers:renderCustomers,
         equipment:renderEquipment, archive:renderArchive, reports:renderReports, users:renderTeam, settings:renderSettings,
-        audit:renderAudit, launch:renderLaunch, jobs:renderJobsList, paused:renderPaused, redtags:renderRedTags, knowledge:renderKnowledge, van:renderVan, feedback:renderFeedback, expenses:renderExpenses, calendar:renderCalendar, projects:renderProjects };
+        audit:renderAudit, launch:renderLaunch, jobs:renderJobsList, paused:renderPaused, redtags:renderRedTags, knowledge:renderKnowledge, van:renderVan, feedback:renderFeedback, expenses:renderExpenses, calendar:renderCalendar, projects:renderProjects, access:renderAccess };
       const allowed = navFor(S.role).some(([k])=>k===S.view.tab);
       node = (allowed && map[S.view.tab] ? map[S.view.tab] : renderDashboard)();
     }
