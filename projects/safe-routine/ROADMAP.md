@@ -554,6 +554,23 @@ show in the office so the management will know."
 - Build soon (small round after Projects, Claude's recommendation, owner "follow your recommendation"):
   - Watermark: the viewer's name + date, faint, on screens that show customer/resident data.
   - Access log: who opened which customer's full details, and when (office can read it).
+  - Decisions (owner, Dec 2026, all Claude's recommendations):
+    - Watermark: everyone except Solo (Solo is the business itself). Text: the viewer's full name + date. On every
+      screen except a short list with no customer data (Settings, Users, Knowledge, Feedback, Launch, Van, Expenses),
+      and always on when a form or the search box is open. Printed too. Never blocks taps or screen readers.
+    - Access log events: opening a customer page; opening a job page with full details (office always; technician only
+      inside the visit window); every CSV export. Lists, calendar, Dispatch, search and Up next are NOT logged (the
+      watermark covers them). Once per person per customer/job per day (exports: every time). Offline opens are queued
+      and sent later. The owner's own opens are logged too. Solo: no log.
+    - Records hold ids only (no customer name, address or phone). Separate "Access log" screen in the owner menu.
+    - Who reads it: the owner always; the manager by default, and the owner can hide it from the manager (same as the
+      Screenshots folder). There is no Manager role yet, so for now only the owner reads it; the manager part is built
+      with the real login and roles.
+    - Workers are told once ("Opening customer details is recorded: who and when") plus a line in Help.
+      Workers seeing their own log lines: later, with the real login.
+    - SERVER RULE (before the real server): access-log records are create-only, written with the server time, never
+      changed or deleted by anyone in the app; reads by owner (and manager if shown). Logging from the phone is a
+      deterrent, not proof: real logging needs the server to hand out customer details and write the log line itself.
 - Confidentiality pledge (owner): at first sign-up each worker must accept a pledge: never take or share job
   information, customer/resident information, company information, and no screenshots of them. The acceptance is
   stored (who, when, which version of the text); a new version must be accepted again. Build with the real login

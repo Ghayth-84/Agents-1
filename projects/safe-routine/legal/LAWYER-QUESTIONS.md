@@ -319,8 +319,6 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
 
 ---
 
-## E. Records as evidence
-
 **D7. A technician using the app privately while employed by a company that does not use it**
 - Q: An employee technician wants a private "Personal" workspace to log his own visits (what he did, readings,
   photos, tags he left), his hours and the pay he received, for his own protection and records. His employer does
@@ -333,6 +331,31 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
 - Claude's recommendation: street + city only, no customer names, photos optional with a warning; a clear notice
   that he must follow his employment contract; no labour-law numbers in the app until checked.
 - Lawyer's answer:
+
+**D8. Access log of workers**
+- Q: The app records which customer or job details each worker opened (who, when; once per day per customer/job) and
+  every export. The owner (and a manager, unless the owner hides it) can read it. Workers are told once in the app and
+  in Help. Is this "electronic monitoring" under ESA Part XI.1, and what must the written policy say? Is the in-app
+  notice enough, or must workers be told before it starts (in writing)? May the log be used for discipline?
+- Lawyer's answer:
+
+**D9. Watermark with the worker's name**
+- Q: Every screen with customer data shows a faint watermark with the viewer's full name and the date, so a shared
+  photo of the screen shows who took it. If such a photo leaks outside the company, the worker's own name leaks with
+  it. Is the full name acceptable, or should it be a staff number?
+- Lawyer's answer:
+
+**D10. Customer asks who opened their record**
+- Q: Under PIPEDA (Principle 4.9), if a customer asks, must the company tell them which staff opened their record?
+  Is the access log personal information of both the customer and the worker?
+- Lawyer's answer:
+
+**D11. How long to keep access logs**
+- Q: How long should access-log and screenshot records be kept (also after a worker leaves), and how does that fit
+  with B1 and B3 (customer data retention)? See also D5, D6.
+- Lawyer's answer:
+
+## E. Records as evidence
 
 **E1. Can the app's records prove what happened?**
 - Q: Records are never secretly deleted; edits keep a visible history (rule R26). Records made offline show both the
@@ -459,6 +482,7 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-10: D8–D11 added (access log, watermark name, customer requests, log retention).
 - 2026-12-10: D5 note added (Screenshots folder, owner can hide it from the manager).
 - 2026-12-09: B13 note on what technicians, G3s and the accountant see of residents (P5).
 - 2026-12-09: D7 added (employee technician using a private Personal workspace).
