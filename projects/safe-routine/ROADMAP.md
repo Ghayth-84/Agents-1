@@ -474,6 +474,8 @@ show in the office so the management will know."
 - P6 decisions (owner, Dec 2026, all recommended): the project name also shows on the technician's "Up next" card
   and in the OFFICE lists (Jobs, unassigned list, Archive, calendar boxes) as "· project name", never unit or resident
   data in lists. Example data: a Solo example project with no jobs; no paused / left-unsafe example job.
+  After the P6 review (owner, Dec 2026, recommended): in the search palette, when the search box is not empty, the
+  "Projects" group shows BEFORE job rows, so typing a project name and pressing Enter opens the project page.
 - Solo grows into a small company (owner request, Dec 2026) — build with the real login + roles (Architecture part 2):
   sometimes a Solo hires another technician. The Solo must be able to add that technician to the app. Plan: the Solo's
   workspace becomes a small company and the Solo becomes its Owner; all projects, jobs, customers and records stay.
