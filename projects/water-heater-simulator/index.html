@@ -476,7 +476,7 @@ const tcText=()=>'Thermocouple heat '+(S.tc>.6?'— enough to hold safety valve'
 let pressing=false,pressPid=null,pressKey=false,pbW=0; // pbW = panel width when the clock box height was last measured // pressing = finger/key down on HOLD: the clock box does not change size then, so HOLD does not move
 const bar=document.getElementById('msgbar');
 function syncMsg(){if(bar.textContent!==S.msg){bar.textContent=S.msg;bar.scrollTop=0;}} // Operate messages show ONLY in the fixed bar above the panel (always on screen, fixed height): nothing in the panel changes size
-['animationend','animationcancel'].forEach(t=>bar.addEventListener(t,()=>bar.classList.remove('flash'))); // cancel fires when the bar is hidden mid-flash // flash must not replay when the bar is shown again after another tab
+bar.addEventListener('animationend',()=>bar.classList.remove('flash')); // flash must not replay when the bar is shown again after another tab (hidden mid-flash: cleared in render())
 function setMsg(m){if(m&&m===S.msg&&bar.textContent===m){bar.classList.remove('flash');void bar.offsetWidth;bar.classList.add('flash');bar.scrollTop=0;return;} // same message again (e.g. HOLD pressed twice in the wait): flash it so the user sees it was read again; text unchanged, so the live region does not re-announce it
   S.msg=m;syncMsg();}
 function pressEnd(e){if(!pressing)return;if(e&&e.pointerId!=null&&(pressKey||e.pointerId!==pressPid))return; // other fingers/pointers, or any pointer during a keyboard press, do not end it; no event = always end
@@ -542,7 +542,7 @@ function render(){
   else if(mode==='operate')panel.innerHTML=operateHTML();
   else if(mode==='diagnose')panel.innerHTML=diagnoseHTML();
   else panel.innerHTML=CODE_HTML;
-  bar.hidden=mode!=='operate';syncMsg();
+  bar.hidden=mode!=='operate';if(bar.hidden)bar.classList.remove('flash');syncMsg();
   wire();if(mode==='operate')liveOperate();
   if(mode!==shownMode){shownMode=mode;panel.scrollTop=0;}
 }
@@ -610,7 +610,7 @@ function selectPart(k){
     const p=PARTS[k];let b=panel.querySelector('#pinfo');
     if(!b){b=document.createElement('div');b.id='pinfo';b.className='goodbox';panel.prepend(b);}
     b.innerHTML=`<button class="btn" style="float:right;padding:3px 9px">✕</button><b>${p.n}</b><div>${p.t}</div><div class="ar">${p.ar}</div><div class="ref">Book: G2 ${p.r}</div>`;
-    b.querySelector('button').onclick=()=>b.remove();panel.scrollTop=0;return;}
+    b.querySelector('button').onclick=()=>{if(pressing||S.holding)return;b.remove();}; /* never shift HOLD under a finger */panel.scrollTop=0;return;}
   render();
 }
 const ray=new THREE.Raycaster(),ptr=new THREE.Vector2();const downs=new Map();let multi=false;
