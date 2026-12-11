@@ -153,6 +153,9 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
 - Claude's recommendation: keep the database and photos in Canada where the service allows it; tell customers and
   workers in the privacy notice which parts may be processed outside Canada.
 - Lawyer's answer:
+- Note (2026-12-11, what this adds): the sign-in service (Firebase Authentication) holds each worker's email, password
+  check, sign-in times and devices. We have not yet checked whether it can be kept in Canada. Please include this
+  sign-in data in your answer: may it be outside Canada, and must workers be told or asked?
 
 **B10. New federal privacy law**
 - Q: Bill C-36 (tabled 2026-06-15) may replace PIPEDA Part 1. What is its status, and what would change for the app?
@@ -216,6 +219,14 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   the batch is done; add an expiry if you advise one.
 - Lawyer's answer:
 
+**B17. Google's data-processing terms: who is the controller and who is the processor?** (added Dec 2026)
+- Q: The app will run on Google Firebase under Google's own data-processing terms. Each business enters its customers'
+  and workers' data; the app provider (the owner) runs the app; Google stores it. Who is responsible for the personal
+  information under PIPEDA ("organization in control" / controller), and who only processes it for someone else
+  (processor / service provider)? Are Google's standard terms enough, or does the app provider need its own
+  agreement with each business (see A6, B9)? What must the privacy notice say about Google?
+- Lawyer's answer:
+
 ---
 
 ## C. Phones, offline work and lost phones
@@ -242,6 +253,23 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   - Unsent typing on a phone is deleted when the job is done (owner decision D8).
   - Exception: a safety timeline line that is still waiting to be sent is kept until it is saved. It holds only app
     text and record numbers.
+- Lawyer's answer:
+
+**C5. Full copy of the company's data on the office computer** (added Dec 2026)
+- Q: What security must the business have for the office computer's copy (disk encryption, screen lock, who may use
+  that computer)? If the computer is stolen or lost, is it a breach that must be reported (see C2)? Does it count if the
+  disk was encrypted? Who is responsible: the business or the app provider?
+- Our plan now (owner decision, Dec 2026): the office computer keeps a full copy of the company's data, downloaded
+  automatically about every 30 minutes while the app page is open (no photos in the first version). It is protected
+  only by the computer's own disk encryption (e.g. BitLocker / FileVault), set up by the business.
+- Lawyer's answer:
+
+**C6. Backups in the company's own Google Drive or OneDrive** (added Dec 2026)
+- Q: Google Drive and OneDrive may store files outside Canada. Is that allowed for this backup of customer and worker
+  data? Who is responsible for that copy (the business, not the app provider?), and what must the app tell the business
+  before it turns this on? Does a shared or personal Drive account change the answer?
+- Our plan now (owner decision, Dec 2026): a business may save the office copy (C5) into its own Google Drive or
+  OneDrive sync folder, paid by the business. No extra code in the first version.
 - Lawyer's answer:
 
 ---
@@ -353,6 +381,20 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
 **D11. How long to keep access logs**
 - Q: How long should access-log and screenshot records be kept (also after a worker leaves), and how does that fit
   with B1 and B3 (customer data retention)? See also D5, D6.
+- Lawyer's answer:
+
+**D12. Deleting a departed worker's account when safety records are add-only** (added Dec 2026)
+- Q: Safety records (red tags, hazard reports, statements, timeline, audit log) are add-only: they keep the worker's
+  name and user id forever, and they can never be changed or deleted. When a worker leaves and asks to delete his
+  account or his personal information, what may be deleted (sign-in account, email, phone, address, licence numbers)
+  and what must stay in the records? Can the business refuse because of the safety records? Should the name in old
+  records stay, or be replaced by an id only? See also B2, B3, D11.
+- Lawyer's answer:
+
+**D13. How long to keep workers' email addresses** (added Dec 2026)
+- Q: Each worker signs in with an email address and password (owner decision). How long may the business and the app
+  provider keep a worker's email after he leaves the company, or after his account is turned off? Is it different for
+  the sign-in service (Google, see B9b) and for the company's own member list?
 - Lawyer's answer:
 
 ## E. Records as evidence
@@ -482,6 +524,9 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-11: B9b note added (sign-in data location); B17, C5, C6, D12, D13 added (Architecture part 2: Google terms,
+  office computer copy, Drive/OneDrive backup, departed worker accounts, worker email retention). The pledge click
+  question is already D6.
 - 2026-12-10: D8–D11 added (access log, watermark name, customer requests, log retention).
 - 2026-12-10: D5 note added (Screenshots folder, owner can hide it from the manager).
 - 2026-12-09: B13 note on what technicians, G3s and the accountant see of residents (P5).
