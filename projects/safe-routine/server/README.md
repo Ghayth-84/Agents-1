@@ -141,8 +141,13 @@ Open points for these parts:
   `A && B` does NOT stop early when `A` reads a document (`get`/`exists`/`getAfter`); write `A ? B : false` instead.
   Each write in a batch has its own 1000 budget. Every test file's refusals go through `deny()`, which fails a test
   that was refused only by the limit.
-- Step A5 (Team screen on the server): a role change is saved as its own write, apart from the other member details.
-  One rare owner write (role change + all 4 skill sign-off rows + all details at once) costs about 1080 and is
-  refused by the limit (Claude, technical; the owner sees the same screen).
+- Step A5 (Team screen on the server): any change to `role`, `roles`, `active` or `activeRole` (incl. turning a person
+  off or back on) must be saved as its OWN write, apart from the other member details. Measured: a role-group change
+  plus any one detail field plus 3-4 skill sign-off rows goes over the limit (e.g. turning a person back on, which also
+  sets `setupDuplicateOf: null`, `05-equipment.js:693`, plus name plus 4 rows). Claude, technical; the owner sees the
+  same screen. `tests/company.test.js` has a boundary test for this.
+- Note: the `config/main` write also needs `pledge_configWriteOk()` (step S8); that part IS a behaviour change of S2.
 - Step A4 (import): owner edits re-check only the field groups they change, so the import must write clean, valid
   member docs (an old bad value in an untouched field would stay).
+  In particular the import must check `roles`: the self-switch rule trusts the stored `roles`, so a bad stored
+  `roles: ["owner"]` would let that person switch himself to owner.

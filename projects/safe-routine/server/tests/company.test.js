@@ -7,6 +7,7 @@
 // This file uses its own emulator project id, so other test files that clear their data cannot
 // wipe this file's data while both run at the same time (node --test runs files in parallel).
 "use strict";
+const assert = require("assert");
 const { test, describe, before, after, beforeEach } = require("node:test");
 const fs = require("fs");
 const path = require("path");
@@ -640,5 +641,25 @@ describe("cost: the heaviest allowed member writes stay under the 1000-expressio
   test("allowed: a fully filled person with 2 extra roles switches his own active role", async () => {
     await seedFull();
     await assertSucceeds(updateDoc(doc(as("fullA"), "companies/A/members/fullA"), { activeRole: "accountant" }));
+  });
+  // Boundary: a role-group change (here: active) with detail fields and 2 sign-off rows still fits.
+  test("allowed (boundary): the owner turns a fully filled person off, changes the name and sets 2 sign-off rows", async () => {
+    await seedFull();
+    await assertSucceeds(updateDoc(doc(as("owner2A"), "companies/A/members/fullA"), {
+      active: false, name: "Full Person Off", skillsSignOffs: ROWS("owner2A", "Omar", "2026-04-01").slice(0, 2) }));
+  });
+  // KNOWN LIMIT (documented on purpose): a change to the role group (role, roles, active, activeRole) together with the
+  // detail fields AND 4 full sign-off rows costs more than 1000 expressions, so Firestore refuses it BY THE COST LIMIT,
+  // not by a rule. Step A5 must save role / roles / active / activeRole changes as their own write (server/README.md).
+  // This test asserts the limit message: if a later step makes the rules cheaper (or the A5 split lands), it fails -
+  // then update or remove it.
+  test("known limit: turning a person back on + setupDuplicateOf null + name + 4 sign-off rows in ONE write hits the cost limit", async () => {
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), "companies/A/members/fullA"),
+      Object.assign({ role: "technician", roles: ["dispatcher", "accountant"], activeRole: "technician", roleLogId: "old" },
+        FULL, { active: false, setupDuplicateOf: "dupOf1" })));
+    const e = await assertFails(updateDoc(doc(as("owner2A"), "companies/A/members/fullA"), {
+      active: true, setupDuplicateOf: null, name: "Full Person Back", skillsSignOffs: ROWS("owner2A", "Omar", "2026-05-01") }));
+    assert.ok(String((e && e.message) || "").includes("maximum of 1000"),
+      "expected a refusal by the 1000-expression cost limit (see the comment above); got: " + (e && e.message));
   });
 });
