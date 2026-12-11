@@ -576,6 +576,14 @@ show in the office so the management will know."
       The small 'line dropped' record itself is never dropped; it keeps being sent every 30 s until it arrives (owner).
       When more than 50 'line dropped' notes wait, the oldest is replaced by a count that is sent with the next note, and
       everyone sees a warning on the device where it happened (owner).
+      Several windows/tabs on one device (Claude, after review rounds 7-10): a tab removes a waiting line only when
+      another tab wrote it in the explicit "removed" list (sr_accq_gone), saved together with that tab's queue. After
+      any race the worst result is a line sent twice (the server check handles it); a stored line is never lost, also
+      when the phone's storage is full.
+      Later (small, from the round-10 review): (1) when storage is full, the list of removed ids rides in every save and
+      can delay saving again — try once without it; (2) add a test where one save removes 2-3 records (count must
+      stay right in both tabs); (3) the "lost notes" count can be 1 too high if a save fails (over-count only);
+      (4) "Server responded with 503" counts as a refusal (known); (5) the count across two tabs is best effort.
     - SERVER RULE (before the real server): access-log records are create-only, written with the server time, never
       changed or deleted by anyone in the app; reads by owner (and manager if shown). One exception, needed so a phone
       can check whether an earlier try already arrived: a non-owner may read ONE record by its id only if their own user
@@ -952,6 +960,16 @@ show in the office so the management will know."
   - App stores: web first (installable PWA pilot with one company), then App Store / Google Play (Capacitor, same
     code) before team messages.
   - Still open: which data must stay in Canada (login data, photos) — lawyer question.
+- Storage (owner, Dec 2026). Owner asked: office computer as the main store, phones store their own data, and an
+  option for companies that want more or safer cloud storage on their own budget. Claude advised against the office
+  computer as the main store: it must run 24/7 and be reachable from outside (network setup), data is lost if it
+  breaks, our own sync would take months, and it reverses the Firebase Toronto decision. Owner chose:
+  - Firebase (Toronto) stays the main store.
+  - Phones keep working offline (already built in).
+  - The office computer keeps a full copy, downloaded automatically.
+  - Optional automatic backup to the company's own Google Drive or OneDrive, paid by the company.
+  - Later option: photos stored in the company's own Drive instead of our server.
+  Build with Architecture part 2 (the copy and the backup use the tested export of every collection).
 - Architecture part 1 — DONE (Dec 2026): A1 tests in repo + GitHub CI (50 tests, 4 shards); B1 index.html built
   from src/ by a dependency-free build.js (byte-identical, CI checks it); B2 big files split into topic parts.
   Claude's decision: the move to real ES modules / Vite and the single storage layer is moved into Architecture
