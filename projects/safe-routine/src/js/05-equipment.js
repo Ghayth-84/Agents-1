@@ -765,6 +765,8 @@ function renderSettings(){
     box.appendChild(f);
     /* D11: the safety alert sound (this device only, default on). */
     { const sc = el(`<div class="card mt" style="max-width:640px" data-safetysoundcard><b>This device</b><div class="hint" style="margin-top:4px">A tone (and a vibration where the phone can) when a new IMMEDIATE-hazard or safety notice arrives while the app is open.</div></div>`); sc.appendChild(safetySoundToggle()); box.appendChild(sc); }
+    /* A1: Export all data (owner only, 15-export.js). */
+    { const xc = exportCard(); if (xc) box.appendChild(xc); }
     if (mode==="preview" && !PREVIEW_FALLBACK){
       const rs = el(`<div class="card mt" style="max-width:640px" id="resetCard"><b>Preview / demo</b><div class="hint" style="margin-top:4px">Start again with the example jobs, team and equipment. Only this preview is reset — this button does not exist with real data.</div><div class="mf" style="margin-top:8px"><button type="button" class="btn danger" id="rsb">Reset to example data</button></div></div>`);
       const rb = $("#rsb", rs); rb.addEventListener("click", withBusy(rb, ()=>resetExampleData(), {noUser:true}));

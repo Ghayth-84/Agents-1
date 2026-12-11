@@ -311,11 +311,25 @@ function fieldErr(input, msg){
   try{ input.focus({preventScroll:true}); }catch(e){}
 }
 let downloadsApi;
+/* The claude.ai downloads service, or null. Only a real service object is kept in downloadsApi: a failed look-up is NOT
+   stored, so the next download tries again (one early failure must not break every download until reload).
+   Used by downloadFile and the "Export all data" button (15-export.js). rethrow: a look-up that throws is logged and the
+   error is passed on (downloadFile shows its own message for it, as before); otherwise it gives null. */
+async function getDownloadsApi(rethrow){
+  if (downloadsApi && typeof downloadsApi==="object") return downloadsApi;
+  if (!(window.claude && window.claude.use)) return null;
+  try{
+    const api = await window.claude.use("downloads");
+    if (api && typeof api==="object"){ downloadsApi = api; return api; }
+    console.error("downloads service look-up failed: no service returned");
+  }catch(e){ console.error("downloads service look-up failed", e); if (rethrow) throw e; }
+  return null;
+}
 async function downloadFile(name, text){
   try{
-    if (downloadsApi===undefined) downloadsApi = (window.claude && window.claude.use) ? await window.claude.use("downloads") : null;
-    if (!downloadsApi){ toast("Downloads aren't available in this view.", "bad"); return false; }
-    await downloadsApi.save({filename:name, data:text});
+    const api = await getDownloadsApi(true);
+    if (!api){ toast("Downloads aren't available in this view.", "bad"); return false; }
+    await api.save({filename:name, data:text});
     return true;
   }catch(e){
     if (e && e.code==="declined") return false;
