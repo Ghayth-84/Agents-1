@@ -1103,6 +1103,19 @@ service cloud.firestore {
         && getAfter(jp).data.status == d.to
         && getAfter(jp).data.get('statusLogId', null) == logId;
     }
+    // "Mark as lost" record on the job (unsentLostLast, 08-pause-resume.js:152): {key, at, byId, markedAt}, written by the
+    // office only (field side: not in jobs_fieldKeys, review round 6 U16: a technician wrote a fake "marked by the owner").
+    // byId = me; key = the unsent doc id ("<uid>__<dev>"); at = that doc's time (a server Timestamp since round 5) or null;
+    // markedAt = the phone time kept per form (b._pzAt) so a retry after "result unknown" finds its own write; it can NOT
+    // be server time for that reason, so only its ISO shape is checked.
+    function jobs_lostMarkOk(m) {
+      return m is map
+        && m.keys().hasOnly(['key', 'at', 'byId', 'markedAt'])
+        && m.get('byId', null) == request.auth.uid
+        && m.get('key', null) is string && m.key.matches('^.{1,128}__[A-Za-z0-9_-]{1,64}$')
+        && (m.get('at', null) == null || m.at is timestamp)
+        && jobs_isoOk(m.get('markedAt', null));
+    }
     // ---- unsent work marks (sub-collection unsent/{uid__device}, review round 5) ----
     function jobs_unsentWriteOk(cid, jobId, entryId) {
       let d = request.resource.data;
@@ -1118,6 +1131,9 @@ service cloud.firestore {
         && d.at == request.time
         && jobs_unsentWhatOk(d.what)
         && exists(jp)
+        // Not on a closed or office-canceled job (SR21, jobs_writable; review round 6 U13b: the office can no longer
+        // delete a mark there, so it would stay for ever). His own delete stays allowed (jobs_unsentDeleteOk).
+        && jobs_writable(get(jp).data)
         && jobs_unsentWhoOk(jobs_role(cid), get(jp).data);
     }
     function jobs_unsentWhoOk(r, j) {
@@ -1224,7 +1240,8 @@ service cloud.firestore {
         && (!ch.hasAny(['closeRem']) || jobs_closeRemOk(r, o, d, ch, os))
         && (!ch.hasAny(['supervisorId']) || jobs_supTargetOk(cid, d))
         && (!ch.hasAny(['technicianId']) || jobs_sup(d) == null || jobs_sup(d) != jobs_tech(d))
-        && (!ch.hasAny(['projectId']) || jobs_projectMoveHookOk(cid, o, d));
+        && (!ch.hasAny(['projectId']) || jobs_projectMoveHookOk(cid, o, d))
+        && (!ch.hasAny(['unsentLostLast']) || jobs_lostMarkOk(d.get('unsentLostLast', null)));
     }
 
     // Accept an OPEN office cancel request together with the on-site cancel (01-tasks-work-done.js:494-508; who:
@@ -1284,12 +1301,13 @@ service cloud.firestore {
     // steps (01-job-page-status-flow.js:257-263), readings (02-job-form-readings.js:653), leak test
     // (03-addbar-notes-media-leak-materials.js:422-426), tasks (07-tasks-work-done/01-tasks-work-done.js:41), gas records
     // (04-redtag-drafts-hazard-reports.js:72), closing reminders (07-checklist-reminders-timeline-help.js:262, :332),
-    // pause / resume / unsent work / forward (08-pause-resume.js:146-470), on-site cancel and cancel-request answers
+    // pause / resume / forward (08-pause-resume.js:146-470; NOT unsentLostLast: "Mark as lost" is office only, LOST_ROLES =
+    // OFFICE_ROLES, :114, :127-155, review round 6 U16), on-site cancel and cancel-request answers
     // (07-tasks-work-done/01-tasks-work-done.js:291, :477, :505-508), approve / send back as named supervisor and the Solo
     // close (01-job-page-status-flow.js:374, :419). Each value is checked again in jobs_fieldValuesOk / jobs_cancelOk.
     function jobs_fieldKeys() {
       return ['status', 'arrivedAt', 'onSiteAt', 'submittedAt', 'submittedBy', 'submittedById', 'readings', 'leakTest',
-              'leakHistory', 'tasks', 'gasRecords', 'paused', 'lastPause', 'unsentLostLast', 'closeRem',
+              'leakHistory', 'tasks', 'gasRecords', 'paused', 'lastPause', 'closeRem',
               'closeRemSnap', 'canceled', 'cancelReq', 'forwarded', 'technicianId', 'lastTechId', 'teamId', 'review',
               'closedAt', 'sendBacks', 'statusLogId'];
     }

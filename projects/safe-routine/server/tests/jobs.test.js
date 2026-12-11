@@ -1203,3 +1203,48 @@ describe("Round 5: every Forward record names me, the old and the new technician
     await deny(updateDoc(J(as("techA"), "jPaused"), { technicianId: "tech2A", lastTechId: "techA" }));
   });
 });
+
+// Review round 6 (probes zprobe6 U16, U13b).
+describe("Round 6 U16: only the office writes the 'Mark as lost' record (unsentLostLast), as itself", () => {
+  const lost = (by, extra) => Object.assign({ key: "tech2A__dev_b", at: Timestamp.now(), byId: by, markedAt: iso(0) }, extra || {});
+  test("refused (U16): a technician / named supervisor writes unsentLostLast (fake 'marked by the owner', or as himself)", async () => {
+    await deny(updateDoc(J(as("techA"), "jPaused"), { unsentLostLast: { key: "x", byId: "ownerA" } }));
+    await deny(updateDoc(J(as("techA"), "jPaused"), { unsentLostLast: lost("techA") }));
+    await deny(updateDoc(J(as("supTechA"), "jSupP"), { unsentLostLast: lost("supTechA") }));
+  });
+  test("refused: the office writes it in another name, with a bad shape, or out of scope", async () => {
+    await deny(updateDoc(J(as("dispA"), "jPaused"), { unsentLostLast: lost("ownerA") }));
+    await deny(updateDoc(J(as("dispA"), "jPaused"), { unsentLostLast: lost("dispA", { reason: "x" }) }));
+    await deny(updateDoc(J(as("dispA"), "jPaused"), { unsentLostLast: lost("dispA", { key: "nokey" }) }));
+    await deny(updateDoc(J(as("dispA"), "jPaused"), { unsentLostLast: lost("dispA", { at: "yesterday" }) }));
+    await deny(updateDoc(J(as("dispA"), "jPaused"), { unsentLostLast: lost("dispA", { markedAt: "now" }) }));
+    await deny(updateDoc(J(as("dispA"), "jPaused"), { unsentLostLast: "lost" }));
+    await deny(updateDoc(J(as("dispOther"), "jPaused"), { unsentLostLast: lost("dispOther") }));
+  });
+  test("allowed: Mark as lost by the dispatcher (doc delete + record in one batch); owner and Team Leader with at = null", async () => {
+    await seed(`${A}/jobs/jPaused/unsent/tech2A__dev_b`, { byId: "tech2A", by: "Tom", dev: "dev_b", at: Timestamp.now(), what: ["x"] });
+    const db = as("dispA"); const b = writeBatch(db);
+    b.delete(U(db, "jPaused", "tech2A__dev_b"));
+    b.update(J(db, "jPaused"), { unsentLostLast: lost("dispA") });
+    await assertSucceeds(b.commit());
+    await assertSucceeds(updateDoc(J(as("ownerA"), "jPaused"), { unsentLostLast: lost("ownerA", { at: null }) }));
+    await assertSucceeds(updateDoc(J(as("supA"), "jPaused"), { unsentLostLast: lost("supA", { at: null }) }));
+  });
+});
+
+describe("Round 6 U13b: no new unsent mark on a closed or office-canceled job (own delete still allowed)", () => {
+  test("refused (U13b): the technician writes / updates his own mark on a completed or an office-canceled job", async () => {
+    await seed(`${A}/jobs/jClosed`, job({ refNumber: "JOB-1060", status: "completed" }));
+    await deny(setDoc(U(as("techA"), "jClosed", "techA__d2"), UREC("techA", "d2")));
+    await seed(`${A}/jobs/jClosed/unsent/techA__d2`, { byId: "techA", by: "T", dev: "d2", at: Timestamp.now(), what: ["x"] });
+    await deny(setDoc(U(as("techA"), "jClosed", "techA__d2"), UREC("techA", "d2", { what: [] })));
+    await deny(setDoc(U(as("techA"), "jOcx", "techA__d2"), UREC("techA", "d2")));
+  });
+  test("allowed: his own delete on the closed job; a mark on an open job and on a job with an on-site cancel in review", async () => {
+    await seed(`${A}/jobs/jClosed`, job({ refNumber: "JOB-1060", status: "completed" }));
+    await seed(`${A}/jobs/jClosed/unsent/techA__d2`, { byId: "techA", by: "T", dev: "d2", at: Timestamp.now(), what: ["x"] });
+    await assertSucceeds(deleteDoc(U(as("techA"), "jClosed", "techA__d2")));
+    await assertSucceeds(setDoc(U(as("techA"), "jA", "techA__d2"), UREC("techA", "d2")));
+    await assertSucceeds(setDoc(U(as("techA"), "jCx", "techA__d2"), UREC("techA", "d2")));
+  });
+});
