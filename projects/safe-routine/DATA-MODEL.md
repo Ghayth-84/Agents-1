@@ -42,6 +42,7 @@ Legend: "SR" = server rule in `SERVER-RULES.md`. "NEW" = not in the app today.
 | `jobs/{jobId}` | see 2.1 | SR1, SR3, SR6, SR7, SR8, SR18, SR21, SR23, SR26 |
 | `jobs/{jobId}/contact/main` **NEW** | see 2.1 | SR18, SR26 |
 | `jobs/{jobId}/contact/phone` **NEW** | see 2.1 | SR18, SR26 |
+| `jobs/{jobId}/unsent/{uid__device}` **NEW** | today the job field `unsentOn` (map); moved out so each person writes only his own entry (Claude, technical, S3 review) | SR6 |
 | `jobs/{jobId}/statusLog/{id}` **NEW** | see 2.1 | SR6, owner decision (ROADMAP "Server rules, step S3 jobs") |
 | `jobs/{jobId}/events/{id}` (timeline) | see 2.2 | SR5, SR12 |
 | `jobs/{jobId}/officeEvents/{id}` **NEW** | see 2.2 | SR5, SR12 |
@@ -85,7 +86,10 @@ SR13. Gap: when the file service fails, the app stores the photo INSIDE the reco
 selfApproved,solo,overrideReason,overrideItems}`, `sendBacks`, `paused{... byId, handAt}`, `lastPause{... resumedById}`,
 `forwarded{by,byId,toId,to,at,op,note,fromId}`, `canceled{... byId, techId, ack{byId}, asReported{techId,byId},
 history[{replacedById}], editedById}`, `cancelReq{op,by,byId,at,reason,techId,status,answer{byId}}`, `cancelReqHist[]`,
-`ocxHist[]`, `unsentOn{"<userId>__<device>": {byId,by,dev,at,what}}`, `closeRem{}`, `closeRemSnap[]`.
+`ocxHist[]`, `unsentOn{"<userId>__<device>": {byId,by,dev,at,what}}` (moves to the **NEW** sub-collection
+`jobs/{jobId}/unsent/{<userId>__<device>}`: `byId` = the writer, `by` (name, max 100), `dev` (device id), `at` (server
+time), `what` (max 6 texts of max 200); each person writes and updates only his own doc while on the job, deletes it
+himself, or the office in scope deletes it ("Mark as lost"); step S3), `closeRem{}`, `closeRemSnap[]`.
 
 **NEW split** (owner decision, ROADMAP "Server rules, step S3 jobs": the accountant sees name and address only):
 - `jobs/{jobId}/contact/main`: `siteAddress` (full), `unitLabel`, `residentName`, `customerName` (per-job copy of the
@@ -202,7 +206,8 @@ Lists of user ids: `memberIds`, `managerIds` (`11-calendar-teams/03-move-form-su
 User ids used as KEYS or inside ids:
 - `accesslog` doc ids (writer place, section 2.7). The id itself must change, so each record gets a new id.
 - `vanstock/{userId}` doc id (`09-van-stock.js:14`).
-- `unsentOn` map keys `"<userId>__<device>"` (`08-pause-resume.js:90`, `:111`).
+- `unsentOn` map keys `"<userId>__<device>"` (`08-pause-resume.js:90`, `:111`); on the server they become the doc ids of
+  `jobs/{jobId}/unsent/{<userId>__<device>}`.
 - `silencedAt` map keys (`02-navigation.js:541`).
 - notification ids: `<event>__<userId>` (OFFLINE-PLAN D12, `01-core-data/05-redtag-hazard-records-notifications.js:272`),
   `creq_<job>_<op>_<userId>`, `creq_<job>_<op>_sup_<userId>`, `creq_<job>_<op>_a_<userId>`

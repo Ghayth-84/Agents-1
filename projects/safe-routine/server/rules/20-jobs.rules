@@ -68,6 +68,20 @@
           allow get, list: if jobs_statusLogReadOk(cid, jobId);
           allow create: if jobs_statusLogCreateOk(cid, jobId, logId);
         }
+
+        // "Work still on <name>'s phone" (08-pause-resume.js:87-113, PZ2: one entry per person and device). Review round 5
+        // (S8, S9, S9c, S10): as a map on the job doc anyone on the job could add or wipe anyone's entry (rules cannot loop
+        // over map keys). Now one doc per entry, id "<uid>__<device>", {byId, by, dev, at, what}:
+        //   read: whoever may read the job;
+        //   create / update: only the person in the id, only while he is on the job (technician / Solo on it, or the
+        //     named supervisor; for a Forward the job BEFORE the batch counts), at = server time;
+        //   delete: the writer himself (his work arrived, 08-pause-resume.js:523-530), or the office in scope on an open
+        //     job ("Mark as lost", 08-pause-resume.js:127-155, LOST_ROLES = OFFICE_ROLES).
+        match /unsent/{entryId} {
+          allow get, list: if jobs_canRead(cid, jobId);
+          allow create, update: if jobs_unsentWriteOk(cid, jobId, entryId);
+          allow delete: if jobs_unsentDeleteOk(cid, jobId);
+        }
       }
 
       // SR6: the job-number counter. Read by the roles that create jobs (can.createJob,
@@ -580,6 +594,45 @@
         && getAfter(jp).data.status == d.to
         && getAfter(jp).data.get('statusLogId', null) == logId;
     }
+    // ---- unsent work marks (sub-collection unsent/{uid__device}, review round 5) ----
+    function jobs_unsentWriteOk(cid, jobId, entryId) {
+      let d = request.resource.data;
+      let jp = jobs_path(cid, jobId);
+      return signedIn()
+        && d.keys().hasOnly(['byId', 'by', 'dev', 'at', 'what'])
+        && d.keys().hasAll(['byId', 'by', 'dev', 'at', 'what'])
+        && d.byId == request.auth.uid
+        // dev: the app's device id (pzDev, SAFE_ID /^[\w-]+$/, 08-pause-resume.js:98); the doc id is "<uid>__<dev>".
+        && d.dev is string && d.dev.matches('^[A-Za-z0-9_-]{1,64}$')
+        && entryId == request.auth.uid + '__' + d.dev
+        && d.by is string && d.by.size() <= 100
+        && d.at == request.time
+        && jobs_unsentWhatOk(d.what)
+        && exists(jp)
+        && jobs_unsentWhoOk(jobs_role(cid), get(jp).data);
+    }
+    function jobs_unsentWhoOk(r, j) {
+      return jobs_isTechOnJobAs(r, j) || jobs_isNamedSupAs(r, j);
+    }
+    // what: up to 6 short texts (unsentRec, 08-pause-resume.js:105, .slice(0,6)). Rules have no loops: each index checked.
+    function jobs_unsentWhatOk(w) {
+      return w is list && w.size() <= 6
+        && (w.size() < 1 || (w[0] is string && w[0].size() <= 200))
+        && (w.size() < 2 || (w[1] is string && w[1].size() <= 200))
+        && (w.size() < 3 || (w[2] is string && w[2].size() <= 200))
+        && (w.size() < 4 || (w[3] is string && w[3].size() <= 200))
+        && (w.size() < 5 || (w[4] is string && w[4].size() <= 200))
+        && (w.size() < 6 || (w[5] is string && w[5].size() <= 200));
+    }
+    function jobs_unsentDeleteOk(cid, jobId) {
+      let jp = jobs_path(cid, jobId);
+      let r = jobs_role(cid);
+      return (signedIn() && resource.data.get('byId', null) == request.auth.uid)
+        || (r in jobs_officeRoles()
+              && exists(jp)
+              && !jobs_isClosed(get(jp).data)
+              && jobs_officeScopeAs(cid, r, get(jp).data));
+    }
     function jobs_statusLogReadOk(cid, jobId) {
       let r = jobs_role(cid);
       return r in jobs_officeRoles()
@@ -632,9 +685,17 @@
     // A write that changes "forwarded" is a Forward and nothing else (review round 4, COST): its own short chain with
     // only the checks its keys need (who + jobs_forwardOk, editable status, lastTechId / assign target, the pause map,
     // supervisor != technician). Also for the office side (owner / Team Leader writing their own Forward).
+    // Review round 5 (S11, S14): on EVERY side the new forwarded record names me as the sender, the old technician as
+    // "from" and the new one as "to", and the technician really changes (08-pause-resume.js:466). Before, the office side
+    // could write a record naming someone else, or a record with no reassign.
     function jobs_openChainOk(cid, r, o, d, ch, os) {
       return ch.hasAny(['forwarded'])
-        ? (ch.hasOnly(['technicianId', 'lastTechId', 'teamId', 'forwarded', 'paused', 'unsentOn'])
+        ? (ch.hasOnly(['technicianId', 'lastTechId', 'teamId', 'forwarded', 'paused'])
+             && ch.hasAny(['technicianId'])
+             && d.get('forwarded', null) is map
+             && d.forwarded.get('byId', null) == request.auth.uid
+             && d.forwarded.get('fromId', null) == o.get('technicianId', null)
+             && d.forwarded.get('toId', null) == d.get('technicianId', null)
              && jobs_whoMayChange(cid, r, o, d, ch, os)
              && jobs_isEdit(o.status)
              && (!ch.hasAny(['technicianId', 'lastTechId']) || jobs_lastTechOk(cid, r, o, d, ch))
@@ -708,7 +769,7 @@
       return ['customerId', 'siteShort', 'scheduledAt', 'durationMin', 'tz', 'technicianId', 'teamId', 'lastTechId',
               'supervisorId', 'supervisionType', 'requiredTrade', 'requiredLicence', 'firstActivation', 'g3Task', 'priority',
               'jobType', 'equipmentId', 'projectId', 'status', 'closedAt', 'canceled', 'cancelReq', 'cancelReqHist', 'paused',
-              'lastPause', 'unsentOn', 'unsentLostLast', 'review', 'sendBacks', 'closeRem', 'statusLogId'];
+              'lastPause', 'unsentLostLast', 'review', 'sendBacks', 'closeRem', 'statusLogId'];
     }
     // Fields the field side writes (technician / solo on his job, the named supervisor; also owner / Team Leader): status
     // steps (01-job-page-status-flow.js:257-263), readings (02-job-form-readings.js:653), leak test
@@ -719,7 +780,7 @@
     // close (01-job-page-status-flow.js:374, :419). Each value is checked again in jobs_fieldValuesOk / jobs_cancelOk.
     function jobs_fieldKeys() {
       return ['status', 'arrivedAt', 'onSiteAt', 'submittedAt', 'submittedBy', 'submittedById', 'readings', 'leakTest',
-              'leakHistory', 'tasks', 'gasRecords', 'paused', 'lastPause', 'unsentOn', 'unsentLostLast', 'closeRem',
+              'leakHistory', 'tasks', 'gasRecords', 'paused', 'lastPause', 'unsentLostLast', 'closeRem',
               'closeRemSnap', 'canceled', 'cancelReq', 'forwarded', 'technicianId', 'lastTechId', 'teamId', 'review',
               'closedAt', 'sendBacks', 'statusLogId'];
     }
@@ -728,7 +789,7 @@
       return ['customerId', 'siteShort', 'scheduledAt', 'durationMin', 'tz', 'technicianId', 'teamId', 'lastTechId',
               'supervisorId', 'supervisionType', 'requiredTrade', 'requiredLicence', 'firstActivation', 'g3Task', 'priority',
               'jobType', 'equipmentId', 'projectId', 'status', 'closedAt', 'canceled', 'cancelReq', 'cancelReqHist', 'paused',
-              'lastPause', 'unsentOn', 'unsentLostLast', 'review', 'sendBacks', 'closeRem', 'statusLogId', 'arrivedAt',
+              'lastPause', 'unsentLostLast', 'review', 'sendBacks', 'closeRem', 'statusLogId', 'arrivedAt',
               'onSiteAt', 'submittedAt', 'submittedBy', 'submittedById', 'readings', 'leakTest', 'leakHistory', 'tasks',
               'gasRecords', 'closeRemSnap', 'forwarded'];
     }
@@ -869,7 +930,8 @@
     // new technician must be in it, review S3 Critical 2), checked in jobs_openWriteOk.
     // Forward-ONLY (review round 4, cost): the write has just the keys the app's Forward writes (08-pause-resume.js:466-469:
     // technicianId, forwarded, paused (handAt), lastTechId, teamId when jobTeamFor changes it, unsentOn from unsentMerge
-    // :107-113). No status, so no statusLogId. Field work in the same write is refused (send it in its own write).
+    // :107-113, moved to the unsent sub-collection in review round 5). No status, so no statusLogId. Field work in the same
+    // write is refused (send it in its own write).
     function jobs_forwardOk(cid, r, o, d, ch) {
       let f = d.get('forwarded', null);
       let to = d.get('technicianId', null);
@@ -878,16 +940,17 @@
       // (and the named supervisor is never the technician). Here only the ASSIGNED person in the Solo role is refused.
       // Chosen behaviour (review round 4): a named supervisor may Forward in ANY active role except accountant
       // (jobs_isNamedSupAs), so a named supervisor working in an extra Solo role can still Forward the job he supervises.
-      return ch.hasOnly(['technicianId', 'lastTechId', 'teamId', 'forwarded', 'paused', 'unsentOn'])
+      return ch.hasOnly(['technicianId', 'lastTechId', 'teamId', 'forwarded', 'paused'])
         && (t != request.auth.uid || r == 'technician')
         && t != null
-        && o.get('paused', null) is map && !jobs_hasCancel(o) && o.status != 'assigned'
+        && o.get('paused', null) is map && !jobs_hasCancel(o) && jobs_isEdit(o.status) && o.status != 'assigned'
         && to is string && to != t && to != request.auth.uid
         && f is map && f.get('byId', null) == request.auth.uid
         && f.get('toId', null) == to && f.get('fromId', null) == t
-        // (= jobs_isPaused(o): "forwarded" is a work key, so o.status is editable here, and editable minus "assigned"
-        // = the active statuses. lastTechId == t and "to = an active technician": jobs_lastTechOk, run for every change
-        // of technicianId.)
+        // (= jobs_isPaused(o): editable minus "assigned" = the active statuses. jobs_isEdit is checked HERE because this
+        // function also runs for a reassign that REUSES the old forwarded record (forwarded unchanged, so the Forward
+        // branch of jobs_openChainOk and the work-key check do not run; review round 5 S4: a job in review). lastTechId == t
+        // and "to = an active technician": jobs_lastTechOk, run for every change of technicianId.)
         && jobs_forwardTeamOk(cid, o.get('teamId', null), d.get('teamId', null), to);
     }
     // The team after a Forward (jobTeamFor, 01-scheduling-rules-save.js:104-115): the old team stays when the new
