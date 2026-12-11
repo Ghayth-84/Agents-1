@@ -20,7 +20,10 @@
 // Round 6: A26 + common real temporary texts and code "unknown" with "HTTP 503"; A29 + exit code 500 / zip code 512; A33 the 50
 // cap counts lost "dropped" records (lostNotes, lowered on acceptance) + the owner warning; A34 code "unknown" offline -> never counted.
 // Round 7: A33 lostNotes = this many MORE (rows add up), warning for everyone with the cause named; A35 two tabs (two pages).
-// M1-M48: mutation proofs — the built page is changed by string replacement and the matching check must FAIL.
+// Round 8: A33 the warning once per PERSON per page load, Solo gets the details; A36 two-tab race (a late storage event never
+// loses a line); A37 a tab keeps its own lines the other tab never saw + the other tab's "tried" mark and lostNotes are
+// copied; A38 the "tried" mark is stored before the send answers.
+// M1-M54: mutation proofs — the built page is changed by string replacement and the matching check must FAIL.
 // Phone (390x844) + desktop (1280x800).
 const fs = require('fs');
 const { chromium } = require('playwright');
@@ -710,23 +713,31 @@ async function chkA33(p, vn) {
   await unrefuse(p); await clearQ(p);
   // The warning (round 7): everyone sees it on this device, once per page load. A technician and an office person get the
   // short text; the owner gets the details, and the callout on the Access log screen.
-  await safe(p, () => { document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); AX_OWNER_WARNED = false; axLostAdd(mode, 2);
+  await safe(p, () => { document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); AX_WARNED.clear(); axLostAdd(mode, 2);
     window.__axW = 0; window.__moW = new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.textContent && n.textContent.includes('could not reach the server from this device')) window.__axW++; })));
     window.__moW.observe(document.getElementById('toasts'), { childList: true }); });
   await as(p, 'u_tech1'); await W(p, 300);
   const tech = await safe(p, () => ({ n: window.__axW, text: [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).find(t => t.includes('could not reach')) || null }));
-  await safe(p, () => { document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); AX_OWNER_WARNED = false; });
+  // Round 8: once per PERSON per page load: nothing is reset between the people below.
+  await safe(p, () => { document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); });
   await as(p, 'u_dispatch'); await W(p, 300);
   const office = await safe(p, () => ({ n: window.__axW, text: [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).find(t => t.includes('could not reach')) || null }));
-  await safe(p, () => { document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); AX_OWNER_WARNED = false; });
+  await safe(p, () => { document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); });
   await as(p, 'u_owner'); await W(p, 300);
   const own = await safe(p, () => ({ n: window.__axW, text: [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).find(t => t.includes('could not reach')) || null }));
   await safe(p, () => { for (let i = 0; i < 3; i++) render(); }); await safe(p, () => axFlush(true)); await W(p, 300);
   const again = await safe(p, () => window.__axW);
+  // The technician signs in again on this page load: no second toast. A Solo user (their own owner) gets the details.
+  await as(p, 'u_tech1'); await W(p, 300);
+  const techAgain = await safe(p, () => window.__axW);
+  await safe(p, () => { document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); });
+  await as(p, 'u_solo'); await W(p, 300);
+  const solo = await safe(p, () => ({ n: window.__axW, text: [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).find(t => t.includes('could not reach')) || null }));
+  await as(p, 'u_owner'); await W(p, 300);
   await safe(p, () => { S.ui.axF = null; go('access'); }); await W(p, 500);
   const screen = await safe(p, () => document.querySelector('#main #axLost')?.textContent || '');
   // Stuck: a "dropped" record refused 1 minute ago -> no warning; refused 11 minutes ago -> the warning (count 0).
-  await safe(p, () => { AX_LOST = {}; axLostSave(); AX_OWNER_WARNED = false; window.__axW = 0; document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); go('dashboard'); });
+  await safe(p, () => { AX_LOST = {}; axLostSave(); AX_WARNED.clear(); window.__axW = 0; document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); go('dashboard'); });
   const stuck = await safe(p, async () => {
     AX_RUN = true; const out = {};
     axQ().push({ id: 'ax_drop_u_owner_stuck0', rec: { at: new Date().toISOString(), day: '2099-01-09', byId: 'u_owner', by: null, role: null, kind: 'dropped', view: null, customerId: null, jobId: null, projectId: null, teamId: null, what: 'customer', n: null, lineId: 'ax_z0', lineAt: null, lineDay: null, why: 'refused', v: 1 }, m: mode, c: axStamp(), tr: 1, r0: Date.now() - 60000, nt: Date.now() + 30000 });
@@ -735,9 +746,9 @@ async function chkA33(p, vn) {
     render(); await new Promise(r => setTimeout(r, 200)); out.late = window.__axW;
     out.text = [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).find(t => t.includes('could not reach')) || null;
     AX_RUN = false; return out; });
-  await safe(p, () => { window.__moW.disconnect(); document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); AX_OWNER_WARNED = true; });
+  await safe(p, () => { window.__moW.disconnect(); document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); S.users.forEach(u => AX_WARNED.add(u.id)); });
   await clearQ(p);
-  const r = { cap, d, e, sum, nRows: rows.length, tech, office, own, again, screen, stuck };
+  const r = { cap, d, e, sum, nRows: rows.length, tech, office, own, again, techAgain, solo, screen, stuck };
   const ok = !!cap && cap.a.lost.mem === 1 && cap.a.lost.stored === 1 && cap.a.gone0 && cap.a.n === 50 && JSON.stringify(cap.a.notes) === JSON.stringify({ ax_drop_u_owner_lost50: 1 })
     && cap.b.lost.mem === 2 && JSON.stringify(cap.b.notes) === JSON.stringify({ ax_drop_u_owner_lost51: 2 })
     && cap.c.lost.mem === 3 && cap.c.notes.ax_drop_u_owner_lost51 === 2 && cap.c.notes.ax_drop_u_owner_lost52 === 1 && Object.keys(cap.c.notes).length === 2
@@ -745,9 +756,10 @@ async function chkA33(p, vn) {
     && rows.length === 2 && sum === cap.c.lost.mem
     && tech.n === 1 && !!tech.text && tech.text.includes(A33_OTHER) && !tech.text.includes('lost') && office.n === 2 && !!office.text && office.text.includes(A33_OTHER)
     && own.n === 3 && !!own.text && own.text.includes('(2 lost). Check the connection.') && !own.text.includes('server rules') && !own.text.includes('Please tell')
-    && again === 3 && screen.includes(A33_WARN) && screen.includes('(2 lost)')
+    && again === 3 && techAgain === 3 && solo.n === 4 && !!solo.text && solo.text.includes('(2 lost). Check the connection.') && !solo.text.includes('Please tell')
+    && screen.includes(A33_WARN) && screen.includes('(2 lost)')
     && stuck.early === 0 && stuck.late === 1 && !!stuck.text && stuck.text.includes('(1 refused for more than 10 minutes). The server refused them — check the server rules.') && !stuck.text.includes('connection');
-  check(`${vn} A33 the 50 cap: a "dropped" record it removes is counted (memory + sr_accq_lost); the newest untried record carries the count minus what tried carriers hold (lostNotes = this many MORE); accepted carriers lower the count by what they carried (3 -> 1 -> 0) and the accepted rows add up to the number lost; the warning: a technician and an office person get the short text, the owner the details (once per page load, on the Access log screen), refused records name the server rules, only lost notes the connection`, ok, r);
+  check(`${vn} A33 the 50 cap: a "dropped" record it removes is counted (memory + sr_accq_lost); the newest untried record carries the count minus what tried carriers hold (lostNotes = this many MORE); accepted carriers lower the count by what they carried (3 -> 1 -> 0) and the accepted rows add up to the number lost; the warning: a technician and an office person get the short text, the owner and a Solo user the details (once per person per page load: an owner signing in after a technician still sees it; on the Access log screen), refused records name the server rules, only lost notes the connection`, ok, r);
   return ok;
 }
 // A34 (round 6, review W2): the code "unknown" while the phone is offline is not a refusal: never counted or dropped.
@@ -805,6 +817,108 @@ async function chkA35(p, vn, ctx) {
   const ok = !!r && r.before.n === 50 && r.one.lost === 1 && r.one.n === 50 && r.two.lost === 1 && r.two.stored === 1 && r.two.n === 50 && r.two.has0 === false && r.two.notes === 1
     && r.cnt.lost === 4 && r.cnt.notes === 4;
   check(`${vn} A35 two tabs (two pages, real storage events): a record the other tab's cap removed is removed here too and not counted again (count 1 in both tabs, the new record carries 1); another tab's count updates the waiting carrier`, ok, r);
+  return ok;
+}
+// A second page (tab) in the same browser context: same localStorage, real "storage" events. Its own flushes are held.
+async function page2(ctx) {
+  const p2 = await ctx.newPage();
+  await p2.route('**/*', rt => { const u = rt.request().url(); if (u.startsWith('http://sr.test')) return rt.fulfill({ status: 200, contentType: 'text/html', body: CUR_HTML || BASE }); if (/qrcode\.min\.js/.test(u)) return rt.fulfill({ status: 200, contentType: 'application/javascript', body: '' }); return rt.abort(); });
+  await p2.goto('http://sr.test/', { waitUntil: 'load' }); await W(p2, 1500);
+  await safe(p2, async () => { while (AX_RUN) await new Promise(r => setTimeout(r, 30)); AX_RUN = true; });
+  return p2;
+}
+const A3X_REC = c => ({ at: new Date().toISOString(), day: '2099-01-10', byId: 'u_owner', by: 'Test', role: 'owner', kind: 'customer', view: 'full', customerId: c, jobId: null, projectId: null, teamId: null, what: null, n: null, v: 1 });
+// A36 (round 8, review C1): two tabs, the race the reviewer reproduced (rv7/race.js). Tab B logs line L (W1). Tab A gets that
+// storage event LATE: before it handles it, A stores its own queue (W2, without L). Then A handles W1 and B writes again.
+// L must survive in at least one tab and in storage, and it is finally sent.
+async function chkA36(p, vn, ctx) {
+  await as(p, 'u_owner'); await clearQ(p);
+  await safe(p, async () => { while (AX_RUN) await new Promise(r => setTimeout(r, 30)); AX_RUN = true; });
+  const L = 'ax_20990110_u_owner_customer_raceL';
+  let r = null, p2 = null;
+  try {
+    p2 = await page2(ctx);
+    // Tab A (p) holds the next queue event; its own handler ignores it (AX_BOOTED off): the event is "late".
+    await safe(p, () => { window.__held = null; window.__hold = ev => { if (!window.__held && ev.key === 'sr_accq') window.__held = { key: ev.key, oldValue: ev.oldValue, newValue: ev.newValue }; };
+      window.addEventListener('storage', window.__hold, true); AX_BOOTED = false; });
+    await safe(p2, ([L, rec]) => { axQAdd(L, rec); }, [L, A3X_REC('raceL')]); // W1 (tab B)
+    await W(p, 300);
+    await safe(p, rec => { AX_BOOTED = true; axQAdd('ax_20990110_u_owner_customer_raceA', rec); }, A3X_REC('raceA')); // W2 (tab A, before W1)
+    await W(p2, 300);
+    await safe(p, () => { window.removeEventListener('storage', window.__hold, true); const h = window.__held; if (h) window.dispatchEvent(new StorageEvent('storage', h)); }); // A handles W1 now
+    await W(p, 300);
+    await safe(p2, rec => { axQAdd('ax_20990110_u_owner_customer_raceM', rec); }, A3X_REC('raceM')); // W5 (tab B, any write)
+    await W(p, 400);
+    const st = q => safe(q, L => ({ q: axQ().some(e => e.id === L), stored: JSON.parse(localStorage.getItem('sr_accq') || '[]').some(e => e.id === L) }), L);
+    const a = await st(p), b = await st(p2);
+    // Both tabs send.
+    await safe(p, () => { AX_RUN = false; }); await safe(p2, () => { AX_RUN = false; });
+    await flush(p, 1); await flush(p2, 1);
+    const sentA = (await ax(p)).some(x => x.id === L), sentB = (await ax(p2)).some(x => x.id === L);
+    r = { a, b, sentA, sentB };
+  } finally {
+    if (p2) await p2.close();
+    await safe(p, () => { AX_BOOTED = true; AX_RUN = false; }); await clearQ(p);
+  }
+  const ok = !!r && (r.a.q || r.b.q) && (r.a.stored || r.b.stored) && (r.sentA || r.sentB);
+  check(`${vn} A36 two tabs, a late storage event (tab A stores its queue before it handles tab B's new line L): L is still in a tab and in storage, and it is sent`, ok, r);
+  return ok;
+}
+// A37 (round 8, review C1 + W1 + W2): (1) tab A's queue cannot be stored (storage full), so tab B never sees A's line X; B
+// stores its own queue: A keeps X (only lines the other tab really had can be "removed there") and sends it. (2) Both tabs
+// hold the same "dropped" record D; tab A tries it with lostNotes 2: tab B takes the "tried" mark and lostNotes 2.
+async function chkA37(p, vn, ctx) {
+  await as(p, 'u_owner'); await clearQ(p);
+  await safe(p, async () => { while (AX_RUN) await new Promise(r => setTimeout(r, 30)); AX_RUN = true; });
+  const X = 'ax_20990110_u_owner_customer_ownX', D = 'ax_drop_u_owner_20990110_u_owner_customer_wtwo';
+  let r = null, p2 = null;
+  try {
+    p2 = await page2(ctx);
+    await safe(p, ([X, rec]) => { window.__lsSet = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) { if (k === 'sr_accq') throw new Error('QuotaExceededError (test)'); return window.__lsSet.call(this, k, v); };
+      axQAdd(X, rec); }, [X, A3X_REC('ownX')]);
+    await safe(p2, rec => { axQAdd('ax_20990110_u_owner_customer_ownY', rec); }, A3X_REC('ownY'));
+    await W(p, 500);
+    const own = await safe(p, X => ({ x: axQ().some(e => e.id === X), y: axQ().some(e => e.id === 'ax_20990110_u_owner_customer_ownY') }), X);
+    const twoSaw = await safe(p2, X => axQ().some(e => e.id === X), X);
+    await safe(p, () => { Storage.prototype.setItem = window.__lsSet; AX_RUN = false; });
+    await flush(p, 1);
+    const sent = (await ax(p)).some(x => x.id === X);
+    // (2) the same "dropped" record in both tabs; tab A tries it with lostNotes 2.
+    await safe(p, async D => { while (AX_RUN) await new Promise(r => setTimeout(r, 30)); AX_RUN = true;
+      axQ().push({ id: D, rec: { at: new Date().toISOString(), day: '2099-01-10', byId: 'u_owner', by: null, role: null, kind: 'dropped', view: null, customerId: null, jobId: null, projectId: null, teamId: null, what: 'customer', n: null, lineId: 'ax_w2', lineAt: null, lineDay: null, why: 'refused', v: 1 }, m: mode, c: axStamp() }); axQSave(); }, D);
+    await W(p2, 400);
+    const before = await safe(p2, D => { const x = axQ().find(e => e.id === D); return x ? { tr: !!x.tr, ln: x.rec.lostNotes } : 'missing'; }, D);
+    await safe(p, D => { const x = axQ().find(e => e.id === D); x.tr = 1; x.rec.lostNotes = 2; axQSave(); }, D);
+    await W(p2, 400);
+    const after = await safe(p2, D => { const x = axQ().find(e => e.id === D); return x ? { tr: x.tr, ln: x.rec.lostNotes } : 'missing'; }, D);
+    r = { own, twoSaw, sent, before, after };
+  } finally {
+    await safe(p, () => { if (window.__lsSet) Storage.prototype.setItem = window.__lsSet; AX_RUN = false; });
+    if (p2) await p2.close();
+    await clearQ(p);
+  }
+  const ok = !!r && r.own.x === true && r.own.y === true && r.twoSaw === false && r.sent === true
+    && r.before.tr === false && r.after.tr === 1 && r.after.ln === 2;
+  check(`${vn} A37 two tabs: a line the other tab never saw (this tab's storage full) is kept here when the other tab stores its queue, and sent; the other tab's "tried" mark and its lostNotes are copied to this tab's copy of the same record`, ok, r);
+  return ok;
+}
+// A38 (round 8, review S1): the "tried" mark is stored before the send answers (a page closed during the send keeps it).
+async function chkA38(p, vn) {
+  await as(p, 'u_owner'); await clearQ(p);
+  const id = 'ax_20990110_u_owner_customer_trS';
+  const r = await safe(p, async ([id, rec]) => {
+    while (AX_RUN) await new Promise(r => setTimeout(r, 30)); AX_RUN = true; axQAdd(id, rec);
+    const od = db.doc.bind(db); db.doc = path => { const d = od(path); if (String(path) === 'accesslog/' + id) d.get = () => new Promise((_, rej) => { window.__rel = () => { const e = new Error('Failed to fetch (test)'); rej(e); }; }); return d; };
+    AX_RUN = false; const run = axFlush(true);
+    await new Promise(r => setTimeout(r, 150));
+    const e = JSON.parse(localStorage.getItem('sr_accq') || '[]').find(x => x.id === id);
+    if (window.__rel) window.__rel(); await run; db.doc = od;
+    return { stored: !!e, tr: e ? e.tr : null };
+  }, [id, A3X_REC('trS')]);
+  await clearQ(p);
+  const ok = !!r && r.stored === true && r.tr === 1;
+  check(`${vn} A38 the "tried" mark is stored before the send answers`, ok, r);
   return ok;
 }
 // A27 (round 3 S5): a next-try time more than 60 s ahead (the phone clock was moved back) counts as due; one 20 s ahead waits.
@@ -920,13 +1034,19 @@ const MUTS = [
   ['M37 code "unknown" is "other" even when offline (round 5) -> A34 fails', 'if (fsCode(e)==="unknown" && !isOffline() && ', 'if (fsCode(e)==="unknown" && ', chkA34],
   ['M38 code "unknown" is "other" even with a temporary message (round 5) -> A26 fails', ' && !temp && !NET_RX.test(m)) return "other";', ') return "other";', chkA26],
   ['M39 a "dropped" record lost at the cap is not counted -> A33 fails', 'else axLostAdd(x.m, 1);', 'else {}', chkA33],
-  ['M40 the warning is not shown -> A33 fails', '  AX_OWNER_WARNED = true;\n  toast(S.role==="owner" ? t : AX_WARN_OTHER, "info", 15000);', '  AX_OWNER_WARNED = true;', chkA33],
+  ['M40 the warning is not shown -> A33 fails', '  AX_WARNED.add(S.userId);\n  toast(S.role==="owner" || S.role==="solo" ? t : AX_WARN_OTHER, "info", 15000);', '  AX_WARNED.add(S.userId);', chkA33],
   ['M41 an accepted carrier resets the count to 0 (not lowered by what it carried) -> A33 fails', 'axLostAdd(e.m, -n);', 'axLostAdd(e.m, -Infinity);', chkA33],
-  ['M42 the warning hidden for technicians and office (owner only, round 6) -> A33 fails', 'if (AX_OWNER_WARNED || !S.userId || !me()) return;', 'if (AX_OWNER_WARNED || !S.userId || !me() || S.role!=="owner") return;', chkA33],
+  ['M42 the warning hidden for technicians and office (owner only, round 6) -> A33 fails', 'if (!S.userId || !me() || AX_WARNED.has(S.userId)) return;', 'if (!S.userId || !me() || AX_WARNED.has(S.userId) || S.role!=="owner") return;', chkA33],
   ['M44 a new carrier gets the whole count (what tried carriers hold not taken off, review W1) -> A33 fails', 'const n = axLostN(AX_LOST, m) - held;', 'const n = axLostN(AX_LOST, m);', chkA33],
   ['M45 the cause is not named (round-6 text for every case) -> A33 fails', '${stuck ? "The server refused them — check the server rules." : "Check the connection."}', 'Check the connection or the server rules.', chkA33],
-  ['M46 technicians and office get the owner text -> A33 fails', 'toast(S.role==="owner" ? t : AX_WARN_OTHER, "info", 15000);', 'toast(t, "info", 15000);', chkA33],
-  ['M47 lines the other tab removed are kept here (review W2) -> A35 fails', 'if (kept.has(e.id) || e.id===AX_SENDING) return;', 'return;', chkA35],
+  ['M46 technicians and office get the owner text -> A33 fails', 'toast(S.role==="owner" || S.role==="solo" ? t : AX_WARN_OTHER, "info", 15000);', 'toast(t, "info", 15000);', chkA33],
+  ['M51 the warning once per page load, not per person (round 7) -> A33 fails', 'if (!S.userId || !me() || AX_WARNED.has(S.userId)) return;', 'if (!S.userId || !me() || AX_WARNED.size) return;', chkA33],
+  ['M52 a Solo user gets "Please tell the owner" (round 7) -> A33 fails', 'toast(S.role==="owner" || S.role==="solo" ? t : AX_WARN_OTHER', 'toast(S.role==="owner" ? t : AX_WARN_OTHER', chkA33],
+  ['M47 lines the other tab removed are kept here (review W2) -> A35 fails', 'if (kept.has(e.id) || e.id===AX_SENDING || !AX_SEEN.has(e.id)) return;', 'return;', chkA35],
+  ['M49 the removal walks THIS tab\'s queue (reviewer\'s round-7 mutation: own lines the other tab lacks are deleted) -> A37 fails', 'if (Array.isArray(old)) old.filter(axQOk).forEach(e=>{\n    if (kept.has(e.id) || e.id===AX_SENDING || !AX_SEEN.has(e.id)) return;', 'if (Array.isArray(old)) AX_Q.slice().forEach(e=>{\n    if (kept.has(e.id) || e.id===AX_SENDING) return;', chkA37],
+  ['M50 no AX_SEEN guard (round-7 code: a line the other tab never had is taken for removed) -> A36 fails', ' || !AX_SEEN.has(e.id)) return;', ') return;', chkA36],
+  ['M53 the other tab\'s "tried" mark and lostNotes are not copied (review W2) -> A37 fails', 'if (e.tr && !x.tr && x.rec){', 'if (false){', chkA37],
+  ['M54 the "tried" mark is stored only after the answer (review S1) -> A38 fails', '      axQSave(); /* the mark is stored before the send', '      /* the mark is stored before the send', chkA38],
   ['M48 another tab\'s count does not update the waiting carrier -> A35 fails', 'if (AX_Q!==null && axLostAttach(AX_Q, mode)) axQSave();', '', chkA35],
   ['M43 a refused "dropped" record never marked (no 10-minute warning) -> A33 fails', 'if (e.rec && e.rec.kind==="dropped" && !Number.isFinite(e.r0)) e.r0 = Date.now();', '', chkA33],
   ['M33 the cap may drop the line being sent (no AX_SENDING filter) -> A31 fails', 'const list = all.filter(e=>e.id!==AX_SENDING).length ? all.filter(e=>e.id!==AX_SENDING) : all;', 'const list = all;', chkA31],
@@ -1082,6 +1202,9 @@ const MUTS = [
     await chkA33(p, vn);
     await chkA34(p, vn);
     await chkA35(p, vn, ctx);
+    await chkA36(p, vn, ctx);
+    await chkA37(p, vn, ctx);
+    await chkA38(p, vn);
     await chkW9(p, vn);
     await chkA10(p, vn);
     await chkA11(p, vn, ctx);

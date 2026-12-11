@@ -78,6 +78,9 @@ const AX_COL = "accesslog", AX_Q_KEY = "sr_accq", AX_Q_MAX = 300, AX_RETRY_MS = 
 const AX_NOTE = "Opening customer details is recorded (who and when).";
 const AX_DONE = new Set(); /* ids handled on this page (in the queue in memory, or sent): a re-render costs nothing */
 const AX_GONE = new Set(); /* ids sent or dropped on this page: an old stored copy never brings them back */
+/* AX_SEEN: ids this tab has seen in another tab's stored queue (the storage event's new value), plus the ids read at boot.
+   Only such an id can be taken as "removed by the other tab" (round 8, review C1). */
+const AX_SEEN = new Set();
 let AX_RUN = false, AX_NEXT = 0, AX_Q = null, AX_LS_BAD = false;
 /* AX_BOOTED: boot has finished loading (the mode is final: live, or preview after a fallback). Nothing is queued or sent
    before that, and preview lines are only cleaned out once live data has really loaded (review round 2, suggestion 10). */
@@ -105,16 +108,23 @@ function axQSave(){
 }
 /* Boot has loaded the data (02-data-layer.js boot). Live: the lines made in the example data (preview) are removed (review S8). */
 function axBootDone(){
-  AX_BOOTED = true; AX_Q = axQStored(); AX_Q.forEach(axStampSeen); AX_LOST = axLostStored();
+  AX_BOOTED = true; AX_Q = axQStored(); AX_Q.forEach(axStampSeen); AX_Q.forEach(e=>AX_SEEN.add(e.id)); AX_LOST = axLostStored();
   if (mode==="live" && AX_Q.some(e=>e.m==="preview")){ AX_Q.forEach(e=>{ if (e.m==="preview") AX_GONE.add(e.id); }); AX_Q = AX_Q.filter(e=>e.m!=="preview"); axQSave(); }
   if (mode==="live" && AX_LOST.preview){ delete AX_LOST.preview; axLostSave(); }
 }
 /* Another tab stored its queue: its new lines are merged in, from the event's own value (a fresh read could already hold
-   this tab's newer copy without them — review round 3, W2). Stored again only when something was added.
-   Lines that were in the other tab's old value but not in its new one were removed there (sent, dropped, or removed by the
-   cap and already counted there): they are removed here too (AX_GONE) BEFORE axCap, so the cap here never removes and counts
-   the same record a second time (round 7, review W2). Best effort: if both tabs write at nearly the same moment, a line the
-   other tab had not merged yet can be taken for removed here; that tab then keeps it, stores it and sends it. */
+   this tab's newer copy without them — review round 3, W2). Stored again only when something was added or changed.
+   Removed lines (round 7, review W2; round 8, review C1): a line is removed here (AX_GONE) BEFORE axCap only when it was in
+   the other tab's old value, is not in its new value, AND this tab has seen it in an earlier new value of the other tab (or
+   read it at boot): AX_SEEN. Then the other tab really had it and has removed it (sent, dropped, or removed by the cap and
+   already counted there), so the cap here never removes and counts the same record a second time. "Missing from the new
+   value" alone is not enough: the other tab may have stored its queue before it handled this tab's last event, so it never
+   had the line; such a line is kept (it would otherwise be lost in both tabs). The line being sent here (AX_SENDING) is
+   never removed.
+   Known limit (review W3, very rare, left as is): if the other tab's cap removed (and counted) a "dropped" record while this
+   tab was sending it, it is kept here; if that send fails and this tab's cap later removes it, it is counted a second time.
+   Same id in both tabs (round 8, review W2): when the other tab has tried a record (tr) and this tab has not, this tab takes
+   the mark and, for that record, the other tab's lostNotes, so this tab never changes the number it may have arrived with. */
 window.addEventListener("storage", ev=>{
   if (ev.key===AX_LOST_KEY && AX_BOOTED){ /* the other tab's latest count (best effort, see AX_LOST) */
     AX_LOST = axLostParse(ev.newValue);
@@ -128,13 +138,21 @@ window.addEventListener("storage", ev=>{
   if (!Array.isArray(a)) return;
   const kept = new Set(a.filter(axQOk).map(e=>e.id));
   if (Array.isArray(old)) old.filter(axQOk).forEach(e=>{
-    if (kept.has(e.id) || e.id===AX_SENDING) return;
-    AX_GONE.add(e.id); const k = AX_Q.findIndex(x=>x.id===e.id); if (k>=0) AX_Q.splice(k, 1); /* same array (axFlush holds it) */
+    if (kept.has(e.id) || e.id===AX_SENDING || !AX_SEEN.has(e.id)) return;
+    AX_GONE.add(e.id); AX_SEEN.delete(e.id); const k = AX_Q.findIndex(x=>x.id===e.id); if (k>=0) AX_Q.splice(k, 1); /* same array (axFlush holds it) */
   });
-  const have = new Set(AX_Q.map(e=>e.id)); let added = 0;
+  kept.forEach(id=>AX_SEEN.add(id));
+  const mine = new Map(AX_Q.map(e=>[e.id, e])); let added = 0, synced = 0;
   /* Live: lines of another mode (a tab that fell back to the example data) are not taken (never sent here, round 4). */
-  a.filter(axQOk).forEach(e=>{ if (!AX_GONE.has(e.id) && !have.has(e.id) && !(mode==="live" && e.m!==mode)){ AX_Q.push(e); have.add(e.id); added++; axStampSeen(e); } });
-  if (added){ axCap(AX_Q); axQSave(); }
+  a.filter(axQOk).forEach(e=>{
+    const x = mine.get(e.id);
+    if (x){ /* the other tab tried it: take the mark and the number it was tried with (review W2) */
+      if (e.tr && !x.tr && x.rec){ x.tr = 1; if (Number.isFinite(e.rec.lostNotes) && e.rec.lostNotes > 0) x.rec.lostNotes = e.rec.lostNotes; else delete x.rec.lostNotes; synced++; }
+      return;
+    }
+    if (!AX_GONE.has(e.id) && !(mode==="live" && e.m!==mode)){ AX_Q.push(e); mine.set(e.id, e); added++; axStampSeen(e); }
+  });
+  if (added || synced){ axCap(AX_Q); axQSave(); }
 });
 /* The queue is full (owner decision, round 3): at most AX_Q_MAX log lines; past that the line made FIRST (creation time, not
    queue order: failed lines move to the end) goes, and a "dropped" record (why "full") takes note of it. At most AX_DROP_MAX
@@ -325,6 +343,7 @@ async function axFlush(force){
       const t0 = Date.now(), due = x=> !(x.nt > t0) || x.nt > t0+2*AX_RETRY_MS;
       const e = axQ().find(x=>x.m===mode && !tried.has(x.id) && due(x)); if (!e) break;
       tried.add(e.id); e.tr = 1; /* tried once: its lostNotes is never changed again (it may have arrived with it) */
+      axQSave(); /* the mark is stored before the send, so it survives a page closed during the send (round 8, review S1) */
       AX_SENDING = e.id;
       const r = await accPut(e.id, e.rec).finally(()=>{ AX_SENDING = null; });
       if (r==="ok"){
@@ -374,12 +393,14 @@ function axNotice(){
 /* Device warning (owner decisions, rounds 6 and 7): access-log notes from this device are lost (AX_LOST) or "dropped"
    records have been refused for AX_STUCK_MS or more. Every signed-in person sees it on the device where it happened (round
    7): the owner gets the details (axOwnerWarnText); everyone else gets a short text that asks them to tell the owner
-   (AX_WARN_OTHER). A non-blocking information notice, once per page load (AX_OWNER_WARNED, for whoever is signed in first
-   when it is true). The owner's Access log screen shows the owner text as a callout while it is true. Current mode only.
+   (AX_WARN_OTHER). A Solo user works alone and is their own owner, so they get the details too (round 8). A non-blocking
+   information notice, once per person per page load (AX_WARNED: user ids already warned, round 8), so an owner who signs in
+   after a technician on the same page load still sees it. The owner's Access log screen shows the owner text as a callout
+   while it is true. Current mode only.
    The cause is named: refused records -> the server rules; only lost notes -> the connection (round 7, review S3). */
 const AX_STUCK_MS = 10*60000;
 const AX_WARN_OTHER = "Some access-log notes could not reach the server from this device. Please tell the owner.";
-let AX_OWNER_WARNED = false;
+const AX_WARNED = new Set();
 function axOwnerWarnText(){
   if (!AX_BOOTED || AX_Q===null) return "";
   const lost = axLostN(AX_LOST, mode), t0 = Date.now();
@@ -389,10 +410,10 @@ function axOwnerWarnText(){
   return `Some access-log notes could not reach the server from this device (${why}). ${stuck ? "The server refused them — check the server rules." : "Check the connection."}`;
 }
 function axOwnerWarn(){
-  if (AX_OWNER_WARNED || !S.userId || !me()) return;
+  if (!S.userId || !me() || AX_WARNED.has(S.userId)) return;
   const t = axOwnerWarnText(); if (!t) return;
-  AX_OWNER_WARNED = true;
-  toast(S.role==="owner" ? t : AX_WARN_OTHER, "info", 15000);
+  AX_WARNED.add(S.userId);
+  toast(S.role==="owner" || S.role==="solo" ? t : AX_WARN_OTHER, "info", 15000);
 }
 /* After every render: the watermark, the one-time notice, the device warning, and the queue (only when its retry wait is over). */
 function afterRender(){
