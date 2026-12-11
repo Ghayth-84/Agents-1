@@ -15208,10 +15208,7 @@ document.addEventListener("visibilitychange", ()=>{ if (!document.hidden) wmTick
 const AX_COL = "accesslog", AX_Q_KEY = "sr_accq", AX_Q_MAX = 300, AX_RETRY_MS = 30000, AX_HARD_MAX = 5, AX_WAIT_MAX = 3;
 const AX_NOTE = "Opening customer details is recorded (who and when).";
 const AX_DONE = new Set(); /* ids handled on this page (in the queue in memory, or sent): a re-render costs nothing */
-const AX_GONE = new Set(); /* ids sent or dropped on this page: an old stored copy never brings them back */
-/* AX_SEEN: ids this tab has seen in another tab's stored queue (the storage event's new value), plus the ids read at boot.
-   Only such an id can be taken as "removed by the other tab" (round 8, review C1). */
-const AX_SEEN = new Set();
+const AX_GONE = new Set(); /* ids sent, dropped or removed here, or named in the gone list: an old stored copy never brings them back */
 let AX_RUN = false, AX_NEXT = 0, AX_Q = null, AX_LS_BAD = false;
 /* AX_BOOTED: boot has finished loading (the mode is final: live, or preview after a fallback). Nothing is queued or sent
    before that, and preview lines are only cleaned out once live data has really loaded (review round 2, suggestion 10). */
@@ -15239,40 +15236,65 @@ function axQSave(){
 }
 /* Boot has loaded the data (02-data-layer.js boot). Live: the lines made in the example data (preview) are removed (review S8). */
 function axBootDone(){
-  AX_BOOTED = true; AX_Q = axQStored(); AX_Q.forEach(axStampSeen); AX_Q.forEach(e=>AX_SEEN.add(e.id)); AX_LOST = axLostStored();
+  AX_BOOTED = true; AX_Q = axQStored(); AX_Q.forEach(axStampSeen); axGoneApply(axGoneStored()); AX_LOST = axLostStored();
   if (mode==="live" && AX_Q.some(e=>e.m==="preview")){ AX_Q.forEach(e=>{ if (e.m==="preview") AX_GONE.add(e.id); }); AX_Q = AX_Q.filter(e=>e.m!=="preview"); axQSave(); }
   if (mode==="live" && AX_LOST.preview){ delete AX_LOST.preview; axLostSave(); }
 }
-/* Another tab stored its queue: its new lines are merged in, from the event's own value (a fresh read could already hold
-   this tab's newer copy without them — review round 3, W2). Stored again only when something was added or changed.
-   Removed lines (round 7, review W2; round 8, review C1): a line is removed here (AX_GONE) BEFORE axCap only when it was in
-   the other tab's old value, is not in its new value, AND this tab has seen it in an earlier new value of the other tab (or
-   read it at boot): AX_SEEN. Then the other tab really had it and has removed it (sent, dropped, or removed by the cap and
-   already counted there), so the cap here never removes and counts the same record a second time. "Missing from the new
-   value" alone is not enough: the other tab may have stored its queue before it handled this tab's last event, so it never
-   had the line; such a line is kept (it would otherwise be lost in both tabs). The line being sent here (AX_SENDING) is
-   never removed.
+/* Two tabs (round 9, review round 8 M1): lines are NEVER taken as removed from what another tab stored (its old value vs
+   its new value): a tab may store its queue before it has handled the other tabs' last events, so "missing from its new
+   value" is no proof (with three tabs, or after a reload, that guess deleted real lines in every tab). Instead each tab
+   writes the ids it REALLY removed to the gone list "sr_accq_gone" (axGoneAdd): a line the server accepted, a line dropped
+   after its refusals (its "dropped" record is already in the queue), or a line / "dropped" record removed by the cap (its
+   "full" record made or the loss counted). Other tabs remove only those ids (axGoneApply). Safety direction: every race
+   now ends at worst in a line sent TWICE (harmless: accPut reads first, createCheck finds it and says "ok"), never in a
+   lost line. A missed or late gone entry only means a second send.
+   Gone list: [{id, m:mode, t:time}], merged with the stored list before each write (union by id, so tabs never overwrite
+   each other's entries), entries older than 24 h dropped, at most AX_GONE_KEEP (newest kept). Best effort: if it cannot be
+   stored, the other tab keeps the line and sends it again. An id is removed only from entries of the same mode.
+   The line being sent here (AX_SENDING) is not removed at once: it waits in AX_GONE_WAIT and is removed when its send
+   ends (sent: as usual; failed: the other tab already sent it or made its record).
+   Another tab stored its queue: its new lines are merged in, from the event's own value (a fresh read could already hold
+   this tab's newer copy without them — review round 3, W2), except ids in the gone list (read again first) or AX_GONE.
+   Stored again only when something was added or changed.
    Known limit (review W3, very rare, left as is): if the other tab's cap removed (and counted) a "dropped" record while this
-   tab was sending it, it is kept here; if that send fails and this tab's cap later removes it, it is counted a second time.
+   tab was sending it, it is kept here; if that send fails it is removed when the send ends (counted once).
    Same id in both tabs (round 8, review W2): when the other tab has tried a record (tr) and this tab has not, this tab takes
    the mark and, for that record, the other tab's lostNotes, so this tab never changes the number it may have arrived with. */
+const AX_GONE_KEY = "sr_accq_gone", AX_GONE_MS = 24*3600000, AX_GONE_KEEP = 2000;
+const AX_GONE_WAIT = new Set(); /* gone ids that were being sent here when the gone entry came */
+const axGoneOk = g=> !!g && typeof g.id==="string" && SAFE_ID.test(g.id) && /^ax_/.test(g.id) && typeof g.m==="string" && Number.isFinite(g.t);
+function axGoneParse(v){ try{ const a = JSON.parse(v||"[]"); return Array.isArray(a) ? a.filter(axGoneOk) : []; }catch(e){ return []; } }
+const axGoneStored = ()=> axGoneParse(lsGet(AX_GONE_KEY));
+/* list = [{id, m}] really removed from this tab's queue. Read, merge, trim, store (best effort). */
+function axGoneAdd(list){
+  if (!list.length) return;
+  try{
+    const t = Date.now(), all = new Map(axGoneStored().map(g=>[g.id, g]));
+    list.forEach(x=>all.set(x.id, {id:x.id, m:x.m, t}));
+    const out = [...all.values()].filter(g=> t-g.t < AX_GONE_MS).sort((a, b)=> b.t-a.t).slice(0, AX_GONE_KEEP);
+    localStorage.setItem(AX_GONE_KEY, JSON.stringify(out));
+  }catch(e){ /* best effort: the other tab sends the line once more */ }
+}
+/* Removes the listed ids from this tab's queue (same array: axFlush holds it). true = something was removed. */
+function axGoneApply(list){
+  if (AX_Q===null || !list.length) return false;
+  const g = new Map(list.map(x=>[x.id, x.m])); let n = 0;
+  g.forEach((m, id)=>{ if (id===AX_SENDING) AX_GONE_WAIT.add(id); else AX_GONE.add(id); });
+  for (let k = AX_Q.length-1; k>=0; k--){ const e = AX_Q[k]; if (e.id!==AX_SENDING && g.has(e.id) && g.get(e.id)===e.m){ AX_Q.splice(k, 1); n++; } }
+  return n > 0;
+}
 window.addEventListener("storage", ev=>{
   if (ev.key===AX_LOST_KEY && AX_BOOTED){ /* the other tab's latest count (best effort, see AX_LOST) */
     AX_LOST = axLostParse(ev.newValue);
     if (AX_Q!==null && axLostAttach(AX_Q, mode)) axQSave();
     return;
   }
+  if (ev.key===AX_GONE_KEY){ if (AX_Q!==null && AX_BOOTED) axGoneApply(axGoneParse(ev.newValue)); return; }
   if (ev.key!==AX_Q_KEY || AX_Q===null || !AX_BOOTED) return;
-  let a = [], old = [];
+  let a = [];
   try{ a = JSON.parse(ev.newValue||"[]"); }catch(e){ a = []; }
-  try{ old = JSON.parse(ev.oldValue||"[]"); }catch(e){ old = []; }
   if (!Array.isArray(a)) return;
-  const kept = new Set(a.filter(axQOk).map(e=>e.id));
-  if (Array.isArray(old)) old.filter(axQOk).forEach(e=>{
-    if (kept.has(e.id) || e.id===AX_SENDING || !AX_SEEN.has(e.id)) return;
-    AX_GONE.add(e.id); AX_SEEN.delete(e.id); const k = AX_Q.findIndex(x=>x.id===e.id); if (k>=0) AX_Q.splice(k, 1); /* same array (axFlush holds it) */
-  });
-  kept.forEach(id=>AX_SEEN.add(id));
+  axGoneApply(axGoneStored());
   const mine = new Map(AX_Q.map(e=>[e.id, e])); let added = 0, synced = 0;
   /* Live: lines of another mode (a tab that fell back to the example data) are not taken (never sent here, round 4). */
   a.filter(axQOk).forEach(e=>{
@@ -15281,7 +15303,7 @@ window.addEventListener("storage", ev=>{
       if (e.tr && !x.tr && x.rec){ x.tr = 1; if (Number.isFinite(e.rec.lostNotes) && e.rec.lostNotes > 0) x.rec.lostNotes = e.rec.lostNotes; else delete x.rec.lostNotes; synced++; }
       return;
     }
-    if (!AX_GONE.has(e.id) && !(mode==="live" && e.m!==mode)){ AX_Q.push(e); mine.set(e.id, e); added++; axStampSeen(e); }
+    if (!AX_GONE.has(e.id) && !AX_GONE_WAIT.has(e.id) && !(mode==="live" && e.m!==mode)){ AX_Q.push(e); mine.set(e.id, e); added++; axStampSeen(e); }
   });
   if (added || synced){ axCap(AX_Q); axQSave(); }
 });
@@ -15344,7 +15366,7 @@ function axCap(q){
     if (!all){ Object.keys(AX_LOST).forEach(m=>axLostAttach(q, m)); return; }
     const list = all.filter(e=>e.id!==AX_SENDING).length ? all.filter(e=>e.id!==AX_SENDING) : all;
     const x = list.reduce((a, b)=> axMade(b) < axMade(a) ? b : a);
-    q.splice(q.indexOf(x), 1); AX_GONE.add(x.id);
+    q.splice(q.indexOf(x), 1); AX_GONE.add(x.id); axGoneAdd([{id:x.id, m:x.m}]); /* before the queue is stored (round 9) */
     if (!AX_CAP_WARNED){ AX_CAP_WARNED = true; console.warn("access log queue full: the first-made lines are dropped (shown once)", x.id); }
     if (!isDrop(x)){ const d = axDropEntry(x, "full"); if (d && !q.some(e=>e.id===d.id)){ q.push(d); AX_DONE.add(d.id); } }
     else axLostAdd(x.m, 1); /* a "dropped" record lost at the cap: counted (round 6) */
@@ -15359,7 +15381,7 @@ function axQAdd(id, rec){
   axQSave();
   return q.some(e=>e.id===id);
 }
-function axQDel(id){ AX_GONE.add(id); AX_Q = axQ().filter(e=>e.id!==id); axQSave(); }
+function axQDel(id){ const x = axQ().find(e=>e.id===id); AX_GONE.add(id); AX_Q = axQ().filter(e=>e.id!==id); if (x) axGoneAdd([{id, m:x.m}]); axQSave(); }
 /* Every id carries the writer's own user id (review round 2, finding 3: the server's get rule checks it).
    axRnd8: exactly 8 characters a-z / 0-9 (the server checks this part of export ids; uid() can give fewer). */
 function axRnd8(){
@@ -15448,10 +15470,12 @@ function axDropEntry(e, why){
   return {id, rec, m:e.m, c:axStamp()};
 }
 function axDrop(e){
-  axQDel(e.id);
   console.warn(`access log line dropped after ${AX_HARD_MAX} refusals`, e.id);
   const d = axDropEntry(e, "refused");
-  if (d){ const q = axQ(); q.push(d); AX_DONE.add(d.id); axCap(q); axQSave(); }
+  AX_GONE.add(e.id); AX_Q = axQ().filter(x=>x.id!==e.id);
+  if (d){ AX_Q.push(d); AX_DONE.add(d.id); axCap(AX_Q); }
+  axGoneAdd([{id:e.id, m:e.m}]); /* gone only once its "dropped" record is in the queue (round 9) */
+  axQSave();
 }
 /* Sends the queue one line at a time. force: also before the retry wait is over (a new entry, back online, person switch).
    - A refused line ("hard", or "other" = refused with no known reason: owner decision, round 3) waits AX_RETRY_MS before its
@@ -15473,15 +15497,19 @@ async function axFlush(force){
       if (isOffline()){ failed = true; break; }
       const t0 = Date.now(), due = x=> !(x.nt > t0) || x.nt > t0+2*AX_RETRY_MS;
       const e = axQ().find(x=>x.m===mode && !tried.has(x.id) && due(x)); if (!e) break;
-      tried.add(e.id); e.tr = 1; /* tried once: its lostNotes is never changed again (it may have arrived with it) */
-      axQSave(); /* the mark is stored before the send, so it survives a page closed during the send (round 8, review S1) */
+      tried.add(e.id);
+      if (!e.tr){ /* tried once: its lostNotes is never changed again (it may have arrived with it) */
+        e.tr = 1; axQSave(); /* stored before the send, so it survives a page closed during the send (round 8 S1; round 8 C3: only when new) */
+      }
       AX_SENDING = e.id;
       const r = await accPut(e.id, e.rec).finally(()=>{ AX_SENDING = null; });
+      const late = AX_GONE_WAIT.delete(e.id); /* another tab removed it during the send (round 9) */
       if (r==="ok"){
         const n = e.rec && e.rec.lostNotes; axQDel(e.id);
         if (Number.isFinite(n) && n > 0){ axLostAdd(e.m, -n); if (axLostAttach(axQ(), e.m)) axQSave(); } /* no old number waits (round 7) */
         waits = 0; continue;
       }
+      if (late){ AX_GONE.add(e.id); AX_Q = axQ().filter(x=>x!==e); axQSave(); continue; } /* sent or recorded by that tab */
       failed = true;
       if (r==="hard" || r==="other"){
         e.nt = Date.now()+AX_RETRY_MS; /* the next counted try: not before 30 s */

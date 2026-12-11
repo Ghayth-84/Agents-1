@@ -23,7 +23,12 @@
 // Round 8: A33 the warning once per PERSON per page load, Solo gets the details; A36 two-tab race (a late storage event never
 // loses a line); A37 a tab keeps its own lines the other tab never saw + the other tab's "tried" mark and lostNotes are
 // copied; A38 the "tried" mark is stored before the send answers.
-// M1-M54: mutation proofs — the built page is changed by string replacement and the matching check must FAIL.
+// Round 9: removals between tabs only through the gone list "sr_accq_gone" (no guessing from old value vs new value): A39 three
+// tabs, A40 two tabs + reload (the reviewer's race3.js) never lose a line; A41 a line sent by one tab leaves the other tab (also
+// when the merge gave identical text, no queue event) and tabs merge the gone list (a tab that boots later drops both
+// tabs' sent lines); A38 + the "tried" mark is stored only when it is new (review C3).
+// M1-M60: mutation proofs — the built page is changed by string replacement (one or more [from, to] pairs) and the matching
+// check must FAIL. M49 and M50 (round-8 AX_SEEN code) are retired: that code is gone; M55-M57 put the old guessing back.
 // Phone (390x844) + desktop (1280x800).
 const fs = require('fs');
 const { chromium } = require('playwright');
@@ -782,7 +787,7 @@ async function chkA34(p, vn) {
 }
 // A35 (round 7, review W2): two tabs (two pages of the same browser context share localStorage and get real "storage"
 // events). Tab 1 holds 50 tried "dropped" records and makes one more: its cap removes the first-made one and counts it (1).
-// Tab 2 must take that removal from the event (old value vs new value) and must not remove and count the same record again:
+// Tab 2 must take that removal from the gone list (round 9) and must not remove and count the same record again:
 // both tabs end with the count 1, and tab 2's new record carries 1. Then another tab's count (storage event for
 // sr_accq_lost) updates the waiting carrier in tab 2.
 async function chkA35(p, vn, ctx) {
@@ -820,11 +825,13 @@ async function chkA35(p, vn, ctx) {
   return ok;
 }
 // A second page (tab) in the same browser context: same localStorage, real "storage" events. Its own flushes are held.
-async function page2(ctx) {
+// noSend: the page starts with its sender held (AX_RUN true from the start), so its boot never sends lines found in storage.
+async function page2(ctx, noSend) {
   const p2 = await ctx.newPage();
-  await p2.route('**/*', rt => { const u = rt.request().url(); if (u.startsWith('http://sr.test')) return rt.fulfill({ status: 200, contentType: 'text/html', body: CUR_HTML || BASE }); if (/qrcode\.min\.js/.test(u)) return rt.fulfill({ status: 200, contentType: 'application/javascript', body: '' }); return rt.abort(); });
+  const html = noSend ? (CUR_HTML || BASE).replace('let AX_RUN = false,', 'let AX_RUN = true,') : (CUR_HTML || BASE);
+  await p2.route('**/*', rt => { const u = rt.request().url(); if (u.startsWith('http://sr.test')) return rt.fulfill({ status: 200, contentType: 'text/html', body: html }); if (/qrcode\.min\.js/.test(u)) return rt.fulfill({ status: 200, contentType: 'application/javascript', body: '' }); return rt.abort(); });
   await p2.goto('http://sr.test/', { waitUntil: 'load' }); await W(p2, 1500);
-  await safe(p2, async () => { while (AX_RUN) await new Promise(r => setTimeout(r, 30)); AX_RUN = true; });
+  if (!noSend) await safe(p2, async () => { while (AX_RUN) await new Promise(r => setTimeout(r, 30)); AX_RUN = true; });
   return p2;
 }
 const A3X_REC = c => ({ at: new Date().toISOString(), day: '2099-01-10', byId: 'u_owner', by: 'Test', role: 'owner', kind: 'customer', view: 'full', customerId: c, jobId: null, projectId: null, teamId: null, what: null, n: null, v: 1 });
@@ -913,14 +920,117 @@ async function chkA38(p, vn) {
     AX_RUN = false; const run = axFlush(true);
     await new Promise(r => setTimeout(r, 150));
     const e = JSON.parse(localStorage.getItem('sr_accq') || '[]').find(x => x.id === id);
-    if (window.__rel) window.__rel(); await run; db.doc = od;
-    return { stored: !!e, tr: e ? e.tr : null };
+    if (window.__rel) window.__rel(); await run;
+    // Round 9 (review C3): a second try of the same line (already marked) does not store the queue before the answer.
+    window.__rel = null; let saves = 0; const si = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k) { if (k === 'sr_accq') saves++; return si.apply(this, arguments); };
+    let again = -1;
+    try { const run2 = axFlush(true); await new Promise(r => setTimeout(r, 150)); again = saves; if (window.__rel) window.__rel(); await run2; }
+    finally { Storage.prototype.setItem = si; db.doc = od; }
+    return { stored: !!e, tr: e ? e.tr : null, again };
   }, [id, A3X_REC('trS')]);
   await clearQ(p);
-  const ok = !!r && r.stored === true && r.tr === 1;
-  check(`${vn} A38 the "tried" mark is stored before the send answers`, ok, r);
+  const ok = !!r && r.stored === true && r.tr === 1 && r.again === 0;
+  check(`${vn} A38 the "tried" mark is stored before the send answers; a second try of a marked line does not store the queue again before the answer`, ok, r);
   return ok;
 }
+// Round 9 (review round 8, M1 / C1): helpers for the three-tab / reload races. The main page (p) is kept out of them (its
+// handler is off), so only the extra tabs hold the lines. hold(q): the tab records its queue events instead of handling them
+// (it is "slow"); release(q): it handles them now, in order.
+const A39_ID = t => 'ax_20990111_u_owner_customer_' + t;
+const tabAdd = (q, t) => safe(q, ([id, rec]) => { const hb = AX_BOOTED; AX_BOOTED = true; axQAdd(id, rec); AX_BOOTED = hb; }, [A39_ID(t), A3X_REC(t)]);
+const hold = q => safe(q, () => { window.__held = []; window.__hold = ev => { if (ev.key === 'sr_accq') window.__held.push({ key: ev.key, oldValue: ev.oldValue, newValue: ev.newValue }); };
+  window.addEventListener('storage', window.__hold, true); AX_BOOTED = false; });
+const release = q => safe(q, () => { window.removeEventListener('storage', window.__hold, true); AX_BOOTED = true; const h = window.__held || []; window.__held = []; h.forEach(e => window.dispatchEvent(new StorageEvent('storage', e))); });
+const where = (qs, ids) => Promise.all(qs.map(q => safe(q, ids => { const st = localStorage.getItem('sr_accq') || ''; const r = {}; ids.forEach(id => { r[id.slice(-3)] = (axQ().some(e => e.id === id) ? 'q' : '') + (st.includes(id) ? 's' : ''); }); return r; }, ids)));
+const sentIn = async (qs, id) => { for (const q of qs) if ((await ax(q)).some(x => x.id === id)) return true; return false; };
+const mainOff = p => safe(p, async () => { while (AX_RUN) await new Promise(r => setTimeout(r, 30)); AX_RUN = true; AX_BOOTED = false; });
+const mainOn = async p => { await safe(p, () => { AX_BOOTED = true; AX_RUN = false; }); await clearQ(p); };
+const flushAll = async qs => { for (const q of qs) { await safe(q, () => { AX_RUN = false; }); await flush(q, 1); await W(q, 300); } };
+// A39: three tabs. A logs L, B merges it and logs B2; C is slow: it stores its own line C1 before it has handled A's and B's
+// events, then handles them late; then A writes again. L and B2 must stay in a tab, and every line is finally sent.
+async function chkA39(p, vn, ctx) {
+  await as(p, 'u_owner'); await clearQ(p); await mainOff(p);
+  let r = null; const tabs = [];
+  try {
+    const A = await page2(ctx, true), B = await page2(ctx, true), C = await page2(ctx, true); tabs.push(A, B, C);
+    await hold(C);
+    await tabAdd(A, 't3L'); await W(A, 400);
+    await tabAdd(B, 't3B'); await W(A, 400);
+    await tabAdd(C, 't3C'); await W(A, 400);
+    await release(C); await W(C, 400);
+    await tabAdd(A, 't3A'); await W(A, 500);
+    const ids = ['t3L', 't3B', 't3C', 't3A'].map(A39_ID);
+    const mid = await where(tabs, ids);
+    await flushAll(tabs);
+    const sent = {}; for (const id of ids) sent[id.slice(-3)] = await sentIn(tabs, id);
+    const left = await where(tabs, ids);
+    r = { mid, sent, left };
+  } finally { for (const q of tabs) await q.close(); await mainOn(p); }
+  const live = k => r.mid.some(x => x[k].includes('q'));
+  const ok = !!r && live('t3L') && live('t3B') && Object.values(r.sent).every(Boolean);
+  check(`${vn} A39 three tabs (a slow tab stores its queue before it handles the others' events): lines L and B2 stay in a tab, and every line is finally sent (a second send is allowed, a lost line is not)`, ok, r);
+  return ok;
+}
+// A40: two tabs + reload. A logs L and reloads at once; B is slow (still holds that event); new A boots and reads [L]; B stores
+// its own line B1, then handles the late event; new A writes again. L must stay in a tab and be sent.
+async function chkA40(p, vn, ctx) {
+  await as(p, 'u_owner'); await clearQ(p); await mainOff(p);
+  let r = null; const tabs = [];
+  try {
+    const A = await page2(ctx, true), B = await page2(ctx, true); tabs.push(A, B);
+    await hold(B);
+    await tabAdd(A, 'rlL'); await W(A, 150);
+    await A.close(); tabs.shift();
+    const A2 = await page2(ctx, true); tabs.push(A2);
+    await tabAdd(B, 'rlB'); await W(B, 400);
+    await release(B); await W(B, 400);
+    await tabAdd(A2, 'rlA'); await W(A2, 500);
+    const ids = ['rlL', 'rlB', 'rlA'].map(A39_ID);
+    const mid = await where(tabs, ids);
+    await flushAll(tabs);
+    const sent = {}; for (const id of ids) sent[id.slice(-3)] = await sentIn(tabs, id);
+    r = { mid, sent };
+  } finally { for (const q of tabs) await q.close(); await mainOn(p); }
+  const ok = !!r && r.mid.some(x => x.rlL.includes('q')) && Object.values(r.sent).every(Boolean);
+  check(`${vn} A40 two tabs + reload (the reloaded tab reads line L at boot, the other tab is slow): L stays in a tab and every line is finally sent`, ok, r);
+  return ok;
+}
+// A41: (1) tab B sends a line that tab A made (B's merge gave the same text as storage: no queue event for A, review C2):
+// A drops it, from the gone list. (2) Tabs A and B each send a line; a tab that boots later with a stale stored queue holding
+// both lines drops both (each tab merged the stored gone list before writing it, no tab overwrote the other's entry).
+async function chkA41(p, vn, ctx) {
+  await as(p, 'u_owner'); await clearQ(p); await mainOff(p);
+  let r = null; const tabs = [];
+  try {
+    const A = await page2(ctx, true), B = await page2(ctx, true); tabs.push(A, B);
+    const G = A39_ID('g1G'), X = A39_ID('g1X'), Y = A39_ID('g1Y');
+    await tabAdd(A, 'g1G'); await W(B, 400);
+    const bHas = await safe(B, G => axQ().some(e => e.id === G), G);
+    await safe(B, () => { AX_RUN = false; }); await flush(B, 1); await W(A, 400);
+    const sentB = (await ax(B)).some(x => x.id === G);
+    const a1 = await safe(A, G => ({ q: axQ().some(e => e.id === G), gone: AX_GONE.has(G) }), G);
+    // (2) A sends X, B sends Y (each only in its own queue: the other tab's handler is off while it is made).
+    await safe(B, async () => { while (AX_RUN) await new Promise(r => setTimeout(r, 30)); AX_RUN = true; AX_BOOTED = false; });
+    await tabAdd(A, 'g1X'); await W(A, 300);
+    await safe(B, () => { AX_BOOTED = true; });
+    await safe(A, () => { AX_BOOTED = false; }); /* A's sender is held (noSend) */
+    await tabAdd(B, 'g1Y'); await W(B, 300);
+    await safe(A, () => { AX_BOOTED = true; AX_RUN = false; }); await flush(A, 1);
+    await safe(B, () => { AX_RUN = false; }); await flush(B, 1); await W(B, 300);
+    const stored = await safe(A, () => JSON.parse(localStorage.getItem('sr_accq_gone') || '[]').map(g => g.id));
+    // A stale copy of the queue (both lines) is in storage when a new tab boots.
+    await safe(A, ([X, Y, rx, ry]) => { localStorage.setItem('sr_accq', JSON.stringify([{ id: X, rec: rx, m: mode, c: 1 }, { id: Y, rec: ry, m: mode, c: 2 }])); }, [X, Y, A3X_REC('g1X'), A3X_REC('g1Y')]);
+    const D = await page2(ctx, true); tabs.push(D);
+    const d = await safe(D, ([X, Y]) => ({ x: axQ().some(e => e.id === X), y: axQ().some(e => e.id === Y) }), [X, Y]);
+    r = { bHas, sentB, a1, stored: { x: stored.includes(X), y: stored.includes(Y), g: stored.includes(G) }, d };
+  } finally { for (const q of tabs) await q.close(); await mainOn(p); }
+  const ok = !!r && r.bHas === true && r.sentB === true && r.a1.q === false && r.a1.gone === true
+    && r.stored.x && r.stored.y && r.stored.g && r.d.x === false && r.d.y === false;
+  check(`${vn} A41 a line another tab sent leaves this tab (gone list, also with no queue event); both tabs' sent lines are in the stored gone list and a tab that boots later with a stale queue drops both`, ok, r);
+  return ok;
+}
+
 // A27 (round 3 S5): a next-try time more than 60 s ahead (the phone clock was moved back) counts as due; one 20 s ahead waits.
 async function chkA27(p, vn) {
   await as(p, 'u_owner'); await clearQ(p);
@@ -1000,6 +1110,12 @@ async function chkA20(p, vn) {
   return ok;
 }
 
+// The removal guesses of rounds 7 and 8 (review round 8, M1), put back on top of the gone list for M55-M57.
+const R7_FROM = '  axGoneApply(axGoneStored());\n  const mine = new Map(';
+const R7_TO = seen => '  axGoneApply(axGoneStored());\n  { let old = []; try{ old = JSON.parse(ev.oldValue||"[]"); }catch(e){ old = []; } const SEEN = window.__AXS = window.__AXS || new Set(); const kept = new Set(a.filter(axQOk).map(e=>e.id));\n'
+  + '    if (Array.isArray(old)) old.filter(axQOk).forEach(e=>{ if (kept.has(e.id) || e.id===AX_SENDING' + (seen ? ' || !SEEN.has(e.id)' : '') + ') return; AX_GONE.add(e.id); SEEN.delete(e.id); const k = AX_Q.findIndex(x=>x.id===e.id); if (k>=0) AX_Q.splice(k, 1); });\n'
+  + '    kept.forEach(id=>SEEN.add(id)); }\n  const mine = new Map(';
+const R8_BOOT = 'axGoneApply(axGoneStored()); AX_LOST = axLostStored();', R8_BOOT_TO = 'axGoneApply(axGoneStored()); window.__AXS = new Set(AX_Q.map(e=>e.id)); AX_LOST = axLostStored();';
 const MUTS = [
   ['M1 remove pointer-events:none from #wm -> W2 fails', '#wm{position:fixed; inset:0; z-index:130; pointer-events:none;', '#wm{position:fixed; inset:0; z-index:130;', chkW2],
   ['M2 remove aria-hidden from #wm -> W1 fails', '<div id="wm" aria-hidden="true" data-off data-nobody></div>', '<div id="wm" data-off data-nobody></div>', chkW1],
@@ -1007,7 +1123,7 @@ const MUTS = [
   ['M4 job hook above the scope checks -> A2 fails', '  if (!j){ S.view.jobId = null; return renderDashboard(); }\n  if (isField() && j.technicianId!==S.userId', '  if (!j){ S.view.jobId = null; return renderDashboard(); }\n  axJob(j, custView(j));\n  if (isField() && j.technicianId!==S.userId', chkA2],
   ['M5 skip the read-first check -> A4 fails', '  const chk = await createCheck(path);\n  if (chk.state==="yes") return "ok";\n  if (chk.state!=="no") return axFailKind(chk.error);\n  try{ await writeLimit(db.doc(path).set(rec));', '  try{ await writeLimit(db.doc(path).set(rec));', chkA4],
   ['M7 flush stops at the first failure -> A10 fails', '      failed = true;\n      if (r==="hard" || r==="other"){', '      failed = true; break;\n      if (r==="hard" || r==="other"){', chkA10],
-  ['M8 no "dropped" record after 5 refusals -> A10 fails', '  if (d){ const q = axQ(); q.push(d); AX_DONE.add(d.id); axCap(q); axQSave(); }\n}', '}', chkA10],
+  ['M8 no "dropped" record after 5 refusals -> A10 fails', '  if (d){ AX_Q.push(d); AX_DONE.add(d.id); axCap(AX_Q); }\n', '', chkA10],
   ['M9 the notice as a normal success toast (removes earlier error toasts, no close button) -> A12 fails', 'toast(AX_NOTE, "info", 9000);', 'toast(AX_NOTE, "", 9000);', chkA12],
   ['M10 job hook above the team check -> A2 fails ("outside your teams" lock card logs)', "  /* Team privacy (A-3): a job outside this person's teams is not shown. */\n  if (!jobInScope(j))", "  axJob(j, custView(j));\n  /* Team privacy (A-3): a job outside this person's teams is not shown. */\n  if (!jobInScope(j))", chkA2],
   ['M11 Archive CSV calls .then on downloadFile() directly (the CI r39e crash) -> A17 fails', 'Promise.resolve(downloadFile(`saferoutine-archive-${new Date().toISOString().slice(0,10)}.csv`, toCSV(rows))).then(', 'downloadFile(`saferoutine-archive-${new Date().toISOString().slice(0,10)}.csv`, toCSV(rows)).then(', chkA17],
@@ -1042,11 +1158,16 @@ const MUTS = [
   ['M46 technicians and office get the owner text -> A33 fails', 'toast(S.role==="owner" || S.role==="solo" ? t : AX_WARN_OTHER, "info", 15000);', 'toast(t, "info", 15000);', chkA33],
   ['M51 the warning once per page load, not per person (round 7) -> A33 fails', 'if (!S.userId || !me() || AX_WARNED.has(S.userId)) return;', 'if (!S.userId || !me() || AX_WARNED.size) return;', chkA33],
   ['M52 a Solo user gets "Please tell the owner" (round 7) -> A33 fails', 'toast(S.role==="owner" || S.role==="solo" ? t : AX_WARN_OTHER', 'toast(S.role==="owner" ? t : AX_WARN_OTHER', chkA33],
-  ['M47 lines the other tab removed are kept here (review W2) -> A35 fails', 'if (kept.has(e.id) || e.id===AX_SENDING || !AX_SEEN.has(e.id)) return;', 'return;', chkA35],
-  ['M49 the removal walks THIS tab\'s queue (reviewer\'s round-7 mutation: own lines the other tab lacks are deleted) -> A37 fails', 'if (Array.isArray(old)) old.filter(axQOk).forEach(e=>{\n    if (kept.has(e.id) || e.id===AX_SENDING || !AX_SEEN.has(e.id)) return;', 'if (Array.isArray(old)) AX_Q.slice().forEach(e=>{\n    if (kept.has(e.id) || e.id===AX_SENDING) return;', chkA37],
-  ['M50 no AX_SEEN guard (round-7 code: a line the other tab never had is taken for removed) -> A36 fails', ' || !AX_SEEN.has(e.id)) return;', ') return;', chkA36],
+  ['M47 the cap\'s removals are not written to the gone list (the other tab removes and counts the same record again, review W2) -> A35 fails', 'AX_GONE.add(x.id); axGoneAdd([{id:x.id, m:x.m}]);', 'AX_GONE.add(x.id);', chkA35],
+  /* M49, M50 retired (round 9): they changed the round-8 AX_SEEN code, which is gone. M55-M57 put the old guessing back. */
   ['M53 the other tab\'s "tried" mark and lostNotes are not copied (review W2) -> A37 fails', 'if (e.tr && !x.tr && x.rec){', 'if (false){', chkA37],
-  ['M54 the "tried" mark is stored only after the answer (review S1) -> A38 fails', '      axQSave(); /* the mark is stored before the send', '      /* the mark is stored before the send', chkA38],
+  ['M54 the "tried" mark is stored only after the answer (review S1) -> A38 fails', '        e.tr = 1; axQSave(); /* stored before the send', '        e.tr = 1; /* stored before the send', chkA38],
+  ['M55 round-7 removal guess put back (old value vs new value, no guard) -> A40 fails', [[R7_FROM, R7_TO(false)]], null, chkA40],
+  ['M56 round-8 removal guess put back (with the AX_SEEN guard) -> A39 fails (three tabs)', [[R7_FROM, R7_TO(true)], [R8_BOOT, R8_BOOT_TO]], null, chkA39],
+  ['M57 round-8 removal guess put back (with the AX_SEEN guard) -> A40 fails (reload)', [[R7_FROM, R7_TO(true)], [R8_BOOT, R8_BOOT_TO]], null, chkA40],
+  ['M58 a sent line is not written to the gone list -> A41 fails', 'if (x) axGoneAdd([{id, m:x.m}]); ', '', chkA41],
+  ['M59 the gone list is overwritten (not read and merged first) -> A41 fails', 'all = new Map(axGoneStored().map(g=>[g.id, g]));', 'all = new Map();', chkA41],
+  ['M60 the queue is stored on every try, not only when the mark is new (review C3 reverted) -> A38 fails', '      if (!e.tr){ /* tried once', '      if (true){ /* tried once', chkA38],
   ['M48 another tab\'s count does not update the waiting carrier -> A35 fails', 'if (AX_Q!==null && axLostAttach(AX_Q, mode)) axQSave();', '', chkA35],
   ['M43 a refused "dropped" record never marked (no 10-minute warning) -> A33 fails', 'if (e.rec && e.rec.kind==="dropped" && !Number.isFinite(e.r0)) e.r0 = Date.now();', '', chkA33],
   ['M33 the cap may drop the line being sent (no AX_SENDING filter) -> A31 fails', 'const list = all.filter(e=>e.id!==AX_SENDING).length ? all.filter(e=>e.id!==AX_SENDING) : all;', 'const list = all;', chkA31],
@@ -1205,6 +1326,9 @@ const MUTS = [
     await chkA36(p, vn, ctx);
     await chkA37(p, vn, ctx);
     await chkA38(p, vn);
+    await chkA39(p, vn, ctx);
+    await chkA40(p, vn, ctx);
+    await chkA41(p, vn, ctx);
     await chkW9(p, vn);
     await chkA10(p, vn);
     await chkA11(p, vn, ctx);
@@ -1266,8 +1390,10 @@ const MUTS = [
   // ---------------- Mutation proofs (desktop): each check must FAIL on the changed page ----------------
   console.log('==== mutations (each check below must FAIL)');
   for (const [name, from, to, fn] of MUTS) {
-    if (!BASE.includes(from)) { check(`${name} (mutation text found in the built page)`, false, from.slice(0, 60)); continue; }
-    CUR_HTML = BASE.replace(from, to); /* a check that opens its own pages (bootPage) uses the changed page too */
+    const pairs = Array.isArray(from) ? from : [[from, to]];
+    const miss = pairs.find(([f]) => !BASE.includes(f));
+    if (miss) { check(`${name} (mutation text found in the built page)`, false, miss[0].slice(0, 60)); continue; }
+    CUR_HTML = pairs.reduce((h, [f, t]) => h.replace(f, t), BASE); /* a check that opens its own pages (bootPage) uses the changed page too */
     const { ctx, page: p } = await open(b, { width: 1280, height: 800 }, CUR_HTML);
     const n0 = results.length;
     const r = await fn(p, 'MUT', ctx);
