@@ -151,3 +151,19 @@ Open points for these parts:
   member docs (an old bad value in an untouched field would stay).
   In particular the import must check `roles`: the self-switch rule trusts the stored `roles`, so a bad stored
   `roles: ["owner"]` would let that person switch himself to owner.
+
+## App changes needed when the app moves to the server (from step S3, Dec 2026)
+The rules are ahead of the app. Until these are done, the real app's writes on these paths are refused.
+- Every status change (`04-job-detail/01-job-page-status-flow.js:257`, `:298` Undo, `:374`, `:419`;
+  `07-tasks-work-done/01-tasks-work-done.js:508`; `02-office-cancel.js:231`, `:335`, `:421`) and every pause
+  (`08-pause-resume.js:367-368`) and resume (`:414`) writes a `jobs/{jobId}/statusLog/{id}` entry in the same batch
+  and sets `statusLogId` on the job (owner decision: early steps allowed but logged).
+- No status step while the job is paused (the screen must not offer it).
+- Hand-over (`08-pause-resume.js:221`) and Forward (`:466`) set `paused.handAt` to now and change nothing else in the
+  pause; a Forward write carries only `technicianId`, `lastTechId`, `teamId`, `forwarded`, `paused`.
+- Job contact data is written to `contact/main` (name + address) and `contact/phone` (phones + access notes).
+- Unsent-work marks move from the job field `unsentOn` to `jobs/{jobId}/unsent/{uid__device}` (`08-pause-resume.js:87-155`,
+  `:523-530`; readers `03-dashboards.js:41`, `07-checklist-reminders-timeline-help.js:68-70`); `at` becomes a server
+  Timestamp; no own mark on a closed job (own delete only); "Mark as lost" deletes the doc and writes `unsentLostLast`.
+- Access log: `serverTimestamp()` for `at`, only the signed-in person's own queued lines, never `byId: null` (SR24).
+- Team screen (A5): role / active changes saved as their own write (see the notes above).
