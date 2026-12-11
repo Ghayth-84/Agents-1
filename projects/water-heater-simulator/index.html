@@ -593,7 +593,7 @@ let fitted=false,userCam=false; // refit on resize until the user orbits/zooms
 let camP0=null; // a tap fires start/end too: only a real orbit/pan/zoom (camera moved) stops the refit
 if(controls.addEventListener){controls.addEventListener('start',()=>{camP0=camera.position.clone();});
   controls.addEventListener('end',()=>{if(camP0&&camera.position.distanceTo(camP0)>1e-3)userCam=true;camP0=null;});}
-canvas.addEventListener('touchcancel',()=>{camP0=null;}); // r128 OrbitControls has no touchcancel: a cancelled touch must not block later refits
+canvas.addEventListener('touchcancel',()=>{if(camP0&&camera.position.distanceTo(camP0)>1e-3)userCam=true;camP0=null;}); // r128 OrbitControls has no touchcancel: a cancelled touch must not block later refits
 const FIT_Y0=0,FIT_Y1=7.1,FIT_W=3.4; // heater bounds: floor → vent top, width
 let chipsB=0; // largest bottom edge (px) of the #chips row since the last window resize: only grows, so chip text changes can't make the view jump back and forth
 let lastW=0,lastH=0;const hint=document.getElementById('hint');
