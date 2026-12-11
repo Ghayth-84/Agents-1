@@ -16,7 +16,13 @@ html,body{margin:0;height:100%;overflow:hidden;background:#141b24;color:#e8edf3;
 .chip b{color:#fff}
 .chip{font-variant-numeric:tabular-nums}.chip.cw{min-width:7.4em}.chip.cb{min-width:8.6em}.chip.cp{min-width:6.4em}
 .chip.ok b{color:#5fd38a}.chip.bad b{color:#ff6b6b}.chip.warn b{color:#ffc24b}
-#panel{position:fixed;left:0;right:0;bottom:0;max-height:46vh;overflow-y:auto;background:rgba(16,22,30,.97);border-top:2px solid #e8792b;border-radius:14px 14px 0 0;padding:12px 14px 18px;z-index:5;font-size:14.5px;line-height:1.45}
+#sheet{position:fixed;left:0;right:0;bottom:0;max-height:46vh;display:flex;flex-direction:column;background:rgba(16,22,30,.97);border-top:2px solid #e8792b;border-radius:14px 14px 0 0;z-index:5;overflow:hidden}
+#panel{flex:1 1 auto;min-height:0;overflow-y:auto;padding:12px 14px 18px;font-size:14.5px;line-height:1.45}
+/* Operate message bar: pinned above the scrolling panel, fixed height = 3 lines (never grows; a longer message scrolls inside the bar, a gold line at the bottom edge shows there is more) */
+#msgbar{flex:none;height:calc(3.9em + 9px);overflow-y:auto;padding:4px 14px;border-bottom:1px solid #2c3746;font-size:12px;line-height:1.3;color:#ffc24b;
+ background:linear-gradient(rgba(13,18,24,0),#0d1218 70%) 0 100%/100% 14px no-repeat local,radial-gradient(farthest-side at 50% 100%,rgba(255,194,75,.6),rgba(255,194,75,0)) 0 100%/100% 6px no-repeat,#0d1218}
+#msgbar[hidden]{display:none}#msgbar:empty::before{content:"Messages show here.";color:#5d6e82}
+.nw{white-space:nowrap} /* inside Arabic text: <bdi dir="ltr" class="nw"> keeps a page number like 18-21 in order and on one line */
 #panel h2{margin:0 0 6px;font-size:17px;color:#ffb27a}
 #panel h3{margin:12px 0 4px;font-size:15px;color:#9fd0ff}
 .ar{direction:rtl;text-align:right;background:#1f2a37;border-radius:8px;padding:6px 9px;margin:8px 0;font-size:15px;color:#ffe3a6}
@@ -54,7 +60,7 @@ ul{margin:4px 0;padding-left:20px}
 </div>
 <div id="chips"></div>
 <div id="hint">Drag = rotate · pinch = zoom · tap a part</div>
-<div id="panel"></div>
+<div id="sheet"><div id="msgbar" role="status" aria-live="polite" hidden></div><div id="panel"></div></div>
 <div id="err">3-D could not load on this device. Try reopening the page.</div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -69,7 +75,7 @@ if(!window.THREE){document.getElementById('err').style.display='block';return;}
 const PARTS={
  tank:{n:"Steel tank (glass-lined)",ar:"التانكي حديد ومبطّن زجاج من جوة حتى ما يزنجر. هو نفسه المبادل الحراري.",
   t:"Welded pressure vessel rated for a working pressure of 150 psi (1035 kPa). The inner wall is often 'glass-lined' (enamel) against corrosion. The tank IS the heat exchanger: the base above the burner is the primary surface, the centre flue walls are the secondary surface. Minerals drop out of hot water and settle on the bottom, insulating it.",r:"Module 18, p.18-8"},
- jacket:{n:"Jacket & insulation",ar:"التانكي ملفوف بعازل وفوكه غلاف صفيح. السخانات العادية كفاءتها بس 60–75%: شعلة جوية، بايلوت شغّال دايماً، وحرارة تضيع لما الهوا الحار يصعد بالفنت والشعلة طافية.",
+ jacket:{n:"Jacket & insulation",ar:"التانكي ملفوف بعازل وفوكه غلاف صفيح. السخانات العادية كفاءتها بس <span class=\"nw\">60–75%</span>: شعلة جوية، بايلوت شغّال دايماً، وحرارة تضيع لما الهوا الحار يصعد بالفنت والشعلة طافية.",
   t:"The steel tank is wrapped in insulation covered by a sheet-metal casing. Conventional vent heaters are usually only 60–75% efficient: atmospheric burner, constant pilot, and off-cycle losses as warm air keeps rising up the vent.",r:"p.18-8, 18-9"},
  flue:{n:"Centre flue",ar:"البوري اللي بنص التانكي، منه يطلع الدخان لفوك ويسخّن الماي من الجوانب.",
   t:"Flue gases rise vertically through the centre flue inside the water. Flue gas leaving a conventional heater is 400–700°F (205–370°C) depending on heat-exchanger condition and water temperature.",r:"p.18-7, 18-9"},
@@ -117,7 +123,7 @@ const CODE_HTML=`
 <li>A room with only a toilet and sink is not a "bathroom" by definition.</li></ul>
 <h3>Cl. 7.27.2 – Relief valve discharge</h3>
 <ul><li>Pipe at least the size of the device outlet.</li><li>Terminates no more than 12" (300 mm) from the floor (p.18-14; review Q66 also asks for the <i>maximum</i> height).</li></ul>
-<div class="warnbox">Note: book p.18-91 prints 'not less than 12" (300 mm) above the floor' — this contradicts p.18-14 (no more than 12"), and review Q66 asks for the <i>maximum</i> height. Ask your instructor.<div class="ar">ملاحظة: صفحة 18-91 مكتوب بيها "مو أقل من 12 إنچ فوق الگاع"، وهذا عكس صفحة 18-14 (مو أكثر من 12 إنچ)، وسؤال المراجعة 66 يسأل عن الحد الأعلى. اسأل المدرّس.</div></div>
+<div class="warnbox">Note: book p.18-91 prints 'not less than 12" (300 mm) above the floor' — this contradicts p.18-14 (no more than 12"), and review Q66 asks for the <i>maximum</i> height. Ask your instructor.<div class="ar">ملاحظة: صفحة&nbsp;<bdi dir="ltr" class="nw">18-91</bdi> مكتوب بيها "مو أقل من 12 إنچ فوق الگاع"، وهذا عكس صفحة&nbsp;<bdi dir="ltr" class="nw">18-14</bdi> (مو أكثر من 12 إنچ)، وسؤال المراجعة 66 يسأل عن الحد الأعلى. اسأل المدرّس.</div></div>
 <h3>Other discharge pipe rules</h3>
 <ul><li>Plumbing Code + Boiler and Pressure Vessels Regulations: not piped direct to a drain — end it close to a drain, outlet visible so a discharge can be seen (p.18-91).</li><li>Boiler and Pressure Vessels Regulation: no threads on the discharge end, so nobody caps it (p.18-91).</li><li>No valves on the discharge pipe (p.18-14).</li></ul>
 <h3>Cl. 7.27.4 – Clearance (if not on rating plate)</h3>
@@ -430,7 +436,7 @@ function seqHTML(){
     if(i<4){c=st[i]?'done':(i===now?'now':'');}
     else if(i===4||i===5){c=S.burner?'now':'';}
     else{c=(!S.burner&&st[3]&&S.pilot&&safetyHeld())?'now':'';}
-    return `<li class="${c}"><span class="g"><span>${t}</span><span class="bh" aria-hidden="true">${t}</span></span></li>`}).join('')+'</ol>';
+    /* tests: read li.innerText — textContent also contains the hidden bold copy (text twice) */ return `<li class="${c}"><span class="g"><span>${t}</span><span class="bh" aria-hidden="true">${t}</span></span></li>`}).join('')+'</ol>';
 }
 function learnHTML(){
   if(!sel)return `<h2>Conventional vent water heater</h2>
@@ -445,39 +451,42 @@ function learnHTML(){
 function operateHTML(){
   return `<h2>Operate it</h2>
   <div id="purge" style="display:${S.pilot?'none':''};text-align:center;background:#0d1218;border-radius:8px;padding:8px;margin:6px 0"><div style="font-size:12px;color:#8a9bb0">5-minute wait before lighting</div><div id="pclock" style="font-size:44px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.1">5:00</div>
-   <div id="pwait" style="font-size:12.5px;color:#ffc24b;visibility:hidden">Clock held at 5:00 — turn the knob to OFF.</div>
+   <div id="pwait" style="font-size:12.5px;color:#ffc24b;display:${S.purge>0&&!valveOff()?'':'none'}">Clock held at 5:00 — turn the knob to OFF.</div>
    <div class="ref">In real life: wait 5 full minutes with the gas valve OFF (G2 p.18-17).</div><div class="ar">بالحقيقة لازم تنتظر 5 دقايق كاملة والصمام مسكّر.</div></div>
   <h3>Sequence of operation (live)</h3>${seqHTML()}
   <div class="sw">Appliance gas shut-off <button class="btn ${S.gas?'g':'r'}" id="gas">${S.gas?'OPEN':'CLOSED'}</button></div>
   <div class="sw" style="flex-wrap:wrap;gap:6px">Gas valve dial <span class="row" style="margin:0">${DIALK.map(k=>`<button class="btn ${dialCls(k)}" data-k="${k}">${k}</button>`).join('')}</span></div>
   <button class="btn p" id="light" style="width:100%;padding:13px">HOLD: depress knob + piezo spark</button>
-  <div class="ref" id="lmsg" style="color:#ffc24b;display:${S.msg?'':'none'}">${S.msg}</div>
   <div style="height:8px;background:#232d3a;border-radius:4px;margin:6px 0"><div id="tcbar" style="height:8px;width:${S.tc*100}%;background:${S.tc>.6?'#5fd38a':'#ffc24b'};border-radius:4px"></div></div>
   <div class="ref" id="tctext">${tcText()}</div>
-  <div class="sw">Temperature setting (fine position, such as Vacation, Low or Hot) <b id="setv">${setTxt()}</b></div><input type="range" min="100" max="160" step="5" value="${S.set}" id="set" aria-label="Temperature setting"${S.knob==='ON'?'':' disabled aria-disabled="true"'}>
-  <div class="ref">Dial based on the Honeywell control in the book (p.18-21: OFF · PILOT · VAC · LOW · HOT · A · B · C · VERY HOT). This simulator uses only the VAC mark (VACATION button), LOW and HOT. The °F numbers (VAC 100 / LOW 120 / HOT 160) are simulation values, not from the book.</div><div class="ar">القرص مأخوذ من صمام Honeywell بالكتاب (ص 18-21: OFF · PILOT · VAC · LOW · HOT · A · B · C · VERY HOT). هذا المحاكي يستعمل بس علامة VAC (زر VACATION) و LOW و HOT. أرقام الفهرنهايت (VAC = 100، LOW = 120، HOT = 160) أرقام محاكاة، مو من الكتاب.</div>
+  <div class="sw" style="flex-wrap:wrap;gap:4px 12px"><span style="flex:1 1 14em">Temperature setting (fine position, such as Vacation, Low or Hot)</span><b id="setv" style="flex:1 1 auto;text-align:right">${setTxt()}</b></div><input type="range" min="100" max="160" step="5" value="${S.set}" id="set" aria-label="Temperature setting"${S.knob==='ON'?'':' disabled aria-disabled="true"'}>
+  <div class="ref">Dial based on the Honeywell control in the book (p.18-21: OFF · PILOT · VAC · LOW · HOT · A · B · C · VERY HOT). This simulator uses only the VAC mark (VACATION button), LOW and HOT. The °F numbers (VAC 100 / LOW 120 / HOT 160) are simulation values, not from the book.</div><div class="ar">القرص مأخوذ من صمام Honeywell بالكتاب (ص&nbsp;<bdi dir="ltr" class="nw">18-21</bdi>: <bdi dir="ltr">OFF&nbsp;· PILOT&nbsp;· VAC&nbsp;· LOW&nbsp;· HOT&nbsp;· A&nbsp;· B&nbsp;· C&nbsp;· VERY HOT</bdi>). هذا المحاكي يستعمل بس علامة VAC (زر VACATION) و LOW و HOT. أرقام الفهرنهايت (<bdi dir="ltr" class="nw">VAC = 100، LOW = 120، HOT = 160</bdi>) أرقام محاكاة، مو من الكتاب.</div>
   <div class="sw">Hot water tap <button class="btn ${S.tap?'g':''}" id="tap">${S.tap?'RUNNING':'CLOSED'}</button></div>
   <div class="sw">Cold inlet shut-off <button class="btn ${S.inlet?'g':'r'}" id="inlet">${S.inlet?'OPEN':'CLOSED'}</button></div>
   <div class="sw">Fault: thermostat stuck (won't shut off) <button class="btn ${S.f.stuck?'r':''}" id="stuck">${S.f.stuck?'ON':'OFF'}</button></div>
-  <div class="sw">Time speed <span class="row" style="margin:0">${[1,20,60,240].map(v=>`<button class="btn ${S.speed===v?'p':''}" data-s="${v}">×${v}</button>`).join('')}</span></div>
+  <div class="sw" style="flex-wrap:wrap;gap:6px">Time speed <span class="row" style="margin:0">${[1,20,60,240].map(v=>`<button class="btn ${S.speed===v?'p':''}" data-s="${v}">×${v}</button>`).join('')}</span></div>
   <div class="row"><button class="btn" id="cold">New install (cold tank, all off)</button><button class="btn" id="norm">Reset to normal</button></div>
   <div class="ar">جرّب: افتح الحنفية الحارة وشوف الثيرموستات شلون يشغّل الشعلة لما ينزل 20 درجة عن الضبط.</div>
   <div class="ref">Lighting rules & sequence: G2 p.18-17, 18-19, 18-20. Simulated: 40 gal, 40,000 Btuh, cold water 50°F, no mixing valve.</div>`;
 }
 const tcText=()=>'Thermocouple heat '+(S.tc>.6?'— enough to hold safety valve':'— keep holding');
-function revealMsg(){ // if #lmsg is below the panel's visible edge, scroll just enough to show it, never past the dial row
-  const lm=panel.querySelector('#lmsg'),dk=panel.querySelector('[data-k]');if(!lm||!dk||!S.msg)return;
-  const pr=panel.getBoundingClientRect(),lr=lm.getBoundingClientRect(),dr=dk.closest('.sw').getBoundingClientRect();
-  if(lr.bottom>pr.bottom)panel.scrollTop+=Math.max(0,Math.min(lr.bottom-pr.bottom+6,dr.top-pr.top));}
-let pressing=false,revealOnUp=false,pressPid=null,pressKey=false; // pressing = finger/key down on HOLD: no scrolling then (revealMsg waits for pressEnd), so HOLD does not move
-function syncMsg(){const m=panel.querySelector('#lmsg');if(m&&m.textContent!==S.msg){m.textContent=S.msg;m.style.display=S.msg?'':'none';}} // Operate messages live ONLY in #lmsg (below HOLD): nothing above the controls changes size
+let pressing=false,pressPid=null,pressKey=false; // pressing = finger/key down on HOLD: the clock box does not change size then, so HOLD does not move
+const bar=document.getElementById('msgbar');
+function syncMsg(){if(bar.textContent!==S.msg){bar.textContent=S.msg;bar.scrollTop=0;}} // Operate messages show ONLY in the fixed bar above the panel (always on screen, fixed height): nothing in the panel changes size
 function setMsg(m){S.msg=m;syncMsg();}
 function pressEnd(e){if(!pressing)return;if(e&&e.pointerId!=null&&(pressKey||e.pointerId!==pressPid))return; // other fingers/pointers, or any pointer during a keyboard press, do not end it; no event = always end
-  pressing=false;pressPid=null;pressKey=false;if(revealOnUp){revealOnUp=false;revealMsg();}} // after the finger is up: scroll to #lmsg if needed
+  pressing=false;pressPid=null;pressKey=false;}
 function liveOperate(){ // refreshed every frame from the loop (no rebuild of the hold button)
   const pb=panel.querySelector('#purge');if(!pb)return;
-  pb.style.visibility=S.pilot?'hidden':''; // visibility only, never display: changing the box size here (timer/step(), e.g. an ECO trip) would move the dial and HOLD; it only collapses/expands on render() after a tap
-  const pw=panel.querySelector('#pwait');if(pw)pw.style.visibility=S.purge>0&&!valveOff()?'':'hidden'; // clock held at 5:00 (e.g. ECO trip with the knob at ON): say why; space is always reserved
+  const pw=panel.querySelector('#pwait'),held=S.purge>0&&!valveOff(); // clock held at 5:00 (e.g. ECO trip with the knob at ON): say why
+  pb.style.visibility=S.pilot?'hidden':'';if(pw)pw.style.visibility=held?'':'hidden';
+  const whole=()=>{pb.style.minHeight='';if(pb.style.display!=='none')pb.style.minHeight=Math.ceil(pb.getBoundingClientRect().height)+'px';}; // whole-pixel box height, so the scroll correction below is exact (scrollTop is whole pixels)
+  if(!pb.style.minHeight&&pb.style.display!=='none')whole();
+  if(!pressing&&!S.holding){const bd=S.pilot?'none':'',wd=held?'':'none'; // box / "held" line change size only while no finger or key is on HOLD
+    if(pb.style.display!==bd||(pw&&pw.style.display!==wd)){
+      const L=panel.querySelector('#light'),h2=panel.querySelector('h2'),y0=L?L.getBoundingClientRect().top:0,above=h2&&h2.getBoundingClientRect().bottom<=panel.getBoundingClientRect().top;
+      pb.style.display=bd;if(pw)pw.style.display=wd;whole();
+      if(L&&above)panel.scrollTop+=L.getBoundingClientRect().top-y0;}} // box start is scrolled out of view above: scroll by the size change so the dial and HOLD stay still on screen
   const sec=Math.ceil(S.purge/PURGE*300),txt=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
   const pc=panel.querySelector('#pclock');if(pc.textContent!==txt){pc.textContent=txt;pc.style.color=sec>0?'#ffc24b':'#5fd38a';}
   const L=panel.querySelector('#light');if(L)L.style.opacity=S.purge>0?'.45':'';
@@ -528,6 +537,7 @@ function render(){
   else if(mode==='operate')panel.innerHTML=operateHTML();
   else if(mode==='diagnose')panel.innerHTML=diagnoseHTML();
   else panel.innerHTML=CODE_HTML;
+  bar.hidden=mode!=='operate';syncMsg();
   wire();if(mode==='operate')liveOperate();
   if(mode!==shownMode){shownMode=mode;panel.scrollTop=0;}
 }
@@ -553,29 +563,29 @@ function wire(){
   if(q('#back'))q('#back').onclick=()=>selectPart(null);
   if(q('#tour'))q('#tour').onclick=()=>{const k=Object.keys(PARTS);selectPart(k[(k.indexOf(sel)+1)%k.length]);};
   if(q('#cut'))q('#cut').onclick=()=>{cutOn=!cutOn;clipMats.forEach(m=>{m.clippingPlanes=cutOn?clips:[];m.needsUpdate=true;});render();};
-  if(q('#gas'))q('#gas').onclick=()=>{S.gas=!S.gas;if(!S.gas&&S.pilot){S.pilot=false;startPurge();S.msg=valveOff()?PILOT_OUT:'Pilot out — gas to the pilot was shut off. '+purgeWaitMsg();}render();revealMsg();};
+  if(q('#gas'))q('#gas').onclick=()=>{S.gas=!S.gas;if(!S.gas&&S.pilot){S.pilot=false;startPurge();S.msg=valveOff()?PILOT_OUT:'Pilot out — gas to the pilot was shut off. '+purgeWaitMsg();}render();};
   qa('[data-k]').forEach(b=>b.onclick=()=>{const k=b.dataset.k,nk=(k in DIAL)?'ON':k; // VACATION/LOW/HOT = internal 'ON' + setpoint
     if(nk==='OFF'&&S.pilot){startPurge();S.pilot=false;S.msg=PILOT_OUT;} // pilot out → full 5 min
-    else if(nk!=='OFF'&&S.purge>0){S.msg=purgeWaitMsg(S.knob==='OFF');S.purge=PURGE;} // RESTARTED only when THIS tap moves the knob from OFF, else neutral text; knob left OFF during the wait → restart from 5:00 (same rule as purgeTick); message shows in #lmsg next to the dial
+    else if(nk!=='OFF'&&S.purge>0){S.msg=purgeWaitMsg(S.knob==='OFF');S.purge=PURGE;} // RESTARTED only when THIS tap moves the knob from OFF, else neutral text; knob left OFF during the wait → restart from 5:00 (same rule as purgeTick); message shows in the message bar
     else if(nk==='ON'&&!S.pilot)S.msg='Dial is at a temperature setting ('+DIALN[k]+') but the pilot is out — no gas will flow to the burner.';else S.msg='';
     if(k in DIAL)S.set=DIAL[k];
-    S.knob=nk;render();revealMsg();});
+    S.knob=nk;render();});
   const L=q('#light');
   if(L){const down=e=>{e.preventDefault();if(S.holding)return;pressing=true;
       pressKey=e.pointerId==null;pressPid=pressKey?null:e.pointerId;if(!pressKey){try{L.setPointerCapture(e.pointerId);}catch(_){}} // capture for EVERY press (also refused ones): the up comes back here even outside the iframe
-      if(S.purge>0){setMsg(valveOff()?'Not yet — the full 5 minutes are not up.':purgeWaitMsg());revealOnUp=true;return;} // no scroll during the press: revealMsg() runs on release (pressEnd)
-      if(!S.gas){setMsg('Open the appliance gas shut-off first.');revealOnUp=true;return;}
-      if(S.knob!=='PILOT'){setMsg('Turn the knob to PILOT first, then depress it.');revealOnUp=true;return;}
+      if(S.purge>0){setMsg(valveOff()?'Not yet — the full 5 minutes are not up.':purgeWaitMsg());return;}
+      if(!S.gas){setMsg('Open the appliance gas shut-off first.');return;}
+      if(S.knob!=='PILOT'){setMsg('Turn the knob to PILOT first, then depress it.');return;}
       holdKey=pressKey;holdPid=pressPid;
       S.holding=true;setMsg('Holding knob down… keep holding until thermocouple is hot.');};
     L.addEventListener('pointerdown',down);L.addEventListener('lostpointercapture',release);L.addEventListener('lostpointercapture',pressEnd);L.oncontextmenu=e=>e.preventDefault();
     L.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();if(!e.repeat)down(e);}});}
   if(q('#set'))q('#set').oninput=e=>{S.set=+e.target.value;q('#setv').textContent=setTxt();qa('[data-k]').forEach(b=>{b.className='btn '+dialCls(b.dataset.k);});}; // no render(): it would rebuild the slider mid-drag
-  if(q('#stuck'))q('#stuck').onclick=()=>{S.f.stuck=!S.f.stuck;setMsg(S.f.stuck?'Thermostat stuck calling: burner will not shut off. Watch the ECO trip at 195°F (before the T&P opens at 210°F). Speed up time.':'');render();revealMsg();};
+  if(q('#stuck'))q('#stuck').onclick=()=>{S.f.stuck=!S.f.stuck;setMsg(S.f.stuck?'Thermostat stuck calling: burner will not shut off. Watch the ECO trip at 195°F (before the T&P opens at 210°F). Speed up time.':'');render();};
   if(q('#tap'))q('#tap').onclick=()=>{S.tap=!S.tap;render();};
   if(q('#inlet'))q('#inlet').onclick=()=>{S.inlet=!S.inlet;render();};
   qa('[data-s]').forEach(b=>b.onclick=()=>{S.speed=+b.dataset.s;render();});
-  if(q('#cold'))q('#cold').onclick=()=>{coldStart();S.msg='New install: tank full of cold water. Open the gas shut-off but leave the knob OFF while the 5-minute clock counts down. Then turn the knob to PILOT and light.';render();panel.scrollTop=0;revealMsg();};
+  if(q('#cold'))q('#cold').onclick=()=>{coldStart();S.msg='New install: tank full of cold water. Open the gas shut-off but leave the knob OFF while the 5-minute clock counts down. Then turn the knob to PILOT and light.';render();panel.scrollTop=0;};
   if(q('#norm'))q('#norm').onclick=()=>{resetNormal();render();panel.scrollTop=0;};
   if(q('#new'))q('#new').onclick=startScenario;
   if(q('#quit'))q('#quit').onclick=()=>{endScenario();render();};
