@@ -17,6 +17,7 @@
 | `code-reviewer` | Finds bugs, security and quality problems, with `file:line` and a failure scenario | No |
 | `code-fixer` | Fixes findings from a review report, smallest change, runs checks | Yes (never commits) |
 | `tester` | Tests pages/apps in a real headless browser (phone + desktop) | No |
+| `g2-fact-checker` | Checks every technical fact against the G2 book (Drive + `projects/*/book/` fact sheets), with page numbers | No |
 
 The agents cannot talk to each other. The main session carries each report to the next agent **in full**.
 
@@ -33,4 +34,6 @@ The agents cannot talk to each other. The main session carries each report to th
 
 ## Projects
 - `projects/water-heater-simulator/` — 3-D G2 Module 18 water-heater trainer (single HTML file, Three.js r128). It is a copy of a claude.ai artifact; changes here do not change the live page until it is republished with the owner's OK.
+- Book fact sheets with page numbers: `projects/water-heater-simulator/book/`. Learning content must come from these (or the Drive PDFs), never from general knowledge. The code book (CSA B149.1) is NOT on the Drive yet, so do not add code clauses.
+- Test on high-DPI phone profiles (e.g. Playwright `devices['iPhone 13']`), not only deviceScaleFactor 1: a canvas sizing bug was missed that way.
 - In this cloud environment the CDNs are blocked: browser tests serve local copies of three@0.128.0 (`npm pack`) through Playwright `page.route`.
