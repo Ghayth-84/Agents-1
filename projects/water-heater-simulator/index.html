@@ -14,7 +14,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#141b24;color:#e8edf3;
 #chips{position:fixed;top:52px;left:6px;right:6px;display:flex;flex-wrap:wrap;gap:4px;z-index:4;pointer-events:none}
 .chip{background:rgba(20,27,36,.85);border:1px solid #2c3746;border-radius:14px;padding:3px 9px;font-size:12px}
 .chip b{color:#fff}
-.chip{font-variant-numeric:tabular-nums}.chip.cw{min-width:7.4em}.chip.cb{min-width:8.6em}.chip.cp{min-width:5.6em}
+.chip{font-variant-numeric:tabular-nums}.chip.cw{min-width:7.4em}.chip.cb{min-width:8.6em}.chip.cp{min-width:6.4em}
 .chip.ok b{color:#5fd38a}.chip.bad b{color:#ff6b6b}.chip.warn b{color:#ffc24b}
 #panel{position:fixed;left:0;right:0;bottom:0;max-height:46vh;overflow-y:auto;background:rgba(16,22,30,.97);border-top:2px solid #e8792b;border-radius:14px 14px 0 0;padding:12px 14px 18px;z-index:5;font-size:14.5px;line-height:1.45}
 #panel h2{margin:0 0 6px;font-size:17px;color:#ffb27a}
@@ -550,6 +550,7 @@ function wire(){
   if(q('#new'))q('#new').onclick=startScenario;
   if(q('#quit'))q('#quit').onclick=()=>{endScenario();render();};
   qa('[data-t]').forEach(b=>b.onclick=()=>{const k=b.dataset.t;if(D.log.find(x=>x[0]===k))return;
+    if((k==='smoke'||k==='listen')&&(S.f.spill||S.f.sed)){S.T[0]=Math.min(S.T[0],115);S.T[1]=Math.min(S.T[1],115);} // these tests need the burner firing: make the thermostat call for heat
     D.log.push([k,(D.active.r[k])||DEF[k]]);render();const lg=panel.querySelector('.log');if(lg)lg.lastElementChild.scrollIntoView({block:'center'});});
   qa('[data-d]').forEach(b=>b.onclick=()=>{D.pick=+b.dataset.d;render();});
   if(q('#submit'))q('#submit').onclick=()=>{D.done=true;D.count++;
@@ -592,6 +593,7 @@ let fitted=false,userCam=false; // refit on resize until the user orbits/zooms
 let camP0=null; // a tap fires start/end too: only a real orbit/pan/zoom (camera moved) stops the refit
 if(controls.addEventListener){controls.addEventListener('start',()=>{camP0=camera.position.clone();});
   controls.addEventListener('end',()=>{if(camP0&&camera.position.distanceTo(camP0)>1e-3)userCam=true;camP0=null;});}
+canvas.addEventListener('touchcancel',()=>{camP0=null;}); // r128 OrbitControls has no touchcancel: a cancelled touch must not block later refits
 const FIT_Y0=0,FIT_Y1=7.1,FIT_W=3.4; // heater bounds: floor → vent top, width
 let chipsB=0; // largest bottom edge (px) of the #chips row since the last window resize: only grows, so chip text changes can't make the view jump back and forth
 let lastW=0,lastH=0;const hint=document.getElementById('hint');
