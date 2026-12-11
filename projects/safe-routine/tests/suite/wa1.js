@@ -14,7 +14,10 @@
 // full -> first-made line dropped with a record; A23 storage-event merge; A24 live->preview fall-back; A25 Undo toast kept.
 // Round 4: A20 export ids end in 8 a-z0-9; A22 clock back + drop-record cap; A23 no save when nothing new; A25 Undo + 3 errors;
 // A26 auth / HTTP 503 never dropped; A27 next-try clamp; A24 as a function; A28 seed throws -> access log still starts.
-// M1-M23: mutation proofs — the built page is changed by string replacement and the matching check must FAIL.
+// Round 5: A10 a refused "dropped" record is never dropped; A26 split (each temporary pattern alone); A29 unrelated numbers /
+// plain "unavailable" / code "unknown" are dropped after 5; A30 "dropped" records never dropped (any kind, 30 s spacing);
+// A31 the cap never takes the line being sent; A32 live merge skips preview lines.
+// M1-M34: mutation proofs — the built page is changed by string replacement and the matching check must FAIL.
 // Phone (390x844) + desktop (1280x800).
 const fs = require('fs');
 const { chromium } = require('playwright');
@@ -222,7 +225,8 @@ const refuse = (p, test) => safe(p, src => { window.__origDoc = window.__origDoc
   db.doc = path => { const r = window.__origDoc(path); const m = /^accesslog\/(.+)$/.exec(String(path)); if (m && t(m[1])) { r.get = async () => { const e = new Error('Missing or insufficient permissions.'); e.code = 'permission-denied'; throw e; }; } return r; }; }, test);
 const unrefuse = p => safe(p, () => { if (window.__origDoc) db.doc = window.__origDoc; window.__origDoc = null; });
 // A10 (review W2 + owner decision): a refused line never blocks the lines behind it; after 5 refusals it is dropped and a
-// "dropped" record (ids only) is written; a refused "dropped" record is dropped after 5 with no further record; time-outs never count.
+// "dropped" record (ids only) is written; a refused "dropped" record is never dropped (owner, round 5): not counted, no further
+// record, sent once the server accepts it; time-outs never count.
 async function chkA10(p, vn) {
   await as(p, 'u_owner'); await clearQ(p);
   const day = (await today(p)).replace(/-/g, ''), idOf = j => `ax_${day}_u_owner_job_${j}`;
@@ -247,17 +251,18 @@ async function chkA10(p, vn) {
   const r = after5.rec;
   const okDrop = t4 === 4 && !after5.inQ && !after5.onServer && !!r && r.kind === 'dropped' && r.lineId === bad && r.what === 'job' && r.byId === 'u_owner' && typeof r.lineAt === 'string' && r.lineDay === (await today(p))
     && r.customerId === null && r.jobId === null && r.teamId === null && r.by === null && Object.values(r).every(v => v === null || typeof v !== 'object');
-  // A refused "dropped" record: dropped after 5 with no further record.
+  // A refused "dropped" record (owner, round 5): never counted or dropped, no further record; sent once the server accepts it.
   const bad2 = idOf(cs[3]), drop2 = 'ax_drop_u_owner_' + bad2.slice(3);
   await refuse(p, `id === ${JSON.stringify(bad2)} || id.startsWith('ax_drop_')`);
   await openHeld([cs[3]]);
   await flushLate(p, 12);
   const loop = await safe(p, async ([bad2, drop2]) => { const on = (await db.collection('accesslog').get()).docs.map(d => d.id);
-    return { q: axQ().map(x => x.id).filter(id => id === bad2 || id.startsWith('ax_drop_')), on: on.filter(id => id === bad2 || id === drop2 || (id.startsWith('ax_drop_') && id.slice(8).includes('drop_'))) }; }, [bad2, drop2]);
-  await unrefuse(p);
-  const okLoop = loop.q.length === 0 && loop.on.length === 0;
+    return { q: axQ().map(x => x.id).filter(id => id === bad2 || id.startsWith('ax_drop_')), t: (axQ().find(x => x.id === drop2) || {}).t || 0, on: on.filter(id => id === bad2 || id === drop2 || (id.startsWith('ax_drop_') && id.slice(8).includes('drop_'))) }; }, [bad2, drop2]);
+  await unrefuse(p); await flushLate(p, 1);
+  const sent2 = await safe(p, async drop2 => ({ on: (await db.collection('accesslog').get()).docs.some(x => x.id === drop2), inQ: axQ().some(x => x.id.startsWith('ax_drop_')) }), drop2);
+  const okLoop = loop.q.length === 1 && loop.q[0] === drop2 && loop.t === 0 && loop.on.length === 0 && sent2.on === true && sent2.inQ === false;
   const ok = okPass && okDrop && okLoop;
-  check(`${vn} A10 a refused line never blocks the others (same pass: the 2 good lines behind it are sent, it has 1 try); after 5 refusals it is dropped and a "dropped" record (ids only: lineId, kind, byId, day, time) is written; a refused "dropped" record is dropped after 5 with no further record`, ok, { q0, pass1, t4, after5, loop });
+  check(`${vn} A10 a refused line never blocks the others (same pass: the 2 good lines behind it are sent, it has 1 try); after 5 refusals it is dropped and a "dropped" record (ids only: lineId, kind, byId, day, time) is written; a refused "dropped" record is never dropped (12 tries: still queued, not counted, no further record) and is sent once the server accepts it`, ok, { q0, pass1, t4, after5, loop, sent2 });
   return ok;
 }
 // A11 (review W3): localStorage refuses every write: lines are still kept (in memory) and sent; offline lines wait in memory; the
@@ -539,24 +544,108 @@ async function chkA25(p, vn) {
   check(`${vn} A25 an Undo toast stays when 2 success toasts and then the notice follow (3 toasts at most), and when 3 different errors follow`, ok, r);
   return ok;
 }
-// A26 (round 4): failures with a KNOWN temporary reason are never counted or dropped: an expired sign-in (code
-// "unauthenticated") and a temporary server answer named only in the message ("HTTP 503 Service Unavailable").
+// db.doc stub (round 5): get() of each listed access-log id fails with its own error [message, code or null]; tries are counted
+// in window.__tries.
+const failMap = (p, map) => safe(p, map => { window.__origDoc = window.__origDoc || db.doc.bind(db); window.__tries = {};
+  db.doc = path => { const r = window.__origDoc(path); const m = /^accesslog\/(.+)$/.exec(String(path));
+    if (m && map[m[1]]) r.get = async () => { window.__tries[m[1]] = (window.__tries[m[1]] || 0) + 1; const e = new Error(map[m[1]][0]); if (map[m[1]][1]) e.code = map[m[1]][1]; throw e; };
+    return r; }; }, map);
+// Queues one test line per message (no flush runs meanwhile); returns the ids in the same order.
+const queueLines = (p, tag, n) => safe(p, ([tag, n]) => { AX_RUN = true; const ids = [];
+  for (let i = 0; i < n; i++) { const id = `ax_20990105_${S.userId}_customer_${tag}${i}`; ids.push(id);
+    axQAdd(id, { at: new Date().toISOString(), day: '2099-01-05', byId: S.userId, by: 'Test', role: S.role, kind: 'customer', view: 'full', customerId: 'c' + i, jobId: null, projectId: null, teamId: null, what: null, n: null, v: 1 }); }
+  AX_RUN = false; return ids; }, [tag, n]);
+// A26 (round 4; split in round 5): failures with a KNOWN temporary reason are never counted or dropped: an expired sign-in
+// (code "unauthenticated") and each temporary server answer named only in the message, each pattern on its own line.
+const A26_TEMP = [['The sign-in has expired.', 'unauthenticated'], ['HTTP 503', null], ['HTTP/1.1 500 (test)', null], ['Request failed, status: 502', null],
+  ['code=429', null], ['Service Unavailable', null], ['Too Many Requests', null], ['UNAVAILABLE', null], ['RESOURCE_EXHAUSTED: quota (test)', null],
+  ['DEADLINE_EXCEEDED', null], ['resource-exhausted', null], ['deadline-exceeded', null]];
 async function chkA26(p, vn) {
   await as(p, 'u_acct'); await clearQ(p);
-  const day = (await today(p)).replace(/-/g, '');
-  const js = await safe(p, day => S.jobs.filter(j => jobInScope(j)).map(j => j.id).filter(id => !AX_DONE.has(`ax_${day}_u_acct_job_${id}`)).slice(0, 2), day);
-  const ids = js.map(j => `ax_${day}_u_acct_job_${j}`), res = {};
-  for (const [i, kind] of [[0, 'auth'], [1, '503']]) {
-    await failIds(p, [ids[i]], kind);
-    await safe(p, id => openJob(id), js[i]); await W(p, 400);
-    await flushLate(p, 8); // 8 tries, 30 s apart
-    res[kind] = await safe(p, ([id]) => { const e = axQ().find(x => x.id === id); return { inQ: !!e, t: e ? (e.t || 0) : null, drop: axQ().some(x => x.id === 'ax_drop_u_acct_' + id.slice(3)) }; }, [ids[i]]);
-    await unrefuse(p);
-  }
-  await flush(p, 1);
-  const on = (await ax(p)).map(r => r.id), drops = on.filter(id => id.startsWith('ax_drop_u_acct_'));
-  const ok = js.length === 2 && res.auth.inQ && res.auth.t === 0 && !res.auth.drop && res['503'].inQ && res['503'].t === 0 && !res['503'].drop && ids.every(id => on.includes(id)) && drops.length === 0;
-  check(`${vn} A26 an expired sign-in (unauthenticated) and an "HTTP 503" answer: 8 tries each, never counted, never dropped, no "dropped" record; sent once the server accepts`, ok, { res, sent: ids.map(id => on.includes(id)), drops });
+  const ids = await queueLines(p, 'tmp', A26_TEMP.length);
+  await failMap(p, Object.fromEntries(ids.map((id, i) => [id, A26_TEMP[i]])));
+  await flushLate(p, 40); // at most 3 lines with no answer per pass: 40 passes give every line 8 tries or more
+  const res = await safe(p, ids => ids.map(id => { const e = axQ().find(x => x.id === id); return { inQ: !!e, t: e ? (e.t || 0) : null, tries: window.__tries[id] || 0 }; }), ids);
+  const drops = await safe(p, () => axQ().filter(x => x.id.startsWith('ax_drop_')).length);
+  await unrefuse(p); await flushLate(p, 5);
+  const on = (await ax(p)).map(r => r.id), onDrops = on.filter(id => id.startsWith('ax_drop_u_acct_'));
+  const per = A26_TEMP.map((m, i) => ({ msg: m[0], ok: !!res[i] && res[i].inQ && res[i].t === 0 && res[i].tries >= 8 && on.includes(ids[i]) }));
+  const ok = ids.length === A26_TEMP.length && per.every(x => x.ok) && drops === 0 && onDrops.length === 0;
+  check(`${vn} A26 an expired sign-in and each temporary answer alone (HTTP 503, HTTP/1.1 500, status: 502, code=429, Service Unavailable, Too Many Requests, UNAVAILABLE, RESOURCE_EXHAUSTED, DEADLINE_EXCEEDED, resource-exhausted, deadline-exceeded): 8+ tries each, never counted, never dropped, no "dropped" record; sent once the server accepts`, ok, { bad: per.filter(x => !x.ok).map(x => x.msg), res, drops, onDrops });
+  return ok;
+}
+// A29 (round 5): refusals with NO recognizable reason are dropped after 5 tries with a "dropped" record, also when the message
+// holds an unrelated number or the plain word "unavailable", and the database code "unknown".
+const A29_OTHER = [['Rule failed at line 512', null], ['field n must be <= 500', null], ['Write denied (request 9f2-503-a1)', null],
+  ['Not allowed: the access log is unavailable to technicians', null], ['Record too large: 1,048,576 bytes max', null], ['An unknown error occurred (test)', 'unknown']];
+async function chkA29(p, vn) {
+  await as(p, 'u_acct'); await clearQ(p);
+  const ids = await queueLines(p, 'oth', A29_OTHER.length);
+  await failMap(p, Object.fromEntries(ids.map((id, i) => [id, A29_OTHER[i]])));
+  await flushLate(p, 5);
+  const res = await safe(p, async ids => { const on = (await db.collection('accesslog').get()).docs.map(d => d.id);
+    return ids.map(id => ({ inQ: axQ().some(x => x.id === id), tries: window.__tries[id] || 0, rec: on.includes('ax_drop_u_acct_' + id.slice(3)) })); }, ids);
+  await unrefuse(p);
+  const per = A29_OTHER.map((m, i) => ({ msg: m[0], ok: !!res[i] && !res[i].inQ && res[i].tries === 5 && res[i].rec }));
+  const ok = ids.length === A29_OTHER.length && per.every(x => x.ok);
+  check(`${vn} A29 no recognizable reason (line 512, <= 500, an id with 503, "unavailable to technicians", 1,048,576 bytes, code "unknown"): each dropped after 5 tries with a "dropped" record`, ok, { bad: per.filter(x => !x.ok).map(x => x.msg), res });
+  return ok;
+}
+// A30 (owner decision, round 5): a "dropped" record is never dropped, whatever the failure kind: refused for good
+// (permission-denied), refused with no known reason, no answer. Not counted, no further record, tried once per 30 s (forced passes
+// in between do not try the refused ones again), sent once the server accepts.
+async function chkA30(p, vn) {
+  await as(p, 'u_acct'); await clearQ(p);
+  const kinds = [['Missing or insufficient permissions.', 'permission-denied'], ['Something odd happened (test)', null], ['The service is currently unavailable.', 'unavailable']];
+  const ids = await safe(p, n => { AX_RUN = true; const out = [];
+    for (let i = 0; i < n; i++) { const id = `ax_drop_u_acct_20990106_u_acct_customer_d${i}`; out.push(id);
+      axQ().push({ id, rec: { at: new Date().toISOString(), day: '2099-01-06', byId: 'u_acct', by: null, role: null, kind: 'dropped', view: null, customerId: null, jobId: null, projectId: null, teamId: null, what: 'customer', n: null, lineId: 'ax_20990106_u_acct_customer_d' + i, lineAt: null, lineDay: null, why: 'refused', v: 1 }, m: mode, c: axStamp() }); }
+    axQSave(); AX_RUN = false; return out; }, kinds.length);
+  await failMap(p, Object.fromEntries(ids.map((id, i) => [id, kinds[i]])));
+  await flushLate(p, 10);
+  const mid = await safe(p, ids => ({ q: axQ().map(x => x.id), t: ids.map(id => (axQ().find(x => x.id === id) || {}).t || 0), tries: ids.map(id => window.__tries[id] || 0) }), ids);
+  await flush(p, 3); // forced passes within 30 s: the refused ones are not tried again
+  const tries2 = await safe(p, ids => ids.map(id => window.__tries[id] || 0), ids);
+  await unrefuse(p); await flushLate(p, 1);
+  const on = (await ax(p)).map(r => r.id), left = await safe(p, () => axQ().length);
+  const ok = ids.length === 3 && mid.q.length === 3 && ids.every(id => mid.q.includes(id)) && mid.t.every(t => t === 0) && mid.tries.every(n => n >= 10)
+    && tries2[0] === mid.tries[0] && tries2[1] === mid.tries[1] && ids.every(id => on.includes(id)) && !on.some(id => id.startsWith('ax_drop_') && id.slice(8).includes('drop_')) && left === 0;
+  check(`${vn} A30 a "dropped" record refused for good, refused with no known reason, or with no answer: 10 tries each, never counted or dropped, no further record, refused ones not tried again by forced passes within 30 s; sent once the server accepts`, ok, { mid, tries2, left });
+  return ok;
+}
+// A31 (round 5, review S3): the line being sent now (AX_SENDING) is never the one the cap drops: the first-made line is being
+// sent, so the second-made line goes (with a "full" record).
+async function chkA31(p, vn) {
+  await as(p, 'u_owner'); await clearQ(p);
+  const r = await safe(p, () => {
+    AX_RUN = true; const t = Date.now() - 3600000;
+    const rec = i => ({ at: new Date(t + i * 1000).toISOString(), day: '2099-01-07', byId: 'u_owner', by: 'Dana Whitfield', role: 'owner', kind: 'customer', view: 'full', customerId: 'c1', jobId: null, projectId: null, teamId: null, what: null, n: null, v: 1 });
+    const q = axQ();
+    for (let i = 0; i < AX_Q_MAX; i++) q.push({ id: `ax_20990107_u_owner_customer_snd${i}`, rec: rec(i), m: mode, c: t + i * 1000 });
+    q.forEach(axStampSeen);
+    AX_SENDING = 'ax_20990107_u_owner_customer_snd0';
+    try { axQAdd('ax_20990107_u_owner_customer_sndnew', rec(999)); } finally { AX_SENDING = null; }
+    const ids = axQ().map(e => e.id), full = axQ().filter(e => e.rec.kind === 'dropped').map(e => e.rec.lineId);
+    const out = { has0: ids.includes('ax_20990107_u_owner_customer_snd0'), gone1: !ids.includes('ax_20990107_u_owner_customer_snd1'), hasNew: ids.includes('ax_20990107_u_owner_customer_sndnew'), full };
+    axQ().forEach(e => AX_GONE.add(e.id)); axQ().splice(0); axQSave(); AX_RUN = false; return out; });
+  const ok = r.has0 === true && r.gone1 === true && r.hasNew === true && r.full.length === 1 && r.full[0] === 'ax_20990107_u_owner_customer_snd1';
+  check(`${vn} A31 queue full while the first-made line is being sent: that line stays, the second-made line goes (one "full" record for it)`, ok, r);
+  return ok;
+}
+// A32 (round 5, review S4): live mode: another tab's line made in the example data (preview) is not merged; its live line is.
+async function chkA32(p, vn) {
+  await as(p, 'u_owner'); await clearQ(p);
+  const r = await safe(p, () => {
+    AX_RUN = true; const m0 = mode;
+    const line = (id, m) => ({ id, rec: { at: new Date().toISOString(), day: '2099-01-08', byId: 'u_tech1', by: 'Jordan', role: 'technician', kind: 'customer', view: 'full', customerId: 'c2', jobId: null, projectId: null, teamId: null, what: null, n: null, v: 1 }, m, c: Date.now() });
+    let out;
+    try { mode = 'live';
+      window.dispatchEvent(new StorageEvent('storage', { key: 'sr_accq', newValue: JSON.stringify([line('ax_20990108_u_tech1_customer_pv', 'preview'), line('ax_20990108_u_tech1_customer_lv', 'live')]), oldValue: '[]' }));
+      out = { pv: axQ().some(e => e.id === 'ax_20990108_u_tech1_customer_pv'), lv: axQ().some(e => e.id === 'ax_20990108_u_tech1_customer_lv') };
+    } finally { axQ().forEach(e => AX_GONE.add(e.id)); axQ().splice(0); axQSave(); mode = m0; AX_RUN = false; }
+    return out; });
+  const ok = !!r && r.pv === false && r.lv === true;
+  check(`${vn} A32 live mode: another tab's preview line (storage event) is not merged; its live line is`, ok, r);
   return ok;
 }
 // A27 (round 3 S5): a next-try time more than 60 s ahead (the phone clock was moved back) counts as due; one 20 s ahead waits.
@@ -657,7 +746,18 @@ const MUTS = [
   ['M14 the too-many-toasts trimming may drop the notice -> A12 fails', 'const ok = rest.filter(x=>!isInfoToast(x) && !hasToastAction(x)), plain', 'const ok = rest.filter(x=>!hasToastAction(x)), plain', chkA12],
   ['M15 export ids without the writer id (uid("ax")) -> A20 fails', '`ax_exp_${u.id}_${axRnd8()}`', 'uid("ax")', chkA20x],
   ['M19 an expired sign-in ("auth") counted like an unknown refusal -> A26 fails', 'if (k==="network" || k==="auth") return "net";', 'if (k==="network") return "net";', chkA26],
-  ['M20 a temporary server answer in the message ("HTTP 503") not recognized -> A26 fails', 'return AX_TEMP_RX.test(String(e?.message||e||"")) ? "net" : "other";', 'return "other";', chkA26],
+  ['M20 a temporary server answer in the message not recognized -> A26 fails', 'return AX_TEMP_RX.test(m) || AX_TEMP_CODE_RX.test(m) ? "net" : "other";', 'return "other";', chkA26],
+  ['M24 a refused "dropped" record is counted and dropped like a line (round-4 behaviour) -> A30 fails', 'if (!(e.rec && e.rec.kind==="dropped")){', 'if (true){', chkA30],
+  ['M25 the same, checked by A10 (refused "dropped" record never dropped) -> A10 fails', 'if (!(e.rec && e.rec.kind==="dropped")){', 'if (true){', chkA10],
+  ['M26 the round-4 broad message pattern (any 5xx number, any "unavailable") -> A29 fails', String.raw`/\b(?:HTTP\/?[\d.]*|status|code)[ :=]*(?:5\d\d|429)\b|too many requests|service unavailable|`, String.raw`/\b(?:5\d\d|429)\b|unavailable|too many requests|service unavailable|`, chkA29],
+  ['M27 no HTTP-number pattern -> A26 fails (HTTP 503, HTTP/1.1 500, status: 502, code=429)', String.raw`/\b(?:HTTP\/?[\d.]*|status|code)[ :=]*(?:5\d\d|429)\b|too many requests|`, '/too many requests|', chkA26],
+  ['M28 no "too many requests" -> A26 fails', '|too many requests|service unavailable|', '|service unavailable|', chkA26],
+  ['M29 no "service unavailable" -> A26 fails', '|too many requests|service unavailable|', '|too many requests|', chkA26],
+  ['M30 no capital code words (UNAVAILABLE, RESOURCE_EXHAUSTED, DEADLINE_EXCEEDED) -> A26 fails', 'return AX_TEMP_RX.test(m) || AX_TEMP_CODE_RX.test(m) ? "net" : "other";', 'return AX_TEMP_RX.test(m) ? "net" : "other";', chkA26],
+  ['M31 no resource-exhausted / deadline-exceeded words -> A26 fails', String.raw`|service unavailable|\bresource-exhausted\b|\bdeadline-exceeded\b/i;`, '|service unavailable/i;', chkA26],
+  ['M32 the code "unknown" treated as temporary (writeFailKind as is) -> A29 fails', 'if (fsCode(e)==="unknown") return "other";', '', chkA29],
+  ['M33 the cap may drop the line being sent (no AX_SENDING filter) -> A31 fails', 'const list = all.filter(e=>e.id!==AX_SENDING).length ? all.filter(e=>e.id!==AX_SENDING) : all;', 'const list = all;', chkA31],
+  ['M34 live mode merges another tab\'s preview lines -> A32 fails', ' && !(mode==="live" && e.m!==mode)', '', chkA32],
   ['M21 a next-try time far ahead is not treated as due -> A27 fails', ' || x.nt > t0+2*AX_RETRY_MS;', ';', chkA27],
   ['M22 the cap drops the first line in queue order (not the first made) -> A22 fails', 'const x = list.reduce((a, b)=> axMade(b) < axMade(a) ? b : a);', 'const x = list[0];', chkA22],
   ['M23 preview lines are cleaned out in any mode (also after a fall-back) -> A24 fails', 'if (mode==="live" && AX_Q.some(e=>e.m==="preview"))', 'if (AX_Q.some(e=>e.m==="preview"))', chkA24],
@@ -802,6 +902,10 @@ const MUTS = [
     await chkA25(p, vn);
     await chkA26(p, vn);
     await chkA27(p, vn);
+    await chkA29(p, vn);
+    await chkA30(p, vn);
+    await chkA31(p, vn);
+    await chkA32(p, vn);
     await chkW9(p, vn);
     await chkA10(p, vn);
     await chkA11(p, vn, ctx);

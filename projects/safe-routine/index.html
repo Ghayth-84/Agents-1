@@ -10115,7 +10115,7 @@ function renderLaunch(){
     ["Photo and video retention", "Decide how long job photos are kept and who can delete them."],
     ["Real sign-in, role permissions and company data separation", "Not built in this prototype. Today anyone with the link can switch roles. “Viewing as” can pick any user, so the licence rules (G3/G2/G1) are not real security until a real login is added."],
     ["Server-side audit log", "The audit log must be written on the server so it can't be altered."],
-    ["Access log written by the server", "Who opened which customer / job page and every CSV export must be logged by the server (create-only, server time, the signed-in person), not by the phone. Today the phone writes it: a deterrent, not proof. Server rules: list reads and other people's lines stay owner-only (and the manager when shown); a non-owner may read one record by its id only when their own user id is exactly the writer place of the id (read by a fixed format, not just anywhere in the id) and the record does not exist yet or is their own (byId = the signed-in person). The writer place must be the sign-in user id (auth.uid, which has no underscore); today's preview ids (u_owner, user_xxxxxxxx) have one and will be replaced at real login. For export ids the server also checks that the last part is exactly 8 letters or digits (a-z, 0-9). The retry needs this to check whether an earlier try arrived, and nobody can test whether someone else opened a page."],
+    ["Access log written by the server", "Who opened which customer / job page and every CSV export must be logged by the server (create-only, server time, the signed-in person), not by the phone. Today the phone writes it: a deterrent, not proof. Server rules: list reads and other people's lines stay owner-only (and the manager when shown); a non-owner may read one record by its id only when their own user id is exactly the writer place of the id (read by a fixed format, not just anywhere in the id) and the record does not exist yet or is their own (byId = the signed-in person). The writer place must be the sign-in user id (auth.uid, which has no underscore); today's user ids (u_owner in the example data, user_xxxxxxxx from the live first-start setup) contain an underscore and must be replaced at real login, and live records that hold them (byId, technicianId, ...) must be moved too. For export ids the server also checks that the last part is exactly 8 letters or digits (a-z, 0-9). The retry needs this to check whether an earlier try arrived, and nobody can test whether someone else opened a page."],
     ["Calendar and team privacy", "Owner sees every technician; dispatchers / Team Leaders only their teams; technicians only themselves. Today this is a screen filter only — anyone with the data can still read other calendars. Needs real login and server-side rules."],
   ];
   const wrap = el(`<div><div class="pagehead"><div><h1>Launch readiness</h1><div class="sub">This screen has no launch button on purpose.</div></div></div>
@@ -15195,8 +15195,9 @@ document.addEventListener("visibilitychange", ()=>{ if (!document.hidden) wmTick
    needed by the read-first retry (accPut): a non-owner may read ONE record by its id only when their own user id is exactly
    the WRITER segment of the id (ax_<day>_<uid>_<kind>_<target>, ax_exp_<uid>_<random>, ax_drop_<uid>_<line>; not just
    "the id contains it") AND (resource == null || resource.data.byId == request.auth.uid). The server parses the id by this
-   fixed format. The writer place must be the sign-in user id (auth.uid, which has no "_"); today's preview ids (u_owner,
-   user_xxxxxxxx) have a "_" and will be replaced at real login. For ax_exp_<uid>_<random> the server must also check that
+   fixed format. The writer place must be the sign-in user id (auth.uid, which has no "_"); today's user ids (u_owner in the
+   example data, user_xxxxxxxx from the live first-start setup) contain "_" and must be replaced at real login, and live
+   records that hold them (byId, technicianId, ...) must be moved too. For ax_exp_<uid>_<random> the server must also check that
    <random> is exactly [a-z0-9]{8} (axRnd8). Every id this phone makes has that form (axLog, axDrop), so a worker can never
    test whether someone else opened a page.
    Real login (later): send only the signed-in person's own lines (rec.byId === the signed-in user) and keep the others on
@@ -15320,16 +15321,23 @@ function axExport(what, n){ axLog("export", {what, n}, false); }
    - "hard" = refused for good (a real database code: permission-denied, invalid-argument …): counted, dropped after 5.
    - "net" = a KNOWN temporary reason: no answer / no signal / a copy from the cache / a temporary database code
      (writeFailKind "network"), an expired sign-in (writeFailKind "auth": works again after signing in), or a temporary
-     server answer named in the message (the ones 02-data-layer.js hardRefused calls temporary: HTTP 5xx such as 503,
-     429 / "Too Many Requests", unavailable, resource-exhausted, deadline-exceeded). Never counted, never dropped.
+     server answer named in the message (the ones 02-data-layer.js hardRefused calls temporary). The number must follow an
+     HTTP word ("HTTP 503", "HTTP/1.1 500", "status: 502", "code=429"); or the words "Too Many Requests" / "Service
+     Unavailable"; or a code word (UNAVAILABLE, RESOURCE_EXHAUSTED, DEADLINE_EXCEEDED in capitals, or resource-exhausted /
+     deadline-exceeded). Any other number (line 512, <= 500, an id with 503 in it) or a plain "unavailable" is NOT temporary
+     (round 5). Never counted, never dropped.
    - "other" = refused with NO recognizable reason: treated like "hard" (owner decision, round 3: tried every 30 s, counted,
-     dropped after 5 with the record). */
-const AX_TEMP_RX = /\b(?:5\d\d|429)\b|too many requests|unavailable|resource[-_ ]exhausted|deadline[-_ ]exceeded/i;
+     dropped after 5 with the record). The database code "unknown" means exactly that, so it is "other" here (round 5; only
+     for the access log: writeFailKind itself still calls it "network" for the rest of the app). */
+const AX_TEMP_RX = /\b(?:HTTP\/?[\d.]*|status|code)[ :=]*(?:5\d\d|429)\b|too many requests|service unavailable|\bresource-exhausted\b|\bdeadline-exceeded\b/i;
+const AX_TEMP_CODE_RX = /\b(?:UNAVAILABLE|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED)\b/; /* capitals only: code words, not the English word */
 function axFailKind(e){
   const k = writeFailKind(e);
   if (hardRefused(k, e)) return "hard";
+  if (fsCode(e)==="unknown") return "other";
   if (k==="network" || k==="auth") return "net";
-  return AX_TEMP_RX.test(String(e?.message||e||"")) ? "net" : "other";
+  const m = String(e?.message||e||"");
+  return AX_TEMP_RX.test(m) || AX_TEMP_CODE_RX.test(m) ? "net" : "other";
 }
 /* Silent create-only write: read first (an earlier try may have arrived), then set. No toast; LAST_WRITE, NET and the network
    chip are not changed. "ok", or the failure kind ("hard" / "net" / "other"); the line stays queued. */
@@ -15343,7 +15351,8 @@ async function accPut(id, rec){
 }
 /* Owner decision (after the review; round 3: also a line refused with no known reason): a refused line is dropped after 5 refusals, and a small "dropped"
    record (ids only: the dropped line's id, its kind, byId, day, time) is queued so the owner knows a line was lost.
-   A "dropped" record that is itself refused 5 times is dropped with no further record (no loops). */
+   A "dropped" record is never dropped for refusals (owner decision, round 5): it is not counted and keeps being tried every
+   30 s until it arrives; it never makes another "dropped" record (no loops). Only the cap (AX_DROP_MAX) can remove one. */
 /* The queue entry of the "dropped" record for line e (why: "refused" | "full"), or null (e is itself a "dropped" record,
    or the record is already made). */
 function axDropEntry(e, why){
@@ -15389,9 +15398,11 @@ async function axFlush(force){
       failed = true;
       if (r==="hard" || r==="other"){
         e.nt = Date.now()+AX_RETRY_MS; /* the next counted try: not before 30 s */
-        e.t = (Number.isFinite(e.t) ? e.t : 0)+1;
-        console.warn(`access log line refused by the server (${e.t} of ${AX_HARD_MAX})`, e.id);
-        if (e.t >= AX_HARD_MAX){ axDrop(e); waits = 0; continue; }
+        if (!(e.rec && e.rec.kind==="dropped")){ /* a "dropped" record is never counted or dropped (owner, round 5) */
+          e.t = (Number.isFinite(e.t) ? e.t : 0)+1;
+          console.warn(`access log line refused by the server (${e.t} of ${AX_HARD_MAX})`, e.id);
+          if (e.t >= AX_HARD_MAX){ axDrop(e); waits = 0; continue; }
+        }
       }
       /* To the end of the queue (still in memory: AX_Q is the same array unless a line was deleted meanwhile). */
       const q = axQ(), k = q.indexOf(e); if (k>=0){ q.splice(k, 1); q.push(e); }
