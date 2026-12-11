@@ -19,7 +19,8 @@
 // A31 the cap never takes the line being sent; A32 live merge skips preview lines.
 // Round 6: A26 + common real temporary texts and code "unknown" with "HTTP 503"; A29 + exit code 500 / zip code 512; A33 the 50
 // cap counts lost "dropped" records (lostNotes, lowered on acceptance) + the owner warning; A34 code "unknown" offline -> never counted.
-// M1-M43: mutation proofs — the built page is changed by string replacement and the matching check must FAIL.
+// Round 7: A33 lostNotes = this many MORE (rows add up), warning for everyone with the cause named; A35 two tabs (two pages).
+// M1-M48: mutation proofs — the built page is changed by string replacement and the matching check must FAIL.
 // Phone (390x844) + desktop (1280x800).
 const fs = require('fs');
 const { chromium } = require('playwright');
@@ -660,9 +661,13 @@ async function chkA32(p, vn) {
 }
 // A33 (owner decision, round 6: "counter + warning"): a "dropped" record the 50 cap removes is counted (AX_LOST, stored in
 // sr_accq_lost); the newest waiting "dropped" record never tried carries the count (lostNotes); when a carrier is accepted the
-// count goes DOWN by what it carried (not to 0); the owner (only) sees a warning once per page load and on the Access log
+// count goes DOWN by what it carried (not to 0); the owner sees a warning once per page load and on the Access log
 // screen; a "dropped" record refused for 10+ minutes also warns.
-const A33_WARN = 'Some access-log notes could not reach the server from this phone';
+// Round 7: lostNotes = "this many MORE were lost": a new carrier gets the count minus what tried carriers still hold, so the
+// accepted rows add up to the number lost (review W1); technicians and office staff see a short warning (owner decision);
+// the cause is named (refused -> server rules, only lost -> connection).
+const A33_WARN = 'Some access-log notes could not reach the server from this device';
+const A33_OTHER = 'Some access-log notes could not reach the server from this device. Please tell the owner.';
 async function chkA33(p, vn) {
   await as(p, 'u_owner'); await clearQ(p);
   const cap = await safe(p, () => {
@@ -679,7 +684,8 @@ async function chkA33(p, vn) {
     // Another one: count 2, only the newest untried record carries it.
     q.push({ id: id(51), rec: drec(51), m: mode, c: axStamp() }); axCap(q); axQSave();
     const b = { lost: lostOf(), notes: notes() };
-    // lost51 was tried with 2 (may have arrived with it); one more is lost: the count 3 goes on the new record, lost51 keeps 2.
+    // lost51 was tried with 2 (may have arrived with it); one more is lost: the count is 3, lost51 keeps 2 and the new record
+    // carries only its own share, 3 - 2 = 1 (round 7).
     axQ().find(e => e.id === id(51)).tr = 1;
     q.push({ id: id(52), rec: drec(52), m: mode, c: axStamp() }); axCap(q); axQSave();
     const c = { lost: lostOf(), notes: notes() };
@@ -688,18 +694,31 @@ async function chkA33(p, vn) {
   // The server accepts only lost51 (carried 2): the count goes from 3 to 1 (not 0). Refused "dropped" records get r0.
   await refuse(p, `id !== 'ax_drop_u_owner_lost51'`);
   await flush(p, 1);
-  const d = await safe(p, () => ({ lost: axLostN(AX_LOST, mode), stored: axLostN(axLostStored(), mode), r0: axQ().filter(e => Number.isFinite(e.r0)).length, n: axQ().length }));
-  // Then lost52 (carried 3): 1 - 3 -> 0 (never below 0).
+  // lost52 still carries 1; a new untried record gets nothing (the tried lost52 already holds the whole count 1).
+  const d = await safe(p, () => { AX_RUN = true; const q = axQ(), n52 = (q.find(e => e.id === 'ax_drop_u_owner_lost52') || { rec: {} }).rec.lostNotes;
+    const r = Object.assign({}, q[0].rec, { lineId: 'ax_y53' }); delete r.lostNotes;
+    q.push({ id: 'ax_drop_u_owner_lost53', rec: r, m: mode, c: axStamp() }); axCap(q); axQSave(); AX_RUN = false;
+    return { lost: axLostN(AX_LOST, mode), stored: axLostN(axLostStored(), mode), r0: axQ().filter(e => Number.isFinite(e.r0)).length, n: axQ().length, n52,
+      n53: 'lostNotes' in axQ().find(e => e.id === 'ax_drop_u_owner_lost53').rec }; });
+  // Then lost52 (carried 1): 1 - 1 -> 0.
   await refuse(p, `id !== 'ax_drop_u_owner_lost52'`);
   await flushLate(p, 1);
   const e = await safe(p, () => ({ lost: axLostN(AX_LOST, mode), storedKey: mode in axLostStored() }));
+  // The rows the server accepted add up to the number lost (3): lost51 (2) + lost52 (1).
+  const rows = (await ax(p)).filter(x => /^ax_drop_u_owner_lost\d+$/.test(x.id));
+  const sum = rows.reduce((t, x) => t + (Number.isInteger(x.lostNotes) ? x.lostNotes : 0), 0);
   await unrefuse(p); await clearQ(p);
-  // The warning: a technician never sees it; the owner sees it once per page load (an info notice), and on the Access log screen.
+  // The warning (round 7): everyone sees it on this device, once per page load. A technician and an office person get the
+  // short text; the owner gets the details, and the callout on the Access log screen.
   await safe(p, () => { document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); AX_OWNER_WARNED = false; axLostAdd(mode, 2);
-    window.__axW = 0; window.__moW = new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.textContent && n.textContent.includes('could not reach the server from this phone')) window.__axW++; })));
+    window.__axW = 0; window.__moW = new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.textContent && n.textContent.includes('could not reach the server from this device')) window.__axW++; })));
     window.__moW.observe(document.getElementById('toasts'), { childList: true }); });
   await as(p, 'u_tech1'); await W(p, 300);
-  const tech = await safe(p, () => window.__axW);
+  const tech = await safe(p, () => ({ n: window.__axW, text: [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).find(t => t.includes('could not reach')) || null }));
+  await safe(p, () => { document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); AX_OWNER_WARNED = false; });
+  await as(p, 'u_dispatch'); await W(p, 300);
+  const office = await safe(p, () => ({ n: window.__axW, text: [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).find(t => t.includes('could not reach')) || null }));
+  await safe(p, () => { document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); AX_OWNER_WARNED = false; });
   await as(p, 'u_owner'); await W(p, 300);
   const own = await safe(p, () => ({ n: window.__axW, text: [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).find(t => t.includes('could not reach')) || null }));
   await safe(p, () => { for (let i = 0; i < 3; i++) render(); }); await safe(p, () => axFlush(true)); await W(p, 300);
@@ -718,14 +737,17 @@ async function chkA33(p, vn) {
     AX_RUN = false; return out; });
   await safe(p, () => { window.__moW.disconnect(); document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); AX_OWNER_WARNED = true; });
   await clearQ(p);
-  const r = { cap, d, e, tech, own, again, screen, stuck };
+  const r = { cap, d, e, sum, nRows: rows.length, tech, office, own, again, screen, stuck };
   const ok = !!cap && cap.a.lost.mem === 1 && cap.a.lost.stored === 1 && cap.a.gone0 && cap.a.n === 50 && JSON.stringify(cap.a.notes) === JSON.stringify({ ax_drop_u_owner_lost50: 1 })
     && cap.b.lost.mem === 2 && JSON.stringify(cap.b.notes) === JSON.stringify({ ax_drop_u_owner_lost51: 2 })
-    && cap.c.lost.mem === 3 && cap.c.notes.ax_drop_u_owner_lost51 === 2 && cap.c.notes.ax_drop_u_owner_lost52 === 3 && Object.keys(cap.c.notes).length === 2
-    && d.lost === 1 && d.stored === 1 && d.r0 >= 40 && e.lost === 0 && e.storedKey === false
-    && tech === 0 && own.n === 1 && !!own.text && own.text.includes('(2 lost)') && again === 1 && screen.includes(A33_WARN) && screen.includes('(2 lost)')
-    && stuck.early === 0 && stuck.late === 1 && !!stuck.text && stuck.text.includes('(1 refused for more than 10 minutes)');
-  check(`${vn} A33 the 50 cap: a "dropped" record it removes is counted (memory + sr_accq_lost) and the count rides on the newest untried record (lostNotes); accepted carriers lower the count by what they carried (3 -> 1 -> 0, not reset); the owner warning: not for a technician, once per page load for the owner, on the Access log screen, and for a record refused 10+ minutes`, ok, r);
+    && cap.c.lost.mem === 3 && cap.c.notes.ax_drop_u_owner_lost51 === 2 && cap.c.notes.ax_drop_u_owner_lost52 === 1 && Object.keys(cap.c.notes).length === 2
+    && d.lost === 1 && d.stored === 1 && d.r0 >= 40 && d.n52 === 1 && d.n53 === false && e.lost === 0 && e.storedKey === false
+    && rows.length === 2 && sum === cap.c.lost.mem
+    && tech.n === 1 && !!tech.text && tech.text.includes(A33_OTHER) && !tech.text.includes('lost') && office.n === 2 && !!office.text && office.text.includes(A33_OTHER)
+    && own.n === 3 && !!own.text && own.text.includes('(2 lost). Check the connection.') && !own.text.includes('server rules') && !own.text.includes('Please tell')
+    && again === 3 && screen.includes(A33_WARN) && screen.includes('(2 lost)')
+    && stuck.early === 0 && stuck.late === 1 && !!stuck.text && stuck.text.includes('(1 refused for more than 10 minutes). The server refused them — check the server rules.') && !stuck.text.includes('connection');
+  check(`${vn} A33 the 50 cap: a "dropped" record it removes is counted (memory + sr_accq_lost); the newest untried record carries the count minus what tried carriers hold (lostNotes = this many MORE); accepted carriers lower the count by what they carried (3 -> 1 -> 0) and the accepted rows add up to the number lost; the warning: a technician and an office person get the short text, the owner the details (once per page load, on the Access log screen), refused records name the server rules, only lost notes the connection`, ok, r);
   return ok;
 }
 // A34 (round 6, review W2): the code "unknown" while the phone is offline is not a refusal: never counted or dropped.
@@ -744,6 +766,45 @@ async function chkA34(p, vn) {
   await clearQ(p);
   const ok = tries === 7 && runs.every(t => t === 0) && on.includes(ids[0]) && !on.includes('ax_drop_u_acct_' + ids[0].slice(3));
   check(`${vn} A34 code "unknown" while the phone is offline: 7 tries, never counted, never dropped, no "dropped" record; sent once back`, ok, { tries, runs });
+  return ok;
+}
+// A35 (round 7, review W2): two tabs (two pages of the same browser context share localStorage and get real "storage"
+// events). Tab 1 holds 50 tried "dropped" records and makes one more: its cap removes the first-made one and counts it (1).
+// Tab 2 must take that removal from the event (old value vs new value) and must not remove and count the same record again:
+// both tabs end with the count 1, and tab 2's new record carries 1. Then another tab's count (storage event for
+// sr_accq_lost) updates the waiting carrier in tab 2.
+async function chkA35(p, vn, ctx) {
+  await as(p, 'u_owner'); await clearQ(p);
+  await safe(p, () => { AX_RUN = true; });
+  const p2 = await ctx.newPage();
+  let r = null;
+  try {
+    await p2.route('**/*', rt => { const u = rt.request().url(); if (u.startsWith('http://sr.test')) return rt.fulfill({ status: 200, contentType: 'text/html', body: CUR_HTML || BASE }); if (/qrcode\.min\.js/.test(u)) return rt.fulfill({ status: 200, contentType: 'application/javascript', body: '' }); return rt.abort(); });
+    await p2.goto('http://sr.test/', { waitUntil: 'load' }); await W(p2, 1500);
+    await safe(p2, async () => { while (AX_RUN) await new Promise(r => setTimeout(r, 30)); AX_RUN = true; });
+    const t = Date.now() - 7200000;
+    await safe(p, t => {
+      const drec = i => ({ at: new Date(t + i * 1000).toISOString(), day: '2099-01-09', byId: 'u_owner', by: null, role: null, kind: 'dropped', view: null, customerId: null, jobId: null, projectId: null, teamId: null, what: 'customer', n: null, lineId: 'ax_t' + i, lineAt: null, lineDay: null, why: 'refused', v: 1 });
+      const q = axQ(); for (let i = 0; i < AX_DROP_MAX; i++) q.push({ id: 'ax_drop_u_owner_tab' + i, rec: drec(i), m: mode, c: t + i * 1000, tr: 1 });
+      q.forEach(axStampSeen); axQSave(); window.__drec = drec; }, t);
+    await W(p2, 400);
+    const before = await safe(p2, () => ({ n: axQ().length, mode }));
+    await safe(p, () => { const q = axQ(); q.push({ id: 'ax_drop_u_owner_tab50', rec: window.__drec(50), m: mode, c: axStamp() }); axCap(q); axQSave(); });
+    await W(p2, 600);
+    const one = await safe(p, () => ({ lost: axLostN(AX_LOST, mode), n: axQ().length }));
+    const two = await safe(p2, () => { const x = axQ().find(e => e.id === 'ax_drop_u_owner_tab50');
+      return { lost: axLostN(AX_LOST, mode), stored: axLostN(axLostStored(), mode), n: axQ().length, has0: axQ().some(e => e.id === 'ax_drop_u_owner_tab0'), notes: x ? x.rec.lostNotes : 'missing' }; });
+    // Another tab's count (4) arrives: tab 2's waiting carrier gets 4 (nothing is held by tried records).
+    const cnt = await safe(p2, () => { window.dispatchEvent(new StorageEvent('storage', { key: 'sr_accq_lost', oldValue: JSON.stringify({ [mode]: 1 }), newValue: JSON.stringify({ [mode]: 4 }) }));
+      const x = axQ().find(e => e.id === 'ax_drop_u_owner_tab50'); return { lost: axLostN(AX_LOST, mode), notes: x ? x.rec.lostNotes : 'missing' }; });
+    r = { before, one, two, cnt };
+  } finally {
+    await p2.close();
+    await safe(p, () => { AX_RUN = false; }); await clearQ(p);
+  }
+  const ok = !!r && r.before.n === 50 && r.one.lost === 1 && r.one.n === 50 && r.two.lost === 1 && r.two.stored === 1 && r.two.n === 50 && r.two.has0 === false && r.two.notes === 1
+    && r.cnt.lost === 4 && r.cnt.notes === 4;
+  check(`${vn} A35 two tabs (two pages, real storage events): a record the other tab's cap removed is removed here too and not counted again (count 1 in both tabs, the new record carries 1); another tab's count updates the waiting carrier`, ok, r);
   return ok;
 }
 // A27 (round 3 S5): a next-try time more than 60 s ahead (the phone clock was moved back) counts as due; one 20 s ahead waits.
@@ -859,9 +920,14 @@ const MUTS = [
   ['M37 code "unknown" is "other" even when offline (round 5) -> A34 fails', 'if (fsCode(e)==="unknown" && !isOffline() && ', 'if (fsCode(e)==="unknown" && ', chkA34],
   ['M38 code "unknown" is "other" even with a temporary message (round 5) -> A26 fails', ' && !temp && !NET_RX.test(m)) return "other";', ') return "other";', chkA26],
   ['M39 a "dropped" record lost at the cap is not counted -> A33 fails', 'else axLostAdd(x.m, 1);', 'else {}', chkA33],
-  ['M40 the owner warning is not shown -> A33 fails', '  AX_OWNER_WARNED = true;\n  toast(t, "info", 15000);', '  AX_OWNER_WARNED = true;', chkA33],
+  ['M40 the warning is not shown -> A33 fails', '  AX_OWNER_WARNED = true;\n  toast(S.role==="owner" ? t : AX_WARN_OTHER, "info", 15000);', '  AX_OWNER_WARNED = true;', chkA33],
   ['M41 an accepted carrier resets the count to 0 (not lowered by what it carried) -> A33 fails', 'axLostAdd(e.m, -n);', 'axLostAdd(e.m, -Infinity);', chkA33],
-  ['M42 the warning also shown to technicians -> A33 fails', 'if (AX_OWNER_WARNED || S.role!=="owner" || !me()) return;', 'if (AX_OWNER_WARNED || !me()) return;', chkA33],
+  ['M42 the warning hidden for technicians and office (owner only, round 6) -> A33 fails', 'if (AX_OWNER_WARNED || !S.userId || !me()) return;', 'if (AX_OWNER_WARNED || !S.userId || !me() || S.role!=="owner") return;', chkA33],
+  ['M44 a new carrier gets the whole count (what tried carriers hold not taken off, review W1) -> A33 fails', 'const n = axLostN(AX_LOST, m) - held;', 'const n = axLostN(AX_LOST, m);', chkA33],
+  ['M45 the cause is not named (round-6 text for every case) -> A33 fails', '${stuck ? "The server refused them — check the server rules." : "Check the connection."}', 'Check the connection or the server rules.', chkA33],
+  ['M46 technicians and office get the owner text -> A33 fails', 'toast(S.role==="owner" ? t : AX_WARN_OTHER, "info", 15000);', 'toast(t, "info", 15000);', chkA33],
+  ['M47 lines the other tab removed are kept here (review W2) -> A35 fails', 'if (kept.has(e.id) || e.id===AX_SENDING) return;', 'return;', chkA35],
+  ['M48 another tab\'s count does not update the waiting carrier -> A35 fails', 'if (AX_Q!==null && axLostAttach(AX_Q, mode)) axQSave();', '', chkA35],
   ['M43 a refused "dropped" record never marked (no 10-minute warning) -> A33 fails', 'if (e.rec && e.rec.kind==="dropped" && !Number.isFinite(e.r0)) e.r0 = Date.now();', '', chkA33],
   ['M33 the cap may drop the line being sent (no AX_SENDING filter) -> A31 fails', 'const list = all.filter(e=>e.id!==AX_SENDING).length ? all.filter(e=>e.id!==AX_SENDING) : all;', 'const list = all;', chkA31],
   ['M34 live mode merges another tab\'s preview lines -> A32 fails', ' && !(mode==="live" && e.m!==mode)', '', chkA32],
@@ -1015,6 +1081,7 @@ const MUTS = [
     await chkA32(p, vn);
     await chkA33(p, vn);
     await chkA34(p, vn);
+    await chkA35(p, vn, ctx);
     await chkW9(p, vn);
     await chkA10(p, vn);
     await chkA11(p, vn, ctx);

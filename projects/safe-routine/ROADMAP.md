@@ -574,8 +574,8 @@ show in the office so the management will know."
       The Expenses CSV export is logged too (every CSV export).
       A line refused with no known reason is treated the same (tried every 30 s, dropped after 5 tries with the record).
       The small 'line dropped' record itself is never dropped; it keeps being sent every 30 s until it arrives (owner).
-      When more than 50 'line dropped' notes wait, the oldest is replaced by a count that is sent with the next note, and the
-      owner sees a warning (owner).
+      When more than 50 'line dropped' notes wait, the oldest is replaced by a count that is sent with the next note, and
+      everyone sees a warning on the device where it happened (owner).
     - SERVER RULE (before the real server): access-log records are create-only, written with the server time, never
       changed or deleted by anyone in the app; reads by owner (and manager if shown). One exception, needed so a phone
       can check whether an earlier try already arrived: a non-owner may read ONE record by its id only if their own user
@@ -585,7 +585,8 @@ show in the office so the management will know."
       format. The writer place must be the sign-in user id (auth.uid, which has no "_"); today's user ids (u_owner in the
       example data, user_xxxxxxxx made by the live app (first-start setup and every person added on the Team screen))
       contain "_" and must be replaced at real login, and live records that hold them (byId, technicianId, ...) must be moved too. For export ids (ax_exp_<writer id>_<random>) the
-      server also checks that <random> is exactly 8 letters or digits ([a-z0-9]{8}). Everything else
+      server also checks that <random> is exactly 8 letters or digits ([a-z0-9]{8}). 'Line dropped' records may carry
+      lostNotes, a whole number of 1 or more (the server rule must allow this field). Everything else
       (lists, other people's lines) is for the owner (and the manager, when that role exists and the owner shows it), so
       nobody can test whether someone else opened a page. Logging from the phone is a
       deterrent, not proof: real logging needs the server to hand out customer details and write the log line itself.
