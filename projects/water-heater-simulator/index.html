@@ -356,7 +356,7 @@ function resetNormal(){Object.assign(S,{T:Array(NL).fill(140),set:140,gas:true,k
 function coldStart(){resetNormal();S.T=Array(NL).fill(50);S.gas=false;S.knob='OFF';S.pilot=false;S.tc=0;startPurge();}
 const PURGE=15; // real seconds shown as 5:00 → 0:00, independent of time speed
 function startPurge(){S.purge=PURGE;}
-const purgeWaitMsg=fromOff=>fromOff?'RESTARTED at 5:00 (simulator rule) — turn the knob back to OFF. The 5 min count only with the valve OFF (p.18-17).':'5-minute wait: turn the knob to OFF. It must stay OFF for the full 5 minutes before lighting (p.18-17).';
+const purgeWaitMsg=fromOff=>fromOff?'RESTARTED at 5:00 (simulator rule) — turn the knob back to OFF. The 5 min only count with the valve OFF (p.18-17).':'5-minute wait: turn the knob to OFF. It must stay OFF for the full 5 minutes before lighting (p.18-17).';
 const valveOff=()=>S.knob==='OFF'; // purge only counts with the gas valve knob OFF (lighting label, G2 p.18-17)
 function purgeTick(sec){if(valveOff())S.purge=Math.max(0,S.purge-sec);else if(S.purge>0)S.purge=PURGE;} // knob left OFF during the wait → restart from the full 5:00; counts again only once the knob is back at OFF
 resetNormal();
@@ -400,7 +400,7 @@ function step(dt){
     if(a>b+.05&&!(S.f.dip&&i===NL-2)){const d=(a-b)*Math.min(.5,.25*dt);S.T[i]-=d;S.T[i+1]+=d;}
     else{const d=(a-b)*Math.min(.2,.0008*dt*(S.f.dip&&i===NL-2?.25:1));S.T[i]-=d;S.T[i+1]+=d;}}
   // ECO + T&P
-  if(thermoT()>=195&&!S.eco){S.eco=true;S.msg='ECO opened at 195°F (p.18-22): it is built into the rod-and-tube thermostat, so single-use — gas valve must be replaced. Turn the knob to OFF.';}
+  if(thermoT()>=195&&!S.eco){S.eco=true;S.msg='ECO opened at 195°F (p.18-22). On this heater it is in the rod-and-tube thermostat: single-use, replace the gas valve. Knob to OFF (p.18-17).';}
   const mx=Math.max(...S.T);S.tpOpen=mx>=210||S.f.tp;
   if(mx>=210)for(let i=NL-3;i<NL;i++)S.T[i]=Math.min(S.T[i],209);
 }
@@ -476,6 +476,7 @@ const tcText=()=>'Thermocouple heat '+(S.tc>.6?'— enough to hold safety valve'
 let pressing=false,pressPid=null,pressKey=false,pbW=0; // pbW = panel width when the clock box height was last measured // pressing = finger/key down on HOLD: the clock box does not change size then, so HOLD does not move
 const bar=document.getElementById('msgbar');
 function syncMsg(){if(bar.textContent!==S.msg){bar.textContent=S.msg;bar.scrollTop=0;}} // Operate messages show ONLY in the fixed bar above the panel (always on screen, fixed height): nothing in the panel changes size
+bar.addEventListener('animationend',()=>bar.classList.remove('flash')); // flash must not replay when the bar is shown again after another tab
 function setMsg(m){if(m&&m===S.msg&&bar.textContent===m){bar.classList.remove('flash');void bar.offsetWidth;bar.classList.add('flash');bar.scrollTop=0;return;} // same message again (e.g. HOLD pressed twice in the wait): flash it so the user sees it was read again; text unchanged, so the live region does not re-announce it
   S.msg=m;syncMsg();}
 function pressEnd(e){if(!pressing)return;if(e&&e.pointerId!=null&&(pressKey||e.pointerId!==pressPid))return; // other fingers/pointers, or any pointer during a keyboard press, do not end it; no event = always end
@@ -553,8 +554,8 @@ function release(e){if(!S.holding)return;if(e&&e.pointerId!=null&&(holdKey||e.po
   if(holds){setMsg(S.knob==='ON'?'Pilot stayed lit. Dial is at a temperature setting — thermostat now controls the burner.':'Pilot stayed lit. Now turn the dial from PILOT to a temperature setting (such as Vacation, Low or Hot).');return;}
   // any release before the thermocouple is hot (the pilot lights on the first frame of a hold, so this covers every short tap)
   S.pilot=false;startPurge();
-  setMsg(!S.gas||S.knob==='OFF'?PILOT_OUT:
-    S.f.fvir?'Pilot won\'t stay lit — FVIR thermal cut-off switch is open (test it like an ECO, p.18-25). Knob OFF, wait 5 min.':
+  setMsg(S.knob==='OFF'?PILOT_OUT:!S.gas?'Pilot out — gas to the pilot was shut off. Turn the knob to OFF and wait 5 min.':
+    S.f.fvir?'Pilot won\'t stay lit — FVIR thermal cut-off switch is open: find and correct the cause, test it like an ECO (p.18-25). Knob OFF.':
     S.tc<=.6?'Pilot went out — thermocouple not hot yet (or a fault such as an open ECO). Knob OFF, wait 5 min, then hold longer.':
     'Pilot went out — a safety fault (open ECO, failed thermocouple or FVIR switch) closed the safety valve. Knob OFF, wait 5 min.');}
 addEventListener('pointerup',release);addEventListener('pointercancel',release);addEventListener('blur',()=>release());
@@ -605,6 +606,7 @@ function wire(){
 function selectPart(k){
   sel=k;pickables.forEach(m=>{if(m.material.emissive)m.material.emissive.setHex(m.userData.part===k?0x7a3a00:0x000000);});
   if(mode!=='learn'){if(!k)return; // show info in place; don't leave Operate/Diagnose (keeps scenario state)
+    if(pressing||S.holding)return; // a finger is on HOLD: only highlight, never insert the info box or scroll (would move HOLD away from the finger)
     const p=PARTS[k];let b=panel.querySelector('#pinfo');
     if(!b){b=document.createElement('div');b.id='pinfo';b.className='goodbox';panel.prepend(b);}
     b.innerHTML=`<button class="btn" style="float:right;padding:3px 9px">✕</button><b>${p.n}</b><div>${p.t}</div><div class="ar">${p.ar}</div><div class="ref">Book: G2 ${p.r}</div>`;
