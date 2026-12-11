@@ -12,14 +12,17 @@ const {
 const { doc, getDoc, setDoc } = require("firebase/firestore");
 
 let env;
+// The emulator address: firebase emulators:exec sets FIRESTORE_EMULATOR_HOST; default 127.0.0.1:8080.
+const [EMU_HOST, EMU_PORT_TEXT] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8080").split(":");
+const EMU_PORT = Number(EMU_PORT_TEXT);
 
 before(async () => {
   env = await initializeTestEnvironment({
     projectId: "demo-saferoutine",
     firestore: {
       rules: fs.readFileSync(path.join(__dirname, "..", "firestore.rules"), "utf8"),
-      host: "127.0.0.1",
-      port: 8080,
+      host: EMU_HOST,
+      port: EMU_PORT,
     },
   });
   await env.clearFirestore();

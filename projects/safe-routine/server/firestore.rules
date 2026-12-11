@@ -159,9 +159,11 @@ service cloud.firestore {
       // role, src/js/01-core-data/02-data-layer.js:114). Write: owner only (the Settings-screen writeConfig
       // calls are behind can.manage(); SR22 closeReminders). The first-start setup also writes it
       // (02-data-layer.js:171): left to server code, README open question 1. No delete.
+      // SR14 (S8 review, Claude's decision): the pledge fields pledgeVersion / pledgeTextHash follow
+      // pledge_configWriteOk (70-pledge.rules): the version only goes up, and text and version change together.
       match /config/main {
         allow get: if isMember(cid);
-        allow create, update: if isOwner(cid);
+        allow create, update: if isOwner(cid) && pledge_configWriteOk();
       }
 
       match /members/{uid} {
@@ -185,18 +187,17 @@ service cloud.firestore {
         // technician and lock the main owner out for good (the update rule never lets that be undone).
         // With "only the main owner gives owner" this means no app user can create it today (the main owner
         // has no member doc yet, so he is not isOwner): it is left to server code (README open question 1).
-        allow create: if isOwner(cid)
-          && memberShapeOk(request.resource.data)
-          && request.resource.data.get('roles', []).size() == 0
-          && (request.resource.data.role != 'owner' || isMainOwner(cid))
-          && (!isCompanyOwnerUid(cid, uid)
-                || (request.resource.data.role == 'owner' && request.resource.data.active == true))
-          && createLogged(cid, uid, request.resource.data);
+        // COST (Firestore evaluates at most 1000 expressions per write): see "COST" in the functions below.
+        allow create: if company_isOwner(cid) ? memberCreateOk(cid, uid) : false;
 
         // Update: (a) the owner (Team screen, 05-equipment.js:697), or (b) the person himself,
         // only to switch his active role (SR15).
-        allow update: if (isOwner(cid) && ownerEditOk(cid, uid))
-          || selfRoleSwitchOk(cid, uid);
+        // COST: the route is chosen on facts that need no document read (selfRoleSwitchShapeOk), so only one
+        // route is evaluated. Same result as "(isOwner && ownerEditOk) || selfRoleSwitchOk": when the
+        // self-switch shape holds, the self route needs only "active member", and every owner is an active member.
+        allow update: if selfRoleSwitchShapeOk(uid)
+          ? isMember(cid)
+          : (company_isOwner(cid) ? ownerEditOk(cid, uid) : false);
 
         // Delete: nobody. The app never deletes a person; "Active" off keeps the history
         // (05-equipment.js:606). This also keeps the company owner from being removed (SR16).
@@ -204,7 +205,7 @@ service cloud.firestore {
         // SR15 role log: add-only. Written by the owner in the SAME batch as the role change.
         match /roleLog/{logId} {
           allow get, list: if isOwner(cid);
-          allow create: if isOwner(cid) && roleLogOk(cid, uid, logId);
+          allow create: if company_isOwner(cid) ? roleLogOk(cid, uid, logId) : false;
         }
 
         // Private details (owner decision, ROADMAP "Server rules, step S2 (owner, Dec 2026)"): home
@@ -217,141 +218,230 @@ service cloud.firestore {
         match /private/main {
           allow get: if signedIn()
             && (request.auth.uid == uid || isOwner(cid) || managerMaySeePrivate(cid));
-          allow create, update: if isOwner(cid) && privateShapeOk(cid, uid);
+          allow create, update: if company_isOwner(cid) ? privateShapeOk(cid, uid) : false;
         }
       }
     }
 
     // ---- functions for the rules above ----
 
+    // COST: Firestore evaluates at most 1000 expressions per write (every name, literal, list element and
+    // operator counts; each write of a batch has its own 1000), and a refusal at that limit proves nothing.
+    // Measured (emulator): the old checks went over it on a member doc with all public fields filled, and on
+    // many refusals. So below: each document and value is read once (let), no helper is called twice, routes
+    // are chosen on facts that need no document read, and owner updates check only the field groups they
+    // change (memberUpdateShapeOk, ownerEditRulesOk). Note: "A && B" where A reads a document (get / exists /
+    // getAfter) does NOT stop early when A is false - B is evaluated too; "A ? B : false" does stop. So a
+    // document-based guard in front of costly checks is written as "A ? B : false" (same allow / refuse result).
+    // company.test.js fails any refusal that comes from the limit (deny()).
+
+    // The signed-in user is an active member whose ACTIVE role is "owner": same result as isOwner(cid)
+    // (05-helpers.rules), with the member doc read once.
+    function company_isOwner(cid) {
+      return signedIn() && exists(myMemberPath(cid)) && company_ownerData(get(myMemberPath(cid)).data);
+    }
+    function company_ownerData(m) {
+      let a = m.get('activeRole', m.role);
+      return m.active == true && a == 'owner' && (a == m.role || m.get('roles', []).hasAny([a]));
+    }
+
+    // Optional text / text-or-null / list / true-false values (v = d.get(field, default)): same as optStr,
+    // optStrOrNull, optList, optBool (05-helpers.rules) with the field read once.
+    function company_str(v, n) {
+      return v is string && v.size() <= n;
+    }
+    function company_strNull(v, n) {
+      return v == null || (v is string && v.size() <= n);
+    }
+    function company_list(v, n) {
+      return v is list && v.size() <= n;
+    }
+
     // Fields every member doc must have right (owner writes). Only public field names are allowed
     // (whitelist publicMemberFields(); personal fields belong in private/main, owner decision).
     // Types and sizes: from what the app writes (src/js/05-equipment.js:634-637 Team form, :693;
     // 01-core-data/02-data-layer.js:173-174 first setup, :196), DATA-MODEL.md "members/{uid}".
+    // Member create: every field is checked.
     function memberShapeOk(d) {
       return d.keys().hasOnly(publicMemberFields())
-        && d.role is string && d.role in allRoles()
+        && memberRolesShapeOk(d)
+        && company_str(d.get('roleLogId', ''), 100)
+        && memberFieldsOk(d)
+        && skillsSignOffsOk(d.get('skillsSignOffs', []));
+    }
+    // Owner update (ch = the changed, added or removed field names). COST: the whitelist and roleLogId are always
+    // checked; the role fields, the other public fields and skillsSignOffs only when this write changes one of them. The
+    // values it does not change were checked when they were written (create checks every field, and every update
+    // checks what it changes), so for every doc written through these rules the result is the same as memberShapeOk.
+    // (Only a doc written outside the rules - server code, console - could keep a bad unchanged value.)
+    function memberUpdateShapeOk(d, ch) {
+      return d.keys().hasOnly(publicMemberFields())
+        && (!ch.hasAny(['role', 'roles', 'activeRole', 'active']) || memberRolesShapeOk(d))
+        && company_str(d.get('roleLogId', ''), 100)
+        && (!ch.hasAny(['name', 'phone', 'teamId', 'teamIds', 'trade', 'gasLicence', 'supervisorId',
+                        'tssaOnFile', 'createdAt', 'signOutAt', 'setupOwner', 'setupDuplicateOf'])
+              || memberFieldsOk(d))
+        && (!ch.hasAny(['skillsSignOffs']) || skillsSignOffsOk(d.get('skillsSignOffs', [])));
+    }
+    function memberRolesShapeOk(d) {
+      let roles = d.get('roles', []);
+      return d.role is string && d.role in allRoles()
         && d.active is bool
-        && d.get('roles', []) is list
-        && d.get('roles', []).size() <= 10
-        && d.get('roles', []).hasOnly(extraRoles())
-        && !d.get('roles', []).hasAny([d.role])
-        && d.get('roles', []).toSet().size() == d.get('roles', []).size()
-        && (!('activeRole' in d) || (d.activeRole is string && holdsRole(d, d.activeRole)))
-        && optStr(d, 'name', 100)
-        && optStr(d, 'roleLogId', 100)
-        && optStr(d, 'phone', 40)
-        && optStr(d, 'teamId', 100)
-        && optList(d, 'teamIds', 20)
-        && optStr(d, 'trade', 40)
-        && gasLicenceOk(d)
-        && optStrOrNull(d, 'supervisorId', 100)
-        && skillsSignOffsOk(d)
-        && optBool(d, 'tssaOnFile')
-        && optStr(d, 'createdAt', 40)
-        && optStrOrNull(d, 'signOutAt', 40)
-        && optBool(d, 'setupOwner')
-        && optStrOrNull(d, 'setupDuplicateOf', 100);
+        && roles is list
+        && roles.size() <= 10
+        && roles.hasOnly(extraRoles())
+        && !roles.hasAny([d.role])
+        && roles.toSet().size() == roles.size()
+        && (!('activeRole' in d) || (d.activeRole is string && holdsRole(d, d.activeRole)));
+    }
+    function memberFieldsOk(d) {
+      return company_str(d.get('name', ''), 100)
+        && company_str(d.get('phone', ''), 40)
+        && company_str(d.get('teamId', ''), 100)
+        && company_list(d.get('teamIds', []), 20)
+        && company_str(d.get('trade', ''), 40)
+        && gasLicenceOk(d.get('gasLicence', ''))
+        && company_strNull(d.get('supervisorId', null), 100)
+        && d.get('tssaOnFile', false) is bool
+        && company_str(d.get('createdAt', ''), 40)
+        && company_strNull(d.get('signOutAt', null), 40)
+        && d.get('setupOwner', false) is bool
+        && company_strNull(d.get('setupDuplicateOf', null), 100);
     }
 
     // gasLicence is a LEVEL ("none", "G3", "G2", "G1": GAS_LICENCES, src/js/01-core-data/01-icons-constants-util.js:198),
-    // never a licence number: short text with no run of 3 or more digits.
-    function gasLicenceOk(d) {
-      return optStr(d, 'gasLicence', 10)
-        && (!('gasLicence' in d) || !d.gasLicence.matches('.*[0-9]{3,}.*'));
+    // never a licence number: short text with no run of 3 or more digits. (v = the value, '' when missing.)
+    function gasLicenceOk(v) {
+      return company_str(v, 10) && !v.matches('.*[0-9]{3,}.*');
     }
 
     // skillsSignOffs: a list of {taskType, at, byId, byName} (src/js/05-equipment.js:633), one row per G3 task type
     // (4 types: G3_TASKS, 11-calendar-teams/01-scheduling-rules-save.js:25; duplicates refused, 05-equipment.js:659),
     // so at most 4 rows. Each row may hold only those 4 keys, as short text (so no private field can hide in it).
-    function skillsSignOffsOk(d) {
-      return !('skillsSignOffs' in d)
-        || (d.skillsSignOffs is list && d.skillsSignOffs.size() <= 4
-              && signOffRowOk(d.skillsSignOffs, 0) && signOffRowOk(d.skillsSignOffs, 1)
-              && signOffRowOk(d.skillsSignOffs, 2) && signOffRowOk(d.skillsSignOffs, 3));
+    // (l = the value, [] when missing.)
+    function skillsSignOffsOk(l) {
+      return l is list && l.size() <= 4
+        && (l.size() <= 0 || signOffRowOk(l[0])) && (l.size() <= 1 || signOffRowOk(l[1]))
+        && (l.size() <= 2 || signOffRowOk(l[2])) && (l.size() <= 3 || signOffRowOk(l[3]));
     }
-    function signOffRowOk(l, i) {
-      return l.size() <= i
-        || (l[i] is map && l[i].keys().hasOnly(['taskType', 'at', 'byId', 'byName'])
-              && optStr(l[i], 'taskType', 40) && optStr(l[i], 'at', 40)
-              && optStr(l[i], 'byId', 100) && optStr(l[i], 'byName', 100));
+    function signOffRowOk(r) {
+      return r is map && r.keys().hasOnly(['taskType', 'at', 'byId', 'byName'])
+        && company_str(r.get('taskType', ''), 40) && company_str(r.get('at', ''), 40)
+        && company_str(r.get('byId', ''), 100) && company_str(r.get('byName', ''), 100);
+    }
+
+    // Member create (see the rule): owner only; shape; no extra roles at create; only the MAIN owner creates an
+    // "owner"; SR16: the company owner's own doc only as an active owner; a NEW roleLog entry "create".
+    // main = companies/{cid}.ownerUid (read once).
+    function memberCreateOk(cid, uid) {
+      let d = request.resource.data;
+      return memberShapeOk(d)
+        && d.get('roles', []).size() == 0
+        && memberCreateOwnerOk(cid, uid, d);
+    }
+    function memberCreateOwnerOk(cid, uid, d) {
+      let main = get(companyPath(cid)).data.ownerUid;
+      return ((d.role != 'owner' || (signedIn() && main == request.auth.uid))
+                && (main != uid || (d.role == 'owner' && d.active == true)))
+        ? createLogged(cid, uid, d)
+        : false;
     }
 
     // SR16: the company owner (companies/{cid}.ownerUid) always stays an active owner - nobody,
     // also not himself, may demote or turn him off. Only he may change his active role: if another
     // owner could switch it (e.g. give him "technician" and make it active in one batch), he would
     // lose owner powers until he switched back himself (soft lock-out).
-    function companyOwnerKept(cid, uid, d) {
-      return !isCompanyOwnerUid(cid, uid)
+    // main = companies/{cid}.ownerUid.
+    function companyOwnerKept(main, uid, o, d) {
+      return main != uid
         || (d.role == 'owner' && d.active == true
-              && (request.auth.uid == uid || activeRoleOf(d) == activeRoleOf(resource.data)));
+              && (request.auth.uid == uid || activeRoleOf(d) == activeRoleOf(o)));
     }
 
     // Owner decision (ROADMAP, Server rules step S2): only the MAIN owner turns off a member who holds the role
     // "owner" (main or extra) or switches such a member's active role to a non-owner role. Other owners still
-    // manage every non-owner member. (A person's own switch goes through selfRoleSwitchOk, not here.)
-    function otherOwnerKept(cid, o, d) {
-      return !holdsRole(o, 'owner') || isMainOwner(cid)
+    // manage every non-owner member. (A person's own switch goes through the self route, not here.)
+    // isMain = the signed-in user is the main owner.
+    function otherOwnerKept(isMain, o, d) {
+      return !holdsRole(o, 'owner') || isMain
         || ((d.active == true || o.get('active', true) == false)
               && (activeRoleOf(d) == activeRoleOf(o) || activeRoleOf(d) == 'owner'));
-    }
-
-    function rolesSame(o, d) {
-      return o.get('roles', []).toSet() == d.get('roles', []).toSet();
     }
 
     // Owner decision (ROADMAP "Server rules, step S2 (owner, Dec 2026)"): only the company's MAIN owner
     // (companies/{cid}.ownerUid) makes someone an owner or removes the owner role. Other owners change
     // the other main roles. ("owner" is never an extra role, so only the main role can hold it.)
-    function ownerRoleChangeOk(cid, o, d) {
+    function ownerRoleChangeOk(isMain, o, d) {
       return o.role == d.role
         || (o.role != 'owner' && d.role != 'owner')
-        || isMainOwner(cid);
+        || isMain;
     }
 
     function ownerEditOk(cid, uid) {
       let d = request.resource.data;
       let o = resource.data;
-      return memberShapeOk(d)
-        && companyOwnerKept(cid, uid, d)
-        && otherOwnerKept(cid, o, d)
-        && ownerRoleChangeOk(cid, o, d)
-        && ((rolesSame(o, d) && o.role == d.role)
-              ? d.get('roleLogId', null) == o.get('roleLogId', null)
-              : roleChangeLogged(cid, uid, o, d));
+      let ch = d.diff(o).affectedKeys();
+      return memberUpdateShapeOk(d, ch) && ownerEditRulesOk(cid, uid, o, d, ch);
+    }
+    // COST: when no role field (role, roles, active, activeRole) changes, otherOwnerKept and ownerRoleChangeOk are
+    // always true and the role log is not touched (roleLogId must stay), so only companyOwnerKept is checked.
+    function ownerEditRulesOk(cid, uid, o, d, ch) {
+      let main = get(companyPath(cid)).data.ownerUid;
+      return ch.hasAny(['role', 'roles', 'active', 'activeRole'])
+        ? ownerRoleEditOk(cid, uid, main, o, d)
+        : (companyOwnerKept(main, uid, o, d) && d.get('roleLogId', null) == o.get('roleLogId', null));
+    }
+    function ownerRoleEditOk(cid, uid, main, o, d) {
+      let isMain = signedIn() && main == request.auth.uid;
+      let oRoles = o.get('roles', []).toSet();
+      let dRoles = d.get('roles', []).toSet();
+      return (companyOwnerKept(main, uid, o, d)
+                && otherOwnerKept(isMain, o, d)
+                && ownerRoleChangeOk(isMain, o, d))
+        ? ((oRoles == dRoles && o.role == d.role)
+             ? d.get('roleLogId', null) == o.get('roleLogId', null)
+             : roleChangeLogged(cid, uid, o, d, oRoles, dRoles))
+        : false;
     }
 
     // SR15 + owner decision "every role change is logged": a role change is ONE of
     //   - the main role changes (extra roles unchanged): roleLog change "main", role = new, from = old;
     //   - one extra role given or taken (main role unchanged): roleLog change "given" / "taken".
     // The member doc names a NEW roleLog entry (roleLogId) that is created in the same batch and matches.
-    function roleChangeLogged(cid, uid, o, d) {
+    // oRoles / dRoles = the extra roles before / after, as sets.
+    function roleChangeLogged(cid, uid, o, d, oRoles, dRoles) {
       let id = d.get('roleLogId', '');
       return id is string && id != '' && id != o.get('roleLogId', '')
-        && roleLogMatches(cid, uid, id, o, d);
+        && roleLogMatches(/databases/$(database)/documents/companies/$(cid)/members/$(uid)/roleLog/$(id),
+                          o, d, oRoles, dRoles);
     }
-    function roleLogMatches(cid, uid, id, o, d) {
-      let p = /databases/$(database)/documents/companies/$(cid)/members/$(uid)/roleLog/$(id);
-      let added = d.get('roles', []).toSet().difference(o.get('roles', []).toSet());
-      let removed = o.get('roles', []).toSet().difference(d.get('roles', []).toSet());
-      return !exists(p) && existsAfter(p)
-        && (o.role != d.role
-              ? (rolesSame(o, d) && getAfter(p).data.change == 'main'
-                   && getAfter(p).data.role == d.role && getAfter(p).data.get('from', null) == o.role)
-              : (getAfter(p).data.change == 'given'
-                   ? (added.size() == 1 && removed.size() == 0 && added.hasOnly([getAfter(p).data.role]))
-                   : (getAfter(p).data.change == 'taken'
-                        && removed.size() == 1 && added.size() == 0 && removed.hasOnly([getAfter(p).data.role]))));
+    function roleLogMatches(p, o, d, oRoles, dRoles) {
+      return (!exists(p) && existsAfter(p))
+        ? roleLogEntryMatches(getAfter(p).data, o, d, oRoles, dRoles)
+        : false;
+    }
+    function roleLogEntryMatches(e, o, d, oRoles, dRoles) {
+      let added = dRoles.difference(oRoles);
+      let removed = oRoles.difference(dRoles);
+      return o.role != d.role
+        ? (oRoles == dRoles && e.change == 'main' && e.role == d.role && e.get('from', null) == o.role)
+        : (e.change == 'given'
+             ? (added.size() == 1 && removed.size() == 0 && added.hasOnly([e.role]))
+             : (e.change == 'taken'
+                  && removed.size() == 1 && added.size() == 0 && removed.hasOnly([e.role])));
     }
 
     // Member create: the new member doc names a NEW roleLog entry (change "create", role = its role).
     function createLogged(cid, uid, d) {
       let id = d.get('roleLogId', '');
-      let p = /databases/$(database)/documents/companies/$(cid)/members/$(uid)/roleLog/$(id);
       return id is string && id != ''
-        && !exists(p) && existsAfter(p)
-        && getAfter(p).data.change == 'create'
-        && getAfter(p).data.role == d.role;
+        && createLogMatches(/databases/$(database)/documents/companies/$(cid)/members/$(uid)/roleLog/$(id), d);
+    }
+    function createLogMatches(p, d) {
+      return (!exists(p) && existsAfter(p)) ? createLogEntryMatches(getAfter(p).data, d) : false;
+    }
+    function createLogEntryMatches(e, d) {
+      return e.change == 'create' && e.role == d.role;
     }
 
     // The roleLog entry itself: fixed fields, written by this owner, and bound to a member write in
@@ -360,59 +450,1421 @@ service cloud.firestore {
     // at = server time (request.time; the app sends serverTimestamp()), never a time the phone chooses
     // (DATA-MODEL.md D2 server-time fields; README open question 7, decided).
     // Member create: at, byId, role, change "create", and the member doc must not exist before.
+    // (A field-name list with no repeats is equal to a set exactly when it has all and only those names.)
     function roleLogOk(cid, uid, logId) {
       let d = request.resource.data;
       let mp = memberPath(cid, uid);
       return d.byId == request.auth.uid
         && d.at == request.time
         && (d.change == 'main'
-              ? (d.keys().hasAll(['at', 'byId', 'role', 'change', 'from'])
-                   && d.keys().hasOnly(['at', 'byId', 'role', 'change', 'from'])
+              ? (d.keys().toSet() == ['at', 'byId', 'role', 'change', 'from'].toSet()
                    && d.role in allRoles() && d.from in allRoles())
-              : (d.keys().hasAll(['at', 'byId', 'role', 'change'])
-                   && d.keys().hasOnly(['at', 'byId', 'role', 'change'])
+              : (d.keys().toSet() == ['at', 'byId', 'role', 'change'].toSet()
                    && (d.change == 'create'
                          ? d.role in allRoles()
                          : (d.change in ['given', 'taken'] && d.role in extraRoles()))))
-        && (d.change == 'create'
-              ? !exists(mp)
-              : (exists(mp) && get(mp).data.get('roleLogId', null) != logId))
-        && getAfter(mp).data.get('roleLogId', null) == logId;
+        && ((d.change == 'create'
+               ? !exists(mp)
+               : (exists(mp) && get(mp).data.get('roleLogId', null) != logId))
+              ? getAfter(mp).data.get('roleLogId', null) == logId
+              : false);
     }
 
     // The private doc: only personal fields (never the role fields the rules read on the member doc),
     // and only for a member doc that exists after this write (a new person: both in one batch).
     // Whitelist privateMemberFields(); types/sizes from the app's Team form (src/js/05-equipment.js:634-637;
     // licences: normTradeLic, 01-core-data/02-data-layer.js:227-231).
+    // (memberRuleFields() are not in privateMemberFields(), so the whitelist also keeps them out.)
     function privateShapeOk(cid, uid) {
       let d = request.resource.data;
       return d.keys().hasOnly(privateMemberFields())
         && d.keys().hasAny(memberRuleFields()) == false
-        && optStr(d, 'email', 254)
-        && optStr(d, 'address', 300)
-        && optStr(d, 'tssaCertNumber', 60)
-        && optList(d, 'credentials', 50)
-        && tradeLicOk(d, 'electricalLicence')
-        && tradeLicOk(d, 'plumbingLicence')
-        && optStr(d, 'contractorProvince', 40)
-        && optStr(d, 'contractorRegNumber', 60)
-        && optStr(d, 'inviteCode', 100)
+        && company_str(d.get('email', ''), 254)
+        && company_str(d.get('address', ''), 300)
+        && company_str(d.get('tssaCertNumber', ''), 60)
+        && company_list(d.get('credentials', []), 50)
+        && tradeLicOk(d.get('electricalLicence', null))
+        && tradeLicOk(d.get('plumbingLicence', null))
+        && company_str(d.get('contractorProvince', ''), 40)
+        && company_str(d.get('contractorRegNumber', ''), 60)
+        && company_str(d.get('inviteCode', ''), 100)
         && existsAfter(memberPath(cid, uid));
     }
-    function tradeLicOk(d, k) {
-      return !(k in d) || d[k] == null
-        || (d[k] is map && d[k].keys().hasOnly(['type', 'number', 'expires'])
-              && optStr(d[k], 'type', 80) && optStr(d[k], 'number', 60) && optStr(d[k], 'expires', 40));
+    // v = the licence value (null when missing).
+    function tradeLicOk(v) {
+      return v == null
+        || (v is map && v.keys().hasOnly(['type', 'number', 'expires'])
+              && company_str(v.get('type', ''), 80) && company_str(v.get('number', ''), 60)
+              && company_str(v.get('expires', ''), 40));
     }
 
     // SR15: the person switches his own active role, to a role he holds. Nothing else changes.
-    function selfRoleSwitchOk(cid, uid) {
+    // These are the parts of the self route that need no document read; the rule adds "active member".
+    function selfRoleSwitchShapeOk(uid) {
       let d = request.resource.data;
       return signedIn() && request.auth.uid == uid
-        && isMember(cid)
         && onlyChanged(['activeRole'])
         && 'activeRole' in d
         && holdsRole(d, d.activeRole);
+    }
+    // ---------------------------------------------------------------------------------------------
+    // Jobs (step S3): companies/{cid}/jobs/{jobId}, jobs/{jobId}/contact/main, counters/jobNumber.
+    // SR6 (job number from the counter), SR7 (fixed-id create-only), SR18 (contact split inside the visit
+    // window), SR20 (30-minute office-cancel wait on server time), SR21 (no writes to a closed / office-canceled
+    // job except the cancel answers), SR23 (closeRem / closeRemSnap), SR26 (own jobs only).
+    // Sources: SERVER-RULES.md rows, DATA-MODEL.md 2.1, ROADMAP lines cited below, and the app's permission
+    // code (src/js/..., cited per function). Anything not proven here stays refused (90-deny-all.rules).
+    //
+    // SHARED HELPERS for later steps (projects, notes / timeline, safety records). Exact meaning:
+    //   jobs_path(cid, jobId)          path of the job doc.
+    //   jobs_canReadData(cid, j)       the signed-in user may READ a job whose data is the map j (SR26 + office scope).
+    //   jobs_canRead(cid, jobId)       the job exists and jobs_canReadData holds for its CURRENT data.
+    //   jobs_officeScope(cid, j)       owner (any job), or dispatcher / Team Leader ("supervisor") whose team scope
+    //                                  holds j (jobs_teamScope). Active role only (SR15). = the app's office edit right.
+    //   jobs_isTechOnJob(cid, j)       active role technician or solo AND j.technicianId == me.
+    //   jobs_isNamedSup(cid, j)        j.supervisorId == me, active member, active role not accountant (R33).
+    //   jobs_fieldWho(cid, j)          may do field work / status steps (can.advance without the licence checks):
+    //                                  owner or Team Leader in scope, the assigned technician / solo, the named supervisor.
+    //   jobs_isClosed(j)               status == "completed".
+    //   jobs_isOfficeCanceled(j)       j.canceled is a map with office == true (waiting or closed).
+    //   jobs_writable(j)               SR21: not closed and not office-canceled.
+    //   jobs_windowOpen(j)             SR18 visit window for a technician (time = request.time).
+    //   *As(cid, r, j) variants (jobs_canReadAs, jobs_officeScopeAs, jobs_isTechOnJobAs, jobs_isNamedSupAs,
+    //   jobs_fieldWhoAs) take r = jobs_role(cid) (my active role, '' if none). COST: Firestore allows only 1000
+    //   expressions per request; work out jobs_role(cid) once and pass r, and avoid calling the team-scope helpers twice.
+    // KNOWN GAPS (review round 3, accepted for now):
+    //   - A Forward may set teamId null when the OLD team does not have the new technician (the app then picks one of his
+    //     teams; rules cannot list "his teams"). jobs_forwardTeamOk.
+    //   - A dispatcher / Team Leader in scope may accept or reject a cancel request someone else sent (the app's office
+    //     fallback, creqNoFirst); the "nobody else can answer" and licence parts are not checked.
+    //   - A technician removed from a team keeps his old jobs' teamId (list leak; needs 10-company.rules or server code).
+    // LICENCE CHECKS (G2 / G3 / TSSA, R29 R32 R33 R39) are NOT in these rules: owner decision, only after the owner
+    // approves the code rules (CODE-RULES.md).
+    // ---------------------------------------------------------------------------------------------
+
+    match /companies/{cid} {
+
+      match /jobs/{jobId} {
+        // SR26 + office scope. list: the query must prove it (a technician queries where technicianId == his uid;
+        // a dispatcher / Team Leader where teamId == one of his teams; owner and accountant any query).
+        allow get, list: if jobs_canReadData(cid, resource.data);
+        // SR6 + SR7: a create only happens when the doc does not exist (a write over an existing id is an update
+        // and goes through jobs_updateOk, which never lets refNumber / createdAt / createdBy / createdById change).
+        allow create: if jobs_createOk(cid, jobId);
+        allow update: if jobs_updateOk(cid, jobId);
+        // delete: nobody (the app never deletes a job; a cancel closes it).
+
+        // SR18: the contact split. Owner decision (ROADMAP "Server rules, step S3 jobs"): the accountant sees the
+        // customer's NAME and ADDRESS only (invoices), never the phone or access notes. So two docs:
+        //   contact/main  = names + full address (siteAddress, unitLabel, residentName, customerName);
+        //   contact/phone = residentPhone, customerPhone, accessNotes.
+        // Both: office in scope, Solo on his own job, technician only inside the SR18 window (D5: outside it he has
+        // siteShort = street + city on the job doc only). contact/main also: the accountant (every job).
+        match /contact/main {
+          allow get: if jobs_canReadContact(cid, jobId, true);
+          allow create, update: if jobs_contactWriteOk(cid, jobId, jobs_contactMainFields());
+        }
+        match /contact/phone {
+          allow get: if jobs_canReadContact(cid, jobId, false);
+          allow create, update: if jobs_contactWriteOk(cid, jobId, jobs_contactPhoneFields());
+        }
+
+        // Owner decision (ROADMAP "Server rules, step S3 jobs"): every status step (round 2: also every pause / resume,
+        // see jobs_statusLoggedOk) is stored with SERVER time and never deleted. A status change on the job names a NEW statusLog entry (job field statusLogId) created in the same
+        // batch / transaction (like roleLog, 10-company.rules). Create-only; no update, no delete.
+        // Read: office roles (owner, dispatcher, Team Leader) who may read the job.
+        match /statusLog/{logId} {
+          allow get, list: if jobs_statusLogReadOk(cid, jobId);
+          allow create: if jobs_statusLogCreateOk(cid, jobId, logId);
+        }
+      }
+
+      // SR6: the job-number counter. Read by the roles that create jobs (can.createJob,
+      // src/js/01-core-data/04-lookups-permissions-pause.js:451). Changed only in the same batch / transaction as
+      // the job create it numbers. Created by server code / the import (A4), not by the app (open question).
+      match /counters/jobNumber {
+        allow get: if hasActiveRoleIn(cid, ['owner', 'dispatcher', 'supervisor', 'solo']);
+        allow update: if jobs_counterOk(cid);
+      }
+    }
+
+    // ---- paths ----
+    function jobs_path(cid, jobId) {
+      return /databases/$(database)/documents/companies/$(cid)/jobs/$(jobId);
+    }
+    function jobs_counterPath(cid) {
+      return /databases/$(database)/documents/companies/$(cid)/counters/jobNumber;
+    }
+    function jobs_teamPath(cid, teamId) {
+      return /databases/$(database)/documents/companies/$(cid)/teams/$(teamId);
+    }
+    function jobs_configPath(cid) {
+      return /databases/$(database)/documents/companies/$(cid)/config/main;
+    }
+
+    // ---- small job facts (j = job data map) ----
+    function jobs_tech(j) {
+      return j.get('technicianId', null);
+    }
+    function jobs_sup(j) {
+      return j.get('supervisorId', null);
+    }
+    // STATUSES, src/js/01-core-data/01-icons-constants-util.js:178.
+    function jobs_statuses() {
+      return ['assigned', 'en_route', 'arrived', 'working', 'completion_review', 'completed'];
+    }
+    // Statuses where field work / closing reminders are edited (EDITABLE_READING_STATUSES, 01-job-page-status-flow.js:226).
+    function jobs_editableStatuses() {
+      return ['assigned', 'en_route', 'arrived', 'working'];
+    }
+    // CUST_ACTIVE, 04-lookups-permissions-pause.js:188.
+    function jobs_activeStatuses() {
+      return ['en_route', 'arrived', 'working'];
+    }
+    function jobs_isClosed(j) {
+      return j.get('status', null) == 'completed';
+    }
+    function jobs_hasCancel(j) {
+      return j.get('canceled', null) is map;
+    }
+    // ocxIsOffice, src/js/07-tasks-work-done/02-office-cancel.js:104.
+    function jobs_isOfficeCanceled(j) {
+      return jobs_hasCancel(j) && j.canceled.get('office', false) == true;
+    }
+    // SR21: field work, status steps and edits only on a job that is not closed and not office-canceled.
+    function jobs_writable(j) {
+      return !jobs_isClosed(j) && !jobs_isOfficeCanceled(j);
+    }
+    // ocxPending, 02-office-cancel.js:106.
+    function jobs_ocxPending(j) {
+      return jobs_isOfficeCanceled(j) && j.canceled.get('state', null) == 'awaiting_tech' && !jobs_isClosed(j);
+    }
+    // ocxTechId, 02-office-cancel.js:130: the technician assigned now, else the last one. Call only when ocxPending.
+    function jobs_ocxTechId(j) {
+      return jobs_tech(j) != null ? jobs_tech(j)
+        : (j.get('lastTechId', null) != null ? j.lastTechId : j.canceled.get('techId', null));
+    }
+    // isPaused, 04-lookups-permissions-pause.js:201.
+    function jobs_isPaused(j) {
+      return j.get('paused', null) is map && j.get('status', null) in jobs_activeStatuses() && !jobs_hasCancel(j);
+    }
+
+    // ---- who ----
+    // My active role in company cid, worked out ONCE per rule (Firestore stops a rule after 1000 expressions, and each
+    // hasActiveRole() call re-checks the member doc). '' = not an active member, or a stored activeRole the person does
+    // not hold (no power, like hasActiveRole). The *As functions take this role r.
+    // (Same result as isMember + activeRoleValid + activeRoleOf in 05-helpers.rules, with the member doc read once.)
+    function jobs_role(cid) {
+      return signedIn() && exists(myMemberPath(cid)) ? jobs_roleOf(get(myMemberPath(cid)).data) : '';
+    }
+    function jobs_roleOf(m) {
+      let a = m.get('activeRole', m.role);
+      return m.active == true && (a == m.role || m.get('roles', []).hasAny([a])) ? a : '';
+    }
+    function jobs_officeRoles() {
+      return ['owner', 'dispatcher', 'supervisor'];
+    }
+    // COST (1000-expression limit; every list element counts each time a list is built): cheap forms of the lists.
+    // r comes from jobs_role: '' or a real role, so "r != '' && r != 'accountant'" == "jobs_nonAcct(r)".
+    function jobs_nonAcct(r) {
+      return r != '' && r != 'accountant';
+    }
+    // s is a stored status (always one of STATUSES: jobs_shapeOk / jobs_stepOk). Same as "jobs_isEdit(s)".
+    function jobs_isEdit(s) {
+      return s != 'completion_review' && s != 'completed';
+    }
+    function jobs_nonAcctRoles() {
+      return ['owner', 'dispatcher', 'supervisor', 'technician', 'solo'];
+    }
+    // Company rule "Who sees unassigned jobs" (COMPANY_RULES.unassigned, default "team",
+    // src/js/11-calendar-teams/01-scheduling-rules-save.js:44).
+    function jobs_unassignedOffice(cid) {
+      return exists(jobs_configPath(cid))
+        && get(jobs_configPath(cid)).data.get('companyRules', {}).get('unassigned', 'team') == 'office';
+    }
+    // Team teamId exists, I manage it, and (when t is not null) t is a member of it.
+    function jobs_teamManagedHas(cid, teamId, t) {
+      return teamId is string && teamId != '' && jobs_teamManagedAt(jobs_teamPath(cid, teamId), t);
+    }
+    function jobs_teamManagedAt(p, t) {
+      return exists(p) && jobs_teamDataHas(get(p).data, t);
+    }
+    function jobs_teamDataHas(td, t) {
+      return td.get('managerIds', []).hasAny([request.auth.uid])
+        && (t == null || td.get('memberIds', []).hasAny([t]));
+    }
+    // Team scope of a dispatcher / Team Leader (techInScope + unassignedInScope, 04-lookups-permissions-pause.js:153-166),
+    // checked through the job's teamId (the job's team = the technician's team, A-2, 02-job-form-readings.js:416):
+    //   assigned job: the job's team is one I manage AND the technician is a member of it;
+    //   unassigned job: company rule "office", or the job's team is one I manage.
+    // Narrower than the app (open question): a technician in a team I manage whose job carries ANOTHER teamId, and an
+    // unassigned job with no teamId (app: any dispatcher who manages a team), are refused.
+    function jobs_teamScope(cid, j) {
+      return jobs_tech(j) != null
+        ? jobs_teamManagedHas(cid, j.get('teamId', null), jobs_tech(j))
+        : (jobs_unassignedOffice(cid) || jobs_teamManagedHas(cid, j.get('teamId', null), null));
+    }
+    // can.editJob for office roles (04-lookups-permissions-pause.js:445): owner any job, dispatcher / Team Leader in team scope.
+    function jobs_officeScopeAs(cid, r, j) {
+      return r == 'owner' || ((r == 'dispatcher' || r == 'supervisor') && jobs_teamScope(cid, j));
+    }
+    function jobs_officeScope(cid, j) {
+      return jobs_officeScopeAs(cid, jobs_role(cid), j);
+    }
+    // visibleJobs for field roles (04-lookups-permissions-pause.js:170): technician / solo, own jobs.
+    function jobs_isTechOnJobAs(r, j) {
+      return j.get('technicianId', null) == request.auth.uid && (r == 'technician' || r == 'solo');
+    }
+    function jobs_isTechOnJob(cid, j) {
+      return jobs_isTechOnJobAs(jobs_role(cid), j);
+    }
+    // supOnJob / jobInScope (04-lookups-permissions-pause.js:168, :394): the job's named supervisor, never an accountant.
+    function jobs_isNamedSupAs(r, j) {
+      return j.get('supervisorId', null) == request.auth.uid && r != '' && r != 'accountant';
+    }
+    function jobs_isNamedSup(cid, j) {
+      return jobs_isNamedSupAs(jobs_role(cid), j);
+    }
+    // The last technician of a waiting office cancel (R39g, ocxTechId) answers it even when it is no longer his job.
+    function jobs_isOcxTechAs(r, j) {
+      return jobs_nonAcct(r) && jobs_ocxPending(j) && jobs_ocxTechId(j) == request.auth.uid;
+    }
+    // can.advance / can.fieldWork scope without the licence checks (advBase, 04-lookups-permissions-pause.js:441).
+    function jobs_fieldWhoAs(cid, r, j) {
+      return r == 'owner'
+        || jobs_isTechOnJobAs(r, j)
+        || jobs_isNamedSupAs(r, j)
+        || (r == 'supervisor' && jobs_teamScope(cid, j));
+    }
+    function jobs_fieldWho(cid, j) {
+      return jobs_fieldWhoAs(cid, jobs_role(cid), j);
+    }
+    // reviewWho (04-lookups-permissions-pause.js:436): owner / Team Leader in scope or the named supervisor.
+    function jobs_reviewWhoAs(cid, r, j) {
+      return r == 'owner'
+        || jobs_isNamedSupAs(r, j)
+        || (r == 'supervisor' && jobs_teamScope(cid, j));
+    }
+
+    // ---- SR26 read ----
+    // Owner and accountant: every job (techInScope, 04-lookups-permissions-pause.js:155). Dispatcher / Team Leader: team
+    // scope. Technician / solo: own jobs (technicianId). Named supervisor (OQ8, SR26). The last technician while an
+    // office cancel waits for his answer (SERVER-RULES SR26 gap, R39g).
+    function jobs_canReadAs(cid, r, j) {
+      return r in ['owner', 'accountant']
+        || jobs_isTechOnJobAs(r, j)
+        || jobs_isNamedSupAs(r, j)
+        || jobs_isOcxTechAs(r, j)
+        || (r in ['dispatcher', 'supervisor'] && jobs_teamScope(cid, j));
+    }
+    function jobs_canReadData(cid, j) {
+      return jobs_canReadAs(cid, jobs_role(cid), j);
+    }
+    function jobs_canRead(cid, jobId) {
+      return exists(jobs_path(cid, jobId)) && jobs_canReadData(cid, get(jobs_path(cid, jobId)).data);
+    }
+
+    // ---- times (ISO text written by now() = toISOString, 01-icons-constants-util.js:207) ----
+    function jobs_isoOk(s) {
+      return s is string && s.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$');
+    }
+    // Call only when jobs_isoOk(s). Seconds precision (milliseconds dropped).
+    function jobs_isoTime(s) {
+      return timestamp.date(int(s[0:4]), int(s[5:7]), int(s[8:10]))
+        + duration.time(int(s[11:13]), int(s[14:16]), int(s[17:19]), 0);
+    }
+    // End of the day AFTER time t in Ontario local time (America/Toronto, the only zone the app writes: tz,
+    // 02-job-form-readings.js:417). Rules have no time zones, so this is a SAFE approximation: the local date is taken
+    // with UTC-5 (never later than the true date) and local midnight with UTC-4 (never later than the true midnight),
+    // so the window closes at or before the app's end, never after it (at most ~1 day early for a visit between
+    // 00:00 and 01:00 in summer time).
+    function jobs_dayAfterEnd(t) {
+      return (t - duration.value(5, 'h')).date() + duration.value(52, 'h');
+    }
+
+    // ---- SR18 visit window (custWindowOpen, 04-lookups-permissions-pause.js:209-231; ROADMAP lines 166-167, 239-243) ----
+    // Order: closed -> hidden; office cancel waiting -> hidden; paused -> pause window; active (en route / on site /
+    // working) -> open; canceled -> 2 h after the cancel; in review -> hidden; else 24 h before the visit until the end
+    // of the day after it. A job with another time zone than America/Toronto is hidden (fails closed).
+    function jobs_windowOpen(j) {
+      return j.get('tz', 'America/Toronto') == 'America/Toronto'
+        && !jobs_isClosed(j)
+        && !jobs_ocxPending(j)
+        && (jobs_isPaused(j) ? jobs_pausedWindow(j)
+              : (j.status in jobs_activeStatuses() ? true
+                   : (jobs_hasCancel(j) ? jobs_cancelWindow(j)
+                        : (j.status == 'completion_review' ? false : jobs_schedWindow(j)))));
+    }
+    // custSchedWindow: from 24 h before scheduledAt until the end of the day after it. No valid time: hidden.
+    function jobs_schedWindow(j) {
+      return jobs_isoOk(j.get('scheduledAt', null))
+        && request.time >= jobs_isoTime(j.scheduledAt) - duration.value(24, 'h')
+        && request.time < jobs_dayAfterEnd(jobs_isoTime(j.scheduledAt));
+    }
+    // canceled.at = phone time; open until +2 h; a time more than 5 min ahead of now is hidden (CUST_CLOCK_SKEW).
+    function jobs_cancelWindow(j) {
+      return jobs_isoOk(j.canceled.get('at', null))
+        && jobs_isoTime(j.canceled.at) <= request.time + duration.value(5, 'm')
+        && request.time < jobs_isoTime(j.canceled.at) + duration.value(2, 'h');
+    }
+    // pauseSameVisit: the visit time saved at the pause is still the job's visit time (both missing counts as same).
+    function jobs_pauseSameVisit(j) {
+      let a = j.get('scheduledAt', null);
+      let b = j.paused.get('schedAt', null);
+      return (!jobs_isoOk(a) && !jobs_isoOk(b))
+        || (jobs_isoOk(a) && jobs_isoOk(b) && jobs_isoTime(a) == jobs_isoTime(b));
+    }
+    // Paused: a new visit time -> normal window; else open from the later of the pause / hand-over until the end of
+    // the day after it (pauseBase / dayAfterEnd, 04-lookups-permissions-pause.js:206-217).
+    function jobs_pausedWindow(j) {
+      return jobs_pauseSameVisit(j) ? jobs_pauseBaseOpen(j.paused) : jobs_schedWindow(j);
+    }
+    function jobs_pauseBaseOpen(p) {
+      let hasA = jobs_isoOk(p.get('at', null));
+      let hasH = jobs_isoOk(p.get('handAt', null));
+      return (hasA || hasH)
+        && jobs_baseOpen(hasA && hasH
+              ? (jobs_isoTime(p.at) > jobs_isoTime(p.handAt) ? jobs_isoTime(p.at) : jobs_isoTime(p.handAt))
+              : (hasA ? jobs_isoTime(p.at) : jobs_isoTime(p.handAt)));
+    }
+    function jobs_baseOpen(t) {
+      return t <= request.time + duration.value(5, 'm') && request.time < jobs_dayAfterEnd(t);
+    }
+
+    // ---- SR18 contact read ----
+    // Office roles (owner, dispatcher, Team Leader) who may read the job: full (CUST_FULL_ROLES,
+    // 04-lookups-permissions-pause.js:233). Solo: own jobs (P5/P8). Technician (assigned, or named supervisor with the
+    // technician role): only inside the window. Accountant: contact/main only (main == true), every job (owner decision,
+    // ROADMAP "Server rules, step S3 jobs"); never contact/phone.
+    function jobs_canReadContact(cid, jobId, main) {
+      return exists(jobs_path(cid, jobId)) && jobs_contactReadAs(cid, jobs_role(cid), get(jobs_path(cid, jobId)).data, main);
+    }
+    function jobs_contactReadAs(cid, r, j, main) {
+      return (main && r == 'accountant')
+        || (r in jobs_officeRoles() && jobs_canReadAs(cid, r, j))
+        || (r == 'solo' && jobs_tech(j) == request.auth.uid)
+        || (r == 'technician'
+              && (jobs_tech(j) == request.auth.uid || jobs_sup(j) == request.auth.uid)
+              && jobs_windowOpen(j));
+    }
+
+    // ---- SR18 contact write ----
+    // Field names: DATA-MODEL 2.1 (siteAddress, unitLabel, residentName, residentPhone) + the per-job customer copy
+    // (names chosen here: customerName, customerPhone, accessNotes). Written by whoever may edit the job in the office
+    // (can.editJob) or a Solo on his own job, while the job (after the write) is not closed / office-canceled (SR21).
+    // A new job and its contact doc may be written in one batch.
+    function jobs_contactMainFields() {
+      return ['siteAddress', 'unitLabel', 'residentName', 'customerName'];
+    }
+    function jobs_contactPhoneFields() {
+      return ['residentPhone', 'customerPhone', 'accessNotes'];
+    }
+    // keys = the field names this contact doc may hold.
+    function jobs_contactWriteOk(cid, jobId, keys) {
+      let p = jobs_path(cid, jobId);
+      let d = request.resource.data;
+      let r = jobs_role(cid);
+      return existsAfter(p)
+        && jobs_writable(getAfter(p).data)
+        && (!exists(p) || jobs_writable(get(p).data))
+        && (jobs_officeScopeAs(cid, r, getAfter(p).data)
+              || (r == 'solo' && jobs_tech(getAfter(p).data) == request.auth.uid))
+        && d.keys().hasOnly(keys)
+        // sizes: the job form (02-job-form-readings.js:90-92, :106); customer copy: Claude, technical (no maxlength today)
+        && optStrOrNull(d, 'siteAddress', 300)
+        && optStrOrNull(d, 'unitLabel', 60)
+        && optStrOrNull(d, 'residentName', 120)
+        && optStrOrNull(d, 'residentPhone', 40)
+        && optStrOrNull(d, 'customerName', 200)
+        && optStrOrNull(d, 'customerPhone', 40)
+        && optStrOrNull(d, 'accessNotes', 2000);
+    }
+
+    // ---- job shape ----
+    // DATA-MODEL 2.1 / D5: the job doc never holds the full address, unit or resident (they live in contact/main).
+    function jobs_contactSplitKeys() {
+      return ['siteAddress', 'unitLabel', 'residentName', 'residentPhone'];
+    }
+    // Fields a new job may have (job form, 02-job-form-readings.js:267-270, :475; project units, 12b-project-units.js:542;
+    // + siteShort (D5) and createdById (D3)).
+    function jobs_createKeys() {
+      return ['refNumber', 'status', 'customerId', 'siteShort', 'scheduledAt', 'durationMin', 'tz', 'createdAt',
+              'createdBy', 'createdById', 'technicianId', 'teamId', 'supervisorId', 'supervisionType', 'requiredTrade',
+              'requiredLicence', 'firstActivation', 'g3Task', 'priority', 'jobType', 'equipmentId', 'projectId', 'tasks',
+              'leakTest'];
+    }
+    // Update: only the typed fields that change are checked again (the rest passed jobs_shapeOk at create / earlier
+    // writes; refNumber is locked; the contact-split names are in no key list, so no update can add them).
+    function jobs_updShapeOk(d, ch) {
+      // (technicianId, teamId, supervisorId, lastTechId: their own checks prove them: an existing member / team doc, or
+      // the old technician.)
+      return (!ch.hasAny(['customerId', 'siteShort', 'tz', 'scheduledAt'])
+               || (optStrOrNull(d, 'customerId', 128) && optStrOrNull(d, 'siteShort', 300) && optStr(d, 'tz', 64)
+                     && (!('scheduledAt' in d) || d.scheduledAt == null || jobs_isoOk(d.scheduledAt))));
+      // (A new status is always one of STATUSES: every branch of jobs_stepOk names the statuses it allows.)
+    }
+    function jobs_shapeOk(d) {
+      return d.refNumber is string && d.refNumber.size() <= 20
+        && d.status in jobs_statuses()
+        && !d.keys().hasAny(jobs_contactSplitKeys())
+        && optStrOrNull(d, 'technicianId', 128)
+        && optStrOrNull(d, 'supervisorId', 128)
+        && optStrOrNull(d, 'teamId', 128)
+        && optStrOrNull(d, 'lastTechId', 128)
+        && optStrOrNull(d, 'customerId', 128)
+        && optStrOrNull(d, 'siteShort', 300)
+        && optStr(d, 'tz', 64)
+        && (!('scheduledAt' in d) || d.scheduledAt == null || jobs_isoOk(d.scheduledAt));
+    }
+
+    // ---- SR6 / SR7 create ----
+    // Who creates (can.createJob, 04-lookups-permissions-pause.js:451): owner; dispatcher / Team Leader for a job in
+    // their team scope (can.editJob A-3); Solo only for himself (technicianId = him, 02-job-form-readings.js:267).
+    function jobs_createRoleOk(cid, r, d) {
+      return jobs_officeScopeAs(cid, r, d)
+        || (r == 'solo' && d.get('technicianId', null) == request.auth.uid);
+    }
+    // SR6: refNumber = "JOB-" + the counter's next number, and the counter goes up by exactly 1 in the SAME batch /
+    // transaction and names this job (lastJobId). Two creates with the same number: the second one sees the counter
+    // already moved on, so it is refused.
+    function jobs_createOk(cid, jobId) {
+      let d = request.resource.data;
+      let c = jobs_counterPath(cid);
+      return jobs_createRoleOk(cid, jobs_role(cid), d)
+        && d.keys().hasOnly(jobs_createKeys())
+        && d.status == 'assigned'
+        && d.get('createdById', null) == request.auth.uid
+        && jobs_shapeOk(d)
+        && exists(c)
+        && get(c).data.next is int
+        && d.refNumber == 'JOB-' + string(get(c).data.next)
+        && getAfter(c).data.next == get(c).data.next + 1
+        && getAfter(c).data.get('lastJobId', null) == jobId
+        && jobs_teamFitOk(cid, d)
+        && jobs_supTargetOk(cid, d)
+        && jobs_assignTargetOk(cid, jobs_role(cid), jobs_tech(d))
+        && jobs_projectHookOk(cid, d);
+    }
+    // The job's team (A-2, jobTeamFor, 11-calendar-teams/01-scheduling-rules-save.js:104-115): an assigned job's team is a
+    // team the technician is a member of, or none (the app writes null when the technician is in no team). An unassigned
+    // job keeps any EXISTING team or none. Checked on create and on every write that changes technicianId or teamId (also
+    // the owner and a Forward), so a list "where teamId == my team" never returns a job whose technician is not in that
+    // team (review S3 Critical 1 + 2). NOT closed here: a team edit that removes a technician (10-company.rules / the app,
+    // 03-move-form-supervision-settings.js:208-220) leaves his old jobs with that teamId (see the report).
+    function jobs_teamFitOk(cid, d) {
+      let t = d.get('teamId', null);
+      return t == null || (t is string && jobs_teamHas(jobs_teamPath(cid, t), jobs_tech(d)));
+    }
+    // Team doc p exists and (u not null) has member u.
+    function jobs_teamHas(p, u) {
+      return exists(p) && (u == null || get(p).data.get('memberIds', []).hasAny([u]));
+    }
+    // Named supervisor (supCandidates / supValid, 11-calendar-teams/01-scheduling-rules-save.js:79, :82): none, or an ACTIVE
+    // member whose main role is not solo / accountant and who is not the job's technician. (The G2 + TSSA part is a licence
+    // check: not in the rules, see the head of this part.)
+    function jobs_supTargetOk(cid, d) {
+      let s = d.get('supervisorId', null);
+      return s == null || (s is string && s != jobs_tech(d) && jobs_supMemberOk(memberPath(cid, s)));
+    }
+    function jobs_supMemberOk(p) {
+      return exists(p) && get(p).data.active == true && !(get(p).data.role in ['solo', 'accountant']);
+    }
+    // SR6, the counter side: +1 only, server time, bound to a NEW job in the same batch with the matching number.
+    function jobs_counterOk(cid) {
+      let d = request.resource.data;
+      let o = resource.data;
+      let jp = jobs_path(cid, d.get('lastJobId', '-'));
+      return isMember(cid)
+        && d.keys().hasOnly(['next', 'updatedAt', 'lastJobId'])
+        && o.next is int
+        && d.next == o.next + 1
+        && d.updatedAt == request.time
+        && d.lastJobId is string && d.lastJobId != ''
+        && !exists(jp) && existsAfter(jp)
+        && getAfter(jp).data.get('refNumber', null) == 'JOB-' + string(o.next);
+    }
+
+    // ---- SR8 HOOK (projects step) ----
+    // A job that names a project must be checked against that project (open, active, the creator's to add jobs to, the
+    // same paying customer: src/js/04-job-detail/02-job-form-readings.js:452-461; SR8). That check belongs to the
+    // projects step. UNTIL THAT STEP REPLACES THESE TWO FUNCTIONS, a job create or move that names a project is
+    // REFUSED (fail closed). Jobs already in a project can still be edited (projectId unchanged).
+    function jobs_projectHookOk(cid, d) {
+      return d.get('projectId', null) == null;
+    }
+    function jobs_projectMoveHookOk(cid, o, d) {
+      return d.get('projectId', null) == o.get('projectId', null) || jobs_projectHookOk(cid, d);
+    }
+
+    // ---- update ----
+    // r = my active role (once), ch = the changed field names (once).
+    function jobs_updateOk(cid, jobId) {
+      let r = jobs_role(cid);
+      let o = resource.data;
+      let ch = changedKeys();
+      return jobs_updateOs(cid, r, o, request.resource.data, ch, jobs_officeScopeAs(cid, r, o))
+        && jobs_statusLoggedOk(cid, jobId, o, request.resource.data, ch);
+    }
+    // os = jobs_officeScopeAs(cid, r, o), worked out ONCE (Firestore allows only 1000 expressions per request, and the
+    // team lookups are the costly part). For a dispatcher / Team Leader os is the team scope; for the owner it is true.
+    function jobs_updateAs(cid, jobId, r, o, d, ch) {
+      return jobs_updateOs(cid, r, o, d, ch, jobs_officeScopeAs(cid, r, o))
+        && jobs_statusLoggedOk(cid, jobId, o, d, ch);
+    }
+    // COST: every literal, name and operator counts toward the 1000-expression limit, so nothing is checked twice:
+    // on an open job jobs_whoMayChange already proves the read scope (office in scope, technician, named supervisor);
+    // the cancel answers check jobs_canReadOs themselves.
+    function jobs_updateOs(cid, r, o, d, ch, os) {
+      return !ch.hasAny(['refNumber', 'createdAt', 'createdBy', 'createdById'])
+        // COST (1000-expression limit): the shape is checked again only when a field it checks is changed or added.
+        && jobs_updShapeOk(d, ch)
+        && (jobs_writable(o)
+              ? jobs_openWriteOk(cid, r, o, d, ch, os)
+              : jobs_cancelFlowOk(cid, r, o, d, ch, os));
+    }
+    // The same as jobs_canReadAs / jobs_fieldWhoAs / jobs_reviewWhoAs, with the office scope already known.
+    function jobs_canReadOs(r, j, os) {
+      return r == 'owner' || r == 'accountant'
+        || ((r == 'dispatcher' || r == 'supervisor') && os)
+        || jobs_isTechOnJobAs(r, j)
+        || jobs_isNamedSupAs(r, j)
+        || jobs_isOcxTechAs(r, j);
+    }
+    function jobs_fieldWhoOs(r, j, os) {
+      return r == 'owner' || jobs_isTechOnJobAs(r, j) || jobs_isNamedSupAs(r, j) || (r == 'supervisor' && os);
+    }
+    function jobs_reviewWhoOs(r, j, os) {
+      return r == 'owner' || jobs_isNamedSupAs(r, j) || (r == 'supervisor' && os);
+    }
+
+    // ---- status log (owner decision, ROADMAP "Server rules, step S3 jobs") ----
+    function jobs_statusLogPath(cid, jobId, id) {
+      return /databases/$(database)/documents/companies/$(cid)/jobs/$(jobId)/statusLog/$(id);
+    }
+    // Job side: EVERY status change (step, Undo, submit, approve, send-back, Solo close, on-site cancel, office cancel and its
+    // answers) names a NEW statusLog entry (statusLogId) created in the same batch / transaction, from = old status,
+    // to = new status. Without a status change statusLogId does not change.
+    // Owner decision (round 2): PAUSE and RESUME are logged the same way, because a resume reopens the contact window.
+    // A write with no status change that sets paused (none -> map: kind "pause", 08-pause-resume.js:367-368) or clears it
+    // (map -> none: kind "resume", :414) names a NEW entry {at, byId, from, to, kind} with from == to == the status.
+    // Not logged: a hand-over / Forward (paused stays a map: :221, :466) and a pause cleared TOGETHER with a cancel
+    // (01-tasks-work-done.js:506, 02-office-cancel.js:230, :336, :422 — the cancel or its status change is the record).
+    function jobs_statusLoggedOk(cid, jobId, o, d, ch) {
+      return o.status != d.status
+        ? jobs_statusLogNamed(cid, jobId, o, d, d.get('statusLogId', ''), '')
+        : ((ch.hasAny(['paused']) && !ch.hasAny(['canceled'])
+              && (o.get('paused', null) is map) != (d.get('paused', null) is map))
+            ? jobs_statusLogNamed(cid, jobId, o, d, d.get('statusLogId', ''), d.get('paused', null) is map ? 'pause' : 'resume')
+            : !ch.hasAny(['statusLogId']));
+    }
+    // kind: '' for a status change (the entry has no kind field), 'pause' / 'resume' otherwise.
+    function jobs_statusLogNamed(cid, jobId, o, d, id, kind) {
+      return id is string && id != '' && id.size() <= 100 && id != o.get('statusLogId', '')
+        && jobs_statusLogAt(jobs_statusLogPath(cid, jobId, id), o, d, kind);
+    }
+    function jobs_statusLogAt(p, o, d, kind) {
+      return !exists(p) && existsAfter(p)
+        && getAfter(p).data.get('from', null) == o.status
+        && getAfter(p).data.get('to', null) == d.status
+        && getAfter(p).data.get('kind', '') == kind;
+    }
+    // Log side: fixed fields, server time, written by me, and bound to the job write in the same batch (the job BEFORE
+    // has status = from and does not name this entry; AFTER it has status = to and names it). Whether I may make that
+    // status change is checked by the job update rule, which must pass in the same batch.
+    function jobs_statusLogCreateOk(cid, jobId, logId) {
+      let d = request.resource.data;
+      let jp = jobs_path(cid, jobId);
+      // (from / to are real statuses: they equal the stored status before and the checked status after.)
+      // Status change: exactly {at, byId, from, to}, from != to. Pause / resume: {at, byId, from, to, kind}, from == to.
+      return signedIn()
+        && (d.keys().size() == 4
+              ? (d.keys().hasAll(['at', 'byId', 'from', 'to']) && d.from != d.to)
+              : (d.keys().size() == 5 && d.keys().hasAll(['at', 'byId', 'from', 'to', 'kind']) && d.from == d.to
+                   && (d.kind == 'pause' || d.kind == 'resume')))
+        && d.at == request.time
+        && d.byId == request.auth.uid
+        && exists(jp)
+        && get(jp).data.status == d.from
+        && get(jp).data.get('statusLogId', null) != logId
+        && getAfter(jp).data.status == d.to
+        && getAfter(jp).data.get('statusLogId', null) == logId;
+    }
+    function jobs_statusLogReadOk(cid, jobId) {
+      let r = jobs_role(cid);
+      return r in jobs_officeRoles()
+        && exists(jobs_path(cid, jobId))
+        && jobs_canReadAs(cid, r, get(jobs_path(cid, jobId)).data);
+    }
+
+    // Normal writes: only on an open, not office-canceled job (SR21).
+    // Three routes, chosen on cheap facts (COST: the 1000-expression limit; review S3 round 2 Critical 2):
+    //   1. "accept the office's cancel request" (cancelReq becomes "accepted"): jobs_acceptOk;
+    //   2. any other STATUS CHANGE: jobs_statusWriteOk (only the step fields; who = jobs_stepOk);
+    //   3. no status change: jobs_openChainOk (office edits, field work, pause / forward, cancel requests, cancel edits).
+    function jobs_openWriteOk(cid, r, o, d, ch, os) {
+      return (ch.hasAny(['cancelReq']) && d.get('cancelReq', null) is map && d.cancelReq.get('status', null) == 'accepted')
+        ? jobs_acceptOk(r, o, d, ch, os)
+        : (o.status != d.status
+            ? jobs_statusWriteOk(r, o, d, ch, os)
+            : jobs_openChainOk(cid, r, o, d, ch, os));
+    }
+    // 2. A status change (step / Undo, submit, send back, approve, Solo close, on-site cancel to review, office close at
+    // once; 01-job-page-status-flow.js:257-275, :298, :374, :419; 01-tasks-work-done.js:505-508; 02-office-cancel.js:231).
+    //   arrivedAt / onSiteAt: with the step to "arrived" (:258-260); submittedAt / By / ById: with the submit or the Solo
+    //   close, submittedById = me (:257, :375); closedAt: with the step to "completed"; sendBacks: with the send-back
+    //   (+1, jobs_stepOk); paused / lastPause: cleared only together with a cancel (01-tasks-work-done.js:506,
+    //   02-office-cancel.js:230); cancelReq: only "submitted" with the submit (01-job-page-status-flow.js:273).
+    function jobs_statusWriteOk(r, o, d, ch, os) {
+      return ch.hasOnly(['status', 'statusLogId', 'arrivedAt', 'onSiteAt', 'submittedAt', 'submittedBy', 'submittedById',
+                         'closeRem', 'closeRemSnap', 'review', 'closedAt', 'sendBacks', 'canceled', 'paused', 'lastPause',
+                         'cancelReq'])
+        && jobs_statusOk(r, o, d, ch, os)
+        && (!ch.hasAny(['arrivedAt', 'onSiteAt']) || d.status == 'arrived')
+        && (!ch.hasAny(['submittedAt', 'submittedBy', 'submittedById'])
+              || ((d.status == 'completion_review' || d.status == 'completed') && d.get('submittedById', null) == request.auth.uid))
+        && (!ch.hasAny(['closedAt']) || d.status == 'completed')
+        && (!ch.hasAny(['sendBacks']) || (o.status == 'completion_review' && d.status == 'working'))
+        && (!ch.hasAny(['paused', 'lastPause']) || (ch.hasAny(['canceled']) && jobs_isEdit(o.status) && d.get('paused', null) == null))
+        && (!ch.hasAny(['cancelReq']) || jobs_creqSubmitOk(o, d))
+        && (!ch.hasAny(['canceled']) || (jobs_cancelOk(r, o, d, ch, os) && jobs_ocxStampOk(o, d)))
+        && (!ch.hasAny(['closeRem', 'closeRemSnap']) || jobs_closeRemOk(r, o, d, ch, os));
+    }
+    function jobs_creqSubmitOk(o, d) {
+      let q0 = o.get('cancelReq', null);
+      let q = d.get('cancelReq', null);
+      return d.status == 'completion_review' && q0 is map && q is map && q0.get('status', null) == 'open'
+        && q.diff(q0).affectedKeys().hasOnly(['status', 'answer'])
+        && q.get('status', null) == 'submitted'
+        && q.get('answer', null) is map && q.answer.get('byId', null) == request.auth.uid;
+    }
+    // 3. No status change. The step-only fields (and review, closeRemSnap) never change here.
+    // A write that changes "forwarded" is a Forward and nothing else (review round 4, COST): its own short chain with
+    // only the checks its keys need (who + jobs_forwardOk, editable status, lastTechId / assign target, the pause map,
+    // supervisor != technician). Also for the office side (owner / Team Leader writing their own Forward).
+    function jobs_openChainOk(cid, r, o, d, ch, os) {
+      return ch.hasAny(['forwarded'])
+        ? (ch.hasOnly(['technicianId', 'lastTechId', 'teamId', 'forwarded', 'paused', 'unsentOn'])
+             && jobs_whoMayChange(cid, r, o, d, ch, os)
+             && jobs_isEdit(o.status)
+             && (!ch.hasAny(['technicianId', 'lastTechId']) || jobs_lastTechOk(cid, r, o, d, ch))
+             && (!ch.hasAny(['paused']) || jobs_pausedValueOk(o, d, ch, os))
+             && (!ch.hasAny(['technicianId']) || jobs_sup(d) == null || jobs_sup(d) != jobs_tech(d)))
+        : jobs_openChainRestOk(cid, r, o, d, ch, os);
+    }
+    function jobs_openChainRestOk(cid, r, o, d, ch, os) {
+      return jobs_whoMayChange(cid, r, o, d, ch, os)
+        && !ch.hasAny(['arrivedAt', 'onSiteAt', 'submittedAt', 'submittedBy', 'submittedById', 'closedAt', 'sendBacks',
+                       'review', 'closeRemSnap'])
+        && (!ch.hasAny(['technicianId', 'lastTechId']) || jobs_lastTechOk(cid, r, o, d, ch))
+        && (!ch.hasAny(['readings', 'leakTest', 'leakHistory', 'tasks', 'gasRecords', 'paused', 'lastPause', 'forwarded',
+                        'cancelReq', 'cancelReqHist'])
+              || jobs_fieldValuesOk(r, o, d, ch, os))
+        && (!ch.hasAny(['canceled']) || (jobs_cancelOk(r, o, d, ch, os) && jobs_ocxStampOk(o, d)))
+        && (!ch.hasAny(['closeRem']) || jobs_closeRemOk(r, o, d, ch, os))
+        && (!ch.hasAny(['supervisorId']) || jobs_supTargetOk(cid, d))
+        && (!ch.hasAny(['technicianId']) || jobs_sup(d) == null || jobs_sup(d) != jobs_tech(d))
+        && (!ch.hasAny(['projectId']) || jobs_projectMoveHookOk(cid, o, d));
+    }
+
+    // Accept an OPEN office cancel request together with the on-site cancel (01-tasks-work-done.js:494-508; who:
+    // creqAnswerer, 02-office-cancel.js:76-79 = the technician, the named supervisor, or the office in scope; never the
+    // person who sent it). Only these fields; a Solo stays open, everyone else goes to review with submitted* = me.
+    function jobs_acceptOk(r, o, d, ch, os) {
+      let q0 = o.get('cancelReq', null);
+      let q = d.cancelReq;
+      let c = d.get('canceled', null);
+      return ch.hasOnly(['cancelReq', 'canceled', 'status', 'submittedAt', 'submittedBy', 'submittedById', 'paused',
+                         'lastPause', 'statusLogId'])
+        && (os || jobs_isTechOnJobAs(r, o) || jobs_isNamedSupAs(r, o))
+        && q0 is map && q0.get('status', null) == 'open' && q0.get('byId', null) != request.auth.uid
+        && q.diff(q0).affectedKeys().hasOnly(['status', 'answer'])
+        && q.get('answer', null) is map && q.answer.get('byId', null) == request.auth.uid
+        && jobs_isEdit(o.status) && !jobs_hasCancel(o)
+        && c is map && c.get('office', false) != true
+        && jobs_siteCancelNewOk(r, o, d, c)
+        && (!ch.hasAny(['submittedAt', 'submittedBy', 'submittedById']) || d.get('submittedById', null) == request.auth.uid)
+        && (r == 'solo' || d.get('submittedById', null) == request.auth.uid)
+        && (!ch.hasAny(['paused']) || d.paused == null);
+    }
+    // lastTechId (R39g, 02-job-form-readings.js:371, 01-scheduling-rules-save.js:356, 08-pause-resume.js:467): it is
+    // written only when the job is taken from a technician, and then it names THAT technician. Otherwise it never changes
+    // (review S3 round 2 Critical 1: clearing or faking it let the office close a technician's job at once).
+    // A new technician: an ACTIVE member with the role technician (fieldUsers, 04-lookups-permissions-pause.js:143), or a
+    // Solo naming himself.
+    function jobs_lastTechOk(cid, r, o, d, ch) {
+      let t = jobs_tech(o);
+      return ch.hasAny(['technicianId'])
+        ? ((t == null ? !ch.hasAny(['lastTechId']) : d.get('lastTechId', null) == t)
+             && jobs_assignTargetOk(cid, r, jobs_tech(d)))
+        : !ch.hasAny(['lastTechId']);
+    }
+    function jobs_assignTargetOk(cid, r, t) {
+      return t == null
+        || (t == request.auth.uid && r == 'solo')
+        || (t is string && jobs_techMemberOk(memberPath(cid, t)));
+    }
+    function jobs_techMemberOk(p) {
+      return exists(p) && get(p).data.active == true && get(p).data.role == 'technician';
+    }
+
+    // Fields the OFFICE writes (dispatcher / Team Leader in scope, owner): the job form (02-job-form-readings.js:267-270,
+    // :369-371), Move / Reassign (11-calendar-teams/01-scheduling-rules-save.js:355-356), office cancel / cancel request /
+    // withdraw (07-tasks-work-done/02-office-cancel.js:225-235, :298), approve / send back (01-job-page-status-flow.js:374,
+    // :419), hand-over of a paused job (08-pause-resume.js:221), "Mark as lost" (08-pause-resume.js:114, :143-152).
+    // NOT field work: a dispatcher has no can.fieldWork (04-lookups-permissions-pause.js:458), so readings, leak test, gas
+    // records, tasks and the history lists are not here (review S3 W2). Owner and Team Leader also get jobs_fieldKeys().
+    function jobs_officeKeys() {
+      return ['customerId', 'siteShort', 'scheduledAt', 'durationMin', 'tz', 'technicianId', 'teamId', 'lastTechId',
+              'supervisorId', 'supervisionType', 'requiredTrade', 'requiredLicence', 'firstActivation', 'g3Task', 'priority',
+              'jobType', 'equipmentId', 'projectId', 'status', 'closedAt', 'canceled', 'cancelReq', 'cancelReqHist', 'paused',
+              'lastPause', 'unsentOn', 'unsentLostLast', 'review', 'sendBacks', 'closeRem', 'statusLogId'];
+    }
+    // Fields the field side writes (technician / solo on his job, the named supervisor; also owner / Team Leader): status
+    // steps (01-job-page-status-flow.js:257-263), readings (02-job-form-readings.js:653), leak test
+    // (03-addbar-notes-media-leak-materials.js:422-426), tasks (07-tasks-work-done/01-tasks-work-done.js:41), gas records
+    // (04-redtag-drafts-hazard-reports.js:72), closing reminders (07-checklist-reminders-timeline-help.js:262, :332),
+    // pause / resume / unsent work / forward (08-pause-resume.js:146-470), on-site cancel and cancel-request answers
+    // (07-tasks-work-done/01-tasks-work-done.js:291, :477, :505-508), approve / send back as named supervisor and the Solo
+    // close (01-job-page-status-flow.js:374, :419). Each value is checked again in jobs_fieldValuesOk / jobs_cancelOk.
+    function jobs_fieldKeys() {
+      return ['status', 'arrivedAt', 'onSiteAt', 'submittedAt', 'submittedBy', 'submittedById', 'readings', 'leakTest',
+              'leakHistory', 'tasks', 'gasRecords', 'paused', 'lastPause', 'unsentOn', 'unsentLostLast', 'closeRem',
+              'closeRemSnap', 'canceled', 'cancelReq', 'forwarded', 'technicianId', 'lastTechId', 'teamId', 'review',
+              'closedAt', 'sendBacks', 'statusLogId'];
+    }
+    // jobs_officeKeys() + jobs_fieldKeys() as ONE list (owner and Team Leader do both; cheaper than concat).
+    function jobs_allKeys() {
+      return ['customerId', 'siteShort', 'scheduledAt', 'durationMin', 'tz', 'technicianId', 'teamId', 'lastTechId',
+              'supervisorId', 'supervisionType', 'requiredTrade', 'requiredLicence', 'firstActivation', 'g3Task', 'priority',
+              'jobType', 'equipmentId', 'projectId', 'status', 'closedAt', 'canceled', 'cancelReq', 'cancelReqHist', 'paused',
+              'lastPause', 'unsentOn', 'unsentLostLast', 'review', 'sendBacks', 'closeRem', 'statusLogId', 'arrivedAt',
+              'onSiteAt', 'submittedAt', 'submittedBy', 'submittedById', 'readings', 'leakTest', 'leakHistory', 'tasks',
+              'gasRecords', 'closeRemSnap', 'forwarded'];
+    }
+    // Field work: only while the job is in an editable status (EDITABLE_READING_STATUSES, 01-job-page-status-flow.js:227;
+    // locked in review: 03-addbar-notes-media-leak-materials.js:430, tasksOpenStatus 01-tasks-work-done.js:26). Review S3 W1.
+    function jobs_workKeys() {
+      return ['readings', 'leakTest', 'leakHistory', 'tasks', 'gasRecords', 'paused', 'lastPause', 'forwarded'];
+    }
+    // Office (can.editJob scope, before AND after the write) may change jobs_officeKeys() (+ field keys for owner / Team
+    // Leader). The field side may change only jobs_fieldKeys() and may not hand the job over except by a Forward.
+    // (The scope after the write is looked up again only when the technician or the team changes.)
+    function jobs_whoMayChange(cid, r, o, d, ch, os) {
+      // A new technician / team: owner -> jobs_teamFitOk; dispatcher / Team Leader -> his team scope after the write
+      // (for an assigned job that already means "the technician is in the job's team"), and for an unassigned job also
+      // jobs_teamFitOk (with company rule "office" his scope does not prove the team exists, review round 2 P8b).
+      return (os && (!ch.hasAny(['technicianId', 'teamId'])
+                       || ((r == 'owner' || jobs_tech(d) == null ? jobs_teamFitOk(cid, d) : true)
+                             && (r == 'owner' || jobs_officeScopeAs(cid, r, d))))
+              && ch.hasOnly((r == 'owner' || r == 'supervisor') ? jobs_allKeys() : jobs_officeKeys()))
+        || ((jobs_isTechOnJobAs(r, o) || jobs_isNamedSupAs(r, o))
+              // (A Forward has its own short key list, a subset of jobs_fieldKeys(): COST, review round 4.)
+              && (!ch.hasAny(['technicianId', 'lastTechId', 'teamId', 'forwarded'])
+                    ? ch.hasOnly(jobs_fieldKeys())
+                    : jobs_forwardOk(cid, r, o, d, ch)));
+    }
+    // Field values without a status change (review S3 W1, W3): field work only in an editable status; gasRecords only set
+    // to true (04-redtag-drafts-hazard-reports.js:72); leakHistory only grows (leakPatch, :422-426); cancel requests:
+    // jobs_creqOk.
+    function jobs_fieldValuesOk(r, o, d, ch, os) {
+      return (jobs_isEdit(o.status) || !ch.hasAny(jobs_workKeys()))
+        && (!ch.hasAny(['gasRecords']) || d.get('gasRecords', null) == true)
+        && (!ch.hasAny(['leakHistory']) || jobs_histAppendOk(o.get('leakHistory', []), d.get('leakHistory', null), false))
+        && (!ch.hasAny(['cancelReq', 'cancelReqHist']) || jobs_creqOk(r, o, d, ch, os))
+        // A new office cancel that waits for the technician keeps the pause (02-office-cancel.js:225-227); only the
+        // closing one (a status change, logged) clears it. Review round 3 W1: the pause was cleared with no log.
+        && (!ch.hasAny(['paused', 'lastPause'])
+              || (!jobs_isOfficeCanceled(d) && (!ch.hasAny(['paused']) || jobs_pausedValueOk(o, d, ch, os))));
+    }
+    // paused without a status change (review round 3 Critical 1: rewriting the map moved the pause window with no log):
+    //  - none -> map (Pause, logged "pause", 08-pause-resume.js:367): paused.at = now (within 5 minutes);
+    //  - map -> none (Resume, logged "resume", :414, or cleared with a Solo's on-site cancel): null only;
+    //  - map -> map: ONLY handAt changes, set to now (within 5 minutes), by the office in scope (hand-over, :221) or with a
+    //    Forward (:466). A technician never edits a pause otherwise.
+    function jobs_pausedValueOk(o, d, ch, os) {
+      let a = o.get('paused', null);
+      let b = d.get('paused', null);
+      return b == null
+        || (b is map && (a is map
+              ? (b.diff(a).affectedKeys().hasOnly(['handAt']) && (os || ch.hasAny(['forwarded']))
+                   && jobs_isoOk(b.get('handAt', null)) && jobs_nearNow(jobs_isoTime(b.handAt)))
+              : (jobs_isoOk(b.get('at', null)) && jobs_nearNow(jobs_isoTime(b.at)))));
+    }
+    // A history list only grows by one entry at the end. cut == true only for ocxHist and cancelReqHist, where the app
+    // keeps the last 20 (.slice(-20), 02-office-cancel.js:234, :363-365, :445): with exactly 20 entries the oldest one
+    // drops off as the new one is added. leakHistory is never cut (leakPatch, 03-addbar-notes-media-leak-materials.js:422-426).
+    function jobs_histAppendOk(a, b, cut) {
+      return a is list && b is list
+        && (b == a
+              || (b.size() == a.size() + 1 && (a.size() == 0 || b[0:a.size()] == a))
+              || (cut && a.size() == 20 && b.size() == 20 && b[0:19] == a[1:20]));
+    }
+    // Cancel requests (02-office-cancel.js:225-235 send, :277 reject, :298 withdraw; 01-tasks-work-done.js:507 accept with the
+    // on-site cancel; 01-job-page-status-flow.js:273 submit while open). The office sends a NEW open request (byId = me; no
+    // other request open; the old one may go to cancelReqHist). Otherwise only an OPEN request is answered: status and answer
+    // change, answer.byId = me; accepted / rejected not by the person who sent it (creqFirstMay, 02-office-cancel.js:61);
+    // accepted only with a new on-site cancel, submitted only with the submit, withdrawn by the office (creqWithdrawOk, :98).
+    function jobs_creqOk(r, o, d, ch, os) {
+      let q0 = o.get('cancelReq', null);
+      let q = d.get('cancelReq', null);
+      return q is map
+        && (!ch.hasAny(['cancelReqHist']) || jobs_histAppendOk(o.get('cancelReqHist', []), d.get('cancelReqHist', null), true))
+        && ((os && q.get('status', null) == 'open' && q.get('byId', null) == request.auth.uid
+               && !(q0 is map && (q0.get('status', null) == 'open' || q0.get('op', null) == q.get('op', null))))
+            || (!ch.hasAny(['cancelReqHist']) && q0 is map && q0.get('status', null) == 'open'
+               && q.diff(q0).affectedKeys().hasOnly(['status', 'answer'])
+               && q.get('answer', null) is map && q.answer.get('byId', null) == request.auth.uid
+               && jobs_creqAnswerOk(r, o, d, q0, q.get('status', null), os)));
+    }
+    function jobs_creqAnswerOk(r, o, d, q0, st, os) {
+      // ("accepted" goes through jobs_acceptOk, "submitted" through jobs_creqSubmitOk.)
+      return (st == 'rejected' && q0.get('byId', null) != request.auth.uid)
+        || (st == 'withdrawn' && (os || (q0.get('byId', null) == request.auth.uid && r in jobs_officeRoles())));
+    }
+
+    // ---- canceled on an OPEN job (o has no office cancel here) ----
+    //  - a NEW office cancel: office in scope only (jobs_officeCancelNewOk);
+    //  - an on-site cancel (01-tasks-work-done.js:452-454, :477, :505-508; statements :291): written once with canceled.at =
+    //    the phone time, which must be within 5 minutes of server time (CUST_CLOCK_SKEW, 04-lookups-permissions-pause.js),
+    //    byId = me; a non-Solo cancel goes to review in the same write (:508). After that the cancel is never removed and its
+    //    at / byId never change (edits and statements keep them: :452, :291). Review S3 Critical 4: a technician wrote a
+    //    cancel, read the contact (2 h cancel window), then removed it.
+    function jobs_cancelOk(r, o, d, ch, os) {
+      let c = d.get('canceled', null);
+      return !ch.hasAny(['canceled'])
+        || (c is map && (jobs_isOfficeCanceled(d)
+              ? (os && jobs_officeCancelNewOk(o, d))
+              : (jobs_hasCancel(o)
+                   ? (c.get('at', null) == o.canceled.get('at', null) && c.get('byId', null) == o.canceled.get('byId', null))
+                   : jobs_siteCancelNewOk(r, o, d, c))));
+    }
+    function jobs_siteCancelNewOk(r, o, d, c) {
+      return c.get('byId', null) == request.auth.uid
+        && (r == 'solo' ? d.status == o.status : (o.status != d.status && d.status == 'completion_review'))
+        && jobs_isoOk(c.get('at', null))
+        && jobs_nearNow(jobs_isoTime(c.at));
+    }
+    function jobs_nearNow(t) {
+      return t <= request.time + duration.value(5, 'm') && t >= request.time - duration.value(5, 'm');
+    }
+    // The LAST technician (ocxLastTech, 02-office-cancel.js:123): assigned now, else lastTechId. (The app's fallback for
+    // older data, a techId in the cancel history, is not checked: rules have no loops.)
+    function jobs_lastTech(j) {
+      return jobs_tech(j) != null ? jobs_tech(j) : j.get('lastTechId', null);
+    }
+    // A NEW office cancel (02-office-cancel.js:221-231, ocxCan :99): only on an editable job with no cancel; byId = me;
+    // techId = the last technician. Last technician is someone else: state "awaiting_tech", status unchanged (waits for his
+    // answer). No last technician, or it is me: state "closed" with the step to "completed" (jobs_stepOk). Anything else
+    // (e.g. "closed" without closing the job, review S3 W5: the job got stuck) is refused.
+    // Not started (ocxMode "direct", 02-office-cancel.js:102; jobStarted, 07-checklist-reminders-timeline-help.js:63-67):
+    // status assigned / en route and no arrivedAt / onSiteAt. A started job gets a cancel REQUEST instead (review round 2
+    // W5). NOT checked here (no loops / other docs): readings, notes, media, red tags and pauses that also count as started.
+    function jobs_officeCancelNewOk(o, d) {
+      let last = jobs_lastTech(o);
+      return !jobs_hasCancel(o)
+        && (o.status == 'assigned' || o.status == 'en_route')
+        && o.get('arrivedAt', null) == null && o.get('onSiteAt', null) == null
+        && d.canceled.get('byId', null) == request.auth.uid
+        && d.canceled.get('techId', null) == last
+        && ((last != null && last != request.auth.uid)
+              ? (d.canceled.get('state', null) == 'awaiting_tech' && d.status == o.status && d.canceled.get('ack', null) == null)
+              : (d.canceled.get('state', null) == 'closed' && d.status == 'completed'));
+    }
+
+    // Forward (08-pause-resume.js:427-470): only a paused job; by the assigned technician (role technician, not Solo —
+    // "Solo: just Pause / Resume", ROADMAP Pause section) or the named supervisor; to an ACTIVE member whose role is
+    // technician (fieldUsers, 04-lookups-permissions-pause.js:143), never to myself (forwardCands, :431, review S3 W6);
+    // forwarded names me, the new and the old technician; lastTechId = the old technician. The team: jobs_teamFitOk (the
+    // new technician must be in it, review S3 Critical 2), checked in jobs_openWriteOk.
+    // Forward-ONLY (review round 4, cost): the write has just the keys the app's Forward writes (08-pause-resume.js:466-469:
+    // technicianId, forwarded, paused (handAt), lastTechId, teamId when jobTeamFor changes it, unsentOn from unsentMerge
+    // :107-113). No status, so no statusLogId. Field work in the same write is refused (send it in its own write).
+    function jobs_forwardOk(cid, r, o, d, ch) {
+      let f = d.get('forwarded', null);
+      let to = d.get('technicianId', null);
+      let t = o.get('technicianId', null);
+      // Who: jobs_whoMayChange (the only caller) already proved "technician / Solo on the job, or the named supervisor"
+      // (and the named supervisor is never the technician). Here only the ASSIGNED person in the Solo role is refused.
+      // Chosen behaviour (review round 4): a named supervisor may Forward in ANY active role except accountant
+      // (jobs_isNamedSupAs), so a named supervisor working in an extra Solo role can still Forward the job he supervises.
+      return ch.hasOnly(['technicianId', 'lastTechId', 'teamId', 'forwarded', 'paused', 'unsentOn'])
+        && (t != request.auth.uid || r == 'technician')
+        && t != null
+        && o.get('paused', null) is map && !jobs_hasCancel(o) && o.status != 'assigned'
+        && to is string && to != t && to != request.auth.uid
+        && f is map && f.get('byId', null) == request.auth.uid
+        && f.get('toId', null) == to && f.get('fromId', null) == t
+        // (= jobs_isPaused(o): "forwarded" is a work key, so o.status is editable here, and editable minus "assigned"
+        // = the active statuses. lastTechId == t and "to = an active technician": jobs_lastTechOk, run for every change
+        // of technicianId.)
+        && jobs_forwardTeamOk(cid, o.get('teamId', null), d.get('teamId', null), to);
+    }
+    // The team after a Forward (jobTeamFor, 01-scheduling-rules-save.js:104-115): the old team stays when the new
+    // technician is in it (review round 2 W3: a Forward set teamId null and the job left every office scope); else a team
+    // he is in, or none.
+    function jobs_forwardTeamOk(cid, a, b, to) {
+      return b == a
+        ? (a == null || jobs_teamHas(jobs_teamPath(cid, a), to))
+        : ((b == null || (b is string && jobs_teamHas(jobs_teamPath(cid, b), to)))
+             && !(a is string && jobs_teamHas(jobs_teamPath(cid, a), to)));
+    }
+
+    // Status changes (who may move a job from -> to). Licence checks are NOT here (see the head of this part).
+    // review changes only together with a status change.
+    // review is written only by the send-back, the approve and the Solo close (01-job-page-status-flow.js:374, :419);
+    // review S3 round 2 W6: a fake review on any other step.
+    function jobs_statusOk(r, o, d, ch, os) {
+      return o.status == d.status
+        ? !ch.hasAny(['review'])
+        : ((!ch.hasAny(['review'])
+              || (o.status == 'completion_review' && (d.status == 'working' || d.status == 'completed'))
+              || (r == 'solo' && d.status == 'completed' && !jobs_isOfficeCanceled(d)))
+           && jobs_stepOk(r, o, d, o.status, d.status, os));
+    }
+    function jobs_stepOk(r, o, d, from, to, os) {
+      return
+        // steps and Undo (can.advance, 01-job-page-status-flow.js:244-263, :286-296)
+        // not while paused ("tap Resume first", 01-job-page-status-flow.js:270; advBase !isPaused,
+        // 04-lookups-permissions-pause.js:429; review round 3 W2)
+        (jobs_isEdit(from) && to in jobs_editableStatuses() && !jobs_isPaused(o) && jobs_fieldWhoOs(r, o, os))
+        // submit for review from Working (not paused), or the on-site cancel from any open status, also from a pause
+        // (01-tasks-work-done.js:505-508 clears it)
+        || (to == 'completion_review' && jobs_isEdit(from)
+              && d.get('submittedById', null) == request.auth.uid
+              && ((from == 'working' && !jobs_isPaused(o)) || (jobs_hasCancel(d) && !jobs_isOfficeCanceled(d)))
+              && jobs_fieldWhoOs(r, o, os))
+        // send back (01-job-page-status-flow.js:388-420): sendBacks + 1
+        || (from == 'completion_review' && to == 'working'
+              && d.get('review', null) is map && d.review.get('decision', null) == 'sent_back'
+              && d.get('sendBacks', 0) == o.get('sendBacks', 0) + 1
+              && jobs_reviewWhoOs(r, o, os))
+        // approve (01-job-page-status-flow.js:362-374)
+        || (from == 'completion_review' && to == 'completed'
+              && d.get('review', null) is map && d.review.get('decision', null) == 'approved'
+              && d.review.get('byId', null) == request.auth.uid
+              && jobs_reviewWhoOs(r, o, os))
+        // Solo "Finish & close" on his own job (soloFinishOk / soloCanFinish, 01-job-page-status-flow.js:231-233): from
+        // Working, from review, or from any open status when canceled on site; not while paused (review S3 W7).
+        || (to == 'completed' && r == 'solo' && jobs_tech(o) == request.auth.uid
+              && (from in ['working', 'completion_review'] || jobs_hasCancel(o))
+              && !jobs_isPaused(o)
+              && d.get('review', null) is map && d.review.get('solo', false) == true
+              && d.review.get('byId', null) == request.auth.uid)
+        // office cancel closed at once (02-office-cancel.js:215-231). The cancel itself is checked by jobs_cancelOk ->
+        // jobs_officeCancelNewOk: state "closed" only when there is no last technician or it is me (review S3 Critical 3:
+        // otherwise the technician answers first / the SR20 wait applies), from an editable status, byId = me.
+        || (to == 'completed' && os && !jobs_hasCancel(o) && jobs_isOfficeCanceled(d));
+    }
+
+    // ---- SR23 closing reminders (07-checklist-reminders-timeline-help.js:224-227, :323-324) ----
+    // closeRemSnap: only together with the status change to "completion_review" or the Solo close; never otherwise.
+    // closeRem: (a) field side (jobs_fieldWho) while the job is open, editable and not canceled; (b) with the submit /
+    // Solo close; (c) with the send-back, which may only change existing entries (no entry added or removed).
+    // NOT checked (rules have no loops): that the send-back only adds sentBack:true to entries that are skipped and not done.
+    // (The status change itself, and who makes it, is checked by jobs_statusOk.)
+    function jobs_closeRemOk(r, o, d, ch, os) {
+      // st = the new status when it changes. Submit (to review) or the Solo close (to completed by a Solo; that it is
+      // his own close with review.solo is checked by jobs_stepOk).
+      let st = o.status != d.status ? d.status : '';
+      let withSubmit = st == 'completion_review' || (st == 'completed' && r == 'solo');
+      return (!ch.hasAny(['closeRemSnap']) || withSubmit)
+        && (!ch.hasAny(['closeRem'])
+              || withSubmit
+              || (st == 'working' && o.status == 'completion_review' && jobs_sendBackRemOk(o, d))
+              || (st == '' && jobs_isEdit(o.status) && !jobs_hasCancel(o) && jobs_fieldWhoOs(r, o, os)));
+    }
+    function jobs_sendBackRemOk(o, d) {
+      let a = o.get('closeRem', {});
+      let b = d.get('closeRem', {});
+      return a is map && b is map
+        && b.diff(a).addedKeys().size() == 0
+        && b.diff(a).removedKeys().size() == 0;
+    }
+
+    // ---- SR20 server time of the office cancel ----
+    // A NEW office cancel (canceled.office == true with a new op) must carry canceled.serverAt == request.time (the app
+    // sends serverTimestamp(); DATA-MODEL D2 server-time field, NEW). An existing one keeps its serverAt.
+    function jobs_ocxStampOk(o, d) {
+      return !jobs_isOfficeCanceled(d)
+        || ((jobs_isOfficeCanceled(o) && o.canceled.get('op', null) == d.canceled.get('op', null))
+              ? d.canceled.get('serverAt', null) == o.canceled.get('serverAt', null)
+              : d.canceled.get('serverAt', null) == request.time);
+    }
+
+    // ---- SR21 exceptions: the office-cancel answers (02-office-cancel.js); o is closed or office-canceled ----
+    // Owner decision (ROADMAP "Server rules, step S3 jobs"): on such a job the office may still withdraw its own office
+    // cancel (d) and confirm for the technician (e), as the app does; the technician answers (a)-(c). Nothing else.
+    function jobs_cancelFlowOk(cid, r, o, d, ch, os) {
+      // Split first on cheap facts so only one branch is worked out (1000-expression limit):
+      // cancel removed -> withdraw or "I worked on it"; old closed record -> old ack; else the waiting cancel is closed.
+      return jobs_isOfficeCanceled(o) && jobs_canReadOs(r, o, os) && (d.get('canceled', null) == null
+        ? (jobs_ocxWithdrawOk(r, o, d, ch, os) || jobs_ocxWorkedOk(r, o, d, ch))
+        : (jobs_isClosed(o)
+            ? jobs_ocxOldAckOk(r, o, d, ch)
+            : (jobs_ocxCloseShape(o, d, ch)
+                && (jobs_ocxNoWorkOk(r, o, d) || jobs_ocxForTechOk(cid, r, o, d, os)))));
+    }
+    // The waiting cancel is closed: state "closed", an ack written by me, status completed (02-office-cancel.js:335-337, :420).
+    function jobs_ocxCloseShape(o, d, ch) {
+      return jobs_ocxPending(o)
+        && ch.hasOnly(['canceled', 'status', 'closedAt', 'paused', 'lastPause', 'statusLogId'])
+        && jobs_isOfficeCanceled(d)
+        && d.canceled.diff(o.canceled).affectedKeys().hasOnly(['state', 'ack'])
+        && d.canceled.get('state', null) == 'closed'
+        && d.canceled.get('ack', null) is map
+        && d.canceled.ack.get('byId', null) == request.auth.uid
+        && d.status == 'completed';
+    }
+    // (a) the technician: "OK, I did not work on it" (02-office-cancel.js:330-337).
+    // (Called only after jobs_ocxCloseShape.)
+    function jobs_ocxNoWorkOk(r, o, d) {
+      return jobs_isOcxTechAs(r, o)
+        && d.canceled.ack.get('noWork', false) == true
+        && d.canceled.ack.get('forTech', false) != true;
+    }
+    // (b) the technician: "I already worked on it" -> the cancel becomes a cancel request (02-office-cancel.js:358-366).
+    function jobs_ocxWorkedOk(r, o, d, ch) {
+      return jobs_isOcxTechAs(r, o)
+        && ch.hasOnly(['canceled', 'ocxHist', 'cancelReq', 'cancelReqHist'])
+        && d.get('canceled', null) == null
+        && d.get('cancelReq', null) is map
+        && d.cancelReq.get('status', null) == 'open'
+        && d.cancelReq.get('op', null) == o.canceled.get('op', null)
+        && d.cancelReq.get('worked', null) is map
+        && d.cancelReq.worked.get('byId', null) == request.auth.uid
+        // the history lists only grow (review S3 W3: the answer could wipe cancelReqHist)
+        && jobs_histAppendOk(o.get('ocxHist', []), d.get('ocxHist', null), true)
+        && (!ch.hasAny(['cancelReqHist']) || jobs_histAppendOk(o.get('cancelReqHist', []), d.get('cancelReqHist', null), true));
+    }
+    // (c) older R39d records (closed at once, no state): the technician's "OK, received" (ocxNeedsAck, 02-office-cancel.js:132,
+    // write :441-445).
+    function jobs_ocxOldAckOk(r, o, d, ch) {
+      return jobs_isClosed(o)
+        && !('state' in o.canceled)
+        && o.canceled.get('techId', null) == request.auth.uid
+        && !(o.canceled.get('ack', null) is map)
+        && jobs_nonAcct(r)
+        && ch.hasOnly(['canceled'])
+        && d.canceled.diff(o.canceled).affectedKeys().hasOnly(['ack'])
+        && d.canceled.ack is map
+        && d.canceled.ack.get('byId', null) == request.auth.uid;
+    }
+    // (d) the office withdraws a waiting cancel (ocxWithdrawOk, 02-office-cancel.js:131; write :410-414): office in scope,
+    // or the office person who sent it.
+    function jobs_ocxWithdrawOk(r, o, d, ch, os) {
+      return jobs_ocxPending(o)
+        && ch.hasOnly(['canceled', 'ocxHist'])
+        && d.get('canceled', null) == null
+        && jobs_histAppendOk(o.get('ocxHist', []), d.get('ocxHist', null), true)
+        && (os
+              || (o.canceled.get('byId', null) == request.auth.uid && r in jobs_officeRoles()));
+    }
+    // (e) "Confirm for the technician" (R39f/R39g, 02-office-cancel.js:140-182): office in scope or the named supervisor
+    // (licence part not checked), ack.forTech, and SR20: only 30 minutes after the cancel by SERVER time
+    // (canceled.serverAt), or at once when the technician's account is turned off (ocxTechOff).
+    // (Called only after jobs_ocxCloseShape.)
+    function jobs_ocxForTechOk(cid, r, o, d, os) {
+      return d.canceled.ack.get('forTech', false) == true
+        && (jobs_ocxWaitOver(o) || jobs_ocxTechOff(cid, o))
+        && (jobs_isNamedSupAs(r, o) || os);
+    }
+    function jobs_ocxWaitOver(o) {
+      return o.canceled.get('serverAt', null) is timestamp
+        && request.time >= o.canceled.serverAt + duration.value(30, 'm');
+    }
+    function jobs_ocxTechOff(cid, o) {
+      let t = jobs_ocxTechId(o);
+      return t is string
+        && exists(memberPath(cid, t))
+        && get(memberPath(cid, t)).data.active == false;
+    }
+    // ---------------------------------------------------------------------------------------------
+    // Access log (step S6): SR11 (the owner-APPROVED text, ROADMAP lines 587-600, copied in SERVER-RULES.md
+    // "SR11 - approved text") and SR24 (byId = the signed-in user, src/js/14-watermark-access.js:61-62).
+    // Path: companies/{cid}/accesslog/{axId}. Everything not allowed here stays refused.
+    //
+    // What the app writes (src/js/14-watermark-access.js):
+    //   line record (axRec, :87-90): at, day, byId, by, role, kind (customer / job / export), view,
+    //     customerId, jobId, projectId, teamId, what, n, v (= 1)
+    //   "dropped" record (axDropEntry, :343-351): the same names with by / role / view / ids / n = null,
+    //     plus lineId, lineAt, lineDay, why ("refused" / "full"); lostNotes (whole number >= 1) is added
+    //     or removed later (axLostAttach, :220-234).
+    //   at = server time: the adapter sends serverTimestamp() (DATA-MODEL.md D2), so the rule wants
+    //     at == request.time.
+    // Id forms (fixed; the writer's sign-in id is ALWAYS the 3rd "_" part, index 2):
+    //   ax_<yyyymmdd>_<writer>_<kind>_<target>   (axLog, :278; kind customer / job; target = customerId / jobId)
+    //   ax_exp_<writer>_<8 x [a-z0-9]>            (axLog, :278 with axRnd8, :268-273)
+    //   ax_drop_<writer>_<line id without "ax_">  (axDropEntry, :346; the line is one of the two forms above)
+    // The writer place must be auth.uid, which has no "_" (approved text). A "_" in a uid breaks the form,
+    // so such a user can never pass the writer check (refused, never mis-read).
+    // ---------------------------------------------------------------------------------------------
+
+    match /companies/{cid}/accesslog/{axId} {
+      // Reads: the owner (and the manager when shown: ax_managerMayRead, false today). One exception
+      // (approved text): a member may GET one record by id when HIS uid is exactly the writer place of a
+      // well-formed id, and the record does not exist yet or is his own. So nobody can test whether
+      // someone else opened a page: a get on another writer's id is refused whether it exists or not.
+      allow get: if ax_officeReads(cid) || ax_ownLineGet(cid, axId);
+      // Lists (the Access log screen): owner (and the shown manager) only.
+      allow list: if ax_officeReads(cid);
+      // Create only, never changed or deleted by anyone in the app (approved text).
+      allow create: if ax_createOk(cid, axId);
+      allow update, delete: if false;
+    }
+
+    // The manager reads the log when the owner shows it to him (ROADMAP "Access log" decisions: "the manager
+    // by default, and the owner can hide it"). The Manager role and that switch do not exist yet (ROADMAP
+    // "General manager role (owner idea, Dec 2026)"), so this is always false today: only the owner reads.
+    function ax_managerMayRead(cid) {
+      return false;
+    }
+    function ax_officeReads(cid) {
+      return isOwner(cid) || ax_managerMayRead(cid);
+    }
+
+    // ---- id parsing (fixed formats; "the id contains the uid" is never enough) ----
+    function ax_lineIdForm(id) {
+      return id.matches('ax_[0-9]{8}_[^_]+_(customer|job)_[A-Za-z0-9_-]+')
+        || id.matches('ax_exp_[^_]+_[a-z0-9]{8}');
+    }
+    function ax_dropIdForm(id) {
+      return id.matches('ax_drop_[^_]+_([0-9]{8}_[^_]+_(customer|job)_[A-Za-z0-9_-]+|exp_[^_]+_[a-z0-9]{8})');
+    }
+    function ax_idForm(id) {
+      return ax_lineIdForm(id) || ax_dropIdForm(id);
+    }
+    // The writer place: the 3rd "_" part in every form. Call only after ax_idForm(id).
+    function ax_writer(id) {
+      return id.split('_')[2];
+    }
+
+    // SR11 exception: "read my own line by its id".
+    function ax_ownLineGet(cid, axId) {
+      return isMember(cid)
+        && ax_idForm(axId)
+        && ax_writer(axId) == request.auth.uid
+        && (resource == null || resource.data.byId == request.auth.uid);
+    }
+
+    // ---- create ----
+    function ax_fields() {
+      return ['at', 'day', 'byId', 'by', 'role', 'kind', 'view', 'customerId', 'jobId', 'projectId', 'teamId',
+              'what', 'n', 'v', 'lineId', 'lineAt', 'lineDay', 'why', 'lostNotes'];
+    }
+    function ax_dropOnlyFields() {
+      return ['lineId', 'lineAt', 'lineDay', 'why', 'lostNotes'];
+    }
+    // A missing field or null.
+    function ax_none(d, k) {
+      return !(k in d) || d[k] == null;
+    }
+    function ax_dayOk(v) {
+      return v is string && v.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}');
+    }
+    // "YYYY-MM-DD" -> "YYYYMMDD", the same change the app makes for the id (axDay().replace(/-/g,""), :278).
+    function ax_day8(v) {
+      return v.split('-')[0] + v.split('-')[1] + v.split('-')[2];
+    }
+    // The line's day (the PHONE's local date, axDay = wmToday, :10 / :85) may not be in the future: at most the
+    // UTC date of request.time + 1 day (phone dates run up to UTC+14). No lower limit: lines opened offline are
+    // queued and sent later, maybe days later (owner decision), and must still arrive. With D = d.day at 00:00 UTC,
+    // "D <= today(UTC) + 1" is the same as request.time >= D - 1 day. A wrong year / month / day number
+    // (e.g. 2026-13-40) makes timestamp.date fail, which refuses the write.
+    function ax_dayNear(v) {
+      let t = timestamp.date(int(v.split('-')[0]), int(v.split('-')[1]), int(v.split('-')[2]));
+      return request.time >= t - duration.value(1, 'd');
+    }
+
+    function ax_createOk(cid, axId) {
+      let d = request.resource.data;
+      return isMember(cid)
+        && ax_idForm(axId)
+        && ax_writer(axId) == request.auth.uid           // SR11: writer place = the sign-in uid
+        && d.byId == request.auth.uid                    // SR24
+        && d.keys().hasOnly(ax_fields())
+        && d.keys().hasAll(['at', 'day', 'byId', 'kind', 'v'])
+        && d.at == request.time                          // server time (DATA-MODEL D2)
+        && d.v == 1
+        && ax_dayOk(d.day)
+        && ((d.kind in ['customer', 'job', 'export'] && ax_lineRecOk(cid, axId, d))
+              || (d.kind == 'dropped' && ax_dropRecOk(axId, d)));
+    }
+
+    // A line record (axRec, 14-watermark-access.js:87-90). The id must be built from the record itself.
+    // role: a role the writer HOLDS (main or extra; SR15), not only the active one, so a line queued before
+    // a role switch still goes through. This also stops e.g. a technician labelling a line "solo" or "owner".
+    // day: not in the future (ax_dayNear). Not checked on "dropped" records: the owner decided a dropped
+    // record is never dropped and is sent until it arrives, so a time window would block it for ever.
+    function ax_lineRecOk(cid, axId, d) {
+      return !d.keys().hasAny(ax_dropOnlyFields())
+        && optStr(d, 'by', 100)
+        && (!('role' in d) || (d.role is string && d.role in allRoles()))  // owner decision: role is a label; a stored line is never lost after a role change (screen shows the real role from byId, step A5)
+        && ax_dayNear(d.day)
+        && optStrOrNull(d, 'projectId', 200)
+        && optStrOrNull(d, 'teamId', 200)
+        && ((d.kind == 'customer' && ax_customerOk(axId, d))
+              || (d.kind == 'job' && ax_jobOk(axId, d))
+              || (d.kind == 'export' && ax_exportOk(axId, d)));
+    }
+    // axCustomer (:287): view "full", target = customerId.
+    function ax_customerOk(axId, d) {
+      return ax_lineIdForm(axId)
+        && d.customerId is string && d.customerId.size() <= 200
+        && axId == 'ax_' + ax_day8(d.day) + '_' + request.auth.uid + '_customer_' + d.customerId
+        && d.get('view', null) == 'full'
+        && ax_none(d, 'jobId') && ax_none(d, 'what') && ax_none(d, 'n');
+    }
+    // axJob (:289-295): view "full" or "window", target = jobId.
+    function ax_jobOk(axId, d) {
+      return ax_lineIdForm(axId)
+        && d.jobId is string && d.jobId.size() <= 200
+        && axId == 'ax_' + ax_day8(d.day) + '_' + request.auth.uid + '_job_' + d.jobId
+        && d.get('view', null) in ['full', 'window']
+        && optStrOrNull(d, 'customerId', 200)
+        && ax_none(d, 'what') && ax_none(d, 'n');
+    }
+    // axExport (:299): what = archive / audit / access / expenses (AX_WHAT, :468), n = rows.
+    function ax_exportOk(axId, d) {
+      return axId.matches('ax_exp_[^_]+_[a-z0-9]{8}')
+        && d.get('what', null) in ['archive', 'audit', 'access', 'expenses']
+        && (ax_none(d, 'n') || (d.n is int && d.n >= 0))
+        && ax_none(d, 'view') && ax_none(d, 'customerId') && ax_none(d, 'jobId');
+    }
+
+    // A "dropped" record (axDropEntry, :343-351). Its id is ax_drop_<writer>_<the dropped line's id without
+    // "ax_">, and the dropped line was written by the same person (by = r.byId, :345). lineId is that line id.
+    function ax_dropRecOk(axId, d) {
+      let p = axId.split('_');
+      return ax_dropIdForm(axId)
+        && p[4] == request.auth.uid
+        && d.lineId is string
+        && ax_lineIdForm(d.lineId)
+        && d.lineId.split('_')[1:] == p[3:]
+        && d.why in ['refused', 'full']
+        && (ax_none(d, 'what')
+              || (p[3] == 'exp' && d.what == 'export')
+              || (p[3] != 'exp' && d.what == p[5]))
+        && (ax_none(d, 'lineAt') || (d.lineAt is string && d.lineAt.size() <= 40))
+        && (ax_none(d, 'lineDay') || ax_dayOk(d.lineDay))
+        && (!('lostNotes' in d) || (d.lostNotes is int && d.lostNotes >= 1))   // approved text
+        && ax_none(d, 'by') && ax_none(d, 'role') && ax_none(d, 'view')
+        && ax_none(d, 'customerId') && ax_none(d, 'jobId') && ax_none(d, 'projectId') && ax_none(d, 'teamId')
+        && ax_none(d, 'n');
+    }
+    // ---------------------------------------------------------------------------------------------
+    // Confidentiality pledge (step S8): SR14. ROADMAP lines 601-604: "The acceptance is stored (who,
+    // when, which version of the text); a new version must be accepted again." Path and fields:
+    // DATA-MODEL.md "pledges/{uid}_{version}" (uid, version, acceptedAt = server time, textHash).
+    //
+    // The version the company requires now: config/main fields pledgeVersion (a whole number >= 1) and
+    // pledgeTextHash (text). Decided (Claude, technical, S8 and S8 review): config/main is written by the
+    // owner only (10-company.rules, SR22), and 10-company.rules calls pledge_configWriteOk() so the
+    // version only goes UP and the hash changes exactly when the version changes. So an old acceptance
+    // can never count again for a changed text or a reused version id. A new pledgeVersion means every
+    // person must accept again (the old acceptance docs stay as history).
+    // No config, no pledgeVersion or no pledgeTextHash -> nobody can accept and pledge_accepted is false.
+    //
+    // Owner decision 10 (ROADMAP "Architecture part 2 plan", 10): "The app is blocked until the pledge
+    // is accepted". The server side of that block is NOT built here: other parts may call
+    // pledge_accepted(cid) in their own rules later (see server/README.md).
+    // ---------------------------------------------------------------------------------------------
+
+    function pledge_configPath(cid) {
+      return /databases/$(database)/documents/companies/$(cid)/config/main;
+    }
+    // A version is a whole number, 1 or more. The doc id is <uid>_<version>.
+    function pledge_versionOk(v) {
+      return v is int && v >= 1 && v <= 1000000;  // cap: a huge number would freeze the version for ever
+    }
+    function pledge_hashOk(h) {
+      return h is string && h.size() >= 1 && h.size() <= 128;
+    }
+    // Called by 10-company.rules on every config/main create/update. Unchanged pledge fields (both missing
+    // too) pass. Otherwise: the new version is a whole number greater than the old one (any number >= 1
+    // when there was none), and the new hash is valid text. The hash never changes without a new version; a new version may keep the
+    // same text (owner decision: the owner can ask everyone to sign again); neither field is removed.
+    function pledge_configWriteOk() {
+      let o = resource == null ? {} : resource.data;
+      let d = request.resource.data;
+      let ov = o.get('pledgeVersion', null);
+      let oh = o.get('pledgeTextHash', null);
+      let nv = d.get('pledgeVersion', null);
+      let nh = d.get('pledgeTextHash', null);
+      return (nv == ov && nh == oh)
+        || (pledge_versionOk(nv)
+              && (ov == null || !(ov is int) || nv > ov)  // a broken old value (not a whole number) can be repaired
+              && pledge_hashOk(nh)
+              && (nh != oh || nv != ov));  // owner decision: a new version may keep the same text (everyone signs again)
+    }
+    // The required version is set: config/main exists, pledgeVersion is a whole number >= 1 and
+    // pledgeTextHash is text (1-128 characters).
+    function pledge_required(cid) {
+      return exists(pledge_configPath(cid))
+        && pledge_versionOk(get(pledge_configPath(cid)).data.get('pledgeVersion', null))
+        && pledge_hashOk(get(pledge_configPath(cid)).data.get('pledgeTextHash', null));
+    }
+    function pledge_currentVersion(cid) {
+      return get(pledge_configPath(cid)).data.pledgeVersion;
+    }
+    function pledge_currentHash(cid) {
+      return get(pledge_configPath(cid)).data.pledgeTextHash;
+    }
+    function pledge_myCurrentPath(cid) {
+      return /databases/$(database)/documents/companies/$(cid)/pledges/$(request.auth.uid + '_' + string(pledge_currentVersion(cid)));
+    }
+
+    // FOR OTHER PARTS (owner decision 10): the signed-in user is an active member of cid and has
+    // accepted the version the company requires NOW, for the text it requires now (stored textHash ==
+    // config pledgeTextHash). False when no version is set. Costs up to 2 document reads (config/main,
+    // the pledge doc) on top of the caller's own reads.
+    function pledge_accepted(cid) {
+      return isMember(cid)
+        && pledge_required(cid)
+        && exists(pledge_myCurrentPath(cid))
+        && get(pledge_myCurrentPath(cid)).data.textHash == pledge_currentHash(cid);
+    }
+
+    // The manager may read everyone's pledges when the owner allows it. The manager role and its
+    // switches are not designed yet (SR16; ROADMAP "General manager role (owner idea, Dec 2026)"):
+    // always false until they are built.
+    function pledge_managerMayRead(cid) {
+      return false;
+    }
+
+    // The doc id names the signed-in user: "<my uid>_<something>". The uid has no "_", so the id
+    // must split into exactly two parts.
+    function pledge_idIsMine(pledgeId) {
+      return signedIn()
+        && pledgeId.split('_').size() == 2
+        && pledgeId.split('_')[0] == request.auth.uid;
+    }
+
+    // SR14 create: the person himself, the version the company requires now, its text hash, and
+    // server time. Exactly these four fields. A uid with "_" is refused (the get rule could not read it back).
+    function pledge_createOk(cid, pledgeId) {
+      let d = request.resource.data;
+      return isMember(cid)
+        && !request.auth.uid.matches('.*_.*')
+        && pledge_required(cid)
+        && d.keys().hasAll(['uid', 'version', 'acceptedAt', 'textHash'])
+        && d.keys().hasOnly(['uid', 'version', 'acceptedAt', 'textHash'])
+        && d.uid == request.auth.uid
+        && d.version == pledge_currentVersion(cid)
+        && d.textHash == pledge_currentHash(cid)
+        && d.acceptedAt == request.time
+        && pledgeId == request.auth.uid + '_' + string(d.version);
+    }
+
+    match /companies/{cid}/pledges/{pledgeId} {
+      // Read: the person his own (get by id, also when it does not exist yet, so the app can check
+      // "did I accept this version?"; list only with a filter on his own uid); the owner(s) every
+      // pledge of the company; the manager later (pledge_managerMayRead, false today).
+      allow get: if isMember(cid)
+        && (pledge_idIsMine(pledgeId) || isOwner(cid) || pledge_managerMayRead(cid));
+      allow list: if isMember(cid)
+        && (resource.data.uid == request.auth.uid || isOwner(cid) || pledge_managerMayRead(cid));
+      // Create only (SR14). No update and no delete for anyone: an acceptance is never changed.
+      allow create: if pledge_createOk(cid, pledgeId);
     }
 
     // Default: refuse everything. Later parts add narrow "allow" rules for their own paths.

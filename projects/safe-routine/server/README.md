@@ -20,6 +20,9 @@ Needs Java 21 and Node. The first `npm test` downloads the Firestore emulator JA
 | `05-helpers.rules` | shared functions: `signedIn`, `isMember`, `hasActiveRole`, `hasActiveRoleIn`, `isOwner`, `isCompanyOwnerUid`, `holdsRole`, `onlyChanged`, ... |
 | `10-company.rules` | SR1 company separation, `userCompanies`, company doc, `config/main` (SR22), members (public card) and `private/main` (personal details), roles and `roleLog` (SR15, SR16 owner never locked out, main-owner-only `owner` role) |
 | `11-*.rules` ... `89-*.rules` | bodies: `match` blocks for one area each (e.g. `20-jobs.rules`) |
+| `20-jobs.rules` | SR6, SR7, SR18, SR20, SR21, SR23, SR26 (and the SR8 project hook, closed until step S4): jobs, job contact data, the job counter (step S3) |
+| `50-accesslog.rules` | SR11 access log (approved text), SR24 `byId` = the signed-in user (step S6) |
+| `70-pledge.rules` | SR14 pledge acceptance, `pledge_configWriteOk()` (called by `10-company.rules` on `config/main` writes), helper `pledge_accepted(cid)` (step S8) |
 | `90-deny-all.rules` | `match /{document=**}` refuses everything (the default; a path no part allows stays refused) |
 | `99-tail.rules` | the two closing `}` |
 
@@ -87,6 +90,24 @@ Owner decisions (ROADMAP "Server rules, step S2 (owner, Dec 2026)"), both Claude
 Note: Firestore can not count documents in a rule, so "never leaves the company with no owner" is done by protecting the
 ONE company owner (`ownerUid`); demoting, turning off or switching another owner needs the main owner (decisions above).
 
+## Write rules, steps S6 (access log) and S8 (pledge)
+
+| Path | Read | Write | Source |
+|---|---|---|---|
+| `accesslog/{axId}` | owner `get` + `list` (manager later, `ax_managerMayRead` false today); another member: `get` of one id only in his own writer place, and only when it is missing or his own (`byId`) | create: active member, `byId` = `writer` = `auth.uid` (SR24), `at == request.time`, field whitelist and types, the id built from the record; `role` any known role (a label, owner decision); never updated or deleted | SR11 approved text (ROADMAP 587-600); `14-watermark-access.js:87-90`, `:268-273`, `:278`, `:343-351`, `:220-234`, `:61-62` |
+| `pledges/{uid}_{version}` | the person (`get`, and `list` filtered on his uid); owner all; manager later | create only by the person: `uid`, `version`, `textHash`, `acceptedAt == request.time`; version and hash = `config/main.pledgeVersion` / `pledgeTextHash`; the uid may not contain `_`; never updated or deleted | ROADMAP 601-604 (SR14); place of the version: Claude, technical (S8) |
+| `config/main` pledge fields | - | `pledgeVersion` whole number 1-1000000, only goes up (a broken non-number old value may be repaired); `pledgeTextHash` text 1-128; the hash never changes without a new version; a new version may keep the same text (owner decision: everyone signs again) | SR14; owner decision (ROADMAP "Server rules, steps S6 and S8") |
+
+Open points for these parts:
+- Step A2 (app on the server): the access-log writes must send `serverTimestamp()` for `at`, send only the signed-in
+  person's own queued lines, and never `byId: null` (SR24 design note). Until then real app writes are refused.
+- Step A5: the access-log screen shows the real role from the person's record (`byId`); the stored `role` is a label.
+- Solo companies keep the access log the same way as every company (owner decision, ROADMAP "Server rules, step S3 jobs").
+- The pledge hash format is SHA-256 hex text of the pledge text (Claude, technical; the app does not hash yet).
+- Owner decisions (ROADMAP "Server rules, step S3 jobs"): the owner signs the pledge too; server code sets
+  `pledgeVersion` 1 (and its hash) when it creates a company (open question 1), so no company is ever without a
+  version; the owner raises it later in Settings.
+
 ## Open questions (paths left refused until decided)
 1. Who creates a company, its first owner member doc and the `userCompanies` docs (today: first start on an empty
    database, `01-core-data/02-data-layer.js:137-175`; on the server: invite codes, step A3, ROADMAP decisions 1-2). All
@@ -116,3 +137,12 @@ ONE company owner (`ownerUid`); demoting, turning off or switching another owner
   (missing = true in the app, `02-data-layer.js:216`) and clean old `gasLicence`, `skillsSignOffs` and role values,
   or every later edit of that person (including turning him off) is refused.
 - `teamIds` entries are not type-checked (rules have no loops); the app must write only team ids there.
+- Rule cost (Firestore allows at most 1000 expressions per write in a request; measured Dec 2026): in these rules
+  `A && B` does NOT stop early when `A` reads a document (`get`/`exists`/`getAfter`); write `A ? B : false` instead.
+  Each write in a batch has its own 1000 budget. Every test file's refusals go through `deny()`, which fails a test
+  that was refused only by the limit.
+- Step A5 (Team screen on the server): a role change is saved as its own write, apart from the other member details.
+  One rare owner write (role change + all 4 skill sign-off rows + all details at once) costs about 1080 and is
+  refused by the limit (Claude, technical; the owner sees the same screen).
+- Step A4 (import): owner edits re-check only the field groups they change, so the import must write clean, valid
+  member docs (an old bad value in an untouched field would stay).

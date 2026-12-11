@@ -1,0 +1,115 @@
+    // ---------------------------------------------------------------------------------------------
+    // Confidentiality pledge (step S8): SR14. ROADMAP lines 601-604: "The acceptance is stored (who,
+    // when, which version of the text); a new version must be accepted again." Path and fields:
+    // DATA-MODEL.md "pledges/{uid}_{version}" (uid, version, acceptedAt = server time, textHash).
+    //
+    // The version the company requires now: config/main fields pledgeVersion (a whole number >= 1) and
+    // pledgeTextHash (text). Decided (Claude, technical, S8 and S8 review): config/main is written by the
+    // owner only (10-company.rules, SR22), and 10-company.rules calls pledge_configWriteOk() so the
+    // version only goes UP and the hash changes exactly when the version changes. So an old acceptance
+    // can never count again for a changed text or a reused version id. A new pledgeVersion means every
+    // person must accept again (the old acceptance docs stay as history).
+    // No config, no pledgeVersion or no pledgeTextHash -> nobody can accept and pledge_accepted is false.
+    //
+    // Owner decision 10 (ROADMAP "Architecture part 2 plan", 10): "The app is blocked until the pledge
+    // is accepted". The server side of that block is NOT built here: other parts may call
+    // pledge_accepted(cid) in their own rules later (see server/README.md).
+    // ---------------------------------------------------------------------------------------------
+
+    function pledge_configPath(cid) {
+      return /databases/$(database)/documents/companies/$(cid)/config/main;
+    }
+    // A version is a whole number, 1 or more. The doc id is <uid>_<version>.
+    function pledge_versionOk(v) {
+      return v is int && v >= 1 && v <= 1000000;  // cap: a huge number would freeze the version for ever
+    }
+    function pledge_hashOk(h) {
+      return h is string && h.size() >= 1 && h.size() <= 128;
+    }
+    // Called by 10-company.rules on every config/main create/update. Unchanged pledge fields (both missing
+    // too) pass. Otherwise: the new version is a whole number greater than the old one (any number >= 1
+    // when there was none), and the new hash is valid text. The hash never changes without a new version; a new version may keep the
+    // same text (owner decision: the owner can ask everyone to sign again); neither field is removed.
+    function pledge_configWriteOk() {
+      let o = resource == null ? {} : resource.data;
+      let d = request.resource.data;
+      let ov = o.get('pledgeVersion', null);
+      let oh = o.get('pledgeTextHash', null);
+      let nv = d.get('pledgeVersion', null);
+      let nh = d.get('pledgeTextHash', null);
+      return (nv == ov && nh == oh)
+        || (pledge_versionOk(nv)
+              && (ov == null || !(ov is int) || nv > ov)  // a broken old value (not a whole number) can be repaired
+              && pledge_hashOk(nh)
+              && (nh != oh || nv != ov));  // owner decision: a new version may keep the same text (everyone signs again)
+    }
+    // The required version is set: config/main exists, pledgeVersion is a whole number >= 1 and
+    // pledgeTextHash is text (1-128 characters).
+    function pledge_required(cid) {
+      return exists(pledge_configPath(cid))
+        && pledge_versionOk(get(pledge_configPath(cid)).data.get('pledgeVersion', null))
+        && pledge_hashOk(get(pledge_configPath(cid)).data.get('pledgeTextHash', null));
+    }
+    function pledge_currentVersion(cid) {
+      return get(pledge_configPath(cid)).data.pledgeVersion;
+    }
+    function pledge_currentHash(cid) {
+      return get(pledge_configPath(cid)).data.pledgeTextHash;
+    }
+    function pledge_myCurrentPath(cid) {
+      return /databases/$(database)/documents/companies/$(cid)/pledges/$(request.auth.uid + '_' + string(pledge_currentVersion(cid)));
+    }
+
+    // FOR OTHER PARTS (owner decision 10): the signed-in user is an active member of cid and has
+    // accepted the version the company requires NOW, for the text it requires now (stored textHash ==
+    // config pledgeTextHash). False when no version is set. Costs up to 2 document reads (config/main,
+    // the pledge doc) on top of the caller's own reads.
+    function pledge_accepted(cid) {
+      return isMember(cid)
+        && pledge_required(cid)
+        && exists(pledge_myCurrentPath(cid))
+        && get(pledge_myCurrentPath(cid)).data.textHash == pledge_currentHash(cid);
+    }
+
+    // The manager may read everyone's pledges when the owner allows it. The manager role and its
+    // switches are not designed yet (SR16; ROADMAP "General manager role (owner idea, Dec 2026)"):
+    // always false until they are built.
+    function pledge_managerMayRead(cid) {
+      return false;
+    }
+
+    // The doc id names the signed-in user: "<my uid>_<something>". The uid has no "_", so the id
+    // must split into exactly two parts.
+    function pledge_idIsMine(pledgeId) {
+      return signedIn()
+        && pledgeId.split('_').size() == 2
+        && pledgeId.split('_')[0] == request.auth.uid;
+    }
+
+    // SR14 create: the person himself, the version the company requires now, its text hash, and
+    // server time. Exactly these four fields. A uid with "_" is refused (the get rule could not read it back).
+    function pledge_createOk(cid, pledgeId) {
+      let d = request.resource.data;
+      return isMember(cid)
+        && !request.auth.uid.matches('.*_.*')
+        && pledge_required(cid)
+        && d.keys().hasAll(['uid', 'version', 'acceptedAt', 'textHash'])
+        && d.keys().hasOnly(['uid', 'version', 'acceptedAt', 'textHash'])
+        && d.uid == request.auth.uid
+        && d.version == pledge_currentVersion(cid)
+        && d.textHash == pledge_currentHash(cid)
+        && d.acceptedAt == request.time
+        && pledgeId == request.auth.uid + '_' + string(d.version);
+    }
+
+    match /companies/{cid}/pledges/{pledgeId} {
+      // Read: the person his own (get by id, also when it does not exist yet, so the app can check
+      // "did I accept this version?"; list only with a filter on his own uid); the owner(s) every
+      // pledge of the company; the manager later (pledge_managerMayRead, false today).
+      allow get: if isMember(cid)
+        && (pledge_idIsMine(pledgeId) || isOwner(cid) || pledge_managerMayRead(cid));
+      allow list: if isMember(cid)
+        && (resource.data.uid == request.auth.uid || isOwner(cid) || pledge_managerMayRead(cid));
+      // Create only (SR14). No update and no delete for anyone: an acceptance is never changed.
+      allow create: if pledge_createOk(cid, pledgeId);
+    }

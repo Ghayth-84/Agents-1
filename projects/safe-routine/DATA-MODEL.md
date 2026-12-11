@@ -31,7 +31,7 @@ Legend: "SR" = server rule in `SERVER-RULES.md`. "NEW" = not in the app today.
 | Path | Fields (today) | SR |
 |---|---|---|
 | `companies/{cid}` **NEW** | `name`, `ownerUid`, `createdAt`, `region` ("northamerica-northeast2"), `status`. | SR1, SR16 (owner-only items) |
-| `config/main` (today `app/config`) | `companyName`, `activeTheme`, `trades[]`, `paths[]`, `theme`, `modules{leakTest,gps,skillPassport,techTasks}`, `gpsPolicy{enabled,scope,activeJobOnly,notes}`, `companyRules{...}`, `closeReminders[{id,text,paths[],mode,...}]`, `kbReviewed`, `seedVersion` (example data only). Written by `writeConfig` (`01-core-data/02-data-layer.js:438`). **NEW**: `managerPowers{<power>: true/false}` (SR16). | SR1, SR16, SR22 |
+| `config/main` (today `app/config`) | `companyName`, `activeTheme`, `trades[]`, `paths[]`, `theme`, `modules{leakTest,gps,skillPassport,techTasks}`, `gpsPolicy{enabled,scope,activeJobOnly,notes}`, `companyRules{...}`, `closeReminders[{id,text,paths[],mode,...}]`, `kbReviewed`, `seedVersion` (example data only). Written by `writeConfig` (`01-core-data/02-data-layer.js:438`). **NEW**: `managerPowers{<power>: true/false}` (SR16); `pledgeVersion` (whole number 1-1000000, only goes up) and `pledgeTextHash` (text, SHA-256 hex of the pledge text) (SR14). | SR1, SR14, SR16, SR22 |
 | `members/{uid}` (today `users/{id}`) — public card, every active member reads it; ONLY these field names are allowed (whitelist) | `name`, `role` (owner, dispatcher, supervisor = "Team Leader", technician, accountant, solo), `trade`, `gasLicence` (the level), `skillsSignOffs[{taskType,at,byId,byName}]`, `supervisorId` (these four are work qualifications read by scheduling checks — public, owner decision (ROADMAP, Server rules step S2)), **NEW** `tssaOnFile` (true/false: a TSSA number is recorded; the number stays private — owner decision (ROADMAP, Server rules step S2)), `active`, `createdAt`, `setupOwner`, `setupDuplicateOf` (a user id). Doc id becomes the sign-in uid (A4). **NEW**: `roles[]` (extra roles the owner gave), `activeRole` (SR15), `roleLogId` (the roleLog entry of the last role change), `phone` (the app stores no person phone today), team id(s) if the team is ever stored on the person (today it is `teams.memberIds`), `signOutAt` (owner signs out a lost phone). **NEW (owner decision, ROADMAP "Server rules, step S2 (owner, Dec 2026)")**: any other field is refused (personal fields go to `private/main`). | SR1, SR15, SR16 |
 | `members/{uid}/private/main` **NEW (owner decision, ROADMAP "Server rules, step S2 (owner, Dec 2026)")** | Personal fields moved out of the member doc: `email` (the login email is in Firebase Auth anyway, step A3), `address`, `tssaCertNumber`, `credentials[{name,number,expires,type}]`, `electricalLicence{type,number,expires}`, `plumbingLicence{type,number,expires}`, `contractorProvince`, `contractorRegNumber`, `inviteCode` (NEW). Read: the owner(s), the person himself, the manager only when the owner allows it (General manager role, not built). Write: owner only. Other people's checks read the public `tssaOnFile` flag, not the number (server/README question 8, decided). | SR1, SR16 |
 | `members/{uid}/roleLog/{id}` **NEW** | `at`, `byId`, `role`, `change` ("given" / "taken" for an extra role; "main" for a main-role change, then also `from` = the old main role — owner decision, ROADMAP "Server rules, step S2 (owner, Dec 2026)"; "create" when the member is added — Claude, from that decision), add-only. | SR15 |
@@ -41,6 +41,8 @@ Legend: "SR" = server rule in `SERVER-RULES.md`. "NEW" = not in the app today.
 | `consent/{id}` | `type` ("qr_activation"), `equipmentId`, `policyVersion`, `at`, `by` (NAME only, no id), plus the signature fields from the QR form (`05-equipment.js:220`). | SR1 (Open question: add-only like SR12?) |
 | `jobs/{jobId}` | see 2.1 | SR1, SR3, SR6, SR7, SR8, SR18, SR21, SR23, SR26 |
 | `jobs/{jobId}/contact/main` **NEW** | see 2.1 | SR18, SR26 |
+| `jobs/{jobId}/contact/phone` **NEW** | see 2.1 | SR18, SR26 |
+| `jobs/{jobId}/statusLog/{id}` **NEW** | see 2.1 | SR6, owner decision (ROADMAP "Server rules, step S3 jobs") |
 | `jobs/{jobId}/events/{id}` (timeline) | see 2.2 | SR5, SR12 |
 | `jobs/{jobId}/officeEvents/{id}` **NEW** | see 2.2 | SR5, SR12 |
 | `jobs/{jobId}/notes/{noteId}` | see 2.3 | SR4 |
@@ -85,15 +87,23 @@ selfApproved,solo,overrideReason,overrideItems}`, `sendBacks`, `paused{... byId,
 history[{replacedById}], editedById}`, `cancelReq{op,by,byId,at,reason,techId,status,answer{byId}}`, `cancelReqHist[]`,
 `ocxHist[]`, `unsentOn{"<userId>__<device>": {byId,by,dev,at,what}}`, `closeRem{}`, `closeRemSnap[]`.
 
-**NEW split** `jobs/{jobId}/contact/main` (owner approves): `siteAddress` (full), `unitLabel`, `residentName`,
-`residentPhone`, and a per-job copy of the paying customer's `name`, `phone`, `accessNotes`. A technician reads it only for
-his own job and only inside the visit window (ROADMAP lines 239-243, OQ1/OQ4/OQ7). The accountant reads `unitLabel` but not
-resident name/phone (OQ5). The main job doc keeps no full address: only street + city (new field `siteShort`;
+**NEW split** (owner decision, ROADMAP "Server rules, step S3 jobs": the accountant sees name and address only):
+- `jobs/{jobId}/contact/main`: `siteAddress` (full), `unitLabel`, `residentName`, `customerName` (per-job copy of the
+  paying customer's name). The accountant may read it on every job (for invoices).
+- `jobs/{jobId}/contact/phone`: `residentPhone`, `customerPhone`, `accessNotes` (per-job copies). The accountant never
+  reads it.
+A technician reads both only for his own job and only inside the visit window (ROADMAP lines 239-243, OQ1/OQ4/OQ7). The main job doc keeps no full address: only street + city (new field `siteShort`;
 street only when the city is unsure) — Decided, section 4 D5 (owner decision, ROADMAP lines 166-167 and 236-237).
 - Who reads the job doc at all (SR26, owner decision 4 "own jobs only", ROADMAP line 978): see `SERVER-RULES.md`.
 - Note: the window depends on `scheduledAt` and `status`, which live in the job doc. The rule reads the job doc to decide
   (one extra read per contact read).
 - Open question: how the per-job customer copy stays up to date when the office edits the customer.
+- **NEW** `jobs/{jobId}/statusLog/{id}` (owner decision, ROADMAP "Server rules, step S3 jobs": early status steps stay
+  allowed but are logged): `at` (server time), `byId` (= the signed-in writer), `from`, `to`. Create-only, never changed
+  or deleted; office roles in scope read it. Every status change on the job must create a new entry in the same
+  batch/transaction and set the **NEW** job field `statusLogId` to it (step S3 rules). App change needed later: every
+  status write (`01-job-page-status-flow.js:257`, `:298` Undo, `:374`, `:419`; `01-tasks-work-done.js:508`;
+  `02-office-cancel.js:231`, `:335`, `:421`) must write the log entry in the same batch.
 
 ### 2.2 Timeline split (SR5)
 `jobs/{jobId}/events/{id}` today (`01-core-data/03-offline-drafts.js:454`): `type`, `at`, `eventAt`, `by`, `byId`,

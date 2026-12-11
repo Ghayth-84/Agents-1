@@ -992,6 +992,30 @@ show in the office so the management will know."
   - Only the main owner may turn off another owner or switch an owner's active role to a non-owner role (owner).
   - Work fields are public to coworkers too: trade, licence level (e.g. G2), skill sign-offs, supervisor, and a yes/no
     "TSSA number on file" flag (never the number). Licence numbers and home address stay private (owner).
+  Server rules, steps S6 and S8 (owner, Dec 2026, both Claude's recommendation):
+  - Access log: the "role" stored on a log line is only a label (any known role). A line is never refused, and so
+    never lost, because the person's role changed before an offline line was sent. The screen shows the real
+    role from the person's record (byId), app step A5.
+  - Pledge: the owner may raise the pledge version and keep the same text, so everyone must sign again. The text
+    still never changes without a new version.
+  Server rules, step S3 jobs (owner, Dec 2026, all Claude's recommendation):
+  - Address window: a technician may still press a status step (e.g. "en route") early, which opens the customer
+    address/phone. But every status step is stored with server time and is never deleted, so the owner can see who
+    opened an address early and when.
+  - Accountant: sees the customer's name and address only (for invoices). Not the phone and not the access notes
+    (door codes etc.). The phone and notes move to a separate record.
+  - Licence checks (e.g. G2 limits) go into the server rules only AFTER the owner approves those code rules in
+    CODE-RULES.md. Until then the app alone checks them; no limit is guessed on the server.
+  - Closed or canceled job: the office may still (1) withdraw its own cancel and (2) confirm for the technician,
+    as the app does today. Everything else stays refused on a closed job (SR21).
+  - Pledge: the owner signs the pledge too, like everyone. The server sets pledge version 1 when a company is
+    created, so a company is never without a version (no one locked out); the owner raises it later in Settings.
+  - Access log: Solo companies keep the access log the same way as every other company.
+  - Pause and resume are logged with server time too (resume reopens the address window), like status steps.
+  - A technician moves to another team: his OPEN jobs move with him. For his CLOSED jobs (history) the owner wanted a
+    choice. Claude's design: a company setting the OWNER chooses in Settings (not the dispatcher, who could otherwise
+    keep his own access): "closed jobs stay with the old team" (default) or "closed jobs move with the technician".
+    The owner always sees everything. Built with the team-move step (needs server code or a batch write; not yet built).
 - Architecture part 1 — DONE (Dec 2026): A1 tests in repo + GitHub CI (50 tests, 4 shards); B1 index.html built
   from src/ by a dependency-free build.js (byte-identical, CI checks it); B2 big files split into topic parts.
   Claude's decision: the move to real ES modules / Vite and the single storage layer is moved into Architecture
