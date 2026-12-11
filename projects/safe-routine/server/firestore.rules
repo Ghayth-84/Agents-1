@@ -3,6 +3,417 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    // ---------------------------------------------------------------------------------------------
+    // Shared helper functions (step S2). Every later part (jobs, projects, notes, access log, safety,
+    // pledge / roles) uses these. No path is allowed here: Firestore rules are allow-only, so a path
+    // that no part allows stays refused (see 90-deny-all.rules).
+    //
+    // Words used below:
+    //   member      = companies/{cid}/members/{uid} exists and has active == true
+    //   role        = the main role on the member doc (field "role")
+    //   roles       = extra roles the owner gave (field "roles", SR15)
+    //   activeRole  = the role the person works in now (field "activeRole"; missing = "role"). SR15: one at a time.
+    //   private     = companies/{cid}/members/{uid}/private/main: personal fields (owner decision, see below)
+    // ---------------------------------------------------------------------------------------------
+
+    // Role keys exactly as the app names them (src/js/01-core-data/01-icons-constants-util.js:175, ROLE_LABELS).
+    function allRoles() {
+      return ['owner', 'dispatcher', 'supervisor', 'technician', 'accountant', 'solo'];
+    }
+    // Roles the owner may give as an EXTRA role (SR15). "owner" is never an extra role (README: open question 2).
+    function extraRoles() {
+      return ['dispatcher', 'supervisor', 'technician', 'accountant', 'solo'];
+    }
+
+    function signedIn() {
+      return request.auth != null && request.auth.uid is string;
+    }
+    function companyPath(cid) {
+      return /databases/$(database)/documents/companies/$(cid);
+    }
+    function memberPath(cid, uid) {
+      return /databases/$(database)/documents/companies/$(cid)/members/$(uid);
+    }
+    function myMemberPath(cid) {
+      return memberPath(cid, request.auth.uid);
+    }
+
+    // m = member data (a map). The person holds role r (main role or an extra role).
+    function holdsRole(m, r) {
+      return r == m.role || m.get('roles', []).hasAny([r]);
+    }
+    // The role m works in now. A stored activeRole the person does not hold counts as no role at all.
+    function activeRoleOf(m) {
+      return m.get('activeRole', m.role);
+    }
+    function activeRoleValid(m) {
+      return holdsRole(m, activeRoleOf(m));
+    }
+
+    // SR1: the signed-in user is an ACTIVE member of company cid.
+    function isMember(cid) {
+      return signedIn()
+        && exists(myMemberPath(cid))
+        && get(myMemberPath(cid)).data.active == true;
+    }
+    // My member data in company cid. Call only after isMember(cid) (it reads a doc that must exist).
+    function myMember(cid) {
+      return get(myMemberPath(cid)).data;
+    }
+    // Active member whose ACTIVE role is r (SR15: an extra role gives no power until the person switches to it).
+    function hasActiveRole(cid, r) {
+      return isMember(cid)
+        && activeRoleValid(myMember(cid))
+        && activeRoleOf(myMember(cid)) == r;
+    }
+    // Active member whose active role is one of the list rs.
+    function hasActiveRoleIn(cid, rs) {
+      return isMember(cid)
+        && activeRoleValid(myMember(cid))
+        && rs.hasAny([activeRoleOf(myMember(cid))]);
+    }
+    // Owner powers (the app's can.manage(), src/js/01-core-data/04-lookups-permissions-pause.js:449).
+    function isOwner(cid) {
+      return hasActiveRole(cid, 'owner');
+    }
+    // The person who owns the company (companies/{cid}.ownerUid). SR16: never locked out.
+    function isCompanyOwnerUid(cid, uid) {
+      return get(companyPath(cid)).data.ownerUid == uid;
+    }
+    // The signed-in user is the company's MAIN owner (companies/{cid}.ownerUid). Owner decision (ROADMAP
+    // "Server rules, step S2 (owner, Dec 2026)"): only he makes someone an owner or removes the owner role.
+    function isMainOwner(cid) {
+      return signedIn() && isCompanyOwnerUid(cid, request.auth.uid);
+    }
+    // The manager may see members' private details when the owner allows it. The manager role and its on/off
+    // switches do not exist yet (SR16; ROADMAP "General manager role (owner idea, Dec 2026)"). Until they are
+    // built this is always false: only the owner(s) and the person himself read private details.
+    function managerMaySeePrivate(cid) {
+      return false;
+    }
+
+    // Owner decision (ROADMAP "Server rules, step S2 (owner, Dec 2026)"): coworkers see the public card only.
+    // The member doc may hold ONLY these field names (whitelist); everything else (home address, licence and
+    // certificate numbers, email, ...) lives in companies/{cid}/members/{uid}/private/main.
+    // trade, gasLicence (the level, not a number), skillsSignOffs and supervisorId are work qualifications
+    // (owner decision, ROADMAP, Server rules step S2): public, because scheduling / supervisor / sign-off checks
+    // read them for other people (src/js/11-calendar-teams/01-scheduling-rules-save.js:29, :79, :172).
+    // tssaOnFile (true/false): "a TSSA number is recorded" for those checks; the number itself stays private
+    // (owner decision, ROADMAP, Server rules step S2; the app's tssaOk, src/js/01-core-data/04-lookups-permissions-pause.js:377, reads it from step A5).
+    function publicMemberFields() {
+      return ['name', 'role', 'roles', 'activeRole', 'active', 'roleLogId', 'phone', 'teamId', 'teamIds',
+              'trade', 'gasLicence', 'skillsSignOffs', 'supervisorId', 'tssaOnFile',
+              'createdAt', 'setupOwner', 'setupDuplicateOf', 'signOutAt'];
+    }
+    // The ONLY field names private/main may hold (whitelist; DATA-MODEL.md "members/{uid}/private/main").
+    function privateMemberFields() {
+      return ['email', 'address', 'tssaCertNumber', 'credentials', 'electricalLicence', 'plumbingLicence',
+              'contractorProvince', 'contractorRegNumber', 'inviteCode'];
+    }
+    // Fields the rules read on the member doc; never stored in the private doc (one place for each value).
+    function memberRuleFields() {
+      return ['role', 'roles', 'activeRole', 'active', 'roleLogId'];
+    }
+
+    // Update helpers.
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+    function onlyChanged(keys) {
+      return changedKeys().hasOnly(keys);
+    }
+
+    // Type helpers for optional fields of map d (a missing field passes).
+    function optStr(d, k, n) {
+      return !(k in d) || (d[k] is string && d[k].size() <= n);
+    }
+    function optStrOrNull(d, k, n) {
+      return !(k in d) || d[k] == null || (d[k] is string && d[k].size() <= n);
+    }
+    function optBool(d, k) {
+      return !(k in d) || d[k] is bool;
+    }
+    function optList(d, k, n) {
+      return !(k in d) || (d[k] is list && d[k].size() <= n);
+    }
+    // ---------------------------------------------------------------------------------------------
+    // Company separation, members and roles (step S2): SR1, SR15 (role part), SR16 (owner never
+    // locked out), SR22 (config). Decisions and their sources: server/README.md,
+    // "Write rules derived from the app". Anything not allowed here stays refused.
+    // ---------------------------------------------------------------------------------------------
+
+    // SR1 "outside any company": which workspaces a person may open. Only the person reads it, so no
+    // company can learn whether he works elsewhere. No client writes (the invite flow, step A3,
+    // decides who writes it - README open question 1). No list.
+    match /userCompanies/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+    }
+
+    match /companies/{cid} {
+      // The workspace doc. Read by its active members only (get, never list: a list would show
+      // other companies). No client writes: company creation and ownership change are open
+      // questions (README 1 and 3).
+      allow get: if isMember(cid);
+
+      // Company settings (today app/config). Read: every active member (the app loads it for every
+      // role, src/js/01-core-data/02-data-layer.js:114). Write: owner only (the Settings-screen writeConfig
+      // calls are behind can.manage(); SR22 closeReminders). The first-start setup also writes it
+      // (02-data-layer.js:171): left to server code, README open question 1. No delete.
+      match /config/main {
+        allow get: if isMember(cid);
+        allow create, update: if isOwner(cid);
+      }
+
+      match /members/{uid} {
+        // The member doc holds the PUBLIC card only (name, role, roles, activeRole, active, team, phone and
+        // system fields). Personal fields are in private/main below (owner decision, ROADMAP "Server rules,
+        // step S2 (owner, Dec 2026)"); memberShapeOk refuses them here.
+        // Read: any active member reads the member list (the app loads the whole list for every
+        // role, 02-data-layer.js:117 and 10-modern-layer.js:316). A person may always read his OWN
+        // member doc (also when turned off), as the app re-reads it to see if he is still active
+        // (04-lookups-permissions-pause.js:24).
+        allow get: if signedIn() && (request.auth.uid == uid || isMember(cid));
+        allow list: if isMember(cid);
+
+        // Create: owner only (Team screen, 05-equipment.js:644 / :705). No extra roles at create:
+        // an extra role is given later, with its roleLog entry. Only the MAIN owner creates a member
+        // with the role "owner" (owner decision). Creating is a role assignment, so it carries a NEW
+        // roleLog entry (change "create") in the same batch (Claude, from the owner decision "every
+        // role change is logged").
+        // SR16: the company owner's own doc (uid == companies/{cid}.ownerUid), when it does not exist yet, may
+        // only be created as an ACTIVE OWNER - else another owner could create it as e.g. a turned-off
+        // technician and lock the main owner out for good (the update rule never lets that be undone).
+        // With "only the main owner gives owner" this means no app user can create it today (the main owner
+        // has no member doc yet, so he is not isOwner): it is left to server code (README open question 1).
+        allow create: if isOwner(cid)
+          && memberShapeOk(request.resource.data)
+          && request.resource.data.get('roles', []).size() == 0
+          && (request.resource.data.role != 'owner' || isMainOwner(cid))
+          && (!isCompanyOwnerUid(cid, uid)
+                || (request.resource.data.role == 'owner' && request.resource.data.active == true))
+          && createLogged(cid, uid, request.resource.data);
+
+        // Update: (a) the owner (Team screen, 05-equipment.js:697), or (b) the person himself,
+        // only to switch his active role (SR15).
+        allow update: if (isOwner(cid) && ownerEditOk(cid, uid))
+          || selfRoleSwitchOk(cid, uid);
+
+        // Delete: nobody. The app never deletes a person; "Active" off keeps the history
+        // (05-equipment.js:606). This also keeps the company owner from being removed (SR16).
+
+        // SR15 role log: add-only. Written by the owner in the SAME batch as the role change.
+        match /roleLog/{logId} {
+          allow get, list: if isOwner(cid);
+          allow create: if isOwner(cid) && roleLogOk(cid, uid, logId);
+        }
+
+        // Private details (owner decision, ROADMAP "Server rules, step S2 (owner, Dec 2026)"): home
+        // address, licence and certificate numbers, email: every field not in publicMemberFields().
+        // Read: the owner(s), the person himself (also when turned off, like his member doc), and the
+        // manager once the owner allows it (managerMaySeePrivate, false today). Write: owner only - the
+        // app never lets a person edit his own details ("the owner edits Team",
+        // 04-job-detail/05-safety-notices-hazard-cards-removal.js:739; Team save behind can.manage(),
+        // 05-equipment.js:644). Delete: nobody (the member doc is never deleted either).
+        match /private/main {
+          allow get: if signedIn()
+            && (request.auth.uid == uid || isOwner(cid) || managerMaySeePrivate(cid));
+          allow create, update: if isOwner(cid) && privateShapeOk(cid, uid);
+        }
+      }
+    }
+
+    // ---- functions for the rules above ----
+
+    // Fields every member doc must have right (owner writes). Only public field names are allowed
+    // (whitelist publicMemberFields(); personal fields belong in private/main, owner decision).
+    // Types and sizes: from what the app writes (src/js/05-equipment.js:634-637 Team form, :693;
+    // 01-core-data/02-data-layer.js:173-174 first setup, :196), DATA-MODEL.md "members/{uid}".
+    function memberShapeOk(d) {
+      return d.keys().hasOnly(publicMemberFields())
+        && d.role is string && d.role in allRoles()
+        && d.active is bool
+        && d.get('roles', []) is list
+        && d.get('roles', []).size() <= 10
+        && d.get('roles', []).hasOnly(extraRoles())
+        && !d.get('roles', []).hasAny([d.role])
+        && d.get('roles', []).toSet().size() == d.get('roles', []).size()
+        && (!('activeRole' in d) || (d.activeRole is string && holdsRole(d, d.activeRole)))
+        && optStr(d, 'name', 100)
+        && optStr(d, 'roleLogId', 100)
+        && optStr(d, 'phone', 40)
+        && optStr(d, 'teamId', 100)
+        && optList(d, 'teamIds', 20)
+        && optStr(d, 'trade', 40)
+        && gasLicenceOk(d)
+        && optStrOrNull(d, 'supervisorId', 100)
+        && skillsSignOffsOk(d)
+        && optBool(d, 'tssaOnFile')
+        && optStr(d, 'createdAt', 40)
+        && optStrOrNull(d, 'signOutAt', 40)
+        && optBool(d, 'setupOwner')
+        && optStrOrNull(d, 'setupDuplicateOf', 100);
+    }
+
+    // gasLicence is a LEVEL ("none", "G3", "G2", "G1": GAS_LICENCES, src/js/01-core-data/01-icons-constants-util.js:198),
+    // never a licence number: short text with no run of 3 or more digits.
+    function gasLicenceOk(d) {
+      return optStr(d, 'gasLicence', 10)
+        && (!('gasLicence' in d) || !d.gasLicence.matches('.*[0-9]{3,}.*'));
+    }
+
+    // skillsSignOffs: a list of {taskType, at, byId, byName} (src/js/05-equipment.js:633), one row per G3 task type
+    // (4 types: G3_TASKS, 11-calendar-teams/01-scheduling-rules-save.js:25; duplicates refused, 05-equipment.js:659),
+    // so at most 4 rows. Each row may hold only those 4 keys, as short text (so no private field can hide in it).
+    function skillsSignOffsOk(d) {
+      return !('skillsSignOffs' in d)
+        || (d.skillsSignOffs is list && d.skillsSignOffs.size() <= 4
+              && signOffRowOk(d.skillsSignOffs, 0) && signOffRowOk(d.skillsSignOffs, 1)
+              && signOffRowOk(d.skillsSignOffs, 2) && signOffRowOk(d.skillsSignOffs, 3));
+    }
+    function signOffRowOk(l, i) {
+      return l.size() <= i
+        || (l[i] is map && l[i].keys().hasOnly(['taskType', 'at', 'byId', 'byName'])
+              && optStr(l[i], 'taskType', 40) && optStr(l[i], 'at', 40)
+              && optStr(l[i], 'byId', 100) && optStr(l[i], 'byName', 100));
+    }
+
+    // SR16: the company owner (companies/{cid}.ownerUid) always stays an active owner - nobody,
+    // also not himself, may demote or turn him off. Only he may change his active role: if another
+    // owner could switch it (e.g. give him "technician" and make it active in one batch), he would
+    // lose owner powers until he switched back himself (soft lock-out).
+    function companyOwnerKept(cid, uid, d) {
+      return !isCompanyOwnerUid(cid, uid)
+        || (d.role == 'owner' && d.active == true
+              && (request.auth.uid == uid || activeRoleOf(d) == activeRoleOf(resource.data)));
+    }
+
+    // Owner decision (ROADMAP, Server rules step S2): only the MAIN owner turns off a member who holds the role
+    // "owner" (main or extra) or switches such a member's active role to a non-owner role. Other owners still
+    // manage every non-owner member. (A person's own switch goes through selfRoleSwitchOk, not here.)
+    function otherOwnerKept(cid, o, d) {
+      return !holdsRole(o, 'owner') || isMainOwner(cid)
+        || ((d.active == true || o.get('active', true) == false)
+              && (activeRoleOf(d) == activeRoleOf(o) || activeRoleOf(d) == 'owner'));
+    }
+
+    function rolesSame(o, d) {
+      return o.get('roles', []).toSet() == d.get('roles', []).toSet();
+    }
+
+    // Owner decision (ROADMAP "Server rules, step S2 (owner, Dec 2026)"): only the company's MAIN owner
+    // (companies/{cid}.ownerUid) makes someone an owner or removes the owner role. Other owners change
+    // the other main roles. ("owner" is never an extra role, so only the main role can hold it.)
+    function ownerRoleChangeOk(cid, o, d) {
+      return o.role == d.role
+        || (o.role != 'owner' && d.role != 'owner')
+        || isMainOwner(cid);
+    }
+
+    function ownerEditOk(cid, uid) {
+      let d = request.resource.data;
+      let o = resource.data;
+      return memberShapeOk(d)
+        && companyOwnerKept(cid, uid, d)
+        && otherOwnerKept(cid, o, d)
+        && ownerRoleChangeOk(cid, o, d)
+        && ((rolesSame(o, d) && o.role == d.role)
+              ? d.get('roleLogId', null) == o.get('roleLogId', null)
+              : roleChangeLogged(cid, uid, o, d));
+    }
+
+    // SR15 + owner decision "every role change is logged": a role change is ONE of
+    //   - the main role changes (extra roles unchanged): roleLog change "main", role = new, from = old;
+    //   - one extra role given or taken (main role unchanged): roleLog change "given" / "taken".
+    // The member doc names a NEW roleLog entry (roleLogId) that is created in the same batch and matches.
+    function roleChangeLogged(cid, uid, o, d) {
+      let id = d.get('roleLogId', '');
+      return id is string && id != '' && id != o.get('roleLogId', '')
+        && roleLogMatches(cid, uid, id, o, d);
+    }
+    function roleLogMatches(cid, uid, id, o, d) {
+      let p = /databases/$(database)/documents/companies/$(cid)/members/$(uid)/roleLog/$(id);
+      let added = d.get('roles', []).toSet().difference(o.get('roles', []).toSet());
+      let removed = o.get('roles', []).toSet().difference(d.get('roles', []).toSet());
+      return !exists(p) && existsAfter(p)
+        && (o.role != d.role
+              ? (rolesSame(o, d) && getAfter(p).data.change == 'main'
+                   && getAfter(p).data.role == d.role && getAfter(p).data.get('from', null) == o.role)
+              : (getAfter(p).data.change == 'given'
+                   ? (added.size() == 1 && removed.size() == 0 && added.hasOnly([getAfter(p).data.role]))
+                   : (getAfter(p).data.change == 'taken'
+                        && removed.size() == 1 && added.size() == 0 && removed.hasOnly([getAfter(p).data.role]))));
+    }
+
+    // Member create: the new member doc names a NEW roleLog entry (change "create", role = its role).
+    function createLogged(cid, uid, d) {
+      let id = d.get('roleLogId', '');
+      let p = /databases/$(database)/documents/companies/$(cid)/members/$(uid)/roleLog/$(id);
+      return id is string && id != ''
+        && !exists(p) && existsAfter(p)
+        && getAfter(p).data.change == 'create'
+        && getAfter(p).data.role == d.role;
+    }
+
+    // The roleLog entry itself: fixed fields, written by this owner, and bound to a member write in
+    // the same batch (the member doc AFTER the batch names this entry; BEFORE it did not).
+    // Extra role: at, byId, role, change ("given" / "taken"). Main role: also from (the old main role).
+    // at = server time (request.time; the app sends serverTimestamp()), never a time the phone chooses
+    // (DATA-MODEL.md D2 server-time fields; README open question 7, decided).
+    // Member create: at, byId, role, change "create", and the member doc must not exist before.
+    function roleLogOk(cid, uid, logId) {
+      let d = request.resource.data;
+      let mp = memberPath(cid, uid);
+      return d.byId == request.auth.uid
+        && d.at == request.time
+        && (d.change == 'main'
+              ? (d.keys().hasAll(['at', 'byId', 'role', 'change', 'from'])
+                   && d.keys().hasOnly(['at', 'byId', 'role', 'change', 'from'])
+                   && d.role in allRoles() && d.from in allRoles())
+              : (d.keys().hasAll(['at', 'byId', 'role', 'change'])
+                   && d.keys().hasOnly(['at', 'byId', 'role', 'change'])
+                   && (d.change == 'create'
+                         ? d.role in allRoles()
+                         : (d.change in ['given', 'taken'] && d.role in extraRoles()))))
+        && (d.change == 'create'
+              ? !exists(mp)
+              : (exists(mp) && get(mp).data.get('roleLogId', null) != logId))
+        && getAfter(mp).data.get('roleLogId', null) == logId;
+    }
+
+    // The private doc: only personal fields (never the role fields the rules read on the member doc),
+    // and only for a member doc that exists after this write (a new person: both in one batch).
+    // Whitelist privateMemberFields(); types/sizes from the app's Team form (src/js/05-equipment.js:634-637;
+    // licences: normTradeLic, 01-core-data/02-data-layer.js:227-231).
+    function privateShapeOk(cid, uid) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(privateMemberFields())
+        && d.keys().hasAny(memberRuleFields()) == false
+        && optStr(d, 'email', 254)
+        && optStr(d, 'address', 300)
+        && optStr(d, 'tssaCertNumber', 60)
+        && optList(d, 'credentials', 50)
+        && tradeLicOk(d, 'electricalLicence')
+        && tradeLicOk(d, 'plumbingLicence')
+        && optStr(d, 'contractorProvince', 40)
+        && optStr(d, 'contractorRegNumber', 60)
+        && optStr(d, 'inviteCode', 100)
+        && existsAfter(memberPath(cid, uid));
+    }
+    function tradeLicOk(d, k) {
+      return !(k in d) || d[k] == null
+        || (d[k] is map && d[k].keys().hasOnly(['type', 'number', 'expires'])
+              && optStr(d[k], 'type', 80) && optStr(d[k], 'number', 60) && optStr(d[k], 'expires', 40));
+    }
+
+    // SR15: the person switches his own active role, to a role he holds. Nothing else changes.
+    function selfRoleSwitchOk(cid, uid) {
+      let d = request.resource.data;
+      return signedIn() && request.auth.uid == uid
+        && isMember(cid)
+        && onlyChanged(['activeRole'])
+        && 'activeRole' in d
+        && holdsRole(d, d.activeRole);
+    }
 
     // Default: refuse everything. Later parts add narrow "allow" rules for their own paths.
     // A request is allowed if ANY matching rule allows it, so this never blocks them.

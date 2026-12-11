@@ -9,7 +9,7 @@ Needs Java 21 and Node. The first `npm test` downloads the Firestore emulator JA
 - `npm install` - local dev tools, pinned versions.
 - `npm run build-rules` - join `rules/*.rules` into `firestore.rules`.
 - `npm run check-rules` - exit 1 if `firestore.rules` is not the built result.
-- `npm test` - start the Firestore emulator (port 8080, no UI) and run `node --test tests/`.
+- `npm test` - start the Firestore emulator (port 8080, no UI) and run `node --test 'tests/**/*.test.js'`.
 
 ## Rule parts (`rules/`)
 `firestore.rules` is a built file: never edit it by hand. It is the parts joined in name order:
@@ -17,10 +17,102 @@ Needs Java 21 and Node. The first `npm test` downloads the Firestore emulator JA
 | Part | Holds |
 |---|---|
 | `00-head.rules` | `rules_version`, `service cloud.firestore {`, `match /databases/{database}/documents {` |
-| `10-deny-all.rules` ... `98-*.rules` | bodies: `match` blocks for one area each (e.g. `20-jobs.rules`) |
+| `05-helpers.rules` | shared functions: `signedIn`, `isMember`, `hasActiveRole`, `hasActiveRoleIn`, `isOwner`, `isCompanyOwnerUid`, `holdsRole`, `onlyChanged`, ... |
+| `10-company.rules` | SR1 company separation, `userCompanies`, company doc, `config/main` (SR22), members (public card) and `private/main` (personal details), roles and `roleLog` (SR15, SR16 owner never locked out, main-owner-only `owner` role) |
+| `11-*.rules` ... `89-*.rules` | bodies: `match` blocks for one area each (e.g. `20-jobs.rules`) |
+| `90-deny-all.rules` | `match /{document=**}` refuses everything (the default; a path no part allows stays refused) |
 | `99-tail.rules` | the two closing `}` |
 
 Name format: two digits, a dash, lower-case name, `.rules`. Each number is used once.
 Each part ends with a newline. Indent body parts by 4 spaces (they sit inside two blocks).
 Shared helper functions go in a low number (e.g. `05-helpers.rules`) so they come first.
 Each area gets its own test file in `tests/` (e.g. `tests/jobs.test.js`).
+`node --test` runs test files at the same time, so each file uses its own emulator project id
+(`demo-saferoutine` for the smoke test, `demo-saferoutine-company` for `company.test.js`); one file's
+`clearFirestore()` then never wipes another file's data.
+
+## Helpers for later parts (`05-helpers.rules`)
+- `isMember(cid)`: signed in, `companies/{cid}/members/{uid}` exists and `active == true`. Every company path starts here (SR1).
+- `hasActiveRole(cid, r)` / `hasActiveRoleIn(cid, [..])`: active member whose ACTIVE role is `r` (SR15: `activeRole`, or
+  `role` when not set; a stored `activeRole` the person does not hold counts as no role). Use these for every role check,
+  never `role` directly, so an extra role gives no power until the person switches to it.
+- `isOwner(cid)` = `hasActiveRole(cid, 'owner')` (the app's `can.manage()`).
+- `isCompanyOwnerUid(cid, uid)`: `uid` is `companies/{cid}.ownerUid` (SR16). `isMainOwner(cid)`: the signed-in user is it.
+- `managerMaySeePrivate(cid)`: always `false` today. Turn it on when the General manager role and its owner switches
+  are built (SR16; ROADMAP "General manager role (owner idea, Dec 2026)").
+- `publicMemberFields()`: the ONLY field names the member doc may hold (whitelist); every other field lives in
+  `private/main`. `memberRuleFields()`: role fields that are refused in `private/main`.
+- `onlyChanged([...])`, `changedKeys()`: for update rules.
+
+## Write rules derived from the app (step S2)
+Source = the app's current code (screen checks), file paths under `src/js/`.
+
+| Path | Read | Write | Source |
+|---|---|---|---|
+| `userCompanies/{uid}` | only that person (`get`; no list) | nobody from the app (written by the invite flow, step A3) | ROADMAP line 99-100 (SR1); DATA-MODEL "Outside any company" |
+| `companies/{cid}` | active members (`get` only) | nobody from the app (open questions 1, 3) | no app code writes it (it is NEW) |
+| `companies/{cid}/config/main` | active members | create / update: owner; delete: nobody | read for every role: `01-core-data/02-data-layer.js:114`; the Settings-screen `writeConfig` calls are behind `can.manage()`: `05-equipment.js:749`, `:780`, `:793`, `06-knowledge.js:182`, `11-calendar-teams/03-move-form-supervision-settings.js:240`, `:283`, `:296` (SR22). Not behind it: the first-start setup, `01-core-data/02-data-layer.js:171` (no member exists yet, so the rule refuses it; see open question 1) |
+| `companies/{cid}/members/{uid}` (public card) | every active member reads the list; a person always reads his own doc (also when turned off) | create / update: owner (`can.manage()`, `01-core-data/04-lookups-permissions-pause.js:449`); the person himself: only `activeRole`; delete: nobody; the doc may hold only `publicMemberFields()` names (whitelist); create needs a NEW `roleLog` entry (`change: "create"`, `role` = the new role, `byId` = the writer) in the same batch | list loaded for every role: `01-core-data/02-data-layer.js:117`, `10-modern-layer.js:316`; own doc re-read: `01-core-data/04-lookups-permissions-pause.js:24`, `:36`; Team save: `05-equipment.js:644`, `:697`, `:705`; no delete, "Active" off keeps history: `05-equipment.js:606`; private split: owner decision (ROADMAP "Server rules, step S2 (owner, Dec 2026)") |
+| `members/{uid}/private/main` (personal details) | `get` only: the owner(s) (active role owner), the person himself (also when turned off), the manager when `managerMaySeePrivate` (false today); `list` never | create / update: owner only, and only while the member doc exists after the write (a new person: both docs in one batch); no role fields (`memberRuleFields()`); delete: nobody | owner decision (ROADMAP "Server rules, step S2 (owner, Dec 2026)"); owner-only write because the app never lets a person edit his own details: Team save behind `can.manage()` (`05-equipment.js:644`), "the owner edits Team" (`04-job-detail/05-safety-notices-hazard-cards-removal.js:739`) |
+| member `role` | - | any role the app knows (the Team form lists all roles); a change needs a NEW `roleLog` entry (`change: "main"`, `role` = new, `from` = old) in the same batch, and the extra roles must stay the same in that write; only the MAIN owner (`companies/{cid}.ownerUid`) sets `owner`, removes `owner`, or creates a member with `owner` | `01-core-data/01-icons-constants-util.js:175`, `05-equipment.js:590`; log + main-owner-only: owner decision (ROADMAP "Server rules, step S2 (owner, Dec 2026)") |
+| member `roles` (extra), `roleLogId` | - | owner only; one role given or taken per write; `owner` is never an extra role; none at create; a NEW `roleLog` entry (`roleLogId`) must be created in the same batch, with `byId` = the owner, `role` and `change` ("given"/"taken") matching | ROADMAP lines 608-611 (SR15) |
+| member `activeRole` | - | must be a role the person holds; the person may switch his own (and change nothing else) | ROADMAP line 609 ("one active at a time") |
+| `members/{uid}/roleLog/{id}` | owner | create only (extra role: `at`, `byId`, `role`, `change` "given"/"taken"; main role: also `from`, `change` "main"; new member: `change` "create", only while the member doc does not exist yet), bound to the member write; never changed or deleted | SR15; main-role entries: owner decision (ROADMAP "Server rules, step S2 (owner, Dec 2026)") |
+| company owner's member doc (`companies/{cid}.ownerUid`) | - | stays `role: "owner"` and `active: true` for every writer, himself included; only he may change his own `activeRole` (another owner switching it would take his owner power away until he switches back); cannot be deleted; when it does not exist yet it may only be CREATED as an active owner (so in practice only server code creates it, open question 1) | ROADMAP lines 517-521 (SR16 "never locked out") |
+| any member who holds `owner` (main or extra role) | - | only the main owner sets `active: false` on him or changes his `activeRole` to a non-owner role | owner decision (ROADMAP, Server rules step S2) |
+| field types (member doc and `private/main`) | - | `private/main` may hold only `privateMemberFields()`; both docs: text fields have a max length, lists a max size, flags are true/false (see `memberShapeOk`, `privateShapeOk`). Not covered: the items of `teamIds` and `credentials` (rules have no loops) | app write code, cited in `rules/10-company.rules` |
+
+Owner decisions (ROADMAP "Server rules, step S2 (owner, Dec 2026)"), both Claude's recommendation:
+- Team data privacy - owner decision (ROADMAP "Server rules, step S2 (owner, Dec 2026)"): coworkers see only the
+  public card. The member doc holds only `publicMemberFields()`: `name`, `role`, `roles`, `activeRole`, `active`,
+  `roleLogId`, `phone`, `teamId`, `teamIds`, `trade`, `gasLicence`, `skillsSignOffs`, `supervisorId`, `tssaOnFile` (true/false), `createdAt`,
+  `setupOwner`, `setupDuplicateOf`, `signOutAt`. Everything else is in `private/main`: `email`, `address`,
+  `tssaCertNumber`, `credentials`, `electricalLicence`, `plumbingLicence`, `contractorProvince`,
+  `contractorRegNumber`, `inviteCode`.
+  - `trade`, `gasLicence` (the level, not a number), `skillsSignOffs`, `supervisorId` and `tssaOnFile` (yes/no, never
+    the number) are public - owner decision (ROADMAP, Server rules step S2): they are work qualifications, and the
+    scheduling / supervisor / sign-off checks read them for other people (`11-calendar-teams/01-scheduling-rules-save.js:29`,
+    `:79`, `:82`, `:172`, `01-core-data/04-lookups-permissions-pause.js:416`, `05-equipment.js:618`).
+  - `email` stays private. The login email lives in Firebase Auth anyway (step A3), not only here.
+- Every role change logged; main owner only for `owner` - owner decision (ROADMAP "Server rules, step S2 (owner,
+  Dec 2026)"): a change of `role` or `roles` always carries a new `roleLog` entry; other owners may still change
+  non-owner roles. Creating a member is a role assignment and carries a `roleLog` entry too (`change: "create"`) -
+  Claude, from the owner decision "every role change is logged".
+
+- Only the main owner turns off or switches another owner - owner decision (ROADMAP, Server rules step S2): only the
+  main owner (`ownerUid`) may set `active: false` on a member who holds the role `owner` (main or extra), or change such
+  a member's `activeRole` to a non-owner role. Other owners still manage every non-owner member. A person switching his
+  OWN active role is still allowed (self switch rule). This also means a second owner can not turn HIMSELF off.
+
+Note: Firestore can not count documents in a rule, so "never leaves the company with no owner" is done by protecting the
+ONE company owner (`ownerUid`); demoting, turning off or switching another owner needs the main owner (decisions above).
+
+## Open questions (paths left refused until decided)
+1. Who creates a company, its first owner member doc and the `userCompanies` docs (today: first start on an empty
+   database, `01-core-data/02-data-layer.js:137-175`; on the server: invite codes, step A3, ROADMAP decisions 1-2). All
+   left to server code (Admin SDK) for now; no app write is allowed.
+2. May the owner give `owner` as an EXTRA role? Refused (not decided). (A second `owner` as MAIN role is decided:
+   only the main owner may give it, with a log entry - see "Owner decisions" above.)
+3. Change of company ownership (`ownerUid`) and deleting a company: "owner-only, never given away" (ROADMAP line 519),
+   but no flow is designed. Refused.
+4. (Decided, owner, Dec 2026: public card + `private/main` split - see "Owner decisions" above. Number kept so the
+   other numbers do not move.)
+5. May a person read his own `roleLog`? Today: owner only.
+6. Should the rules require a checked email (`request.auth.token.email_verified`)? ROADMAP decision 1 says login with
+   email check; how it is enforced belongs to step A3.
+7. Decided (Claude, technical, per DATA-MODEL D2 server-time fields): `roleLog.at` is server time. The rule requires
+   `at == request.time` (the app sends `serverTimestamp()`); a phone-chosen or backdated time, ISO text or a map is refused.
+8. Decided (owner decision, ROADMAP, Server rules step S2): public flag tssaOnFile; the app's tssaOk must read the flag instead of the number in step A5
+   (`src/js/01-core-data/04-lookups-permissions-pause.js:377`, with `hasTssa` at `:376`). Only owners write it (like
+   other member edits); it must be true/false. (Number kept so the other numbers do not move.)
+
+## Notes for later steps (from the S2 reviews)
+- Side effect of the owner decision "only the main owner turns off an owner": a second owner cannot turn HIMSELF off
+  either; the main owner does it. Intended, not a bug.
+- The TSSA number limit is 60 characters, the same as the Team form (`src/js/05-equipment.js:596`).
+- Step A5 (app on the server): add `maxlength` to the Team form name (100) and address (300) fields
+  (`05-equipment.js:588`, `:599`), so a too-long value is stopped on screen, not by an unclear "write failed".
+- Step A4 (import): `memberShapeOk` checks the WHOLE member doc on every edit. The import must fill in `active`
+  (missing = true in the app, `02-data-layer.js:216`) and clean old `gasLicence`, `skillsSignOffs` and role values,
+  or every later edit of that person (including turning him off) is refused.
+- `teamIds` entries are not type-checked (rules have no loops); the app must write only team ids there.

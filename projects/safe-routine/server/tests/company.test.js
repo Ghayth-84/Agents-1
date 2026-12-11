@@ -1,0 +1,579 @@
+// Step S2 tests: company separation (SR1), members, roles and role log (SR15), company owner never
+// locked out (SR16), company settings (SR22), and two owner decisions (ROADMAP "Server rules, step S2
+// (owner, Dec 2026)"): private member details, and every role change logged / only the main owner
+// gives or removes "owner". Every rule has at least one "allowed" and one "refused" case.
+// Run with: npm test (local emulator, no Firebase account).
+//
+// This file uses its own emulator project id, so other test files that clear their data cannot
+// wipe this file's data while both run at the same time (node --test runs files in parallel).
+"use strict";
+const { test, describe, before, after, beforeEach } = require("node:test");
+const fs = require("fs");
+const path = require("path");
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const {
+  doc, getDoc, setDoc, updateDoc, deleteDoc, collection, collectionGroup, getDocs, query, where, writeBatch,
+  serverTimestamp, Timestamp,
+} = require("firebase/firestore");
+
+const PROJECT = "demo-saferoutine-company";
+let env;
+
+// People. "techA" works in company A AND in company B (the "works elsewhere" case of SR1).
+const SEED = {
+  "companies/A": { name: "Company A", ownerUid: "ownerA" },
+  "companies/B": { name: "Company B", ownerUid: "ownerB" },
+  "companies/A/config/main": { companyName: "Company A", closeReminders: [] },
+  "companies/B/config/main": { companyName: "Company B", closeReminders: [] },
+  "companies/A/members/ownerA": { name: "Olga", role: "owner", active: true },
+  "companies/A/members/owner2A": { name: "Omar", role: "owner", active: true },
+  "companies/A/members/techA": { name: "Tariq", role: "technician", active: true },
+  "companies/A/members/dispA": { name: "Dina", role: "dispatcher", active: true },
+  "companies/A/members/offA": { name: "Old", role: "technician", active: false },
+  // Two roles: main dispatcher, extra accountant, works as dispatcher now.
+  "companies/A/members/multiA": { name: "Mona", role: "dispatcher", roles: ["accountant"], activeRole: "dispatcher", active: true },
+  // Owner who switched to his extra role "technician": no owner powers until he switches back (SR15).
+  "companies/A/members/ownerTechA": { name: "Otto", role: "owner", roles: ["technician"], activeRole: "technician", active: true },
+  // A stored activeRole the person does not hold (bad data): gives no power.
+  "companies/A/members/fakeA": { name: "Fake", role: "technician", activeRole: "owner", active: true },
+  // Private details (owner decision): only the owner(s) and the person himself read them.
+  "companies/A/members/techA/private/main": { address: "1 Home St", tssaCertNumber: "TEST-1" },
+  "companies/A/members/dispA/private/main": { address: "2 Home St" },
+  "companies/A/members/offA/private/main": { address: "3 Home St" },
+  "companies/A/jobs/j1": { status: "assigned", technicianId: "techA" },
+  "companies/B/members/ownerB": { name: "Bob", role: "owner", active: true },
+  "companies/B/members/techA": { name: "Tariq", role: "solo", active: true },
+  "companies/B/jobs/j9": { status: "assigned", technicianId: "techA" },
+  "userCompanies/techA": { companies: { A: { role: "technician", active: true }, B: { role: "solo", active: true } } },
+  // Company G: the main owner "ghost" has no member doc yet (server code creates it, README open question 1).
+  "companies/G": { name: "Company G", ownerUid: "ghost" },
+  "companies/G/members/owner2G": { name: "Gus", role: "owner", active: true },
+  "userCompanies/ownerA": { companies: { A: { role: "owner", active: true } } },
+};
+
+before(async () => {
+  env = await initializeTestEnvironment({
+    projectId: PROJECT,
+    firestore: {
+      rules: fs.readFileSync(path.join(__dirname, "..", "firestore.rules"), "utf8"),
+      host: "127.0.0.1",
+      port: 8080,
+    },
+  });
+});
+
+after(async () => {
+  if (env) await env.cleanup();
+});
+
+beforeEach(async () => {
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    for (const [p, data] of Object.entries(SEED)) await setDoc(doc(db, p), data);
+  });
+});
+
+const as = (uid) => env.authenticatedContext(uid).firestore();
+const anon = () => env.unauthenticatedContext().firestore();
+// roleLog.at must be server time (README open question 7, decided).
+const LOG = (byId, role, change) => ({ at: serverTimestamp(), byId, role, change });
+
+const MAINLOG = (byId, role, from) => ({ at: serverTimestamp(), byId, role, change: "main", from });
+
+const CLOG = (byId, role) => ({ at: serverTimestamp(), byId, role, change: "create" });
+
+// Owner adds a person: member doc (with roleLogId) + roleLog entry ("create") in one batch; optional private doc.
+function createBatch(db, path, data, logId, log, priv) {
+  const b = writeBatch(db);
+  b.set(doc(db, path), Object.assign({ roleLogId: logId }, data));
+  b.set(doc(db, `${path}/roleLog/${logId}`), log);
+  if (priv) b.set(doc(db, `${path}/private/main`), priv);
+  return b.commit();
+}
+
+// Owner changes the MAIN role: member update + roleLog entry ("main") in one batch.
+function mainBatch(db, cid, uid, role, logId, log, extra) {
+  const b = writeBatch(db);
+  b.update(doc(db, `companies/${cid}/members/${uid}`), Object.assign({ role, roleLogId: logId }, extra || {}));
+  b.set(doc(db, `companies/${cid}/members/${uid}/roleLog/${logId}`), log);
+  return b.commit();
+}
+
+// Owner gives / takes an extra role: member update + roleLog entry in one batch.
+function roleBatch(db, cid, uid, roles, logId, log, extra) {
+  const b = writeBatch(db);
+  b.update(doc(db, `companies/${cid}/members/${uid}`), Object.assign({ roles, roleLogId: logId }, extra || {}));
+  b.set(doc(db, `companies/${cid}/members/${uid}/roleLog/${logId}`), log);
+  return b.commit();
+}
+
+describe("SR1 userCompanies (outside any company)", () => {
+  test("allowed: a person reads his own userCompanies doc", async () => {
+    await assertSucceeds(getDoc(doc(as("techA"), "userCompanies/techA")));
+  });
+  test("refused: the owner of A reads his technician's userCompanies doc (would show he works elsewhere)", async () => {
+    await assertFails(getDoc(doc(as("ownerA"), "userCompanies/techA")));
+  });
+  test("refused: not signed in", async () => {
+    await assertFails(getDoc(doc(anon(), "userCompanies/techA")));
+  });
+  test("refused: listing userCompanies", async () => {
+    await assertFails(getDocs(collection(as("techA"), "userCompanies")));
+  });
+  test("refused: a person writes his own userCompanies doc (adds a company)", async () => {
+    await assertFails(setDoc(doc(as("techA"), "userCompanies/techA"), { companies: { C: { role: "owner", active: true } } }));
+  });
+});
+
+describe("SR1 company doc and separation", () => {
+  test("allowed: an active member reads his company doc", async () => {
+    await assertSucceeds(getDoc(doc(as("techA"), "companies/A")));
+  });
+  test("refused: the owner of A reads company B", async () => {
+    await assertFails(getDoc(doc(as("ownerA"), "companies/B")));
+  });
+  test("refused: a signed-in non-member reads anything in A", async () => {
+    const db = as("stranger");
+    await assertFails(getDoc(doc(db, "companies/A")));
+    await assertFails(getDoc(doc(db, "companies/A/config/main")));
+    await assertFails(getDoc(doc(db, "companies/A/members/ownerA")));
+    await assertFails(getDocs(collection(db, "companies/A/members")));
+    await assertFails(getDoc(doc(db, "companies/A/jobs/j1")));
+  });
+  test("refused: not signed in reads anything", async () => {
+    const db = anon();
+    await assertFails(getDoc(doc(db, "companies/A")));
+    await assertFails(getDocs(collection(db, "companies/A/members")));
+    await assertFails(getDoc(doc(db, "companies/A/config/main")));
+  });
+  test("refused: a turned-off member reads the company, its settings or its member list", async () => {
+    const db = as("offA");
+    await assertFails(getDoc(doc(db, "companies/A")));
+    await assertFails(getDoc(doc(db, "companies/A/config/main")));
+    await assertFails(getDocs(collection(db, "companies/A/members")));
+  });
+  test("refused: listing all companies", async () => {
+    await assertFails(getDocs(collection(as("ownerA"), "companies")));
+  });
+  test("refused: the owner changes the company doc (ownerUid) from the app", async () => {
+    await assertFails(updateDoc(doc(as("ownerA"), "companies/A"), { ownerUid: "techA" }));
+  });
+  test("refused: a member creates a new company", async () => {
+    await assertFails(setDoc(doc(as("techA"), "companies/C"), { name: "C", ownerUid: "techA" }));
+  });
+  test("refused: a member of A reads or writes any path in B (jobs, members, settings)", async () => {
+    const db = as("ownerA");
+    await assertFails(getDoc(doc(db, "companies/B/jobs/j9")));
+    await assertFails(setDoc(doc(db, "companies/B/jobs/x"), { status: "assigned" }));
+    await assertFails(getDocs(collection(db, "companies/B/members")));
+    await assertFails(setDoc(doc(db, "companies/B/config/main"), { companyName: "hacked" }));
+  });
+  test("refused: the owner of A reads techA's member doc in B (would show he works elsewhere)", async () => {
+    await assertFails(getDoc(doc(as("ownerA"), "companies/B/members/techA")));
+  });
+  test("refused: collection-group query over every company's members", async () => {
+    await assertFails(getDocs(query(collectionGroup(as("ownerA"), "members"), where("name", "==", "Tariq"))));
+  });
+  test("refused: paths no part allows yet (deny-all default), even for the owner", async () => {
+    await assertFails(getDoc(doc(as("ownerA"), "companies/A/jobs/j1")));
+    await assertFails(setDoc(doc(as("ownerA"), "companies/A/anything/x"), { a: 1 }));
+  });
+});
+
+describe("SR22 company settings (config/main)", () => {
+  test("allowed: a technician reads his company settings", async () => {
+    await assertSucceeds(getDoc(doc(as("techA"), "companies/A/config/main")));
+  });
+  test("refused: the owner of A reads B's settings", async () => {
+    await assertFails(getDoc(doc(as("ownerA"), "companies/B/config/main")));
+  });
+  test("allowed: the owner writes closeReminders", async () => {
+    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/config/main"), { closeReminders: [{ id: "r1", text: "Check vent" }] }));
+  });
+  test("refused: a dispatcher or a technician writes the settings", async () => {
+    await assertFails(updateDoc(doc(as("dispA"), "companies/A/config/main"), { closeReminders: [] }));
+    await assertFails(updateDoc(doc(as("techA"), "companies/A/config/main"), { companyName: "x" }));
+  });
+  test("allowed: the owner creates the settings doc when it is missing", async () => {
+    await env.withSecurityRulesDisabled((ctx) => deleteDoc(doc(ctx.firestore(), "companies/A/config/main")));
+    await assertSucceeds(setDoc(doc(as("ownerA"), "companies/A/config/main"), { companyName: "Company A", closeReminders: [] }));
+  });
+  test("refused: a technician creates the missing settings doc", async () => {
+    await env.withSecurityRulesDisabled((ctx) => deleteDoc(doc(ctx.firestore(), "companies/A/config/main")));
+    await assertFails(setDoc(doc(as("techA"), "companies/A/config/main"), { companyName: "x" }));
+  });
+  test("refused: deleting the settings, even by the owner", async () => {
+    await assertFails(deleteDoc(doc(as("ownerA"), "companies/A/config/main")));
+  });
+});
+
+describe("members: read", () => {
+  test("allowed: an active technician lists his company's members", async () => {
+    await assertSucceeds(getDocs(collection(as("techA"), "companies/A/members")));
+  });
+  test("allowed: a turned-off person reads his OWN member doc", async () => {
+    await assertSucceeds(getDoc(doc(as("offA"), "companies/A/members/offA")));
+  });
+  test("refused: a turned-off person reads another member's doc", async () => {
+    await assertFails(getDoc(doc(as("offA"), "companies/A/members/ownerA")));
+  });
+});
+
+describe("members: create (owner only)", () => {
+  test("allowed: the owner adds a person", async () => {
+    await assertSucceeds(createBatch(as("ownerA"), "companies/A/members/newA", { name: "New", role: "technician", active: true }, "c1", CLOG("ownerA", "technician")));
+  });
+  test("refused: a dispatcher adds a person", async () => {
+    await assertFails(createBatch(as("dispA"), "companies/A/members/newA", { name: "New", role: "technician", active: true }, "c1", CLOG("dispA", "technician")));
+  });
+  test("refused: a stranger adds himself to A", async () => {
+    await assertFails(createBatch(as("stranger"), "companies/A/members/stranger", { name: "S", role: "owner", active: true }, "c1", CLOG("stranger", "owner")));
+  });
+  test("refused: the owner of A adds a person to B", async () => {
+    await assertFails(createBatch(as("ownerA"), "companies/B/members/newB", { name: "New", role: "technician", active: true }, "c1", CLOG("ownerA", "technician")));
+  });
+  test("refused: a role the app does not know", async () => {
+    await assertFails(createBatch(as("ownerA"), "companies/A/members/newA", { name: "New", role: "god", active: true }, "c1", CLOG("ownerA", "god")));
+  });
+  test("refused: extra roles at create (must come later with a roleLog entry)", async () => {
+    await assertFails(createBatch(as("ownerA"), "companies/A/members/newA", { name: "New", role: "technician", roles: ["accountant"], active: true }, "c1", CLOG("ownerA", "technician")));
+  });
+});
+
+describe("members: owner edits and SR16 company owner never locked out", () => {
+  test("allowed: the owner changes a technician's licence number (private doc), level and active flag (member doc)", async () => {
+    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/techA/private/main"), { tssaCertNumber: "TEST-9" }));
+    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { gasLicence: "G1", trade: "hvac" }));
+    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { active: false }));
+  });
+  test("allowed: the main owner demotes a second owner (not the company owner), with a roleLog entry", async () => {
+    await assertSucceeds(mainBatch(as("ownerA"), "A", "owner2A", "dispatcher", "log1", MAINLOG("ownerA", "dispatcher", "owner")));
+  });
+  test("refused: the company owner demotes himself (also with a roleLog entry)", async () => {
+    await assertFails(updateDoc(doc(as("ownerA"), "companies/A/members/ownerA"), { role: "technician" }));
+    await assertFails(mainBatch(as("ownerA"), "A", "ownerA", "technician", "log1", MAINLOG("ownerA", "technician", "owner")));
+  });
+  test("refused: the company owner turns himself off", async () => {
+    await assertFails(updateDoc(doc(as("ownerA"), "companies/A/members/ownerA"), { active: false }));
+  });
+  test("refused: a second owner demotes or turns off the company owner", async () => {
+    await assertFails(updateDoc(doc(as("owner2A"), "companies/A/members/ownerA"), { role: "dispatcher" }));
+    await assertFails(mainBatch(as("owner2A"), "A", "ownerA", "dispatcher", "log1", MAINLOG("owner2A", "dispatcher", "owner")));
+    await assertFails(updateDoc(doc(as("owner2A"), "companies/A/members/ownerA"), { active: false }));
+  });
+  test("allowed: the company owner edits his own name", async () => {
+    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/ownerA"), { name: "Olga K." }));
+  });
+  test("refused: a second owner gives the company owner an extra role AND switches his active role to it (soft lock-out)", async () => {
+    await assertFails(roleBatch(as("owner2A"), "A", "ownerA", ["technician"], "log1", LOG("owner2A", "technician", "given"), { activeRole: "technician" }));
+    // The company owner keeps his owner power.
+    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/config/main"), { companyName: "still mine" }));
+  });
+  test("refused: a second owner switches the company owner's active role (role already held)", async () => {
+    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), "companies/A/members/ownerA"), { roles: ["technician"] }));
+    await assertFails(updateDoc(doc(as("owner2A"), "companies/A/members/ownerA"), { activeRole: "technician" }));
+  });
+  test("allowed: a second owner gives the company owner an extra role, leaving his active role alone", async () => {
+    await assertSucceeds(roleBatch(as("owner2A"), "A", "ownerA", ["technician"], "log1", LOG("owner2A", "technician", "given")));
+  });
+  test("allowed: the company owner switches his own active role, and back", async () => {
+    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), "companies/A/members/ownerA"), { roles: ["technician"] }));
+    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/ownerA"), { activeRole: "technician" }));
+    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/ownerA"), { activeRole: "owner" }));
+  });
+  test("refused: anyone deletes a member doc (also the company owner's)", async () => {
+    await assertFails(deleteDoc(doc(as("owner2A"), "companies/A/members/ownerA")));
+    await assertFails(deleteDoc(doc(as("ownerA"), "companies/A/members/techA")));
+  });
+  test("refused: a technician changes his own role", async () => {
+    await assertFails(updateDoc(doc(as("techA"), "companies/A/members/techA"), { role: "owner" }));
+  });
+  test("refused: a technician changes his own name or active flag", async () => {
+    await assertFails(updateDoc(doc(as("techA"), "companies/A/members/techA"), { name: "T" }));
+    await assertFails(updateDoc(doc(as("offA"), "companies/A/members/offA"), { active: true }));
+  });
+  test("refused: a dispatcher changes another member", async () => {
+    await assertFails(updateDoc(doc(as("dispA"), "companies/A/members/techA"), { name: "T2" }));
+  });
+});
+
+describe("SR15 extra roles and roleLog", () => {
+  test("allowed: the owner gives an extra role with a roleLog entry in the same batch", async () => {
+    await assertSucceeds(roleBatch(as("ownerA"), "A", "techA", ["dispatcher"], "log1", LOG("ownerA", "dispatcher", "given")));
+  });
+  test("refused: the owner gives an extra role with no roleLog entry", async () => {
+    await assertFails(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { roles: ["dispatcher"] }));
+    await assertFails(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { roles: ["dispatcher"], roleLogId: "log1" }));
+  });
+  test("refused: roleLog entry with someone else as byId", async () => {
+    await assertFails(roleBatch(as("ownerA"), "A", "techA", ["dispatcher"], "log1", LOG("owner2A", "dispatcher", "given")));
+  });
+  test("refused: roleLog entry that names another role than the one given", async () => {
+    await assertFails(roleBatch(as("ownerA"), "A", "techA", ["dispatcher"], "log1", LOG("ownerA", "accountant", "given")));
+  });
+  test("refused: roleLog says taken while a role is given", async () => {
+    await assertFails(roleBatch(as("ownerA"), "A", "techA", ["dispatcher"], "log1", LOG("ownerA", "dispatcher", "taken")));
+  });
+  test("refused: two roles given in one change", async () => {
+    await assertFails(roleBatch(as("ownerA"), "A", "techA", ["dispatcher", "accountant"], "log1", LOG("ownerA", "dispatcher", "given")));
+  });
+  test("refused: a dispatcher gives a role, even with a roleLog entry", async () => {
+    await assertFails(roleBatch(as("dispA"), "A", "techA", ["accountant"], "log1", LOG("dispA", "accountant", "given")));
+  });
+  test("refused: a technician gives himself a role, even with a roleLog entry", async () => {
+    await assertFails(roleBatch(as("techA"), "A", "techA", ["dispatcher"], "log1", LOG("techA", "dispatcher", "given")));
+  });
+  test("refused: 'owner' given as an extra role", async () => {
+    await assertFails(roleBatch(as("ownerA"), "A", "techA", ["owner"], "log1", LOG("ownerA", "owner", "given")));
+  });
+  test("refused: a roleLog entry alone, with no role change", async () => {
+    await assertFails(setDoc(doc(as("ownerA"), "companies/A/members/techA/roleLog/log1"), LOG("ownerA", "dispatcher", "given")));
+  });
+  test("allowed: the owner takes an extra role back (logged as taken, activeRole reset in the same write)", async () => {
+    await assertSucceeds(roleBatch(as("ownerA"), "A", "multiA", [], "log2", LOG("ownerA", "accountant", "taken"), { activeRole: "dispatcher" }));
+  });
+  test("refused: taking a role while the person still works in it (activeRole left on a role he no longer holds)", async () => {
+    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), "companies/A/members/multiA"), { activeRole: "accountant" }));
+    await assertFails(roleBatch(as("ownerA"), "A", "multiA", [], "log2", LOG("ownerA", "accountant", "taken")));
+  });
+  test("roleLog is add-only and read by the owner only", async () => {
+    await assertSucceeds(roleBatch(as("ownerA"), "A", "techA", ["dispatcher"], "log1", LOG("ownerA", "dispatcher", "given")));
+    await assertSucceeds(getDoc(doc(as("ownerA"), "companies/A/members/techA/roleLog/log1")));
+    await assertFails(getDoc(doc(as("techA"), "companies/A/members/techA/roleLog/log1")));
+    await assertFails(updateDoc(doc(as("ownerA"), "companies/A/members/techA/roleLog/log1"), { role: "accountant" }));
+    await assertFails(deleteDoc(doc(as("ownerA"), "companies/A/members/techA/roleLog/log1")));
+  });
+  test("allowed: the owner lists a member's roleLog; refused: a technician lists it", async () => {
+    await assertSucceeds(roleBatch(as("ownerA"), "A", "techA", ["dispatcher"], "log1", LOG("ownerA", "dispatcher", "given")));
+    await assertSucceeds(getDocs(collection(as("ownerA"), "companies/A/members/techA/roleLog")));
+    await assertFails(getDocs(collection(as("techA"), "companies/A/members/techA/roleLog")));
+  });
+  test("refused: a member update alone that points roleLogId at an OLD existing entry that matches the change", async () => {
+    // log1 = "dispatcher given", log2 = "dispatcher taken". Now roleLogId is log2 and roles is empty.
+    await assertSucceeds(roleBatch(as("ownerA"), "A", "techA", ["dispatcher"], "log1", LOG("ownerA", "dispatcher", "given")));
+    await assertSucceeds(roleBatch(as("ownerA"), "A", "techA", [], "log2", LOG("ownerA", "dispatcher", "taken")));
+    // Giving "dispatcher" again, re-using log1 (it exists and matches): only the "entry must be NEW" check refuses it.
+    await assertFails(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { roles: ["dispatcher"], roleLogId: "log1" }));
+  });
+  test("refused: re-using an old roleLog id for a new change", async () => {
+    await assertSucceeds(roleBatch(as("ownerA"), "A", "techA", ["dispatcher"], "log1", LOG("ownerA", "dispatcher", "given")));
+    await assertFails(roleBatch(as("ownerA"), "A", "techA", ["dispatcher", "accountant"], "log1", LOG("ownerA", "accountant", "given")));
+  });
+});
+
+describe("SR15 one active role at a time", () => {
+  test("allowed: a person switches his own active role to an extra role he holds", async () => {
+    await assertSucceeds(updateDoc(doc(as("multiA"), "companies/A/members/multiA"), { activeRole: "accountant" }));
+  });
+  test("refused: switching to a role he does not hold", async () => {
+    await assertFails(updateDoc(doc(as("multiA"), "companies/A/members/multiA"), { activeRole: "owner" }));
+  });
+  test("refused: switching and changing another field at once", async () => {
+    await assertFails(updateDoc(doc(as("multiA"), "companies/A/members/multiA"), { activeRole: "accountant", roles: ["accountant", "supervisor"] }));
+  });
+  test("refused: a turned-off member switches his own active role", async () => {
+    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), "companies/A/members/offA"), { roles: ["dispatcher"] }));
+    await assertFails(updateDoc(doc(as("offA"), "companies/A/members/offA"), { activeRole: "dispatcher" }));
+  });
+  test("refused: switching another person's active role (not owner)", async () => {
+    await assertFails(updateDoc(doc(as("techA"), "companies/A/members/multiA"), { activeRole: "accountant" }));
+  });
+  test("an owner working in his extra role has no owner power until he switches back", async () => {
+    await assertFails(updateDoc(doc(as("ownerTechA"), "companies/A/config/main"), { companyName: "x" }));
+    await assertSucceeds(updateDoc(doc(as("ownerTechA"), "companies/A/members/ownerTechA"), { activeRole: "owner" }));
+    await assertSucceeds(updateDoc(doc(as("ownerTechA"), "companies/A/config/main"), { companyName: "x" }));
+  });
+  test("refused: a stored activeRole the person does not hold gives no power", async () => {
+    await assertFails(updateDoc(doc(as("fakeA"), "companies/A/config/main"), { companyName: "x" }));
+  });
+});
+
+describe("owner decision: private member details (private/main)", () => {
+  test("allowed: a technician reads a coworker's member doc (public card)", async () => {
+    await assertSucceeds(getDoc(doc(as("techA"), "companies/A/members/dispA")));
+  });
+  test("refused: a technician reads a coworker's private doc", async () => {
+    await assertFails(getDoc(doc(as("techA"), "companies/A/members/dispA/private/main")));
+  });
+  test("refused: a dispatcher reads a technician's private doc; a stranger and another company's owner too", async () => {
+    await assertFails(getDoc(doc(as("dispA"), "companies/A/members/techA/private/main")));
+    await assertFails(getDoc(doc(as("stranger"), "companies/A/members/techA/private/main")));
+    await assertFails(getDoc(doc(as("ownerB"), "companies/A/members/techA/private/main")));
+  });
+  test("refused: a technician lists a coworker's private collection", async () => {
+    await assertFails(getDocs(collection(as("techA"), "companies/A/members/dispA/private")));
+  });
+  test("allowed: a person reads his own private doc (also when turned off)", async () => {
+    await assertSucceeds(getDoc(doc(as("techA"), "companies/A/members/techA/private/main")));
+    await assertSucceeds(getDoc(doc(as("offA"), "companies/A/members/offA/private/main")));
+  });
+  test("allowed: the main owner and a second owner read anyone's private doc", async () => {
+    await assertSucceeds(getDoc(doc(as("ownerA"), "companies/A/members/techA/private/main")));
+    await assertSucceeds(getDoc(doc(as("owner2A"), "companies/A/members/dispA/private/main")));
+  });
+  test("refused: an owner working in his extra role (technician) reads a private doc", async () => {
+    await assertFails(getDoc(doc(as("ownerTechA"), "companies/A/members/techA/private/main")));
+  });
+  test("refused: a member doc write that contains a private field (create and update)", async () => {
+    await assertFails(createBatch(as("ownerA"), "companies/A/members/newA", { name: "New", role: "technician", active: true, address: "9 Home St" }, "c1", CLOG("ownerA", "technician")));
+    await assertFails(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { tssaCertNumber: "TEST-2" }));
+    await assertFails(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { credentials: [] }));
+  });
+  test("allowed: the owner adds a person with public card + private doc in one batch (phone stays public)", async () => {
+    await assertSucceeds(createBatch(as("ownerA"), "companies/A/members/newA",
+      { name: "New", role: "technician", active: true, phone: "555-0100", gasLicence: "G3", trade: "hvac" }, "c1", CLOG("ownerA", "technician"),
+      { address: "9 Home St", tssaCertNumber: "TEST-3", email: "new@example.com" }));
+  });
+  test("refused: a member doc write with a field name not on the public list (whitelist)", async () => {
+    await assertFails(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { homeAddress2: "x" }));
+    await assertFails(createBatch(as("ownerA"), "companies/A/members/newA", { name: "New", role: "technician", active: true, homeAddress2: "x" }, "c1", CLOG("ownerA", "technician")));
+  });
+  test("tssaOnFile (public flag): refused for a technician on himself; allowed for the owner; must be true/false", async () => {
+    await assertFails(updateDoc(doc(as("techA"), "companies/A/members/techA"), { tssaOnFile: true }));
+    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { tssaOnFile: true }));
+    await assertFails(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { tssaOnFile: "yes" }));
+  });
+  test("refused: a private doc for a person who has no member doc", async () => {
+    await assertFails(setDoc(doc(as("ownerA"), "companies/A/members/ghost/private/main"), { address: "x" }));
+  });
+  test("refused: a person edits his own private doc; a dispatcher edits another's", async () => {
+    await assertFails(updateDoc(doc(as("techA"), "companies/A/members/techA/private/main"), { address: "new" }));
+    await assertFails(updateDoc(doc(as("dispA"), "companies/A/members/techA/private/main"), { address: "new" }));
+  });
+  test("refused: role fields in the private doc", async () => {
+    await assertFails(updateDoc(doc(as("ownerA"), "companies/A/members/techA/private/main"), { role: "owner" }));
+  });
+  test("refused: deleting a private doc, even by the owner", async () => {
+    await assertFails(deleteDoc(doc(as("ownerA"), "companies/A/members/techA/private/main")));
+  });
+});
+
+describe("owner decision: every role change logged; only the main owner gives or removes 'owner'", () => {
+  test("refused: the owner changes a main role with no roleLog entry", async () => {
+    await assertFails(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { role: "dispatcher" }));
+    await assertFails(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { role: "dispatcher", roleLogId: "log1" }));
+  });
+  test("allowed: a second owner changes a non-owner main role, with a roleLog entry", async () => {
+    await assertSucceeds(mainBatch(as("owner2A"), "A", "techA", "dispatcher", "log1", MAINLOG("owner2A", "dispatcher", "technician")));
+  });
+  test("refused: main-role log that does not match (wrong new role, wrong old role, change 'given', other byId)", async () => {
+    await assertFails(mainBatch(as("ownerA"), "A", "techA", "dispatcher", "log1", MAINLOG("ownerA", "supervisor", "technician")));
+    await assertFails(mainBatch(as("ownerA"), "A", "techA", "dispatcher", "log1", MAINLOG("ownerA", "dispatcher", "solo")));
+    await assertFails(mainBatch(as("ownerA"), "A", "techA", "dispatcher", "log1", LOG("ownerA", "dispatcher", "given")));
+    await assertFails(mainBatch(as("ownerA"), "A", "techA", "dispatcher", "log1", MAINLOG("owner2A", "dispatcher", "technician")));
+  });
+  test("refused: main role and extra roles changed in one write", async () => {
+    await assertFails(mainBatch(as("ownerA"), "A", "techA", "dispatcher", "log1", MAINLOG("ownerA", "dispatcher", "technician"), { roles: ["accountant"] }));
+  });
+  test("refused: a second owner makes someone an owner (also with a roleLog entry)", async () => {
+    await assertFails(mainBatch(as("owner2A"), "A", "techA", "owner", "log1", MAINLOG("owner2A", "owner", "technician")));
+  });
+  test("allowed: the main owner makes someone an owner, with a roleLog entry", async () => {
+    await assertSucceeds(mainBatch(as("ownerA"), "A", "techA", "owner", "log1", MAINLOG("ownerA", "owner", "technician")));
+  });
+  test("refused: the main owner makes someone an owner with no roleLog entry", async () => {
+    await assertFails(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { role: "owner" }));
+  });
+  test("refused: a second owner removes the owner role from another owner (with a roleLog entry)", async () => {
+    await assertFails(mainBatch(as("owner2A"), "A", "ownerTechA", "supervisor", "log1", MAINLOG("owner2A", "supervisor", "owner")));
+  });
+  test("allowed: the main owner removes the owner role from a second owner", async () => {
+    await assertSucceeds(mainBatch(as("ownerA"), "A", "ownerTechA", "supervisor", "log1", MAINLOG("ownerA", "supervisor", "owner")));
+  });
+  test("refused: a second owner creates a member with the role 'owner'; allowed: the main owner does", async () => {
+    await assertFails(createBatch(as("owner2A"), "companies/A/members/newA", { name: "New", role: "owner", active: true }, "c1", CLOG("owner2A", "owner")));
+    await assertSucceeds(createBatch(as("ownerA"), "companies/A/members/newA", { name: "New", role: "owner", active: true }, "c1", CLOG("ownerA", "owner")));
+  });
+  test("allowed: a second owner creates a non-owner member", async () => {
+    await assertSucceeds(createBatch(as("owner2A"), "companies/A/members/newA", { name: "New", role: "technician", active: true }, "c1", CLOG("owner2A", "technician")));
+  });
+  test("refused: creating a member with no roleLog entry, or with a log that does not match", async () => {
+    await assertFails(setDoc(doc(as("ownerA"), "companies/A/members/newA"), { name: "New", role: "technician", active: true }));
+    await assertFails(setDoc(doc(as("ownerA"), "companies/A/members/newA"), { name: "New", role: "technician", active: true, roleLogId: "c1" }));
+    await assertFails(createBatch(as("ownerA"), "companies/A/members/newA", { name: "New", role: "technician", active: true }, "c1", CLOG("ownerA", "dispatcher")));
+    await assertFails(createBatch(as("ownerA"), "companies/A/members/newA", { name: "New", role: "technician", active: true }, "c1", CLOG("owner2A", "technician")));
+    await assertFails(createBatch(as("ownerA"), "companies/A/members/newA", { name: "New", role: "technician", active: true }, "c1", LOG("ownerA", "technician", "given")));
+  });
+  test("refused: a 'create' roleLog entry on an existing member (fake create)", async () => {
+    await assertFails(setDoc(doc(as("ownerA"), "companies/A/members/techA/roleLog/c1"), CLOG("ownerA", "technician")));
+    await assertFails(roleBatch(as("ownerA"), "A", "techA", ["dispatcher"], "c1", CLOG("ownerA", "dispatcher")));
+  });
+  test("refused: a main-role roleLog entry alone, with no member change", async () => {
+    await assertFails(setDoc(doc(as("ownerA"), "companies/A/members/techA/roleLog/log1"), MAINLOG("ownerA", "dispatcher", "technician")));
+  });
+});
+
+describe("review fixes: owner doc create, roleLog server time, field types, private whitelist", () => {
+  const NEW = { name: "New", role: "technician", active: true };
+  test("refused: a second owner creates the missing main-owner doc as a technician (lock-out) or as an owner", async () => {
+    await assertFails(createBatch(as("owner2G"), "companies/G/members/ghost", { name: "Ghost", role: "technician", active: true }, "c1", CLOG("owner2G", "technician")));
+    await assertFails(createBatch(as("owner2G"), "companies/G/members/ghost", { name: "Ghost", role: "owner", active: true }, "c1", CLOG("owner2G", "owner")));
+  });
+  test("allowed: the same second owner creates an ordinary member", async () => {
+    await assertSucceeds(createBatch(as("owner2G"), "companies/G/members/newG", NEW, "c1", CLOG("owner2G", "technician")));
+  });
+  test("refused: roleLog.at chosen by the phone (backdated Timestamp, ISO text, a map)", async () => {
+    const old = Timestamp.fromDate(new Date("2020-01-01T00:00:00Z"));
+    await assertFails(createBatch(as("ownerA"), "companies/A/members/newA", NEW, "c1", Object.assign(CLOG("ownerA", "technician"), { at: old })));
+    await assertFails(roleBatch(as("ownerA"), "A", "techA", ["dispatcher"], "log1", Object.assign(LOG("ownerA", "dispatcher", "given"), { at: "2026-12-11T10:00:00.000Z" })));
+    await assertFails(mainBatch(as("ownerA"), "A", "techA", "dispatcher", "log1", Object.assign(MAINLOG("ownerA", "dispatcher", "technician"), { at: { seconds: 1 } })));
+  });
+  test("refused: wrong types or sizes on the member doc (one case each)", async () => {
+    const bad = [
+      { name: 5 }, { name: "x".repeat(101) }, { phone: "1".repeat(41) }, { teamId: 7 }, { teamIds: "t1" },
+      { teamIds: Array(21).fill("t") }, { trade: "x".repeat(41) }, { gasLicence: "G2-123456" }, { gasLicence: "x".repeat(11) },
+      { supervisorId: 3 }, { skillsSignOffs: { a: 1 } }, { skillsSignOffs: [{ taskType: "vent", address: "1 Home St" }] },
+      { skillsSignOffs: Array(5).fill({ taskType: "vent" }) }, { skillsSignOffs: ["x"] },
+      { createdAt: 5 }, { signOutAt: true }, { setupOwner: "yes" }, { setupDuplicateOf: 9 }, { roleLogId: 1 },
+    ];
+    for (const b of bad) await assertFails(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), b));
+    await assertFails(createBatch(as("ownerA"), "companies/A/members/newA", Object.assign({}, NEW, { active: "true" }), "c1", CLOG("ownerA", "technician")));
+    await assertFails(createBatch(as("ownerA"), "companies/A/members/newA", Object.assign({}, NEW, { name: ["x"] }), "c1", CLOG("ownerA", "technician")));
+  });
+  test("allowed: real app values pass the type checks", async () => {
+    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), {
+      gasLicence: "none", supervisorId: null, setupDuplicateOf: null, setupOwner: true, createdAt: "2026-12-11T14:03:00.000Z",
+      skillsSignOffs: [{ taskType: "vent", at: "2026-12-01", byId: "ownerA", byName: "Olga" }],
+    }));
+    for (const g of ["G1", "G2", "G3"]) await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { gasLicence: g }));
+  });
+  test("private/main: unknown field and wrong types refused; real fields allowed", async () => {
+    const p = "companies/A/members/techA/private/main";
+    await assertFails(updateDoc(doc(as("ownerA"), p), { favouriteColour: "red" }));
+    await assertFails(updateDoc(doc(as("ownerA"), p), { email: 5 }));
+    await assertFails(updateDoc(doc(as("ownerA"), p), { credentials: "x" }));
+    await assertFails(updateDoc(doc(as("ownerA"), p), { electricalLicence: { type: "309A", ssn: "1" } }));
+    await assertSucceeds(updateDoc(doc(as("ownerA"), p), {
+      email: "t@example.com", credentials: [], electricalLicence: { type: "309A", number: "TEST-1", expires: "" }, plumbingLicence: null,
+      contractorProvince: "Ontario", contractorRegNumber: "TEST-REG", inviteCode: "abc",
+    }));
+  });
+});
+
+describe("owner decision: only the main owner turns off or switches another owner", () => {
+  test("refused: a second owner turns off another owner", async () => {
+    await assertFails(updateDoc(doc(as("owner2A"), "companies/A/members/ownerTechA"), { active: false }));
+  });
+  test("refused: a second owner switches another owner's active role to technician", async () => {
+    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), "companies/A/members/ownerTechA"), { activeRole: "owner" }));
+    await assertFails(updateDoc(doc(as("owner2A"), "companies/A/members/ownerTechA"), { activeRole: "technician" }));
+  });
+  test("allowed: the main owner does both; a second owner still turns off a non-owner", async () => {
+    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), "companies/A/members/ownerTechA"), { activeRole: "owner" }));
+    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/ownerTechA"), { activeRole: "technician" }));
+    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/owner2A"), { active: false }));
+    await assertSucceeds(updateDoc(doc(as("ownerTechA"), "companies/A/members/ownerTechA"), { activeRole: "owner" }));
+    await assertSucceeds(updateDoc(doc(as("ownerTechA"), "companies/A/members/techA"), { active: false }));
+  });
+  test("allowed: the main owner gives another owner an extra role and switches him to it (with roleLog)", async () => {
+    await assertSucceeds(roleBatch(as("ownerA"), "A", "owner2A", ["technician"], "log1", LOG("ownerA", "technician", "given"), { activeRole: "technician" }));
+  });
+  test("refused: a second owner gives another owner an extra role and switches him to it in one batch", async () => {
+    await assertFails(roleBatch(as("owner2A"), "A", "ownerTechA", ["technician", "dispatcher"], "log1", LOG("owner2A", "dispatcher", "given"), { activeRole: "dispatcher" }));
+  });
+});

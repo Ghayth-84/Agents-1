@@ -984,6 +984,14 @@ show in the office so the management will know."
   10. The app is blocked until the pledge is accepted; the pilot starts only with the lawyer's pledge text.
   11. Pilot: one company, 3-5 technicians, 4 weeks.
   12. Pilot web address: the free Firebase address until trademark question A7 is answered.
+  Server rules, step S2 (owner, Dec 2026, both Claude's recommendation):
+  - Team data: coworkers see only name, role, team and phone. Home address and licence numbers are seen only by the
+    owner (and the manager if the owner allows it) and by the person himself (member record split public/private).
+  - Every role change (main role too) is written to the role log; only the company's main owner may make someone an
+    owner or remove the owner role.
+  - Only the main owner may turn off another owner or switch an owner's active role to a non-owner role (owner).
+  - Work fields are public to coworkers too: trade, licence level (e.g. G2), skill sign-offs, supervisor, and a yes/no
+    "TSSA number on file" flag (never the number). Licence numbers and home address stay private (owner).
 - Architecture part 1 — DONE (Dec 2026): A1 tests in repo + GitHub CI (50 tests, 4 shards); B1 index.html built
   from src/ by a dependency-free build.js (byte-identical, CI checks it); B2 big files split into topic parts.
   Claude's decision: the move to real ES modules / Vite and the single storage layer is moved into Architecture

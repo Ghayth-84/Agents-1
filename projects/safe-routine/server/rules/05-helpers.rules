@@ -1,0 +1,133 @@
+    // ---------------------------------------------------------------------------------------------
+    // Shared helper functions (step S2). Every later part (jobs, projects, notes, access log, safety,
+    // pledge / roles) uses these. No path is allowed here: Firestore rules are allow-only, so a path
+    // that no part allows stays refused (see 90-deny-all.rules).
+    //
+    // Words used below:
+    //   member      = companies/{cid}/members/{uid} exists and has active == true
+    //   role        = the main role on the member doc (field "role")
+    //   roles       = extra roles the owner gave (field "roles", SR15)
+    //   activeRole  = the role the person works in now (field "activeRole"; missing = "role"). SR15: one at a time.
+    //   private     = companies/{cid}/members/{uid}/private/main: personal fields (owner decision, see below)
+    // ---------------------------------------------------------------------------------------------
+
+    // Role keys exactly as the app names them (src/js/01-core-data/01-icons-constants-util.js:175, ROLE_LABELS).
+    function allRoles() {
+      return ['owner', 'dispatcher', 'supervisor', 'technician', 'accountant', 'solo'];
+    }
+    // Roles the owner may give as an EXTRA role (SR15). "owner" is never an extra role (README: open question 2).
+    function extraRoles() {
+      return ['dispatcher', 'supervisor', 'technician', 'accountant', 'solo'];
+    }
+
+    function signedIn() {
+      return request.auth != null && request.auth.uid is string;
+    }
+    function companyPath(cid) {
+      return /databases/$(database)/documents/companies/$(cid);
+    }
+    function memberPath(cid, uid) {
+      return /databases/$(database)/documents/companies/$(cid)/members/$(uid);
+    }
+    function myMemberPath(cid) {
+      return memberPath(cid, request.auth.uid);
+    }
+
+    // m = member data (a map). The person holds role r (main role or an extra role).
+    function holdsRole(m, r) {
+      return r == m.role || m.get('roles', []).hasAny([r]);
+    }
+    // The role m works in now. A stored activeRole the person does not hold counts as no role at all.
+    function activeRoleOf(m) {
+      return m.get('activeRole', m.role);
+    }
+    function activeRoleValid(m) {
+      return holdsRole(m, activeRoleOf(m));
+    }
+
+    // SR1: the signed-in user is an ACTIVE member of company cid.
+    function isMember(cid) {
+      return signedIn()
+        && exists(myMemberPath(cid))
+        && get(myMemberPath(cid)).data.active == true;
+    }
+    // My member data in company cid. Call only after isMember(cid) (it reads a doc that must exist).
+    function myMember(cid) {
+      return get(myMemberPath(cid)).data;
+    }
+    // Active member whose ACTIVE role is r (SR15: an extra role gives no power until the person switches to it).
+    function hasActiveRole(cid, r) {
+      return isMember(cid)
+        && activeRoleValid(myMember(cid))
+        && activeRoleOf(myMember(cid)) == r;
+    }
+    // Active member whose active role is one of the list rs.
+    function hasActiveRoleIn(cid, rs) {
+      return isMember(cid)
+        && activeRoleValid(myMember(cid))
+        && rs.hasAny([activeRoleOf(myMember(cid))]);
+    }
+    // Owner powers (the app's can.manage(), src/js/01-core-data/04-lookups-permissions-pause.js:449).
+    function isOwner(cid) {
+      return hasActiveRole(cid, 'owner');
+    }
+    // The person who owns the company (companies/{cid}.ownerUid). SR16: never locked out.
+    function isCompanyOwnerUid(cid, uid) {
+      return get(companyPath(cid)).data.ownerUid == uid;
+    }
+    // The signed-in user is the company's MAIN owner (companies/{cid}.ownerUid). Owner decision (ROADMAP
+    // "Server rules, step S2 (owner, Dec 2026)"): only he makes someone an owner or removes the owner role.
+    function isMainOwner(cid) {
+      return signedIn() && isCompanyOwnerUid(cid, request.auth.uid);
+    }
+    // The manager may see members' private details when the owner allows it. The manager role and its on/off
+    // switches do not exist yet (SR16; ROADMAP "General manager role (owner idea, Dec 2026)"). Until they are
+    // built this is always false: only the owner(s) and the person himself read private details.
+    function managerMaySeePrivate(cid) {
+      return false;
+    }
+
+    // Owner decision (ROADMAP "Server rules, step S2 (owner, Dec 2026)"): coworkers see the public card only.
+    // The member doc may hold ONLY these field names (whitelist); everything else (home address, licence and
+    // certificate numbers, email, ...) lives in companies/{cid}/members/{uid}/private/main.
+    // trade, gasLicence (the level, not a number), skillsSignOffs and supervisorId are work qualifications
+    // (owner decision, ROADMAP, Server rules step S2): public, because scheduling / supervisor / sign-off checks
+    // read them for other people (src/js/11-calendar-teams/01-scheduling-rules-save.js:29, :79, :172).
+    // tssaOnFile (true/false): "a TSSA number is recorded" for those checks; the number itself stays private
+    // (owner decision, ROADMAP, Server rules step S2; the app's tssaOk, src/js/01-core-data/04-lookups-permissions-pause.js:377, reads it from step A5).
+    function publicMemberFields() {
+      return ['name', 'role', 'roles', 'activeRole', 'active', 'roleLogId', 'phone', 'teamId', 'teamIds',
+              'trade', 'gasLicence', 'skillsSignOffs', 'supervisorId', 'tssaOnFile',
+              'createdAt', 'setupOwner', 'setupDuplicateOf', 'signOutAt'];
+    }
+    // The ONLY field names private/main may hold (whitelist; DATA-MODEL.md "members/{uid}/private/main").
+    function privateMemberFields() {
+      return ['email', 'address', 'tssaCertNumber', 'credentials', 'electricalLicence', 'plumbingLicence',
+              'contractorProvince', 'contractorRegNumber', 'inviteCode'];
+    }
+    // Fields the rules read on the member doc; never stored in the private doc (one place for each value).
+    function memberRuleFields() {
+      return ['role', 'roles', 'activeRole', 'active', 'roleLogId'];
+    }
+
+    // Update helpers.
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+    function onlyChanged(keys) {
+      return changedKeys().hasOnly(keys);
+    }
+
+    // Type helpers for optional fields of map d (a missing field passes).
+    function optStr(d, k, n) {
+      return !(k in d) || (d[k] is string && d[k].size() <= n);
+    }
+    function optStrOrNull(d, k, n) {
+      return !(k in d) || d[k] == null || (d[k] is string && d[k].size() <= n);
+    }
+    function optBool(d, k) {
+      return !(k in d) || d[k] is bool;
+    }
+    function optList(d, k, n) {
+      return !(k in d) || (d[k] is list && d[k].size() <= n);
+    }
