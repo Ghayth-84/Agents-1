@@ -69,14 +69,14 @@ const PARTS={
   t:"The steel tank is wrapped in insulation covered by a sheet-metal casing. Conventional vent heaters are usually only 60–75% efficient: atmospheric burner, constant pilot, and off-cycle losses as warm air keeps rising up the vent.",r:"p.18-8, 18-9"},
  flue:{n:"Centre flue",ar:"البوري اللي بنص التانكي، منه يطلع الدخان لفوك ويسخّن الماي من الجوانب.",
   t:"Flue gases rise vertically through the centre flue inside the water. Flue gas leaving a conventional heater is 400–700°F (205–370°C) depending on heat-exchanger condition and water temperature.",r:"p.18-7, 18-9"},
- baffle:{n:"Baffle (turbulator)",ar:"الشريط الملوّي يبطّئ الدخان حتى يلحك يعطي حرارته للماي.",
+ baffle:{n:"Baffle (turbulator)",ar:"الشريط الملوّي يبطّئ الدخان حتى يلحك يعطي حرارته للماي. إذا اكو حرگ (بقع حرارة) حول فتحة الشعلة: طلّع الشريط وشوف السخام والشعلة. إذا الحرگ عند الدرافت هود: الفنت مسدود أو ضغط البيت سالب.",
   t:"Inserted in the centre flue to slow the flue gases and make them scrub the flue walls, improving heat transfer. Heat stains AROUND THE BURNER OPENING, with no spillage at the draft hood and venting OK → remove the baffle and check for soot or burner damage; also check manifold gas pressure and clock the meter (overfiring). Heat stains AT THE DRAFT HOOD → vent restriction or negative building pressure.",r:"p.18-8, 18-86, 18-87"},
  burner:{n:"Main burner",ar:"الشعلة الرئيسية لازم تكون زرگة ومنتظمة. إذا برتقالية = وساخة.",
   t:"Atmospheric burner with fixed air shutter. Smaller inputs use a ring burner; over 100,000 Btuh usually 3+ ribbon burners. Air is drawn in at the base, so dust burns on it (carbon), rust falls from the flue and condensation can drip on it. Flame must be blue and even at all ports; orange/black spots = clean burner and chamber.",r:"p.18-16"},
  pilot:{n:"Pilot & thermocouple",ar:"البايلوت يسخّن الثيرموكبل، والثيرموكبل يمسك صمام الأمان مفتوح. إذا طفى البايلوت ينسد الغاز.",
   t:"Constant pilot heats a thermocouple (or thermopile) that holds the primary SAFETY valve open while a pilot flame exists. Lighting: follow the label exactly – wait 5 minutes with the gas valve OFF, and put the flame at the pilot outlet BEFORE depressing the knob. New heaters with sealed burner doors are often equipped with a piezo igniter: one spark per press.",r:"p.18-17, 18-21"},
  gasvalve:{n:"Combination gas valve (Unitrol)",ar:"صمام الغاز المركّب: سكّة يدوية + منظّم ضغط + صمام أمان + ثيرموستات + ECO، كلها بقطعة وحدة وبدون كهرباء.",
-  t:"Combines: manual shut-off · main burner regulator (some models) · safety valve that lets gas flow to the pilot and the main gas valve only while a pilot flame is present (thermocouple holds it open) · thermostat + main gas valve (mechanical, or millivolt solenoid on newer) · high-limit ECO · on newer valves a piezo and diagnostic LED. Max inlet usually 14\" w.c.; outlet per rating plate (usually 3.5\" w.c., not always). Many valves (White Rodgers, Honeywell) have no pressure adjustment – wrong pressure means replace the valve. Robertshaw Unitrol: clockwise raises pressure.",r:"p.18-18 to 18-21"},
+  t:"Combines: manual shut-off · main burner regulator (some models) · safety valve that lets gas flow to the pilot and the main gas valve only while a pilot flame is present (thermocouple holds it open) · thermostat + main gas valve (mechanical, or millivolt solenoid on newer) · high-limit ECO · on newer valves a piezo and diagnostic LED. Max inlet usually 14\" w.c.; outlet per rating plate (usually 3.5\" w.c., not always). Many valves (White Rodgers, Honeywell) have no pressure adjustment – wrong pressure means replace the valve. Robertshaw Unitrol: clockwise raises pressure.",r:"p.18-17 to 18-21"},
  probe:{n:"Thermostat (rod & tube) + ECO",ar:"الراد يتمدد ويه الحرارة ويسكّر الغاز. فرق التشغيل حوالي 20 فهرنهايت. الـ ECO يقطع على 195.",
   t:"Rod-and-tube sensor in the water (plastic sleeve against corrosion). Snap action makes the valve fully open or fully closed. Differential between shut-off and restart is usually 20°F (11°C). The ECO (energy cut-off) shuts the burner if water reaches an unsafe temperature, usually 195°F (91°C); on constant-pilot systems it is wired in SERIES with the thermocouple. If built into the rod-and-tube thermostat it is single-use → replace the gas valve.",r:"p.18-19, 18-20, 18-22"},
  dip:{n:"Dip tube",ar:"أنبوب بلاستك ينزّل الماي البارد لجوة التانكي، قرب الثيرموستات، وما يخليه يطلع ويه الحار.",
@@ -85,7 +85,7 @@ const PARTS={
   t:"Magnesium rod gives up electrons more easily than steel, protecting the tank. Inspect every 1–3 years; replace before 75% loss. Lime coating stops it working. Rotten-egg smell needs 4 factors (sulfate, low oxygen, sulfate-reducing bacteria, active hydrogen from the anode) – fix with a less active anode + chlorinating tank and lines. Powered anodes must always be powered.",r:"p.18-11, 18-12"},
  tp:{n:"T&P relief valve",ar:"صمام الأمان: يفتح على 210 فهرنهايت أو 150 psi. جرّب العتلة كل سنة. لا تسدّه أبداً.",
   t:"Rod-and-tube temperature element plus spring pressure valve: opens above 210°F or 150 psig. Operate the lever at least once a year; if no water flows, replace immediately. Remove and inspect every 3 years. Discharge causes: thermal expansion, supply over 75 psi, setting too high, stacking. A plugged T&P + failed controls → tank rupture, water flashes to steam (1,700× expansion).",r:"p.18-14, 18-15"},
- discharge:{n:"T&P discharge pipe",ar:"بوري التصريف نفس قياس مخرج الصمام، بدون سنّ وبدون صمام، ونهايته قريبة من الگاع.",
+ discharge:{n:"T&P discharge pipe",ar:"بوري التصريف نفس قياس مخرج الصمام، بدون سنّ وبدون صمام، ونهايته قريبة من الگاع. لا توصله مباشرة بالمجاري، ولا تسدّ صمام الأمان إذا يقطّر أبداً.",
   t:"Same size as the valve outlet; ends within 12\" (300 mm) of the floor with the outlet visible; no valves and no threads on the end (so nobody caps it). Never connect it directly to a drain. NEVER PLUG A DRIPPING RELIEF VALVE.",r:"p.18-14, 18-86, 18-91 · size &amp; 12\": B149.1 Cl. 7.27.2 · no drain: Plumbing Code &amp; Boiler and Pressure Vessels Regs · no threads: Boiler and Pressure Vessels Reg."},
  drain:{n:"Drain valve",ar:"حنفية التصريف للغسيل. المصنّع يوصي تغسل التانكي كل 6 أشهر.",
   t:"Used for flushing, cleaning or draining. Most manufacturers recommend flushing every six months; rarely done, so lime bakes on the bottom. A long-unused drain may clog with sediment. Popping/gurgling = lime build-up → flush (chemical flush per manufacturer: ADD ACID TO WATER).",r:"p.18-10, 18-85"},
@@ -122,7 +122,7 @@ const CODE_HTML=`
 <h3>Cl. 8.2.3 – Air supply</h3>
 <ul><li>No outdoor air needed for a single heater ≤ 50,000 Btuh in an enclosure with no other indoor-air appliance — but a non-direct-vent unit still needs the Cl. 8.2.6 permanent openings.</li></ul>
 <h3>Safety numbers to know</h3>
-<ul><li>T&P: 210°F / 150 psi · test lever yearly · inspect every 3 yrs</li><li>ECO: usually 195°F</li><li>Tank 140°F (120°F does not kill Legionella; over 140°F is needed) + certified mixing valve ≤120°F at taps</li><li>Thermostat differential ≈ 20°F</li><li>Wait 5 min with valve OFF before relighting</li><li>Above draft hood 250–350°F; flue 400–700°F</li><li>Anode: inspect 1–3 yrs, replace before 75% loss</li><li>Flush tank every 6 months</li></ul>
+<ul><li>T&P: 210°F / 150 psi · test lever yearly · inspect every 3 yrs</li><li>ECO: usually 195°F</li><li>Most manufacturers recommend storing at 140°F (bacteria grow in water stored below 140°F; 120°F does not kill Legionella) + certified mixing valve ≤120°F at taps</li><li>Thermostat differential ≈ 20°F</li><li>Wait 5 min with valve OFF before relighting</li><li>Above draft hood 250–350°F; flue 400–700°F</li><li>Anode: inspect 1–3 yrs, replace before 75% loss</li><li>Flush tank every 6 months</li></ul>
 <div class="ref">Source: G2 Module 18, pp.18-89 to 18-93, 18-14, 18-19 to 18-23</div>`;
 
 /* Diagnose scenarios */
@@ -135,7 +135,7 @@ const TESTS={
  inlet:"Check cold water inlet shut-off",
  draw:"Run hot water 10 min, watch outlet temp",
  tp:"Inspect T&P discharge + measure supply pressure",
- listen:"Listen while burner fires / flush at drain",
+ listen:"Listen while burner fires",
  smell:"Smell the hot water",
  smoke:"Smoke test at draft hood (burner firing)",
  screen:"Inspect FVIR air screen & thermal switch"
@@ -145,11 +145,11 @@ const DEF={
  relight:"Not needed — pilot already lit.",
  mv:"Within manufacturer's spec.",
  eco:"Continuity — ECO is closed (OK).",
- temp:"About 140°F — no mixing valve, so this is above the 120°F Plumbing Code limit at the tap. A mixing valve is needed.",
+ temp:"About 140°F.",
  inlet:"Valve open.",
  draw:"Temperature holds a while, then slowly drops; burner comes on.",
  tp:"Discharge pipe dry. Supply pressure normal (under 75 psi).",
- listen:"Quiet burner. Drain water runs clear.",
+ listen:"Quiet burner — no popping or gurgling.",
  smell:"No odour.",
  smoke:"Smoke is drawn into the draft hood — venting OK.",
  screen:"Screen clean. Thermal switch closed."
@@ -165,22 +165,22 @@ const SC=[
   r:{temp:"Starts lukewarm, about 95°F.",draw:"Outlet drops to near cold in a few minutes. Burner barely comes on even though water is running."},
   dx:"Broken dip tube",fix:"Replace the dip tube. Cold water is entering the top and leaving straight out the hot outlet, so the thermostat near the bottom never sees it. Breakage often comes from rough installation.",ref:"p.18-13, 18-85"},
  {id:"tp",c:"\"Sometimes there's a puddle under the pipe on the side of the tank.\"",
-  r:{tp:"Discharge pipe is wet with mineral marks. Supply pressure measures 85 psi (over 75 psi).",temp:"About 125°F — normal."},
+  r:{tp:"Discharge pipe is wet with mineral marks. Supply pressure measures 85 psi (over 75 psi).",temp:"About 140°F."},
   dx:"T&P relief valve discharging (excess supply pressure)",fix:"Check for overheating or overpressure water supply (here: supply over 75 psi) and replace the relief valve as warranted. NEVER plug a dripping relief valve.",ref:"p.18-14, 18-86"},
- {id:"sed",c:"\"It pops and rumbles when it heats, and takes forever to get hot again.\"",
-  r:{listen:"Popping and gurgling while firing.",temp:"About 115°F."},
+ {id:"sed",c:"\"It pops and rumbles when it heats.\"",
+  r:{listen:"Popping and gurgling while firing.",temp:"About 140°F."},
   dx:"Lime / mineral build-up on tank bottom",fix:"Flush the tank per the manufacturer (chemical flush if needed — ADD ACID TO WATER, never the reverse). Recommend a water softener if water is hard. Lime on the tank bottom has an insulating effect that reduces heat transfer.",ref:"p.18-8, 18-10, 18-85"},
  {id:"spill",c:"\"I smell fumes near the water heater and the top looks burnt.\"",
-  r:{smoke:"Smoke is pushed OUT of the draft hood — flue gases are SPILLING.",temp:"About 120°F."},
+  r:{smoke:"Smoke is pushed OUT of the draft hood — flue gases are SPILLING.",temp:"About 140°F."},
   dx:"Flue gas spillage – restricted vent / backdraft",fix:"Safety problem: shut down until fixed. Inspect vent connector and chimney (size, slope, blockage), check for negative building pressure; if a fan-assist furnace is common vented with the heater, check for spillage while the furnace runs. Heat/corrosion at draft hood = spillage has occurred.",ref:"p.18-9, 18-86, 18-87"},
  {id:"anode",c:"\"Our hot water smells like rotten eggs. The cold is fine.\"",
-  r:{smell:"Hot water has a strong sulphur (rotten egg) smell.",temp:"About 120°F."},
+  r:{smell:"Hot water has a strong sulphur (rotten egg) smell.",temp:"About 140°F."},
   dx:"Anode reacting with sulfate / bacteria",fix:"Replace the anode with one of a less active material, then chlorinate the tank and all water lines. Customer may consider a water softener.",ref:"p.18-12, 18-86"},
  {id:"hot",c:"\"The water is way too hot. My kid almost got burned at the sink.\"",
   r:{temp:"155°F at the nearest tap! (scald in about 1 second at 155°F).",draw:"Very hot, no mixing valve on the outlet."},
-  dx:"Thermostat set too high (no mixing valve)",fix:"Most manufacturers recommend keeping the tank at 140°F (120°F does not kill Legionella bacteria; over 140°F is needed) and install a certified mixing valve set no higher than 120°F; confirm by measuring at the closest tap. Watch for stacking from short draws. If the thermostat itself is defective it must be replaced, which may mean the entire gas valve (always, if the single-use ECO is built into the rod-and-tube thermostat).",ref:"p.18-20, 18-23, 18-85"},
+  dx:"Thermostat set too high (no mixing valve)",fix:"Most manufacturers recommend storing the tank at 140°F (bacteria grow in water stored below 140°F; 120°F does not kill Legionella) and installing a certified mixing valve set no higher than 120°F; confirm by measuring at the closest tap. Watch for stacking from short draws. If the thermostat itself is defective it must be replaced, which may mean the entire gas valve.",ref:"p.18-20, 18-23, 18-85"},
  {id:"fvir",c:"\"Pilot keeps going out. It's in the laundry room by the dryer.\"",
-  r:{pilot:"Pilot is OUT.",relight:"Pilot will not stay lit — gas is cut at the thermal switch.",screen:"Air intake screen is CLOGGED with lint. Thermal cut-off switch is OPEN.",mv:"Within spec.",temp:"Cold."},
+  r:{pilot:"Pilot is OUT.",relight:"Pilot will not stay lit — gas is cut at the thermal switch.",screen:"Air intake screen is CLOGGED with lint. Thermal cut-off switch is OPEN.",mv:"Within spec.",temp:"Cold.",draw:"Cold right away. Burner never comes on — there is no pilot."},
   dx:"FVIR thermal cut-off tripped (clogged air screen)",fix:"Clean the air intake screen, correct the cause, then reset/replace the thermal switch per manufacturer. If it was a flammable-vapour event, most makers say replace the heater.",ref:"p.18-24, 18-25"},
  {id:"inlet",c:"\"No hot water after the plumber was here this morning.\"",
   r:{inlet:"Cold water inlet valve is CLOSED.",draw:"Almost no flow at the hot tap.",temp:"No flow at the tap."},
@@ -362,7 +362,6 @@ function step(dt){
   S.burner=S.pilot&&safetyHeld()&&S.knob==='ON'&&gasOK&&calling;
   const Q=S.burner?(40000/3600)*(S.f.sed?.4:.7):0;
   S.T[0]+=Q*dt/27.8;
-  if(S.f.spill&&S.burner) S.T[0]-=Q*dt/27.8*.15;
   // standby loss
   for(let i=0;i<NL;i++)S.T[i]-=(S.T[i]-65)*6e-6*dt*(S.pilot?1:1.2);
   // draw
@@ -468,9 +467,9 @@ function startScenario(){
    case 'eco':S.eco=true;S.pilot=false;S.tc=0;S.T=Array(NL).fill(95);break;
    case 'dip':set([['dip',1]]);S.tap=true;S.T[NL-1]=95;break;
    case 'tp':set([['tp',1]]);break;
-   case 'sed':set([['sed',1]]);S.T=S.T.map(t=>t-40);break;
-   case 'spill':set([['spill',1]]);S.T=S.T.map(t=>t-35);break;
-   case 'anode':set([['anode',1]]);break;
+   case 'sed':set([['sed',1]]);break;
+   case 'spill':set([['spill',1]]);break;
+   case 'anode':break; // rotten-egg smell comes from a WORKING anode (p.18-12): nothing changes in the 3-D model
    case 'hot':S.set=160;S.T=Array(NL).fill(156);break;
    case 'fvir':set([['fvir',1]]);S.pilot=false;S.tc=0;S.T=Array(NL).fill(60);break;
    case 'inlet':S.inlet=false;S.tap=true;break;
@@ -593,9 +592,11 @@ let camP0=null; // a tap fires start/end too: only a real orbit/pan/zoom (camera
 if(controls.addEventListener){controls.addEventListener('start',()=>{camP0=camera.position.clone();});
   controls.addEventListener('end',()=>{if(camP0&&camera.position.distanceTo(camP0)>1e-3)userCam=true;camP0=null;});}
 const FIT_Y0=0,FIT_Y1=7.1,FIT_W=3.4; // heater bounds: floor → vent top, width
+let chipsB=0; // bottom edge (px) of the #chips row at the last resize()
 function resize(){const w=innerWidth,h=innerHeight;if(!w||!h)return;if(renderer)renderer.setSize(w,h,false);camera.aspect=w/h;
-  // centre the view in the band between the top bar and the panel (panel max-height 46vh; resize() runs before the first render)
-  const top=document.getElementById('top').offsetHeight+6,bot=h*.54;
+  // centre the view in the band between the top bar + status chips and the panel (panel max-height 46vh; resize() runs before the first render)
+  chipsB=chips.getBoundingClientRect().bottom;
+  const top=Math.max(document.getElementById('top').offsetHeight,chipsB)+6,bot=h*.54;
   const band=Math.max(60,bot-top),yc=(top+bot)/2;
   camera.setViewOffset(w,h,0,h/2-yc,w,h);camera.updateProjectionMatrix();
   if(!fitted||!userCam){fitted=true;const t2=2*Math.tan(camera.fov*Math.PI/360);
@@ -604,7 +605,7 @@ function resize(){const w=innerWidth,h=innerHeight;if(!w||!h)return;if(renderer)
     controls.target.set(0,(FIT_Y0+FIT_Y1)/2,0);
     const dir=new THREE.Vector3(-6.2,1.6,7.4).normalize();camera.position.copy(controls.target).addScaledVector(dir,dist);
     controls.maxDistance=Math.max(16,dist*1.6);controls.update();}}
-addEventListener('resize',resize);resize();
+addEventListener('resize',resize);chips.innerHTML=chipsHTML();resize();
 let last=performance.now(),uiT=0,clock=0;
 function loop(now){
   const el=Math.max(0,(now-last)/1000),rdt=Math.min(.1,el);last=now;clock+=rdt;
@@ -623,7 +624,6 @@ function loop(now){
   gasShut.rotation.y=S.gas?0:Math.PI/2;coldHandle.rotation.y=S.inlet?0:Math.PI/2;
   dipFull.visible=!S.f.dip;dipBroken.visible=!!S.f.dip;
   sediment.visible=!!S.f.sed;
-  anodeRod.scale.set(1,1,1);anodeRod.material.color.setHex(0xb9c0c8); // rotten-egg smell comes from a WORKING anode (p.18-12) – not drawn as used up
   screen.material.color.setHex(S.f.fvir?0x6b5532:0x9aa3ad);
   hoodM.color.setHex(S.f.spill?0x5a4a3a:0xa7adb4);
   // flue gas
@@ -642,7 +642,7 @@ function loop(now){
   if(S.tpOpen){const t=(clock*1.2)%1;drip.position.set(-1.3,.48-t*.46,-.1);}
   controls.update();if(renderer)renderer.render(scene,camera);
   if(mode==='operate')liveOperate();
-  uiT+=rdt;if(uiT>.4){uiT=0;chips.innerHTML=chipsHTML();
+  uiT+=rdt;if(uiT>.4){uiT=0;chips.innerHTML=chipsHTML();if(Math.abs(chips.getBoundingClientRect().bottom-chipsB)>1)resize(); // chips row wrapped/unwrapped
     if(mode==='operate'){const b=document.getElementById('tcbar');if(b){b.style.width=S.tc*100+'%';b.style.background=S.tc>.6?'#5fd38a':'#ffc24b';}
       const sq=panel.querySelector('ol.seq');if(sq)sq.outerHTML=seqHTML();}}
   requestAnimationFrame(loop);
