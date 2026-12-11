@@ -1,0 +1,306 @@
+/* ---------- round 15: dispatcher calendar ---------- */
+/* The calendar fills #main; #main itself does not scroll here — the time grid is the one scrolling panel inside it. */
+#main:has(> .calpage){overflow:hidden; padding-bottom:12px}
+.calpage{display:flex; flex-direction:column; gap:8px; height:100%; min-height:0}
+.calbar{flex:none; display:flex; flex-wrap:wrap; gap:6px; align-items:center}
+.calbar h1{font-size:20px; margin-right:6px}
+.calbar .caltitle{font-weight:750; font-size:15px; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.calbar .in{width:auto; padding:6px 8px}
+.calbar .grow{flex:1}
+.calnote{flex:none; font-size:12px; color:var(--text-dim); display:flex; gap:6px; align-items:center; min-width:0}
+.calnote span{white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0}
+.calmain{flex:1 1 auto; min-height:0; display:flex; gap:10px; user-select:none; -webkit-user-select:none}
+.calmain .cl{user-select:text; -webkit-user-select:text}
+.caltray{flex:none; width:210px; display:flex; flex-direction:column; min-height:0; background:var(--surface2); border:1px solid var(--border); border-radius:12px; padding:8px}
+.caltray h4{margin:2px 4px 6px}
+.caltray .trl{flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:6px}
+.caltray.drop{outline:2px dashed var(--warn); outline-offset:-2px}
+.ctray{border:1px solid var(--border); border-left:4px solid var(--warn); background:var(--surface); border-radius:9px; padding:6px 8px; font-size:12.5px; cursor:grab; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; text-align:left; color:var(--text); font-family:inherit}
+.ctray b{font-family:"JetBrains Mono",monospace; font-size:12px}
+.ctray span{display:block; color:var(--text-dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.calscroll{flex:1 1 auto; min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; position:relative; background:var(--surface); border:1px solid var(--border); border-radius:12px}
+.calpage.dragging .calscroll,.calpage.dragging .caltray .trl{touch-action:none}
+.calpage.dragging, .calpage.dragging *{cursor:grabbing!important; user-select:none; -webkit-user-select:none}
+.cg{display:grid; grid-template-columns:52px repeat(var(--cols),minmax(var(--colw,140px),1fr)); min-width:min-content}
+.cgh{position:sticky; top:0; z-index:4; background:var(--surface); border-bottom:1px solid var(--border); padding:6px 8px; font-weight:700; font-size:12.5px; display:flex; gap:6px; align-items:center; min-width:0; white-space:nowrap; overflow:hidden}
+.cgh.corner{left:0; z-index:5}
+.cgh .avatar{flex:none}
+.cgh small{font-weight:600; color:var(--text-faint)}
+.cgh.today{color:var(--primary)}
+.cggut{position:sticky; left:0; z-index:3; background:var(--surface); border-right:1px solid var(--border)}
+.cggut div{height:var(--pph); font-size:10.5px; color:var(--text-faint); text-align:right; padding-right:6px; transform:translateY(-6px); font-family:"JetBrains Mono",monospace}
+.cgcol{position:relative; border-right:1px solid var(--border); height:calc(var(--pph)*24); background-image:repeating-linear-gradient(to bottom, var(--border) 0 1px, transparent 1px var(--pph)); background-color:var(--surface)}
+.cgcol.ro{background-color:var(--surface2)}
+.cgcol.today{background-color:color-mix(in srgb, var(--primary) 4%, var(--surface))}
+.cgnow{position:absolute; left:0; right:0; height:2px; background:var(--bad); z-index:2; pointer-events:none}
+.cgnow::before{content:""; position:absolute; left:-5px; top:-4px; width:10px; height:10px; border-radius:50%; background:var(--bad)}
+.cev{position:absolute; z-index:1; border-radius:8px; padding:3px 6px; font-size:11.5px; line-height:1.25; overflow:hidden; background:color-mix(in srgb, var(--c,var(--info)) 16%, var(--surface)); border:1px solid color-mix(in srgb, var(--c,var(--info)) 45%, transparent); border-left:4px solid var(--c,var(--info)); color:var(--text); cursor:pointer; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; box-sizing:border-box}
+.cev b{font-family:"JetBrains Mono",monospace; font-size:11px}
+.cev span{display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.cev.closed{opacity:.7} /* CAL1: was .55 — the text on a closed box was below 4.5:1 */
+/* CAL1: status word with a coloured dot on the first line of each box (ellipsis, never wider than the box). */
+.cev .cst{display:inline; margin-left:5px; font-weight:650; font-size:10.5px}
+.cdot{display:inline-block; flex:none; width:7px; height:7px; border-radius:50%; background:var(--c,var(--info)); margin-right:3px; vertical-align:1px}
+.cev.flag .cevh{padding-right:14px}
+/* CAL1b S6: phone Week (7 narrow day columns): the coloured dot comes first, before the ref (the word never fits there). */
+.calpage[data-view="week"] .cg .cev{padding-left:3px; padding-right:3px}
+.calpage[data-view="week"] .cg .cevh{display:flex; align-items:center; min-width:0}
+.calpage[data-view="week"] .cg .cevh b{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.calpage[data-view="week"] .cg .cev .cst{order:-1; flex:none; margin:0; font-size:0; line-height:0}
+/* CAL1: colour key above the calendar (tap the header to hide / show). */
+.calkey{flex:none; font-size:11.5px; color:var(--text-dim); display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; min-width:0}
+.calkeyh{border:0; background:none; padding:2px 0; font:inherit; font-weight:700; color:var(--text-dim); cursor:pointer; display:inline-flex; align-items:center; gap:3px}
+.calkeyh svg{transition:none; transform:rotate(90deg)}
+.calkey.off .calkeyh svg{transform:none}
+.calkeyb{display:contents}
+.calkey .ck{display:inline-flex; align-items:center; white-space:nowrap; color:var(--text)}
+.calkey .ckflag{display:inline-flex; align-items:center; justify-content:center; width:14px; height:14px; border-radius:50%; background:var(--bad); color:#fff; font-size:10px; font-weight:800; font-style:normal; margin-right:4px}
+.calkey .ckbox{display:inline-block; width:16px; height:11px; border-radius:3px; margin-right:4px; border:1px solid var(--slate); background:color-mix(in srgb, var(--slate) 16%, var(--surface))}
+/* CAL1b S7: neutral swatch (text colour, striped like a supervised box) — violet is the "On site" colour. */
+.calkey .ckbox.dash{border-style:dashed; border-color:var(--text); background:repeating-linear-gradient(135deg, color-mix(in srgb, var(--violet) 10%, var(--surface)) 0 3px, var(--surface) 3px 6px)}
+/* CAL1b W1: unassigned month line = grey dotted (no status colour). */
+.calkey .ckbox.un{border:0; border-left:3px dotted var(--text-faint); border-radius:0; background:none; width:10px}
+.calkey .ckbox.fade{opacity:.7}
+.cmd .mch.sup{border-left-style:dashed}
+.cmd .mch.un{border-left-style:dotted}
+.cev.sup{border-style:dashed; background:repeating-linear-gradient(135deg, color-mix(in srgb, var(--violet) 10%, var(--surface)) 0 6px, var(--surface) 6px 12px); --c:var(--violet)}
+.cev.flag::after{content:"!"; position:absolute; top:2px; right:4px; width:15px; height:15px; border-radius:50%; background:var(--bad); color:#fff; font-size:10.5px; font-weight:800; display:flex; align-items:center; justify-content:center}
+.cev.pending{outline:2px dashed var(--primary); outline-offset:1px} /* CAL1b S8: no fade (faded = closed); the outline marks "saving" */
+.cev.lifted{opacity:.35}
+.cev .crs{position:absolute; left:0; right:0; bottom:0; height:9px; cursor:ns-resize; touch-action:none}
+.cev .crs::after{content:""; position:absolute; left:calc(50% - 10px); bottom:3px; width:20px; height:3px; border-radius:2px; background:color-mix(in srgb, var(--c,var(--info)) 60%, transparent)}
+.cghost{position:absolute; left:2px; right:2px; z-index:6; border-radius:8px; border:2px solid var(--ok); background:color-mix(in srgb, var(--ok) 18%, transparent); font-size:11.5px; font-weight:700; padding:3px 6px; pointer-events:none; overflow:hidden; color:var(--text)}
+.cghost.warn{border-color:var(--warn); background:color-mix(in srgb, var(--warn) 20%, transparent)}
+.cghost.bad{border-color:var(--bad); background:color-mix(in srgb, var(--bad) 22%, transparent)}
+.cghost small{display:block; font-weight:650}
+.cfloat{position:fixed; z-index:120; pointer-events:none; max-width:240px; padding:6px 9px; border-radius:9px; background:var(--navy); color:#fff; font-size:12px; box-shadow:var(--shadow-lg)}
+.cfloat.bad{background:#7a1d12} .cfloat.warn{background:#6b4300}
+/* Week: timeline, one row per technician, days across */
+.cw{display:grid; grid-template-columns:150px repeat(7,minmax(118px,1fr)); min-width:min-content}
+.cw .cgh{border-right:1px solid var(--border)}
+.cwname{position:sticky; left:0; z-index:3; background:var(--surface); border-right:1px solid var(--border); border-bottom:1px solid var(--border); padding:8px; font-weight:700; font-size:12.5px; display:flex; gap:6px; align-items:center; min-width:0}
+.cwname span{white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.cwcell{min-height:84px; border-right:1px solid var(--border); border-bottom:1px solid var(--border); padding:4px; display:flex; flex-direction:column; gap:4px; min-width:0}
+.cwcell.today{background:color-mix(in srgb, var(--primary) 4%, var(--surface))}
+.cwcell.ro{background:var(--surface2)}
+.cwcell.ok{outline:2px solid var(--ok); outline-offset:-2px} .cwcell.warn{outline:2px solid var(--warn); outline-offset:-2px} .cwcell.bad{outline:2px solid var(--bad); outline-offset:-2px}
+.cwcell .cev{position:relative; flex:none}
+/* Month */
+.cm{display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); grid-template-rows:auto; grid-auto-rows:minmax(92px,1fr); min-height:100%}
+.cm .cmh{position:sticky; top:0; z-index:2; background:var(--surface); padding:6px; font-size:11.5px; font-weight:700; color:var(--text-dim); border-bottom:1px solid var(--border); text-align:center}
+.cmd{border:0; border-radius:0; border-right:1px solid var(--border); border-bottom:1px solid var(--border); padding:4px; min-width:0; display:flex; flex-direction:column; gap:2px; cursor:pointer; background:var(--surface); text-align:left; font:inherit; color:var(--text)}
+.cmd.out{background:var(--surface2); color:var(--text-faint)}
+.cmd.today .dn{background:var(--primary); color:#fff}
+.cmd .dn{font-weight:750; font-size:12px; width:22px; height:22px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center}
+.cmd .mch{font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-left:3px solid var(--c,var(--info)); padding-left:4px}
+.cmd .more{font-size:11px; color:var(--text-dim); font-weight:650}
+/* List */
+.cl{padding:6px 10px}
+.cl h3{font-size:13.5px; margin:12px 0 6px; color:var(--text-dim)}
+.clrow{display:flex; gap:10px; align-items:center; padding:8px 6px; border-bottom:1px solid var(--border); flex-wrap:wrap}
+.clrow .t{font-family:"JetBrains Mono",monospace; font-size:12.5px; min-width:150px}
+.clrow .x{flex:1; min-width:160px}
+.clrow .x > span{display:block; font-size:12.5px; color:var(--text-dim)}
+.calwarn{margin:0}
+.flip svg{transform:scaleX(-1)}
+.supline{font-size:12.5px}
+@media (max-width:860px){
+  #main:has(> .calpage){padding-top:10px; padding-bottom:8px}
+  .calbar h1,.calbar .caltitle,.calbar .grow,.calbar .nl{display:none}
+  .calbar{gap:5px}
+  .calbar .in[data-date]{flex:1; min-width:0}
+  .calbar .seg{order:5; flex:1 1 auto}
+  .calbar .seg button{padding:5px 8px; flex:1}
+  .caltech{order:6; display:flex; gap:4px; flex:1 1 100%; min-width:0}
+  .caltech select{flex:1; min-width:0}
+  .ctray{width:auto; max-width:190px; padding:3px 7px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .ctray span{display:inline; margin-left:5px}
+  .ctray span + span{display:none}
+  .caltray{padding:3px 5px}
+  .calpage[data-view=day] .cgh{display:none}
+  .calmain{flex-direction:column; gap:6px}
+  .caltray{width:auto; flex-direction:row; align-items:center; padding:5px; gap:6px}
+  .caltray h4{margin:0 2px; white-space:nowrap; font-size:11px}
+  .caltray .trl{flex-direction:row; overflow-x:auto; overflow-y:hidden}
+  .ctray{flex:none; width:150px}
+  .calscroll{touch-action:pan-y}
+  .calscroll.wide{touch-action:auto}
+  .cg{--colw:0px; min-width:0}
+  .cw{grid-template-columns:96px repeat(7,minmax(96px,1fr))}
+  .cm{grid-auto-rows:minmax(64px,1fr)}
+  .cmd .mch{font-size:10px}
+  .calnote{font-size:11px}
+}
+
+/* ---------- overlays ---------- */
+.overlay{position:fixed; inset:0; background:rgba(6,12,26,.55); backdrop-filter:blur(3px); z-index:100; display:flex; align-items:center; justify-content:center; padding:16px; animation:fade .15s ease}
+/* Every modal has one child (the form / body). That child is the scroller; its header (.mh) and footer (.mf) stay pinned. */
+.modal{background:var(--surface); border:1px solid var(--border); border-radius:18px; box-shadow:var(--shadow-lg); width:min(620px,100%); max-height:90vh; max-height:90dvh; overflow:hidden; display:flex; flex-direction:column; padding:0; animation:pop .18s ease}
+.modal > *{flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; padding:0 22px 22px; scroll-padding-top:76px; scroll-padding-bottom:84px}
+.modal > *:has(> .mf){padding-bottom:0}
+.modal.wide{width:min(860px,100%)}
+.modal .mh{display:flex; justify-content:space-between; align-items:center; gap:10px; margin:0 -22px 14px; padding:18px 22px 12px; position:sticky; top:0; z-index:3; background:var(--surface); border-bottom:1px solid var(--border)}
+.modal .mf{display:flex; justify-content:flex-end; gap:8px; margin:18px -22px 0; padding:12px 22px 18px; flex-wrap:wrap; position:sticky; bottom:0; z-index:3; background:var(--surface); border-top:1px solid var(--border)}
+.drawer{position:fixed; top:0; right:0; bottom:0; width:min(420px,100%); background:var(--surface); border-left:1px solid var(--border); border-top:env(safe-area-inset-top,0px) solid var(--navy); padding-right:env(safe-area-inset-right,0px); box-shadow:var(--shadow-lg); z-index:101; display:flex; flex-direction:column; animation:slide .2s ease}
+.drawer .dh{display:flex; justify-content:space-between; align-items:center; padding:16px 18px; border-bottom:1px solid var(--border)}
+.drawer .db{overflow:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px)); flex:1; min-height:0}
+.notif{display:flex; gap:10px; padding:11px 10px; border-radius:10px; cursor:pointer}
+.notif:hover{background:var(--surface2)}
+.notif.unread{background:color-mix(in srgb, var(--brand-blue) 8%, transparent)}
+.notif .nd{width:8px; height:8px; border-radius:50%; background:var(--brand-blue); margin-top:6px; flex:none}
+/* D11 (owner, Dec 2026; colours changed in round 2b: hazard = RED, as on a real red tag). Level 1 IMMEDIATE: a deep red, the
+   yellow / black hazard-stripe edge, a thick border, warning icon + "IMMEDIATE HAZARD", a pulsing glow AND a light sheen that
+   travels around the border while unread (same on the top banner and the bell). Level 2 SAFETY: a lighter red, a solid red
+   border with a thick left edge, shield icon + "SAFETY", a slow gentle pulse while unread. The words, icons and stripes keep
+   them apart from ordinary red error messages. Reduced motion: no pulse and no moving sheen — colour, stripe and the thick
+   border stay. White text sits only on the *-tag reds (all >= 4.5:1). */
+@property --imm-ang{syntax:"<angle>"; inherits:false; initial-value:0deg}
+:root{--imm:#9b0000; --imm-tag:#9b0000; --imm-bg:#ffdcd8; --imm-hi:#ff8a80; --imm-ink:#ffffff; --safe:#d32f2f; --safe-tag:#c62828; --safe-bg:#fdeeee; --safe-ink:#ffffff}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){--imm:#ff3b30; --imm-tag:#b00000; --imm-bg:#4a0606; --imm-hi:#ffc2bd; --imm-ink:#ffffff; --safe:#ef5350; --safe-tag:#b71c1c; --safe-bg:#2e0c0c; --safe-ink:#ffffff} }
+:root[data-theme="dark"]{--imm:#ff3b30; --imm-tag:#b00000; --imm-bg:#4a0606; --imm-hi:#ffc2bd; --imm-ink:#ffffff; --safe:#ef5350; --safe-tag:#b71c1c; --safe-bg:#2e0c0c; --safe-ink:#ffffff}
+.hzstripe{background:repeating-linear-gradient(45deg,#ffd400 0 7px,#111 7px 14px)}
+.notif.lv-imm,#immBan,#bellBtn.bell-imm{--imm-ring:conic-gradient(from var(--imm-ang), var(--imm) 0deg, var(--imm-hi) 30deg, var(--imm) 70deg, var(--imm) 360deg)}
+.notif.lv-imm{position:relative; background:linear-gradient(var(--imm-bg),var(--imm-bg)) padding-box, var(--imm-ring) border-box; border:3px solid transparent; padding-left:24px; margin:4px 0 8px}
+.notif.lv-imm::before{content:""; position:absolute; left:0; top:0; bottom:0; width:13px; border-radius:6px 0 0 6px; background:repeating-linear-gradient(45deg,#ffd400 0 7px,#111 7px 14px)}
+.notif.lv-imm:hover{background:linear-gradient(var(--imm-bg),var(--imm-bg)) padding-box, var(--imm-ring) border-box}
+.notif.lv-imm.unread{animation:immpulse 1.1s ease-in-out infinite, immsheen 2.4s linear infinite}
+.notif.lv-safe{background:var(--safe-bg); border:2px solid var(--safe); border-left-width:7px; margin:4px 0 8px}
+.notif.lv-safe:hover{background:var(--safe-bg)}
+.notif.lv-safe.unread{animation:safepulse 3.2s ease-in-out infinite}
+.notif.lv-safe.own.unread{animation:none} /* round 2c (D13): the person's own level-2 notice does not pulse */
+.owntag{display:inline-flex; align-items:center; font-weight:700; font-size:12px; border-radius:6px; padding:1px 7px; margin-left:4px; border:1px solid var(--safe); color:var(--text); background:var(--surface)}
+.notif.lv-imm .faint,.notif.lv-safe .faint,#immBan .faint{color:var(--text-dim)} /* round 2b: readable on the red backgrounds */
+.lvtag{display:inline-flex; align-items:center; gap:5px; font-weight:800; font-size:12px; letter-spacing:.06em; border-radius:6px; padding:2px 8px; margin-bottom:4px}
+.lvtag svg{width:14px; height:14px; stroke-width:2.6}
+.lv-imm .lvtag{background:var(--imm-tag); color:var(--imm-ink)}
+.lv-safe .lvtag{background:var(--safe-tag); color:var(--safe-ink)}
+.notif.lv-imm .nd{background:var(--imm)} .notif.lv-safe .nd{background:var(--safe)}
+@keyframes immpulse{0%,100%{box-shadow:0 0 0 0 transparent}50%{box-shadow:0 0 0 5px color-mix(in srgb, var(--imm) 40%, transparent), 0 0 20px color-mix(in srgb, var(--imm) 60%, transparent)}}
+@keyframes immsheen{to{--imm-ang:360deg}}
+@keyframes safepulse{0%,100%{box-shadow:0 0 0 0 transparent}50%{box-shadow:0 0 0 3px color-mix(in srgb, var(--safe) 25%, transparent)}}
+#immBan{flex:none; position:relative; z-index:29; display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; width:calc(100% - 48px); margin:10px 24px 0; padding:8px 10px 8px 26px; border:3px solid transparent; border-radius:10px; background:linear-gradient(var(--imm-bg),var(--imm-bg)) padding-box, var(--imm-ring) border-box; color:var(--text); font-weight:700; overflow:hidden; animation:immpulse 1.1s ease-in-out infinite, immsheen 2.4s linear infinite}
+#immBan::before{content:""; position:absolute; left:0; top:0; bottom:0; width:14px; background:repeating-linear-gradient(45deg,#ffd400 0 7px,#111 7px 14px)}
+#immBan .lvtag{background:var(--imm-tag); color:var(--imm-ink); margin:0; flex:none}
+#immBan .bo{flex:1 1 240px; min-width:0; display:flex; align-items:center; gap:10px; background:none; border:0; padding:2px 0; color:inherit; font:inherit; font-weight:700; text-align:left; cursor:pointer}
+#immBan .bt{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600}
+#immBan .bs{flex:none; margin-left:auto}
+#immBan .bopen{flex:none; border:1px solid currentColor; border-radius:6px; padding:1px 8px; font-weight:800; font-size:12px; letter-spacing:.04em; white-space:nowrap}
+#immBan[hidden],#pendWarn[hidden]{display:none}
+.sr-only{position:absolute!important; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0}
+#pendWarn{flex:none; margin:10px calc(24px + env(safe-area-inset-right,0px)) 0 24px}
+#bellBtn.bell-imm{border:2px solid transparent; background:linear-gradient(var(--surface),var(--surface)) padding-box, var(--imm-ring) border-box; animation:immpulse 1.1s ease-in-out infinite, immsheen 2.4s linear infinite}
+#bellBtn.bell-imm .dot{background:var(--imm-tag); color:var(--imm-ink)}
+#bellBtn.bell-safe{border:2px solid var(--safe); animation:safepulse 3.2s ease-in-out infinite}
+#bellBtn.bell-safe .dot{background:var(--safe-tag); color:var(--safe-ink)}
+@media (prefers-reduced-motion: reduce){ .notif.lv-imm.unread,.notif.lv-safe.unread,#immBan,#bellBtn.bell-imm,#bellBtn.bell-safe{animation:none!important} }
+.palette{width:min(620px,100%); align-self:flex-start; margin-top:10vh; background:var(--surface); border:1px solid var(--border); border-radius:16px; box-shadow:var(--shadow-lg); overflow:hidden; animation:pop .15s ease}
+.palette .pin{display:flex; align-items:center; gap:10px; padding:14px 16px; border-bottom:1px solid var(--border)}
+.palette .pin input{border:0; background:transparent; flex:1; font-size:16px; outline:none}
+.palette .res{max-height:55vh; overflow:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; padding:6px}
+.palette .grp{font-size:11px; text-transform:uppercase; letter-spacing:.1em; color:var(--text-faint); padding:10px 10px 4px; font-weight:700}
+.palette .it{display:flex; gap:10px; align-items:center; padding:9px 10px; border-radius:9px; cursor:pointer}
+.palette .it.sel,.palette .it:hover{background:var(--surface2)}
+.lightbox{max-width:min(1000px,100%); max-height:90vh}
+.lightbox img,.lightbox video{max-width:100%; max-height:84vh; border-radius:12px; display:block}
+#toasts{position:fixed; z-index:200; right:calc(18px + env(safe-area-inset-right,0px)); bottom:calc(18px + env(safe-area-inset-bottom,0px)); display:flex; flex-direction:column; gap:8px; align-items:flex-end}
+.toast{background:var(--navy); color:#fff; padding:11px 15px; border-radius:12px; font-size:13.5px; box-shadow:var(--shadow-lg); max-width:340px; display:flex; gap:9px; align-items:flex-start; animation:pop .18s ease; border:1px solid var(--navy-line)}
+.toast.bad{background:#7a1d12}
+/* A modal is open (desktop): toasts go to the top right, so they don't cover the modal's buttons. */
+body:has(#overlays .overlay) #toasts{top:calc(18px + env(safe-area-inset-top,0px)); bottom:auto}
+#setup{position:fixed; inset:0; z-index:150; background:var(--bg); overflow:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; display:flex; align-items:flex-start; justify-content:center; border-top:env(safe-area-inset-top,0px) solid var(--navy); padding:24px calc(16px + env(safe-area-inset-right,0px)) calc(24px + env(safe-area-inset-bottom,0px)) calc(16px + env(safe-area-inset-left,0px))}
+#setup .setupcard{width:min(560px,100%); margin-top:6vh}
+#setup .mf{display:flex; gap:8px; flex-wrap:wrap}
+/* The safety banner stays visible above the first-start / setup screen. */
+body:has(#setup) #banner{position:fixed; top:env(safe-area-inset-top,0px); left:env(safe-area-inset-left,0px); right:env(safe-area-inset-right,0px); z-index:151}
+body:has(#setup) #setup{padding-top:calc(var(--banner-h,0px) + 24px)}
+.selfhint .short{display:none}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@keyframes pop{from{opacity:0; transform:translateY(6px) scale(.98)}to{opacity:1; transform:none}}
+@keyframes slide{from{transform:translateX(30px); opacity:0}to{transform:none; opacity:1}}
+@media (prefers-reduced-motion: reduce){*{animation:none!important; transition:none!important}}
+
+/* ---------- responsive ---------- */
+@media (max-width:1100px){ .g4{grid-template-columns:repeat(2,minmax(0,1fr))} .g-main{grid-template-columns:minmax(0,1fr)} }
+@media (max-width:860px){
+  #side{display:none}
+  #top{padding:10px calc(16px + env(safe-area-inset-right,0px)) 10px calc(16px + env(safe-area-inset-left,0px))}
+  .searchbtn{min-width:0; width:38px; height:38px; padding:0; justify-content:center} .searchbtn span,.searchbtn kbd{display:none}
+  #banner{margin:8px calc(12px + env(safe-area-inset-right,0px)) 0 calc(12px + env(safe-area-inset-left,0px)); padding:6px 10px; font-size:12px; line-height:1.35; gap:4px}
+  #banner .long{display:none} #banner .short{display:inline}
+  #pendNote{margin:8px calc(12px + env(safe-area-inset-right,0px)) 0 calc(12px + env(safe-area-inset-left,0px))}
+  #pendWarn{margin:8px calc(12px + env(safe-area-inset-right,0px)) 0 calc(12px + env(safe-area-inset-left,0px))}
+  #immBan{width:calc(100% - 24px); margin:8px 12px 0; padding:8px 10px 8px 24px; font-size:13px}
+  #immBan .bo{flex-wrap:wrap; gap:4px 8px} #immBan .bt{flex:1 1 100%; white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical}
+  /* The tab bar is in the frame below #main, so #main needs no room for it. */
+  #main{padding:16px calc(16px + env(safe-area-inset-right,0px)) 24px calc(16px + env(safe-area-inset-left,0px))}
+  .g2,.g3{grid-template-columns:minmax(0,1fr)}
+  .board{grid-template-columns:repeat(6,minmax(240px,1fr))}
+  .lane{grid-template-columns:minmax(0,1fr)}
+  #tabbar{display:flex; flex:none; position:relative; z-index:40; background:var(--navy); border-top:1px solid var(--navy-line); padding:6px calc(6px + env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) calc(6px + env(safe-area-inset-left,0px))}
+  #tabbar button{flex:1; display:flex; flex-direction:column; align-items:center; gap:3px; border:0; background:transparent; color:#9fb0cf; font-size:10.5px; font-weight:650; padding:6px 2px; border-radius:10px; position:relative}
+  #tabbar button.active{color:#fff; background:var(--navy2)}
+  #tabbar button .count{position:absolute; top:0; right:calc(50% - 22px); margin:0; font-size:10px; padding:0 5px; min-width:16px}
+  #toasts{left:calc(16px + env(safe-area-inset-left,0px)); right:calc(16px + env(safe-area-inset-right,0px)); bottom:calc(var(--tabbar-h,60px) + 10px); align-items:stretch}
+  body:has(#main .mobile-sticky) #toasts{bottom:calc(var(--tabbar-h,60px) + var(--sticky-h,0px) + 10px)}
+  .toast{max-width:none}
+  .modal{border-radius:18px 18px 0 0; align-self:flex-end; max-height:92vh; max-height:92dvh}
+  .modal > *{padding:0 18px 18px}
+  .modal .mh{margin:0 -18px 14px; padding:16px 18px 12px}
+  .modal .mf{margin:18px -18px 0; padding:12px 18px calc(14px + env(safe-area-inset-bottom,0px))}
+  .overlay.sheet{align-items:flex-end; padding:0}
+  .overlay.sheet .modal > *{padding-bottom:calc(18px + env(safe-area-inset-bottom,0px))}
+  /* Phone: forms open as full-screen panels — fixed header (title + close) and footer (Save / Cancel), only the body scrolls.
+     Short yes/no boxes (.modal.dialog) and the More sheet stay small. The safe-area top is a navy strip (status bar). */
+  .overlay:not(.sheet):has(> .modal:not(.dialog)){padding:0; align-items:stretch}
+  .overlay:not(.sheet) .modal:not(.dialog){width:100%; height:100%; max-height:none; border-radius:0; border:0; align-self:stretch; border-top:env(safe-area-inset-top,0px) solid var(--navy); padding-left:env(safe-area-inset-left,0px); padding-right:env(safe-area-inset-right,0px); animation:fade .15s ease}
+  .overlay:not(.sheet) .modal:not(.dialog) > *{display:flex; flex-direction:column}
+  .overlay:not(.sheet) .modal:not(.dialog) .mf{margin-top:auto}
+  .overlay:not(.sheet) .modal:not(.dialog) > * > .mh + *{margin-top:0}
+  /* Buttons placed straight in the form (e.g. "Add licence") keep their own width; footer buttons are in .mf. */
+  .overlay:not(.sheet) .modal:not(.dialog) > * > .btn{align-self:flex-start}
+  /* On-screen keyboard (where the browser doesn't resize the page itself): --kb / --vvt are set by the keyboard script,
+     so the full-screen form and the job action bar stay in the visible part above the keyboard. */
+  .overlay:not(.sheet):has(> .modal:not(.dialog)){top:var(--vvt,0px); bottom:var(--kb,0px)}
+  .hbar{grid-template-columns:100px 1fr 36px}
+  /* Job action bar: fixed in the frame just above the tab bar (--tabbar-h / --sticky-h kept by syncTopH); #main keeps room for it. */
+  .mobile-sticky{position:fixed; left:0; right:0; bottom:max(var(--tabbar-h,60px), var(--kb,0px)); z-index:35; background:color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); border-top:1px solid var(--border); padding:6px calc(12px + env(safe-area-inset-right,0px)) 6px calc(12px + env(safe-area-inset-left,0px)); margin:0; gap:6px; flex-wrap:nowrap}
+  /* Phone: the job action bar stays compact (buttons side by side) so it covers little of the page. */
+  .mobile-sticky .btn.lg{flex:1 1 0; min-width:0; padding:8px 6px; font-size:13px; gap:5px; border-radius:10px; white-space:normal; line-height:1.15; text-align:center}
+  .mobile-sticky > .hint, .mobile-sticky > .pill{flex:1 1 0; min-width:0; white-space:normal; font-size:11.5px; line-height:1.25}
+  /* Phone: the self-approval hint is one short line, so the bar stays low (full text in the title and on the Review page). */
+  .selfhint .long{display:none} .selfhint .short{display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  #main:has(.mobile-sticky){padding-bottom:calc(var(--sticky-h,64px) + 10px); scroll-padding-bottom:calc(var(--sticky-h,64px) + 16px)}
+  /* A modal is open: toasts go to the top so they don't cover the form fields or its buttons. */
+  body:has(#overlays .overlay) #toasts{top:calc(10px + env(safe-area-inset-top,0px)); bottom:auto}
+  /* ...and only the newest one shows there, with room kept above the form so it doesn't cover the first field. */
+  body:has(#overlays .overlay) #toasts .toast:not(:last-child){display:none}
+  /* Full-screen form on top: the toast sits just above its Save / Cancel footer instead, so it never covers the title or close button.
+     (A small yes/no box or the More sheet on top: the toast stays at the top, away from its buttons.) */
+  body:has(#overlays > .overlay:not(.sheet):last-child > .modal:not(.dialog)) #toasts{top:auto; bottom:calc(84px + env(safe-area-inset-bottom,0px))}
+}
+@media (max-width:520px){ .g4{grid-template-columns:repeat(2,minmax(0,1fr))} .kpi .num{font-size:24px} h1{font-size:22px} .steps .lb{font-size:10px} }
+@media print{
+  html,body,#app,#mainwrap,#main{height:auto!important; overflow:visible!important}
+  #app,#mainwrap{display:block}
+  #side,#top,#tabbar,.btn,.tabs{display:none!important} #main{padding:0!important} .card{box-shadow:none}
+  .mobile-sticky,#newDataHint{position:static}
+}
+/* R34 (round 18): trade path badge (calendar tiles, job header, lists). */
+.pathb{display:inline-block; font-size:10px; font-weight:750; line-height:1.3; padding:0 5px; border-radius:6px; letter-spacing:.02em; vertical-align:middle; white-space:nowrap; color:var(--pc); background:color-mix(in srgb, var(--pc) 14%, transparent); border:1px solid color-mix(in srgb, var(--pc) 35%, transparent)}
+.pb-gas{--pc:#d9481c} .pb-electrical{--pc:#a86400} .pb-plumbing{--pc:#0f7c8c} .pb-nolicence{--pc:#4f7a52} .pb-none{--pc:#6b7280}
+.cev span.pathb, .ctray span.pathb, .cmd span.pathb{display:inline-block; overflow:visible; font-size:9px; padding:0 3px; margin-left:4px; vertical-align:1px; color:var(--pc)}
+.ctray span.pathb{margin:0 3px 0 0}
+.pathchk{cursor:pointer} .pathchk input{width:auto; flex:none; margin-top:3px}
+/* Watermark (owner decision, Dec 2026): the viewer's name + date, drawn by a mask (--wm on <html>, set by renderWm) in the text
+   colour. Above forms, the drawer and the calendar drag label (100 / 101 / 120), below the setup screen (150), toasts (200), the
+   offline banner (250) and the burst (300). Never takes taps or text selection; aria-hidden in the page. */
+#wm{position:fixed; inset:0; z-index:130; pointer-events:none; user-select:none; -webkit-user-select:none; background-color:var(--text);
+  -webkit-mask-image:var(--wm); mask-image:var(--wm); -webkit-mask-repeat:repeat; mask-repeat:repeat; -webkit-mask-size:320px 200px; mask-size:320px 200px;
+  opacity:.07; forced-color-adjust:none}
+:root[data-theme="dark"] #wm{opacity:.06}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]) #wm{opacity:.06} }
+#wm[data-off]{display:none}
+/* A form, box, drawer, photo or the search box is open: always shown — never for Solo / nobody (data-nobody). */
+body:has(#overlays > .overlay) #wm[data-off]:not([data-nobody]){display:block}
+@media (max-width:600px){ #wm{-webkit-mask-size:240px 150px; mask-size:240px 150px} }
+@media print{ #wm{opacity:.12; -webkit-print-color-adjust:exact; print-color-adjust:exact} }

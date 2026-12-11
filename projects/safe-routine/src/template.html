@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0c1830">
+<title>SafeRoutine</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+<!-- @include styles/app/01-base.css -->
+<!-- @include styles/app/02-screens.css -->
+<!-- @include styles/app/03-calendar-overlays-responsive.css -->
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side" aria-label="Main navigation"></aside>
+  <div id="mainwrap">
+    <header id="top"></header>
+    <div id="banner" hidden></div>
+    <div id="immBan" hidden></div>
+    <div id="immLive" class="sr-only" role="alert" aria-live="assertive"></div>
+    <div id="pendNote" class="callout warn" role="status" hidden></div>
+    <div id="pendWarn" class="callout bad" role="alert" hidden></div>
+    <main id="main"></main>
+    <nav id="tabbar" aria-label="Main navigation"></nav>
+  </div>
+</div>
+<div id="overlays"></div>
+<div id="toasts" aria-live="polite"></div>
+<div id="wm" aria-hidden="true" data-off data-nobody></div>
+<script>
+<!-- @include js/01-core-data/01-icons-constants-util.js -->
+<!-- @include js/01-core-data/02-data-layer.js -->
+<!-- @include js/01-core-data/03-offline-drafts.js -->
+<!-- @include js/01-core-data/04-lookups-permissions-pause.js -->
+<!-- @include js/01-core-data/05-redtag-hazard-records-notifications.js -->
+</script>
+<script>
+<!-- @include js/02-navigation.js -->
+</script>
+<script>
+<!-- @include js/03-dashboards.js -->
+</script>
+<script>
+<!-- @include js/04-job-detail/01-job-page-status-flow.js -->
+<!-- @include js/04-job-detail/02-job-form-readings.js -->
+<!-- @include js/04-job-detail/03-addbar-notes-media-leak-materials.js -->
+<!-- @include js/04-job-detail/04-redtag-drafts-hazard-reports.js -->
+<!-- @include js/04-job-detail/05-safety-notices-hazard-cards-removal.js -->
+<!-- @include js/04-job-detail/06-redtag-page.js -->
+<!-- @include js/04-job-detail/07-checklist-reminders-timeline-help.js -->
+</script>
+<script>
+<!-- @include js/05-equipment.js -->
+</script>
+<script>
+<!-- @include js/06-knowledge.js -->
+</script>
+<script>
+<!-- @include js/07-tasks-work-done/01-tasks-work-done.js -->
+<!-- @include js/07-tasks-work-done/02-office-cancel.js -->
+</script>
+<script>
+<!-- @include js/08-pause-resume.js -->
+</script>
+<script>
+<!-- @include js/09-van-stock.js -->
+</script>
+<script>
+<!-- @include js/10-modern-layer.js -->
+</script>
+<script>
+<!-- @include js/11-calendar-teams/01-scheduling-rules-save.js -->
+<!-- @include js/11-calendar-teams/02-calendar-screen-drag.js -->
+<!-- @include js/11-calendar-teams/03-move-form-supervision-settings.js -->
+</script>
+<script>
+<!-- @include js/12-projects.js -->
+<!-- @include js/12b-project-units.js -->
+<!-- @include js/12c-project-actions.js -->
+</script>
+<script>
+<!-- @include js/14-watermark-access.js -->
+</script>
+<script>
+<!-- @include js/13-preview-seed.js -->
+</script>
+</body>
+</html>

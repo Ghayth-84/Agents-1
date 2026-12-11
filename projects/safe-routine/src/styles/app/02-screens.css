@@ -1,0 +1,282 @@
+/* ---------- merged from the Dec 4 UX update (calm home, to-do, van stock, knowledge, modern layer) ---------- */
+.kb h3{margin:18px 0 6px} .kb p{margin:8px 0} .kb ul{margin:6px 0 6px 18px; padding:0} .kb li{margin:5px 0}
+.upnext{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:14px;animation:upnext 1.8s ease-in-out 3;transform-origin:center}
+/* Pulses 3 times when the job first shows as Up next; not again on later redraws (none at all with reduced motion). */
+.upnext.nopulse{animation:none}
+@keyframes upnext{0%,100%{transform:scale(1);border-color:rgba(255,255,255,.14);box-shadow:0 0 0 0 rgba(47,155,255,0)}50%{transform:scale(1.025);border-color:rgba(47,155,255,.85);box-shadow:0 0 0 4px rgba(47,155,255,.25),0 0 22px rgba(47,155,255,.35)}}
+.upnext:hover,.upnext:focus-within{animation-play-state:paused}
+.upnext-tag{display:inline-flex;align-items:center;gap:5px;background:var(--brand-orange);color:#1a0d00;font-weight:800;font-size:12px;letter-spacing:.1em;text-transform:uppercase;padding:4px 10px;border-radius:30px;box-shadow:0 0 12px rgba(255,138,31,.45)}
+.upnext-tag svg{stroke-width:2.6}
+.jobcard,.kpi,.hero,.kbcard{transition:transform .25s cubic-bezier(.2,.8,.2,1), box-shadow .25s, border-color .15s; transform-style:preserve-3d}
+.jobcard,.kpi,.kbcard{box-shadow:0 1px 1px rgba(15,27,46,.04),0 2px 4px rgba(15,27,46,.05),0 8px 24px -8px rgba(15,27,46,.14)}
+.tilting{box-shadow:0 2px 4px rgba(15,27,46,.06),0 18px 40px -12px rgba(15,27,46,.28)!important}
+.jobcard{background-image:radial-gradient(circle at var(--mx,50%) var(--my,0%), color-mix(in srgb, var(--brand-blue) 9%, transparent), transparent 55%)}
+.btn{transition:transform .12s cubic-bezier(.2,.8,.2,1), background .15s, box-shadow .15s}
+.btn:active,.jobcard:active,.chip:active{transform:scale(.97)}
+.btn.primary{box-shadow:0 1px 0 rgba(255,255,255,.25) inset, 0 6px 16px -6px color-mix(in srgb, var(--primary) 70%, transparent)}
+.btn.go{box-shadow:0 1px 0 rgba(255,255,255,.25) inset, 0 6px 16px -6px color-mix(in srgb, var(--ok) 70%, transparent)}
+.hero{box-shadow:0 24px 60px -24px rgba(8,16,34,.55), 0 1px 0 rgba(255,255,255,.08) inset}
+.empty svg.iso{width:150px; height:112px; stroke:none; margin-bottom:6px; overflow:visible}
+.empty svg.iso svg{width:24px; height:24px; stroke:currentColor}
+.isofloat{animation:isofloat 3.2s ease-in-out infinite}
+@keyframes isofloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+::view-transition-old(root),::view-transition-new(root){animation-duration:.22s; animation-timing-function:cubic-bezier(.2,.8,.2,1)}
+/* Live activity bar: a row of the app frame under the top bar (never in the document flow, so nothing scrolls the page). */
+.live{flex:none; position:relative; z-index:29; display:flex; align-items:center; gap:10px; margin:10px calc(24px + env(safe-area-inset-right,0px)) 0 24px; padding:10px 14px; border-radius:16px; border:1px solid color-mix(in srgb, var(--ok) 40%, transparent); background:linear-gradient(135deg, color-mix(in srgb, var(--ok) 16%, var(--surface)), var(--surface)); color:var(--text); font:inherit; text-align:left; box-shadow:0 10px 30px -14px rgba(20,128,74,.5); cursor:pointer}
+.live .dim{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.live .mono{font-weight:600; font-size:15px}
+.live .pulse{width:10px; height:10px; border-radius:50%; background:var(--ok); box-shadow:0 0 0 0 color-mix(in srgb, var(--ok) 60%, transparent); animation:livep 1.6s infinite; flex:none}
+@keyframes livep{70%{box-shadow:0 0 0 9px transparent}100%{box-shadow:0 0 0 0 transparent}}
+@media (max-width:860px){.live{margin:8px calc(12px + env(safe-area-inset-right,0px)) 0 calc(12px + env(safe-area-inset-left,0px)); padding:8px 12px}}
+.toast{position:relative; overflow:hidden; backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px)}
+.toastbtn{border:0; background:rgba(255,255,255,.14); color:#fff; font-weight:700; border-radius:8px; padding:5px 10px; margin-left:4px}
+.toastbtn:hover{background:rgba(255,255,255,.24)}
+.toastbar{position:absolute; left:0; bottom:0; height:3px; width:100%; background:var(--brand-blue); animation:toastbar 6s linear forwards}
+@keyframes toastbar{from{width:100%}to{width:0}}
+.burst{position:fixed; left:50%; top:45%; z-index:300; pointer-events:none}
+.burst i{position:absolute; left:-5px; top:-5px; width:10px; height:10px; border-radius:3px; animation:burst 1.1s cubic-bezier(.2,.8,.2,1) forwards}
+@keyframes burst{0%{transform:translate(0,0) scale(.4) rotate(0); opacity:1}100%{transform:translate(var(--x),var(--y)) scale(1) rotate(220deg); opacity:0}}
+.burstcheck{position:absolute; left:-34px; top:-34px; width:68px; height:68px; border-radius:50%; background:var(--ok); color:#fff; display:flex; align-items:center; justify-content:center; box-shadow:0 12px 30px -8px rgba(20,128,74,.7); animation:pop2 1.2s cubic-bezier(.2,1.4,.4,1) forwards}
+.burstcheck svg{width:34px; height:34px; stroke-width:3}
+@keyframes pop2{0%{transform:scale(.2); opacity:0}25%{transform:scale(1.1); opacity:1}75%{transform:scale(1); opacity:1}100%{transform:scale(.9); opacity:0}}
+.net{position:fixed; left:50%; transform:translateX(-50%); top:calc(12px + env(safe-area-inset-top,0px)); z-index:250; background:#7a1d12; color:#fff; padding:9px 14px; border-radius:12px; font-size:13px; display:flex; gap:8px; align-items:center; box-shadow:var(--shadow-lg); max-width:calc(100% - 32px)}
+.net.stale{top:calc(60px + env(safe-area-inset-top,0px)); background:#6b4a00; z-index:249}
+/* Offline work, round 1: the "Offline" chip in the top bar, online-only buttons while offline, the "Restore unsaved entries" bar. */
+.netchip{flex:none; display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:700; padding:4px 10px; border-radius:30px; background:#7a1d12; color:#fff; white-space:nowrap}
+.netchip.warn{background:#6b4a00}
+.btn[data-offdis],.toastbtn[data-offdis]{flex-wrap:wrap; white-space:normal; height:auto}
+.btn[data-offdis]::after,.toastbtn[data-offdis]::after{content:"Needs signal — your entries are kept"; flex-basis:100%; display:block; font-size:11px; font-weight:600; line-height:1.2; text-align:center}
+.nxact .btn[data-offdis]::after{content:"Needs signal"}
+.draftbar{align-items:center; margin-bottom:10px; flex-wrap:wrap}
+.draftbar .dbtx{flex:1 1 180px; min-width:0}
+.draftconf{color:var(--bad); font-weight:600; margin-top:4px}
+@media (prefers-reduced-motion: reduce){.jobcard,.kpi,.hero,.kbcard{transform:none!important}}
+.calm{display:flex; flex-direction:column; gap:22px}
+.calmhero{padding:22px}
+.calmhero h1{font-size:28px; margin:4px 0 16px}
+.upnext .nxmeta{font-size:13px; color:#b9c8e2; font-weight:600}
+.upnext .nxname{font-size:24px; font-weight:800; letter-spacing:-.02em; margin-top:12px; color:#fff}
+.upnext .nxaddr,.calmhero .nxaddr{font-size:14px; color:#b9c8e2; margin-top:2px}
+.nxact{display:flex; gap:10px; align-items:center; margin-top:16px}
+.nxact .btn.lg{flex:1; justify-content:center}
+.roundbtn{width:50px; height:50px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; background:rgba(255,255,255,.12); color:#fff; border:1px solid rgba(255,255,255,.16); flex:none; text-decoration:none}
+.roundbtn:hover{background:rgba(255,255,255,.2); text-decoration:none}
+.roundbtn:active{transform:scale(.94)}
+.sec{display:flex; flex-direction:column; gap:10px}
+.sech{display:flex; align-items:baseline; gap:10px; padding:0 4px}
+.sech h2{font-size:20px; font-weight:800}
+.sech .count{margin:0; align-self:center}
+.sechint{margin-left:auto; font-size:12.5px; color:var(--text-faint)}
+.card.list{padding:4px 0; overflow:hidden}
+.lrow,.jrow{display:flex; align-items:center; gap:12px; width:100%; text-align:left; background:none; border:0; border-bottom:1px solid var(--border); padding:13px 16px; color:inherit; font:inherit; cursor:pointer}
+.lrow:last-child,.jrow:last-child{border-bottom:0}
+.lrow:hover,.jrow:hover{background:var(--surface2)}
+.lrow:active,.jrow:active{background:var(--surface3)}
+.lic{width:36px; height:36px; border-radius:11px; flex:none; display:flex; align-items:center; justify-content:center; background:color-mix(in srgb, var(--c) 15%, transparent); color:var(--c)}
+.ltx{flex:1; min-width:0; display:flex; flex-direction:column}
+.ltx b{font-size:15px; font-weight:700}
+.ltx span{font-size:13px; color:var(--text-dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.jt{display:flex; flex-direction:column; width:70px; flex:none}
+.jt b{font-size:15px}
+.jt span{font-size:11.5px; color:var(--text-faint)}
+.jrow .count{margin:0}
+.jrowday{display:flex; align-items:center; border-bottom:1px solid var(--border)} .jrowday:last-child{border-bottom:0} .jrowday .jrow{border-bottom:0; flex:1; min-width:0} .jrowday .navbtn{margin-right:12px; flex:none} .jrowday .ltx > span{white-space:normal}
+/* Home: big tile buttons (fixed home screen). */
+.tiles{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px}
+.tile{display:flex; flex-direction:column; align-items:flex-start; gap:10px; padding:16px; border-radius:16px; border:1px solid var(--border); background:var(--surface); box-shadow:var(--shadow); color:var(--text); font:inherit; text-align:left; cursor:pointer; position:relative; min-height:96px}
+.tile:hover{border-color:color-mix(in srgb, var(--brand-blue) 50%, var(--border))}
+.tile .lic{width:40px; height:40px}
+.tile b{font-size:15.5px; font-weight:750}
+.tile .count{position:absolute; top:12px; right:12px; margin:0}
+@media (max-width:860px){ .tiles{grid-template-columns:repeat(2,minmax(0,1fr))} }
+@media (max-width:520px){ .jrow .pill{display:none} .calmhero h1{font-size:24px} .upnext .nxname{font-size:22px} }
+.jobhead{padding:18px}
+.jhname{font-size:26px; margin-top:10px; letter-spacing:-.02em}
+.jhsub{font-size:14px; font-weight:600; margin-top:4px}
+.jhaddr{font-size:14px; color:var(--text-dim); margin-top:2px}
+.jhrow{display:flex; gap:8px; overflow-x:auto; overflow-y:hidden; margin:14px -4px 0; padding:2px 4px; scrollbar-width:none; touch-action:pan-x pan-y}
+.jhrow::-webkit-scrollbar{display:none}
+.pillbtn{display:inline-flex; align-items:center; gap:6px; flex:none; padding:8px 12px; border-radius:30px; background:var(--surface2); border:1px solid var(--border); color:var(--text); font-size:13px; font-weight:600; text-decoration:none; white-space:nowrap}
+.pillbtn:hover{text-decoration:none; background:var(--surface3)}
+.pillbtn.static{cursor:default}
+/* Projects P5: the project chip + unit / resident / call of a project job (job page header). Long names wrap, never scroll. */
+.jhproj{display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; min-width:0}
+.jhproj .pillbtn{flex:0 1 auto; max-width:100%; min-width:0; white-space:normal; overflow-wrap:anywhere; padding:4px 10px; font-size:12px; text-align:left}
+.jhproj button.pillbtn{cursor:pointer; font-family:inherit}
+.jhproj .pillbtn > span{min-width:0}
+.jobhead .steps .lb{display:none}
+.jobhead .steps .s.cur .lb{display:block}
+.jobbar{flex-wrap:nowrap}
+.pzbar .btn{min-height:44px; flex:1 1 140px}
+.pzform .check{min-height:44px; align-items:center}
+.pzform .mf .btn,.jobbar [data-resume]{min-height:44px}
+.pzform .check.off{opacity:.6}
+.pzform .check.off input{cursor:not-allowed}
+.jobbar .btn.primary,.jobbar .btn.go{flex:1}
+/* CAL1b: greyed-out next step on an office-canceled job (real disabled button; red text so it is not read as an action). */
+.ocxadv{flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:3px}
+.ocxadv .hint{font-size:11.5px; line-height:1.25; white-space:normal; color:var(--text)}
+.hero .hint, .hero .ocxadv .hint{color:#b9c8e2} /* CAL1c W1 / CAL1d: every hint on the dark hero (Up next card) — same colour as .hero .dim */
+.hero .pill.bad{background:#c62f1e; border-color:#c62f1e; color:#fff} /* CAL1d: solid red pill with white text on the dark hero (5.5:1 whatever the gradient or glow behind it), same in light and dark mode */
+.btn.ocxno,.btn.ocxno[disabled]{opacity:1; width:100%; background:var(--surface2); color:var(--bad); border:1.5px solid var(--bad); cursor:not-allowed; box-shadow:none; transform:none}
+@media (max-width:600px){ .jobbar .helpbtn{flex:none!important; width:44px; min-width:44px!important; height:44px; padding:0!important; border-radius:50%!important} .jobbar .helpbtn span{display:none} .jobbar .btn.danger{flex:1} }
+.betatag{font-size:10px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; background:var(--brand-blue); color:#fff; padding:2px 6px; border-radius:6px; vertical-align:middle}
+.todo .tlist{display:flex; flex-direction:column}
+.trow{display:flex; align-items:center; gap:12px; padding:11px 2px; border-bottom:1px solid var(--border)}
+.trow:last-child{border-bottom:0}
+.tick{width:28px; height:28px; border-radius:50%; border:2px solid var(--border); background:var(--surface); display:flex; align-items:center; justify-content:center; flex:none; color:#fff; padding:0; transition:transform .15s, background .15s}
+.tick:active{transform:scale(.88)}
+.trow.done .tick,.tick.on{background:var(--ok); border-color:var(--ok); color:#fff}
+.trow.done .ttx>div:first-child{text-decoration:line-through; color:var(--text-faint)}
+.worklog .trow.done .ttx>div:first-child{text-decoration:none; color:var(--text)}
+.trow.skipped .ttx>div:first-child{color:var(--text-faint)}
+.ttx{flex:1; min-width:0; font-size:15px; word-break:break-word}
+.tmeta{font-size:12px; color:var(--text-faint)}
+.tempty{padding:8px 0; color:var(--text-dim); font-size:14px}
+.twobtn{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:6px 0 4px}
+.twobtn .btn{padding:13px 10px; white-space:normal}
+.taddrow{display:flex; gap:8px; margin-top:10px}
+.taddrow .in{flex:1; min-width:0}
+.taddrow .tpl{flex:0 0 auto; width:auto; max-width:46%}
+.worklog{margin-top:16px; padding-top:12px; border-top:1px dashed var(--border)}
+.worklog h4{margin-bottom:6px}
+.vanrow{cursor:pointer; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; transition:transform .2s, background .2s}
+.vanrow.pressing{transform:scale(.98); background:var(--surface2)}
+.vdot{width:10px; height:10px; border-radius:50%; flex:none; background:var(--c)}
+.vdot.ok{--c:var(--ok)} .vdot.warn{--c:var(--warn)} .vdot.bad{--c:var(--bad)}
+.vanrow .pill{display:inline-flex!important}
+.vanopt{justify-content:flex-start; padding:14px 16px; font-size:15px}
+
+/* ---------- round 14: app-style screens ---------- */
+/* Home = one fixed screen: compact hero (Up next), one "needs you" strip, and tiles that share the rest of the height. */
+#main:has(> .home){padding-bottom:calc(16px + env(safe-area-inset-bottom,0px))}
+.home{display:flex; flex-direction:column; gap:10px; height:100%; min-height:0}
+.homehero{flex:none; padding:14px 18px}
+.homehero h1{font-size:21px; margin:2px 0 8px}
+.homehero .nxaddr{font-size:13.5px}
+.upnext.compact{padding:10px 12px}
+.upnext.compact .nxname{font-size:19px; margin-top:6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.upnext.compact .nxaddr,.upnext.compact .nxmeta{white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0}
+.upnext.compact .nxact{margin-top:10px; gap:8px}
+.upnext.compact .nxact .btn.lg{padding:9px 10px; font-size:14px; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.upnext.compact .roundbtn{width:42px; height:42px}
+.astrip{flex:none; display:flex; gap:10px; align-items:center; width:100%; text-align:left; padding:8px 12px; border-radius:12px; border:1px solid color-mix(in srgb, var(--c) 40%, transparent); background:color-mix(in srgb, var(--c) 10%, var(--surface)); color:var(--text); font:inherit; cursor:pointer}
+.astrip .lic{width:30px; height:30px; border-radius:9px}
+.astrip .atx{flex:1; min-width:0; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:13.5px; line-height:1.3}
+.hometiles{flex:0 0 auto; min-height:0; align-content:start; grid-auto-rows:auto}
+.hometiles .tile{aspect-ratio:1/1}
+/* Desktop: square tiles up to 144px; fitHomeTiles() sets --ts smaller when the hero + "needs you" strip leave less height,
+   so the home fits one screen (.sm = compact tile content, like the phone). */
+@media (min-width:861px){
+  .hometiles{grid-template-columns:repeat(auto-fill,var(--ts,144px)); justify-content:start}
+  .hometiles.sm{gap:8px}
+  .hometiles.sm .tile{align-items:center; text-align:center; padding:6px 2px; gap:5px; border-radius:14px}
+  .hometiles.sm .tile b{font-size:12px; line-height:1.2}
+  .hometiles.sm .tile .lic{width:34px; height:34px; border-radius:10px}
+  .hometiles.sm .tile .count{top:5px; right:5px}
+  .hometiles.xs .tile{padding:4px 1px; gap:3px}
+  .hometiles.xs .tile b{font-size:11px}
+  .hometiles.xs .tile .lic{width:26px; height:26px; border-radius:8px}
+}
+.hometiles .tile{min-height:0; overflow:hidden; justify-content:center; padding:12px 14px; gap:8px}
+/* A long one-word label (e.g. "Notifications" on a small phone tile) breaks with a hyphen instead of running sideways. */
+.hometiles .tile b{max-width:100%; overflow-wrap:anywhere; hyphens:auto}
+/* Lists: search + chips on top, compact rows, "Show all" for the rest. */
+.lpage .pagehead{margin-bottom:10px}
+.lsearch{display:block; width:100%; max-width:480px; margin-bottom:8px}
+.lchips{display:flex; margin-bottom:10px}
+.lmore{margin:0 0 8px; font-size:13.5px}
+.lmore summary{cursor:pointer; color:var(--text-dim); font-weight:650; padding:2px 4px}
+.lrow > .pill{flex:none}
+/* Projects (P1): count pills under a project row and on the project page; they wrap instead of being cut. */
+.pjpills{display:flex; flex-wrap:wrap; gap:4px} .ltx .pjpills{margin-top:4px; white-space:normal; overflow:visible} .ltx .pjpills .pill{color:var(--c,var(--slate)); font-size:12px; overflow:visible}
+.lrow.old .ltx b{color:var(--text-faint); font-weight:500}
+.kbrow .pill{white-space:normal; text-align:center; max-width:170px}
+/* Job page: compact header; key facts on the Overview; the tab row stays at the top while a long tab scrolls (#main scrolls). */
+.jobhead{padding:12px 16px}
+.jhname{font-size:21px; margin-top:0}
+.jhsub{font-size:13px; font-weight:600; margin-top:5px; gap:6px; color:var(--text-dim)}
+.jhrow{margin:10px -4px 0}
+.jhnav{min-width:0; max-width:72%; flex:none}
+.jhrow.hascall .jhnav{max-width:calc(100% - 150px)} /* privacy P2: the call button stays fully on screen next to Navigate */
+.jhnav .jhaddr{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:inherit; color:inherit; margin:0}
+.jobhead .steps{margin:10px 0 0}
+.jobhead .steps .bar{height:4px}
+.jobhead .steps .s.cur .lb{display:none}
+/* top = minus #main's top padding, so the row sits flush with the top edge (no content shows above it). */
+.jobtabs{position:sticky; top:-20px; z-index:6; background:var(--bg); margin:10px 0 12px}
+#main:has(.jobtabs){scroll-padding-top:56px}
+.ovgrid{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px}
+.fact{display:flex; flex-direction:column; gap:3px; align-items:flex-start; text-align:left; padding:10px 12px; border-radius:12px; border:1px solid var(--border); background:var(--surface); box-shadow:var(--shadow); color:var(--text); font:inherit; cursor:pointer; min-width:0}
+.fact:hover{border-color:color-mix(in srgb, var(--brand-blue) 50%, var(--border))}
+.fact .fk{font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--text-dim); display:flex; align-items:center; gap:6px}
+.fact .vdot{width:8px; height:8px}
+.fact .fv{font-weight:650; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%}
+/* Step forms: indicator under the title; Back / Next in the footer. */
+.fsteps{margin:-4px 0 14px}
+.fstepbar{display:flex; gap:4px}
+.fstepbar i{flex:1; height:4px; border-radius:4px; background:var(--surface3)}
+.fstepbar i.done{background:var(--ok)}
+.fstepbar i.cur{background:linear-gradient(90deg,var(--brand-blue),var(--brand-red))}
+.fsteplb{font-size:12.5px; font-weight:650; color:var(--text-dim); margin-top:6px}
+/* Knowledge: numbers not yet checked against the code. */
+.nv{white-space:nowrap}
+.nvtag{display:inline-block; margin-left:4px; padding:0 6px; border-radius:20px; font-size:10.5px; font-weight:650; font-family:"Archivo",system-ui,sans-serif; letter-spacing:0; line-height:1.5; color:var(--text-faint); background:var(--surface2); border:1px solid var(--border); vertical-align:middle; white-space:nowrap}
+@media (max-width:860px){
+  .home{gap:8px}
+  .hometiles{grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px}
+  .hometiles.n1,.hometiles.n2,.hometiles.n4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .hometiles.n3,.hometiles.n5,.hometiles.n6{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .homehero:has(.upnext) h1{display:none}
+  .homehero .eyebrow{font-size:10.5px}
+  .upnext.compact{margin-top:6px; padding:9px 11px}
+  .upnext.compact .nxname{font-size:18px; margin-top:4px}
+  .upnext.compact .nxact{margin-top:8px}
+  .upnext.compact #nxOpen{flex:0 0 auto}
+  .upnext.compact .nxjob{display:none}
+  .upnext.compact .nxact{gap:6px}
+  .upnext.compact .nxact .btn.lg{font-size:13px; padding:9px 9px}
+  .upnext.compact .roundbtn{width:40px; height:40px}
+  .jhsub .pill{font-size:11px; padding:2px 8px}
+  .hometiles .tile{align-items:center; text-align:center; padding:6px 2px; gap:5px; border-radius:14px}
+  .hometiles .tile b{font-size:12px; line-height:1.2}
+  .hometiles .tile .lic{width:34px; height:34px; border-radius:10px}
+  .hometiles .tile .count{top:5px; right:5px}
+  .homehero{padding:12px 14px}
+  .homehero h1{font-size:18px; margin:0 0 6px}
+  .ovgrid{grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px}
+  #headActions .btn.sm{padding:6px 8px}
+  #headActions .edl{display:none}
+  .jobhead{padding:10px 14px}
+  .jhsub{flex-wrap:nowrap; margin-top:4px}
+  .jhsub > span:last-child{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .jhrow{margin-top:8px}
+  .jhrow .pillbtn{padding:6px 10px}
+  .jobhead .steps{margin-top:8px}
+  .jobtabs{margin:8px 0 8px}
+  /* Tile labels are never cut: smaller, and a two-word label may use two lines. */
+  .fact .fk{white-space:normal; max-width:100%; line-height:1.15; align-items:flex-start}
+  #main:has(> .jobwrap){padding-top:10px}
+  .jobwrap .jobtabs{top:-10px}
+  .ovgrid .fact{padding:6px 8px; gap:1px}
+  .jobtabs{top:-16px}
+  /* Job page on a phone: the red tag / MAIN GAS OFF banners stay big and red but shorter (details on the Red tag tab). */
+  .jobwrap .rtbanners{margin-top:10px}
+  .jobwrap .rtban{padding:9px 12px; gap:9px}
+  .jobwrap .rtban > svg{width:20px; height:20px}
+  .jobwrap .rtban b.big{font-size:14.5px}
+  .jobwrap .rtban .hint{display:none}
+  /* Red tag lines: one line each. MAIN GAS OFF lines are never cut (they say where the gas is off). */
+  .jobwrap .rtban:not(.gasoff) > div > div{display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden; font-size:13px; line-height:1.3}
+  .jobwrap .rtban.gasoff > div > div{font-size:13px; line-height:1.3}
+  .jobwrap .rtbanners.hasmini > .rtban:not(.mini){display:none}
+  .jobwrap .rtbanners.hasmini > .rtban.mini{display:flex; padding:7px 12px}
+  .fact{padding:7px 9px; gap:2px}
+  .fact .fv{font-size:13px}
+  .fact .fk{font-size:10px; letter-spacing:0; gap:4px}
+  .fact .fk .vdot{width:6px; height:6px; margin-top:3px}
+  .jhsub.row{flex-wrap:nowrap}
+  .jhname{font-size:19px}
+  .kbrow .pill{max-width:110px; font-size:11px}
+}
+

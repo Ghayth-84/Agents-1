@@ -1,0 +1,72 @@
+name: SafeRoutine tests
+
+on:
+  push:
+    paths:
+      - 'projects/safe-routine/**'
+      - '.github/workflows/safe-routine-tests.yml'
+      - '!projects/safe-routine/**/*.md'
+  # Runs once per pushed commit (a pull request from this repo is tested by its branch push).
+  # No pull_request trigger: it ran the same tests a second time on the same commit.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: safe-routine-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-check:
+    name: index.html is built from src/
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: projects/safe-routine
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check index.html matches src/
+        run: node build.js --check
+
+  browser-tests:
+    name: Browser tests (shard ${{ matrix.shard }}/4)
+    needs: build-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    defaults:
+      run:
+        working-directory: projects/safe-routine/tests
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Playwright
+        run: npm install
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run tests
+        run: npm test -- --shard ${{ matrix.shard }}/4
+
+      - name: Upload test output
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: safe-routine-test-output-shard-${{ matrix.shard }}
+          path: projects/safe-routine/tests/out/
+          retention-days: 14
