@@ -100,8 +100,10 @@ function axQStored(){
 }
 function axQ(){ if (AX_Q===null) AX_Q = AX_BOOTED ? axQStored() : []; return AX_Q; }
 function axQSave(){
-  try{ localStorage.setItem(AX_Q_KEY, JSON.stringify(AX_Q||[])); AX_LS_BAD = false; }
-  catch(e){ if (!AX_LS_BAD) console.error("access log queue not stored (kept in memory while the page is open)", e); AX_LS_BAD = true; }
+  const pend = AX_GONE_PEND.slice(); /* round 10: removed ids ride in the same write ({gone}: not an entry, axQOk skips it) */
+  try{ localStorage.setItem(AX_Q_KEY, JSON.stringify(pend.length ? (AX_Q||[]).concat([{gone:pend}]) : (AX_Q||[]))); AX_LS_BAD = false; }
+  catch(e){ if (!AX_LS_BAD) console.error("access log queue not stored (kept in memory while the page is open)", e); AX_LS_BAD = true; return; }
+  AX_GONE_PEND.splice(0, pend.length); axGoneAdd(pend); /* only after the queue without those ids is stored (round 10, review W1/W2) */
 }
 /* Boot has loaded the data (02-data-layer.js boot). Live: the lines made in the example data (preview) are removed (review S8). */
 function axBootDone(){
@@ -131,16 +133,25 @@ function axBootDone(){
    the mark and, for that record, the other tab's lostNotes, so this tab never changes the number it may have arrived with. */
 const AX_GONE_KEY = "sr_accq_gone", AX_GONE_MS = 24*3600000, AX_GONE_KEEP = 2000;
 const AX_GONE_WAIT = new Set(); /* gone ids that were being sent here when the gone entry came */
+/* Round 10 (review round 9 W1/W2): ids removed here wait in AX_GONE_PEND and are written to the gone list by axQSave, in ONE
+   write, only AFTER the queue without them was stored. If the queue cannot be stored (storage full), they wait for the next
+   save that works: the stored queue still holds the line, so a reload or another tab keeps it (sent again at worst) and never
+   drops a line whose "dropped"/"full" record lives only in this tab's memory. Every removal below ends in an axQSave.
+   The same ids also ride inside that queue write ({gone:[{id, m}]} at the end of the array), so the other tab applies them
+   BEFORE it merges and caps that value (else it would cap and count the same "dropped" record again, A35): one setItem, so
+   either both are stored or neither. */
+const AX_GONE_PEND = [];
 const axGoneOk = g=> !!g && typeof g.id==="string" && SAFE_ID.test(g.id) && /^ax_/.test(g.id) && typeof g.m==="string" && Number.isFinite(g.t);
 function axGoneParse(v){ try{ const a = JSON.parse(v||"[]"); return Array.isArray(a) ? a.filter(axGoneOk) : []; }catch(e){ return []; } }
 const axGoneStored = ()=> axGoneParse(lsGet(AX_GONE_KEY));
+const axGoneIdOk = g=> !!g && typeof g.id==="string" && SAFE_ID.test(g.id) && /^ax_/.test(g.id) && typeof g.m==="string";
 /* list = [{id, m}] really removed from this tab's queue. Read, merge, trim, store (best effort). */
 function axGoneAdd(list){
   if (!list.length) return;
   try{
     const t = Date.now(), all = new Map(axGoneStored().map(g=>[g.id, g]));
     list.forEach(x=>all.set(x.id, {id:x.id, m:x.m, t}));
-    const out = [...all.values()].filter(g=> t-g.t < AX_GONE_MS).sort((a, b)=> b.t-a.t).slice(0, AX_GONE_KEEP);
+    const out = [...all.values()].filter(g=> t-g.t < AX_GONE_MS && g.t-t < 3600000).sort((a, b)=> b.t-a.t).slice(0, AX_GONE_KEEP);
     localStorage.setItem(AX_GONE_KEY, JSON.stringify(out));
   }catch(e){ /* best effort: the other tab sends the line once more */ }
 }
@@ -164,6 +175,7 @@ window.addEventListener("storage", ev=>{
   try{ a = JSON.parse(ev.newValue||"[]"); }catch(e){ a = []; }
   if (!Array.isArray(a)) return;
   axGoneApply(axGoneStored());
+  const cg = a.find(x=> x && Array.isArray(x.gone)); if (cg) axGoneApply(cg.gone.filter(axGoneIdOk)); /* removed in that same write (round 10) */
   const mine = new Map(AX_Q.map(e=>[e.id, e])); let added = 0, synced = 0;
   /* Live: lines of another mode (a tab that fell back to the example data) are not taken (never sent here, round 4). */
   a.filter(axQOk).forEach(e=>{
@@ -235,7 +247,7 @@ function axCap(q){
     if (!all){ Object.keys(AX_LOST).forEach(m=>axLostAttach(q, m)); return; }
     const list = all.filter(e=>e.id!==AX_SENDING).length ? all.filter(e=>e.id!==AX_SENDING) : all;
     const x = list.reduce((a, b)=> axMade(b) < axMade(a) ? b : a);
-    q.splice(q.indexOf(x), 1); AX_GONE.add(x.id); axGoneAdd([{id:x.id, m:x.m}]); /* before the queue is stored (round 9) */
+    q.splice(q.indexOf(x), 1); AX_GONE.add(x.id); AX_GONE_PEND.push({id:x.id, m:x.m}); /* written by the caller's axQSave (round 10) */
     if (!AX_CAP_WARNED){ AX_CAP_WARNED = true; console.warn("access log queue full: the first-made lines are dropped (shown once)", x.id); }
     if (!isDrop(x)){ const d = axDropEntry(x, "full"); if (d && !q.some(e=>e.id===d.id)){ q.push(d); AX_DONE.add(d.id); } }
     else axLostAdd(x.m, 1); /* a "dropped" record lost at the cap: counted (round 6) */
@@ -250,7 +262,7 @@ function axQAdd(id, rec){
   axQSave();
   return q.some(e=>e.id===id);
 }
-function axQDel(id){ const x = axQ().find(e=>e.id===id); AX_GONE.add(id); AX_Q = axQ().filter(e=>e.id!==id); if (x) axGoneAdd([{id, m:x.m}]); axQSave(); }
+function axQDel(id){ const x = axQ().find(e=>e.id===id); AX_GONE.add(id); AX_Q = axQ().filter(e=>e.id!==id); if (x) AX_GONE_PEND.push({id, m:x.m}); axQSave(); }
 /* Every id carries the writer's own user id (review round 2, finding 3: the server's get rule checks it).
    axRnd8: exactly 8 characters a-z / 0-9 (the server checks this part of export ids; uid() can give fewer). */
 function axRnd8(){
@@ -343,7 +355,7 @@ function axDrop(e){
   const d = axDropEntry(e, "refused");
   AX_GONE.add(e.id); AX_Q = axQ().filter(x=>x.id!==e.id);
   if (d){ AX_Q.push(d); AX_DONE.add(d.id); axCap(AX_Q); }
-  axGoneAdd([{id:e.id, m:e.m}]); /* gone only once its "dropped" record is in the queue (round 9) */
+  AX_GONE_PEND.push({id:e.id, m:e.m}); /* written by axQSave below, once the queue with its "dropped" record is stored (round 10) */
   axQSave();
 }
 /* Sends the queue one line at a time. force: also before the retry wait is over (a new entry, back online, person switch).

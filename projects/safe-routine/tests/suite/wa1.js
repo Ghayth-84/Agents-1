@@ -1031,6 +1031,79 @@ async function chkA41(p, vn, ctx) {
   return ok;
 }
 
+// A42 (round 10, review round 9 W1): storage full for "sr_accq" only ("sr_accq_gone" still fits). A removed line's gone entry is
+// written only after the queue without it was stored, so a line whose "dropped"/"full" record could not be stored is never
+// removed elsewhere: (1) one tab drops X (5 refusals), reload: X (or its record) is still there and is sent; (2) the cap
+// removes the first-made line F, reload: F (or its "full" record) is still there and is sent; (3) two tabs, B drops X with its
+// queue not storable and closes: A keeps X and sends it.
+const A42_FULL = q => safe(q, () => { window.__lsSet = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (k, v) { if (k === 'sr_accq') throw new DOMException('full (test)', 'QuotaExceededError'); return window.__lsSet.call(this, k, v); }; });
+const A42_DROP = (q, X) => safe(q, X => { const e = axQ().find(x => x.id === X); axDrop(e); }, X);
+const A42_HAS = (q, id) => safe(q, id => { const d = 'ax_drop_u_owner_' + id.slice(3), st = localStorage.getItem('sr_accq_gone') || '';
+  return { line: axQ().some(e => e.id === id), rec: axQ().some(e => e.id === d), gone: st.includes(id) }; }, id);
+const A42_SEND = async (q, id) => { await safe(q, id => { const d = 'ax_drop_u_owner_' + id.slice(3); axQ().forEach(e => { if (e.id !== id && e.id !== d) e.nt = Date.now() + 30000; }); AX_RUN = false; }, id);
+  await flush(q, 1); const on = await ax(q); return on.some(x => x.id === id || x.id === 'ax_drop_u_owner_' + id.slice(3)); };
+async function chkA42(p, vn, ctx) {
+  await as(p, 'u_owner'); await clearQ(p); await mainOff(p);
+  let r = {}; const tabs = [];
+  const X = A39_ID('q1X'), F = A39_ID('q2F000'), X3 = A39_ID('q3X');
+  const clearSt = () => safe(p, () => localStorage.setItem('sr_accq', '[]')); /* p is held (mainOff): clearQ would wait */
+  try {
+    // (1) drop + reload
+    const A = await page2(ctx, true); tabs.push(A);
+    await tabAdd(A, 'q1X'); await A42_FULL(A); await A42_DROP(A, X);
+    r.d1mem = await A42_HAS(A, X);
+    await A.close(); tabs.splice(tabs.indexOf(A), 1);
+    const A2 = await page2(ctx, true); tabs.push(A2);
+    r.d1 = await A42_HAS(A2, X); r.d1sent = await A42_SEND(A2, X);
+    await A2.close(); tabs.splice(tabs.indexOf(A2), 1); await clearSt();
+    // (2) cap + reload: 300 stored lines (F made first), then one more while the queue cannot be stored
+    const C = await page2(ctx, true); tabs.push(C);
+    await safe(C, ([F, recF]) => { const q = axQ(); q.push({ id: F, rec: recF, m: mode, c: axStamp() });
+      for (let i = 1; i < 300; i++) { const t = 'q2F' + String(i).padStart(3, '0'), rec = JSON.parse(JSON.stringify(recF)); rec.customerId = t; q.push({ id: F.slice(0, -6) + t, rec, m: mode, c: axStamp() }); }
+      axQSave(); }, [F, A3X_REC('q2F000')]);
+    await A42_FULL(C); await tabAdd(C, 'q2NEW');
+    r.c1mem = await A42_HAS(C, F);
+    await C.close(); tabs.splice(tabs.indexOf(C), 1);
+    const C2 = await page2(ctx, true); tabs.push(C2);
+    r.c1 = await A42_HAS(C2, F); r.c1sent = await A42_SEND(C2, F);
+    await C2.close(); tabs.splice(tabs.indexOf(C2), 1); await clearSt();
+    // (3) two tabs: B drops X (its queue not storable) and closes
+    const TA = await page2(ctx, true), TB = await page2(ctx, true); tabs.push(TA, TB);
+    await tabAdd(TA, 'q3X'); await W(TB, 400);
+    r.d2b = await A42_HAS(TB, X3);
+    await A42_FULL(TB); await A42_DROP(TB, X3); await W(TA, 400);
+    await TB.close(); tabs.splice(tabs.indexOf(TB), 1); await W(TA, 200);
+    r.d2 = await A42_HAS(TA, X3); r.d2sent = await A42_SEND(TA, X3);
+  } finally { for (const q of tabs) await q.close(); await mainOn(p); }
+  const kept = o => !!o && (o.line || o.rec);
+  const ok = r.d1mem && r.d1mem.rec === true && r.d1mem.gone === false && kept(r.d1) && r.d1sent === true
+    && r.c1mem && r.c1mem.rec === true && r.c1mem.gone === false && kept(r.c1) && r.c1sent === true
+    && r.d2b && r.d2b.line === true && kept(r.d2) && r.d2sent === true;
+  check(`${vn} A42 storage full for the queue only: a line dropped (5 refusals) or removed by the cap whose queue could not be stored is not written to the gone list; after a reload (or when the other tab closes) the line is still there and is sent`, ok, r);
+  return ok;
+}
+// A43 (round 10, review round 9 W2): capping 600 lines writes the gone list once (one write per queue save, not one per cap step).
+async function chkA43(p, vn) {
+  await as(p, 'u_owner'); await clearQ(p);
+  const r = await safe(p, async rec => {
+    while (AX_RUN) await new Promise(r => setTimeout(r, 30)); AX_RUN = true;
+    const q = axQ(), first = 'ax_20990112_u_owner_customer_wc000';
+    for (let i = 0; i < 600; i++) { const t = 'wc' + String(i).padStart(3, '0'), x = JSON.parse(JSON.stringify(rec)); x.customerId = t; q.push({ id: 'ax_20990112_u_owner_customer_' + t, rec: x, m: mode, c: axStamp() }); }
+    let gw = 0, qw = 0; const si = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k) { if (k === 'sr_accq_gone') gw++; if (k === 'sr_accq') qw++; return si.apply(this, arguments); };
+    const t0 = performance.now();
+    try { axCap(q); axQSave(); } finally { Storage.prototype.setItem = si; }
+    const ms = Math.round(performance.now() - t0);
+    const gone = localStorage.getItem('sr_accq_gone') || '';
+    return { gw, qw, ms, n: axQ().length, firstGone: gone.includes(first) };
+  }, A3X_REC('wc'));
+  await safe(p, () => { AX_RUN = false; }); await clearQ(p);
+  const ok = !!r && r.gw === 1 && r.qw === 1 && r.firstGone === true && r.n <= 350;
+  check(`${vn} A43 capping 600 lines writes the gone list once (after the one queue save), not once per removed line`, ok, r);
+  return ok;
+}
+
 // A27 (round 3 S5): a next-try time more than 60 s ahead (the phone clock was moved back) counts as due; one 20 s ahead waits.
 async function chkA27(p, vn) {
   await as(p, 'u_owner'); await clearQ(p);
@@ -1111,8 +1184,9 @@ async function chkA20(p, vn) {
 }
 
 // The removal guesses of rounds 7 and 8 (review round 8, M1), put back on top of the gone list for M55-M57.
-const R7_FROM = '  axGoneApply(axGoneStored());\n  const mine = new Map(';
-const R7_TO = seen => '  axGoneApply(axGoneStored());\n  { let old = []; try{ old = JSON.parse(ev.oldValue||"[]"); }catch(e){ old = []; } const SEEN = window.__AXS = window.__AXS || new Set(); const kept = new Set(a.filter(axQOk).map(e=>e.id));\n'
+const R7_HEAD = ' /* removed in that same write (round 10) */\n'; /* round 10: the guess goes after the carried gone ids */
+const R7_FROM = R7_HEAD + '  const mine = new Map(';
+const R7_TO = seen => R7_HEAD + '  { let old = []; try{ old = JSON.parse(ev.oldValue||"[]"); }catch(e){ old = []; } const SEEN = window.__AXS = window.__AXS || new Set(); const kept = new Set(a.filter(axQOk).map(e=>e.id));\n'
   + '    if (Array.isArray(old)) old.filter(axQOk).forEach(e=>{ if (kept.has(e.id) || e.id===AX_SENDING' + (seen ? ' || !SEEN.has(e.id)' : '') + ') return; AX_GONE.add(e.id); SEEN.delete(e.id); const k = AX_Q.findIndex(x=>x.id===e.id); if (k>=0) AX_Q.splice(k, 1); });\n'
   + '    kept.forEach(id=>SEEN.add(id)); }\n  const mine = new Map(';
 const R8_BOOT = 'axGoneApply(axGoneStored()); AX_LOST = axLostStored();', R8_BOOT_TO = 'axGoneApply(axGoneStored()); window.__AXS = new Set(AX_Q.map(e=>e.id)); AX_LOST = axLostStored();';
@@ -1158,16 +1232,19 @@ const MUTS = [
   ['M46 technicians and office get the owner text -> A33 fails', 'toast(S.role==="owner" || S.role==="solo" ? t : AX_WARN_OTHER, "info", 15000);', 'toast(t, "info", 15000);', chkA33],
   ['M51 the warning once per page load, not per person (round 7) -> A33 fails', 'if (!S.userId || !me() || AX_WARNED.has(S.userId)) return;', 'if (!S.userId || !me() || AX_WARNED.size) return;', chkA33],
   ['M52 a Solo user gets "Please tell the owner" (round 7) -> A33 fails', 'toast(S.role==="owner" || S.role==="solo" ? t : AX_WARN_OTHER', 'toast(S.role==="owner" ? t : AX_WARN_OTHER', chkA33],
-  ['M47 the cap\'s removals are not written to the gone list (the other tab removes and counts the same record again, review W2) -> A35 fails', 'AX_GONE.add(x.id); axGoneAdd([{id:x.id, m:x.m}]);', 'AX_GONE.add(x.id);', chkA35],
+  ['M47 the cap\'s removals are not written to the gone list (the other tab removes and counts the same record again, review W2) -> A35 fails', 'AX_GONE.add(x.id); AX_GONE_PEND.push({id:x.id, m:x.m});', 'AX_GONE.add(x.id);', chkA35],
   /* M49, M50 retired (round 9): they changed the round-8 AX_SEEN code, which is gone. M55-M57 put the old guessing back. */
   ['M53 the other tab\'s "tried" mark and lostNotes are not copied (review W2) -> A37 fails', 'if (e.tr && !x.tr && x.rec){', 'if (false){', chkA37],
   ['M54 the "tried" mark is stored only after the answer (review S1) -> A38 fails', '        e.tr = 1; axQSave(); /* stored before the send', '        e.tr = 1; /* stored before the send', chkA38],
   ['M55 round-7 removal guess put back (old value vs new value, no guard) -> A40 fails', [[R7_FROM, R7_TO(false)]], null, chkA40],
   ['M56 round-8 removal guess put back (with the AX_SEEN guard) -> A39 fails (three tabs)', [[R7_FROM, R7_TO(true)], [R8_BOOT, R8_BOOT_TO]], null, chkA39],
   ['M57 round-8 removal guess put back (with the AX_SEEN guard) -> A40 fails (reload)', [[R7_FROM, R7_TO(true)], [R8_BOOT, R8_BOOT_TO]], null, chkA40],
-  ['M58 a sent line is not written to the gone list -> A41 fails', 'if (x) axGoneAdd([{id, m:x.m}]); ', '', chkA41],
+  ['M58 a sent line is not written to the gone list -> A41 fails', 'if (x) AX_GONE_PEND.push({id, m:x.m}); ', '', chkA41],
   ['M59 the gone list is overwritten (not read and merged first) -> A41 fails', 'all = new Map(axGoneStored().map(g=>[g.id, g]));', 'all = new Map();', chkA41],
   ['M60 the queue is stored on every try, not only when the mark is new (review C3 reverted) -> A38 fails', '      if (!e.tr){ /* tried once', '      if (true){ /* tried once', chkA38],
+  ['M61 gone entries written before (regardless of) the queue save (round 9 order, review W1) -> A42 fails', 'const pend = AX_GONE_PEND.slice(); /* round 10', 'const pend = AX_GONE_PEND.slice(); axGoneAdd(pend); /* round 10', chkA42],
+  ['M62 the cap writes the gone list on every step (review W2) -> A43 fails', 'AX_GONE.add(x.id); AX_GONE_PEND.push({id:x.id, m:x.m});', 'AX_GONE.add(x.id); axGoneAdd([{id:x.id, m:x.m}]);', chkA43],
+  ['M63 the ids removed in a queue write are not applied from that write (only from the later gone-list event) -> A35 fails (the cap counts the record again)', 'if (cg) axGoneApply(cg.gone.filter(axGoneIdOk));', '', chkA35],
   ['M48 another tab\'s count does not update the waiting carrier -> A35 fails', 'if (AX_Q!==null && axLostAttach(AX_Q, mode)) axQSave();', '', chkA35],
   ['M43 a refused "dropped" record never marked (no 10-minute warning) -> A33 fails', 'if (e.rec && e.rec.kind==="dropped" && !Number.isFinite(e.r0)) e.r0 = Date.now();', '', chkA33],
   ['M33 the cap may drop the line being sent (no AX_SENDING filter) -> A31 fails', 'const list = all.filter(e=>e.id!==AX_SENDING).length ? all.filter(e=>e.id!==AX_SENDING) : all;', 'const list = all;', chkA31],
@@ -1329,6 +1406,8 @@ const MUTS = [
     await chkA39(p, vn, ctx);
     await chkA40(p, vn, ctx);
     await chkA41(p, vn, ctx);
+    await chkA42(p, vn, ctx);
+    await chkA43(p, vn);
     await chkW9(p, vn);
     await chkA10(p, vn);
     await chkA11(p, vn, ctx);
