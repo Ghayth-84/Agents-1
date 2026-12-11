@@ -30,6 +30,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#141b24;color:#e8edf3;
 input[type=range]:disabled{opacity:.35}
 ol.seq{padding-left:20px;margin:4px 0}ol.seq li{margin:3px 0;color:#8a9bb0}
 ol.seq li.now{color:#fff;font-weight:700}ol.seq li.done{color:#5fd38a}
+ol.seq .g{display:grid}ol.seq .g>span{grid-area:1/1}ol.seq .g>.bh{font-weight:700;visibility:hidden} /* hidden bold copy: each step is always as tall as its bold version, so the live refresh never changes the list height */
 .log{background:#0d1218;border-radius:8px;padding:8px;margin-top:6px;font-size:13.5px}
 .log div{margin:4px 0;border-bottom:1px solid #1f2a37;padding-bottom:4px}
 .warnbox{background:#3a2a10;border-left:4px solid #ffc24b;padding:7px 9px;border-radius:6px;margin:6px 0}
@@ -346,7 +347,7 @@ function resetNormal(){Object.assign(S,{T:Array(NL).fill(140),set:140,gas:true,k
 function coldStart(){resetNormal();S.T=Array(NL).fill(50);S.gas=false;S.knob='OFF';S.pilot=false;S.tc=0;startPurge();}
 const PURGE=15; // real seconds shown as 5:00 → 0:00, independent of time speed
 function startPurge(){S.purge=PURGE;}
-const purgeWaitMsg=fromOff=>fromOff?'RESTARTED (simulator rule — book p.18-17: wait 5 min with valve OFF) — the knob left OFF, so the wait started again from 5:00. Turn the gas valve knob back to OFF — the 5 minutes only count with the valve OFF.':'Purge wait: 5:00 — the knob must stay at OFF for the full 5 minutes before lighting. Turn the gas valve knob to OFF.';
+const purgeWaitMsg=fromOff=>fromOff?'RESTARTED (simulator rule, based on book p.18-17: wait 5 min with valve OFF) — the knob left OFF, so the wait started again from 5:00. Turn the gas valve knob back to OFF — the 5 minutes only count with the valve OFF.':'5-minute wait: 5:00 — the knob must stay at OFF for the full 5 minutes before lighting. Turn the gas valve knob to OFF.';
 const valveOff=()=>S.knob==='OFF'; // purge only counts with the gas valve knob OFF (lighting label, G2 p.18-17)
 function purgeTick(sec){if(valveOff())S.purge=Math.max(0,S.purge-sec);else if(S.purge>0)S.purge=PURGE;} // knob left OFF during the wait → restart from the full 5:00; counts again only once the knob is back at OFF
 resetNormal();
@@ -429,7 +430,7 @@ function seqHTML(){
     if(i<4){c=st[i]?'done':(i===now?'now':'');}
     else if(i===4||i===5){c=S.burner?'now':'';}
     else{c=(!S.burner&&st[3]&&S.pilot&&safetyHeld())?'now':'';}
-    return `<li class="${c}">${t}</li>`}).join('')+'</ol>';
+    return `<li class="${c}"><span class="g"><span>${t}</span><span class="bh" aria-hidden="true">${t}</span></span></li>`}).join('')+'</ol>';
 }
 function learnHTML(){
   if(!sel)return `<h2>Conventional vent water heater</h2>
@@ -442,9 +443,9 @@ function learnHTML(){
   <div class="row"><button class="btn" id="back">◀ All parts</button><button class="btn" id="tour">Next part ▶</button></div>`;
 }
 function operateHTML(){
-  return `<h2>Operate it</h2><div class="warnbox" id="msg" style="display:${S.msg?'':'none'}">${S.msg}</div>
-  <div id="purge" style="display:${S.pilot?'none':''};text-align:center;background:#0d1218;border-radius:8px;padding:8px;margin:6px 0"><div style="font-size:12px;color:#8a9bb0">Purge wait before lighting</div><div id="pclock" style="font-size:44px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.1">5:00</div>
-   <div id="pwait" style="font-size:12.5px;color:#ffc24b;visibility:hidden">${purgeWaitMsg()}</div>
+  return `<h2>Operate it</h2>
+  <div id="purge" style="display:${S.pilot?'none':''};text-align:center;background:#0d1218;border-radius:8px;padding:8px;margin:6px 0"><div style="font-size:12px;color:#8a9bb0">5-minute wait before lighting</div><div id="pclock" style="font-size:44px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.1">5:00</div>
+   <div id="pwait" style="font-size:12.5px;color:#ffc24b;visibility:hidden">Clock held at 5:00 — turn the knob to OFF.</div>
    <div class="ref">In real life: wait 5 full minutes with the gas valve OFF (G2 p.18-17).</div><div class="ar">بالحقيقة لازم تنتظر 5 دقايق كاملة والصمام مسكّر.</div></div>
   <h3>Sequence of operation (live)</h3>${seqHTML()}
   <div class="sw">Appliance gas shut-off <button class="btn ${S.gas?'g':'r'}" id="gas">${S.gas?'OPEN':'CLOSED'}</button></div>
@@ -453,7 +454,7 @@ function operateHTML(){
   <div class="ref" id="lmsg" style="color:#ffc24b;display:${S.msg?'':'none'}">${S.msg}</div>
   <div style="height:8px;background:#232d3a;border-radius:4px;margin:6px 0"><div id="tcbar" style="height:8px;width:${S.tc*100}%;background:${S.tc>.6?'#5fd38a':'#ffc24b'};border-radius:4px"></div></div>
   <div class="ref" id="tctext">${tcText()}</div>
-  <div class="sw">Temperature setting (fine position, such as Vacation, Low or Hot) <b id="setv">${setTxt()}</b></div><input type="range" min="100" max="160" step="5" value="${S.set}" id="set"${S.knob==='ON'?'':' disabled aria-disabled="true"'}>
+  <div class="sw">Temperature setting (fine position, such as Vacation, Low or Hot) <b id="setv">${setTxt()}</b></div><input type="range" min="100" max="160" step="5" value="${S.set}" id="set" aria-label="Temperature setting"${S.knob==='ON'?'':' disabled aria-disabled="true"'}>
   <div class="ref">Dial based on the Honeywell control in the book (p.18-21: OFF · PILOT · VAC · LOW · HOT · A · B · C · VERY HOT). This simulator uses only the VAC mark (VACATION button), LOW and HOT. The °F numbers (VAC 100 / LOW 120 / HOT 160) are simulation values, not from the book.</div><div class="ar">القرص مأخوذ من صمام Honeywell بالكتاب (ص 18-21: OFF · PILOT · VAC · LOW · HOT · A · B · C · VERY HOT). هذا المحاكي يستعمل بس علامة VAC (زر VACATION) و LOW و HOT. أرقام الفهرنهايت (VAC = 100، LOW = 120، HOT = 160) أرقام محاكاة، مو من الكتاب.</div>
   <div class="sw">Hot water tap <button class="btn ${S.tap?'g':''}" id="tap">${S.tap?'RUNNING':'CLOSED'}</button></div>
   <div class="sw">Cold inlet shut-off <button class="btn ${S.inlet?'g':'r'}" id="inlet">${S.inlet?'OPEN':'CLOSED'}</button></div>
@@ -468,20 +469,20 @@ function revealMsg(){ // if #lmsg is below the panel's visible edge, scroll just
   const lm=panel.querySelector('#lmsg'),dk=panel.querySelector('[data-k]');if(!lm||!dk||!S.msg)return;
   const pr=panel.getBoundingClientRect(),lr=lm.getBoundingClientRect(),dr=dk.closest('.sw').getBoundingClientRect();
   if(lr.bottom>pr.bottom)panel.scrollTop+=Math.max(0,Math.min(lr.bottom-pr.bottom+6,dr.top-pr.top));}
-let pressing=false,revealOnUp=false; // pressing = finger/key down on HOLD: #msg (above HOLD) is not changed then, so HOLD does not move
-function syncMsg(ids){ids.forEach(id=>{const m=panel.querySelector(id);if(m&&m.textContent!==S.msg){m.textContent=S.msg;m.style.display=S.msg?'':'none';}});}
-function setMsg(m){S.msg=m;syncMsg(pressing?['#lmsg']:['#msg','#lmsg']);}
-function pressEnd(){if(!pressing)return;pressing=false;syncMsg(['#msg','#lmsg']);if(revealOnUp){revealOnUp=false;revealMsg();}} // after the finger is up: show the top message and scroll to #lmsg if needed
+let pressing=false,revealOnUp=false,pressPid=null,pressKey=false; // pressing = finger/key down on HOLD: no scrolling then (revealMsg waits for pressEnd), so HOLD does not move
+function syncMsg(){const m=panel.querySelector('#lmsg');if(m&&m.textContent!==S.msg){m.textContent=S.msg;m.style.display=S.msg?'':'none';}} // Operate messages live ONLY in #lmsg (below HOLD): nothing above the controls changes size
+function setMsg(m){S.msg=m;syncMsg();}
+function pressEnd(e){if(!pressing)return;if(e&&e.pointerId!=null&&(pressKey||e.pointerId!==pressPid))return; // other fingers/pointers, or any pointer during a keyboard press, do not end it; no event = always end
+  pressing=false;pressPid=null;pressKey=false;if(revealOnUp){revealOnUp=false;revealMsg();}} // after the finger is up: scroll to #lmsg if needed
 function liveOperate(){ // refreshed every frame from the loop (no rebuild of the hold button)
   const pb=panel.querySelector('#purge');if(!pb)return;
-  if(!S.pilot)pb.style.display=''; // never display:none here: removing the box above HOLD while the pilot lights (finger on HOLD) moves HOLD; it only collapses on the next render()
-  pb.style.visibility=S.pilot?'hidden':'';
+  pb.style.visibility=S.pilot?'hidden':''; // visibility only, never display: changing the box size here (timer/step(), e.g. an ECO trip) would move the dial and HOLD; it only collapses/expands on render() after a tap
   const pw=panel.querySelector('#pwait');if(pw)pw.style.visibility=S.purge>0&&!valveOff()?'':'hidden'; // clock held at 5:00 (e.g. ECO trip with the knob at ON): say why; space is always reserved
   const sec=Math.ceil(S.purge/PURGE*300),txt=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
   const pc=panel.querySelector('#pclock');if(pc.textContent!==txt){pc.textContent=txt;pc.style.color=sec>0?'#ffc24b':'#5fd38a';}
   const L=panel.querySelector('#light');if(L)L.style.opacity=S.purge>0?'.45':'';
   const tt=panel.querySelector('#tctext');if(tt&&tt.textContent!==tcText())tt.textContent=tcText();
-  syncMsg(pressing?['#lmsg']:['#msg','#lmsg']); // #lmsg mirrors #msg next to the HOLD button
+  syncMsg(); // e.g. the ECO message from step()
 }
 /* ---------- Diagnose ---------- */
 const D={active:null,log:[],done:false,pick:null,score:0,count:0,correct:0};
@@ -543,16 +544,16 @@ function release(e){if(!S.holding)return;if(e&&e.pointerId!=null&&(holdKey||e.po
     S.tc<=.6?'Pilot did not stay lit when you released the knob — thermocouple not hot enough yet (or a safety fault such as an open ECO). Turn the knob OFF, wait out the 5 min again, then hold longer.':
     'Pilot did not stay lit when you released the knob — a safety fault (open ECO, failed thermocouple or FVIR switch) closed the safety valve. Turn the knob OFF and wait out the 5 min again.');}
 addEventListener('pointerup',release);addEventListener('pointercancel',release);addEventListener('blur',()=>release());
-addEventListener('pointerup',pressEnd);addEventListener('pointercancel',pressEnd);addEventListener('blur',pressEnd);
-document.addEventListener('visibilitychange',()=>{if(document.hidden)release();});
-addEventListener('keyup',e=>{if(e.key===' '||e.key==='Enter'){if(holdKey)release();pressEnd();}});
+addEventListener('pointerup',pressEnd);addEventListener('pointercancel',pressEnd);addEventListener('blur',()=>pressEnd());
+document.addEventListener('visibilitychange',()=>{if(document.hidden){release();pressEnd();}});
+addEventListener('keyup',e=>{if(e.key===' '||e.key==='Enter'){if(holdKey)release();if(pressKey)pressEnd();}});
 function wire(){
   const q=s=>panel.querySelector(s),qa=s=>panel.querySelectorAll(s);
   qa('[data-p]').forEach(b=>b.onclick=()=>selectPart(b.dataset.p));
   if(q('#back'))q('#back').onclick=()=>selectPart(null);
   if(q('#tour'))q('#tour').onclick=()=>{const k=Object.keys(PARTS);selectPart(k[(k.indexOf(sel)+1)%k.length]);};
   if(q('#cut'))q('#cut').onclick=()=>{cutOn=!cutOn;clipMats.forEach(m=>{m.clippingPlanes=cutOn?clips:[];m.needsUpdate=true;});render();};
-  if(q('#gas'))q('#gas').onclick=()=>{S.gas=!S.gas;if(!S.gas&&S.pilot){S.pilot=false;startPurge();S.msg=valveOff()?PILOT_OUT:'Pilot out — gas to the pilot was shut off. '+purgeWaitMsg();}render();};
+  if(q('#gas'))q('#gas').onclick=()=>{S.gas=!S.gas;if(!S.gas&&S.pilot){S.pilot=false;startPurge();S.msg=valveOff()?PILOT_OUT:'Pilot out — gas to the pilot was shut off. '+purgeWaitMsg();}render();revealMsg();};
   qa('[data-k]').forEach(b=>b.onclick=()=>{const k=b.dataset.k,nk=(k in DIAL)?'ON':k; // VACATION/LOW/HOT = internal 'ON' + setpoint
     if(nk==='OFF'&&S.pilot){startPurge();S.pilot=false;S.msg=PILOT_OUT;} // pilot out → full 5 min
     else if(nk!=='OFF'&&S.purge>0){S.msg=purgeWaitMsg(S.knob==='OFF');S.purge=PURGE;} // RESTARTED only when THIS tap moves the knob from OFF, else neutral text; knob left OFF during the wait → restart from 5:00 (same rule as purgeTick); message shows in #lmsg next to the dial
@@ -561,19 +562,20 @@ function wire(){
     S.knob=nk;render();revealMsg();});
   const L=q('#light');
   if(L){const down=e=>{e.preventDefault();if(S.holding)return;pressing=true;
+      pressKey=e.pointerId==null;pressPid=pressKey?null:e.pointerId;if(!pressKey){try{L.setPointerCapture(e.pointerId);}catch(_){}} // capture for EVERY press (also refused ones): the up comes back here even outside the iframe
       if(S.purge>0){setMsg(valveOff()?'Not yet — the full 5 minutes are not up.':purgeWaitMsg());revealOnUp=true;return;} // no scroll during the press: revealMsg() runs on release (pressEnd)
       if(!S.gas){setMsg('Open the appliance gas shut-off first.');revealOnUp=true;return;}
       if(S.knob!=='PILOT'){setMsg('Turn the knob to PILOT first, then depress it.');revealOnUp=true;return;}
-      holdKey=e.pointerId==null;if(!holdKey){holdPid=e.pointerId;try{L.setPointerCapture(e.pointerId);}catch(_){}}
+      holdKey=pressKey;holdPid=pressPid;
       S.holding=true;setMsg('Holding knob down… keep holding until thermocouple is hot.');};
-    L.addEventListener('pointerdown',down);L.addEventListener('lostpointercapture',release);L.oncontextmenu=e=>e.preventDefault();
+    L.addEventListener('pointerdown',down);L.addEventListener('lostpointercapture',release);L.addEventListener('lostpointercapture',pressEnd);L.oncontextmenu=e=>e.preventDefault();
     L.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();if(!e.repeat)down(e);}});}
   if(q('#set'))q('#set').oninput=e=>{S.set=+e.target.value;q('#setv').textContent=setTxt();qa('[data-k]').forEach(b=>{b.className='btn '+dialCls(b.dataset.k);});}; // no render(): it would rebuild the slider mid-drag
-  if(q('#stuck'))q('#stuck').onclick=()=>{S.f.stuck=!S.f.stuck;setMsg(S.f.stuck?'Thermostat stuck calling: burner will not shut off. Watch the ECO trip at 195°F (before the T&P opens at 210°F). Speed up time.':'');render();};
+  if(q('#stuck'))q('#stuck').onclick=()=>{S.f.stuck=!S.f.stuck;setMsg(S.f.stuck?'Thermostat stuck calling: burner will not shut off. Watch the ECO trip at 195°F (before the T&P opens at 210°F). Speed up time.':'');render();revealMsg();};
   if(q('#tap'))q('#tap').onclick=()=>{S.tap=!S.tap;render();};
   if(q('#inlet'))q('#inlet').onclick=()=>{S.inlet=!S.inlet;render();};
   qa('[data-s]').forEach(b=>b.onclick=()=>{S.speed=+b.dataset.s;render();});
-  if(q('#cold'))q('#cold').onclick=()=>{coldStart();S.msg='New install: tank full of cold water. Open the gas shut-off but leave the knob OFF while the 5 min purge clock counts down. Then turn the knob to PILOT and light.';render();panel.scrollTop=0;};
+  if(q('#cold'))q('#cold').onclick=()=>{coldStart();S.msg='New install: tank full of cold water. Open the gas shut-off but leave the knob OFF while the 5-minute clock counts down. Then turn the knob to PILOT and light.';render();panel.scrollTop=0;revealMsg();};
   if(q('#norm'))q('#norm').onclick=()=>{resetNormal();render();panel.scrollTop=0;};
   if(q('#new'))q('#new').onclick=startScenario;
   if(q('#quit'))q('#quit').onclick=()=>{endScenario();render();};
