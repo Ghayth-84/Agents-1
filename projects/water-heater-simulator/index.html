@@ -26,6 +26,8 @@ html,body{margin:0;height:100%;overflow:hidden;background:#141b24;color:#e8edf3;
 .btn.p{background:#e8792b;color:#fff}.btn.g{background:#2f8f57}.btn.r{background:#b33a3a}
 .btn.sel{outline:2px solid #ffb27a}
 .btn:disabled{opacity:.4}
+@media (pointer:coarse){.btn{min-height:44px}} /* touch: tap targets >= 44 px */
+input[type=range]:disabled{opacity:.35}
 ol.seq{padding-left:20px;margin:4px 0}ol.seq li{margin:3px 0;color:#8a9bb0}
 ol.seq li.now{color:#fff;font-weight:700}ol.seq li.done{color:#5fd38a}
 .log{background:#0d1218;border-radius:8px;padding:8px;margin-top:6px;font-size:13.5px}
@@ -87,7 +89,7 @@ const PARTS={
  tp:{n:"T&P relief valve",ar:"صمام الأمان: يفتح على 210 فهرنهايت أو 150 psi. جرّب العتلة كل سنة. لا تسدّه أبداً.",
   t:"Rod-and-tube temperature element plus spring pressure valve: opens above 210°F or 150 psig. Operate the lever at least once a year; if no water flows, replace immediately. Remove and inspect every 3 years. Discharge causes: thermal expansion, supply over 75 psi, setting too high, stacking. A plugged T&P + failed controls → tank rupture, water flashes to steam (1,700× expansion).",r:"p.18-14, 18-15"},
  discharge:{n:"T&P discharge pipe",ar:"بوري التصريف نفس قياس مخرج الصمام، بدون سنّ وبدون صمام، ونهايته مو أعلى من 12 إنچ (300 ملم) عن الگاع. لا توصله مباشرة بالمجاري، ولا تسدّ صمام الأمان إذا يقطّر أبداً.",
-  t:"Same size as the valve outlet; ends no more than 12\" (300 mm) from the floor with the outlet visible; no valves and no threads on the end (so nobody caps it). Never connect it directly to a drain. NEVER PLUG A DRIPPING RELIEF VALVE.",r:"p.18-14, 18-59, 18-86, 18-91 · size &amp; 12\": B149.1 Cl. 7.27.2 (p.18-91 prints it differently — see Code tab) · no drain: Plumbing Code &amp; Boiler and Pressure Vessels Regs · no threads: Boiler and Pressure Vessels Reg."},
+  t:"Same size as the valve outlet; ends no more than 12\" (300 mm) from the floor with the outlet visible; no valves and no threads on the end (so nobody caps it). Never connect it directly to a drain. NEVER PLUG A DRIPPING RELIEF VALVE.",r:"p.18-14, 18-86, 18-91 · size &amp; 12\": B149.1 Cl. 7.27.2 (p.18-91 prints it differently — see Code tab) · no drain: Plumbing Code &amp; Boiler and Pressure Vessels Regs · no threads: Boiler and Pressure Vessels Reg."},
  drain:{n:"Drain valve",ar:"حنفية التصريف للغسيل. المصنّع يوصي تغسل التانكي كل 6 أشهر.",
   t:"Used for flushing, cleaning or draining. Most manufacturers recommend flushing every six months; rarely done, so lime bakes on the bottom. A long-unused drain may clog with sediment. Popping/gurgling = lime build-up → flush (chemical flush per manufacturer: ADD ACID TO WATER).",r:"p.18-10, 18-85"},
  drafthood:{n:"Draft hood",ar:"غطاء السحب: إذا انسد الفنت، الدخان يطلع للغرفة بدل ما يخنق الشعلة.",
@@ -113,8 +115,8 @@ const CODE_HTML=`
 <li>Ontario amendment: a natural-draft heater may be in an enclosure reached by a door from a bathroom/bedroom only if the enclosure volume ≥ that room.</li>
 <li>A room with only a toilet and sink is not a "bathroom" by definition.</li></ul>
 <h3>Cl. 7.27.2 – Relief valve discharge</h3>
-<ul><li>Pipe at least the size of the device outlet.</li><li>Terminates no more than 12" (300 mm) from the floor (p.18-14, 18-59, review Q66).</li></ul>
-<div class="warnbox">Note: book p.18-91 prints 'not less than 12" (300 mm) above the floor' — this contradicts p.18-14, p.18-59 and review Q66. Ask your instructor.</div>
+<ul><li>Pipe at least the size of the device outlet.</li><li>Terminates no more than 12" (300 mm) from the floor (p.18-14; review Q66 also asks for the <i>maximum</i> height).</li></ul>
+<div class="warnbox">Note: book p.18-91 prints 'not less than 12" (300 mm) above the floor' — this contradicts p.18-14 ("no more than 12""), and review Q66 asks for the <i>maximum</i> height. Ask your instructor.<div class="ar">ملاحظة: صفحة 18-91 مكتوب بيها "مو أقل من 12 إنچ فوق الگاع"، وهذا عكس صفحة 18-14 (مو أكثر من 12 إنچ)، وسؤال المراجعة 66 يسأل عن الحد الأعلى. اسأل المدرّس.</div></div>
 <h3>Other discharge pipe rules</h3>
 <ul><li>Plumbing Code + Boiler and Pressure Vessels Regulations: not piped direct to a drain — end it close to a drain, outlet visible so a discharge can be seen (p.18-91).</li><li>Boiler and Pressure Vessels Regulation: no threads on the discharge end, so nobody caps it (p.18-91).</li><li>No valves on the discharge pipe (p.18-14).</li></ul>
 <h3>Cl. 7.27.4 – Clearance (if not on rating plate)</h3>
@@ -284,9 +286,9 @@ pilotFlame.position.set(.4,.4,.22);scene.add(pilotFlame);
 const gv=new THREE.Group();gv.position.set(.78,.95,.78);gv.rotation.y=Math.PI/4;scene.add(gv);
 function gvAdd(geo,color,pos,rot){const m=new THREE.Mesh(geo,mat(color));m.position.set(...pos);if(rot)m.rotation.set(...rot);m.userData.part='gasvalve';pickables.push(m);gv.add(m);return m;}
 gvAdd(new THREE.BoxGeometry(.42,.34,.24),0x3a3d42,[0,0,.12]);
-const knob=gvAdd(new THREE.CylinderGeometry(.08,.08,.06,20),0xd23a2a,[0,.08,.27],[Math.PI/2,0,0]);
-gvAdd(new THREE.BoxGeometry(.13,.03,.02),0xffffff,[0,.08,.31]);
-const dial=gvAdd(new THREE.CylinderGeometry(.06,.06,.04,20),0x222222,[0,-.1,.26],[Math.PI/2,0,0]);
+const knob=gvAdd(new THREE.CylinderGeometry(.08,.08,.06,20),0xd23a2a,[0,.08,.27],[Math.PI/2,0,0]); // cylinder axis (local Y) points out of the valve face (gv +Z)
+const knobBar=new THREE.Mesh(new THREE.BoxGeometry(.13,.02,.03),mat(0xffffff));knobBar.position.set(0,.04,0); // white marker on the knob face; child, so it turns with the knob
+knobBar.userData.part='gasvalve';pickables.push(knobBar);knob.add(knobBar);
 const ledM=new THREE.MeshBasicMaterial({color:0x22ff66});const led=new THREE.Mesh(new THREE.SphereGeometry(.02,8,8),ledM);led.position.set(.15,.12,.25);gv.add(led);
 cyl([.68,.95,.68],[.28,.95,.28],.035,0xe8e8e8,'probe');
 
@@ -337,23 +339,25 @@ const hotP=[];for(let i=0;i<8;i++){const s=new THREE.Mesh(new THREE.SphereGeomet
 const S={T:Array(NL).fill(140),set:140,cold:50,simT:0,speed:60,
  gas:true,knob:'ON',pilot:true,tc:1,holding:false,purge:0,
  burner:false,tap:false,inlet:true,eco:false,tpOpen:false,
- f:{},msg:'',dipOut:95};
-function resetNormal(){Object.assign(S,{T:Array(NL).fill(140),set:140,gas:true,knob:'ON',pilot:true,tc:1,holding:false,purge:0,burner:false,tap:false,inlet:true,eco:false,tpOpen:false,f:{},msg:'',dipOut:95});for(let i=0;i<NL;i++)S.T[i]=128+i*1.2;}
+ f:{},msg:'',dipOut:95,restarted:false};
+function resetNormal(){Object.assign(S,{T:Array(NL).fill(140),set:140,gas:true,knob:'ON',pilot:true,tc:1,holding:false,purge:0,restarted:false,burner:false,tap:false,inlet:true,eco:false,tpOpen:false,f:{},msg:'',dipOut:95});for(let i=0;i<NL;i++)S.T[i]=128+i*1.2;}
 function coldStart(){resetNormal();S.T=Array(NL).fill(50);S.gas=false;S.knob='OFF';S.pilot=false;S.tc=0;startPurge();}
 const PURGE=15; // real seconds shown as 5:00 → 0:00, independent of time speed
-function startPurge(){S.purge=PURGE;}
+function startPurge(){S.purge=PURGE;S.restarted=false;} // restarted = the knob left OFF during THIS wait (set only in the dial handler)
+const purgeWaitMsg=()=>S.restarted?'RESTARTED — the knob left OFF, so the wait started again from 5:00. Turn the gas valve knob back to OFF — the 5 minutes only count with the valve OFF.':'Purge wait: 5:00 — the knob must stay at OFF for the full 5 minutes before lighting. Turn the gas valve knob to OFF.';
 const valveOff=()=>S.knob==='OFF'; // purge only counts with the gas valve knob OFF (lighting label, G2 p.18-17)
 function purgeTick(sec){if(valveOff())S.purge=Math.max(0,S.purge-sec);else if(S.purge>0)S.purge=PURGE;} // knob left OFF during the wait → restart from the full 5:00; counts again only once the knob is back at OFF
 resetNormal();
-// ONE dial like the book (Honeywell dial p.18-21; thermostat marks p.18-20): OFF · PILOT · temperature range VACATION · LOW · HOT.
+// ONE dial based on the book's Honeywell dial (p.18-21: OFF · PILOT · VAC · LOW · HOT · A · B · C · VERY HOT); this sim uses OFF · PILOT · VACATION · LOW · HOT.
 // Internally the range is S.knob==='ON' with setpoint S.set. The book gives NO °F numbers for the marks: these are simulation values inside the slider range.
 const DIAL={VACATION:100,LOW:120,HOT:160},DIALN={VACATION:'Vacation',LOW:'Low',HOT:'Hot'},DIALK=['OFF','PILOT','VACATION','LOW','HOT'];
 function dialMark(){const ks=Object.keys(DIAL),ex=ks.find(k=>DIAL[k]===S.set);if(ex)return DIALN[ex];
-  for(let i=0;i<ks.length-1;i++)if(S.set>DIAL[ks[i]]&&S.set<DIAL[ks[i+1]])return 'between '+DIALN[ks[i]]+' and '+DIALN[ks[i+1]];return '';}
+  for(let i=0;i<ks.length-1;i++)if(S.set>DIAL[ks[i]]&&S.set<DIAL[ks[i+1]])return 'between '+DIALN[ks[i]]+' and '+DIALN[ks[i+1]];
+  return S.set<DIAL[ks[0]]?'below '+DIALN[ks[0]]:'above '+DIALN[ks[ks.length-1]];} // outside the marks: name the nearest end
 function dialCls(k){if(!(k in DIAL))return S.knob===k?'p':'';if(S.knob!=='ON')return '';
   if(DIAL[k]===S.set)return 'p';const ks=Object.keys(DIAL),i=ks.indexOf(k);
   return (ks[i+1]&&S.set>DIAL[k]&&S.set<DIAL[ks[i+1]])||(ks[i-1]&&S.set<DIAL[k]&&S.set>DIAL[ks[i-1]])?'sel':'';} // between two marks: outline both neighbours
-const setTxt=()=>S.set+'°F · '+dialMark();
+const setTxt=()=>S.knob==='ON'?S.set+'°F · '+dialMark():'Dial at '+S.knob+' — turn to Vacation, Low or Hot to set temperature'; // slider only works in the temperature range
 
 const thermoT=()=>S.T[1];
 function safetyHeld(){return S.tc>.6&&!S.f.tc&&!S.eco&&!S.f.fvir;}
@@ -414,7 +418,7 @@ function seqHTML(){
    "Gas supply ON at appliance shut-off, valve knob turned from OFF",
    "Pilot lit (knob in PILOT, held down)",
    "Thermocouple heated → holds SAFETY valve open (ECO in series must be closed)",
-   "Dial turned from PILOT to a temperature setting (Vacation–Hot) → thermostat now controls the main valve",
+   "Dial turned from PILOT to a temperature setting (such as Vacation, Low or Hot) → thermostat now controls the main valve",
    "Water at thermostat ≤ setpoint − 20°F → main valve snaps OPEN → pilot lights main burner",
    "Flue gases → centre flue → baffle → draft hood (dilution air) → vent",
    "Setpoint reached → main valve snaps CLOSED. Pilot stays lit. Standby."];
@@ -438,8 +442,7 @@ function learnHTML(){
 function operateHTML(){
   return `<h2>Operate it</h2><div class="warnbox" id="msg" style="display:${S.msg?'':'none'}">${S.msg}</div>
   <div id="purge" style="display:none;text-align:center;background:#0d1218;border-radius:8px;padding:8px;margin:6px 0"><div style="font-size:12px;color:#8a9bb0">Purge wait before lighting</div><div id="pclock" style="font-size:44px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.1">5:00</div>
-   <div class="ref">In real life: wait 5 full minutes with the gas valve OFF (G2 p.18-17).</div><div class="ar">بالحقيقة لازم تنتظر 5 دقايق كاملة والصمام مسكّر.</div>
-   <div id="pwarn" class="warnbox" style="display:none">RESTARTED — the knob left OFF, so the wait started again from 5:00. Turn the gas valve knob back to OFF — the 5 minutes only count with the valve OFF.<div class="ar">رجع العدّ من 5:00 لأن المقبض طلع من OFF. رجّع المقبض على OFF — الخمس دقايق ما تنحسب إلا والصمام مسكّر.</div></div></div>
+   <div class="ref">In real life: wait 5 full minutes with the gas valve OFF (G2 p.18-17).</div><div class="ar">بالحقيقة لازم تنتظر 5 دقايق كاملة والصمام مسكّر.</div></div>
   <h3>Sequence of operation (live)</h3>${seqHTML()}
   <label class="sw">Appliance gas shut-off <button class="btn ${S.gas?'g':'r'}" id="gas">${S.gas?'OPEN':'CLOSED'}</button></label>
   <label class="sw" style="flex-wrap:wrap;gap:6px">Gas valve dial <span class="row" style="margin:0">${DIALK.map(k=>`<button class="btn ${dialCls(k)}" data-k="${k}">${k}</button>`).join('')}</span></label>
@@ -447,8 +450,8 @@ function operateHTML(){
   <div class="ref" id="lmsg" style="color:#ffc24b;display:${S.msg?'':'none'}">${S.msg}</div>
   <div style="height:8px;background:#232d3a;border-radius:4px;margin:6px 0"><div id="tcbar" style="height:8px;width:${S.tc*100}%;background:${S.tc>.6?'#5fd38a':'#ffc24b'};border-radius:4px"></div></div>
   <div class="ref" id="tctext">${tcText()}</div>
-  <label class="sw">Temperature setting (fine position, Vacation–Hot) <b id="setv">${setTxt()}</b></label><input type="range" min="100" max="160" step="5" value="${S.set}" id="set">
-  <div class="ref">°F numbers are simulation values; the book's dial only has the marks Vacation · Low · Hot (p.18-20, 18-21). Here Vacation = 100°F, Low = 120°F, Hot = 160°F — the book gives no numbers for these marks.</div><div class="ar">أرقام الفهرنهايت هنا للمحاكاة بس؛ القرص بالكتاب بس عليه علامات Vacation · Low · Hot، والكتاب ما يعطي أرقام لهالعلامات.</div>
+  <label class="sw">Temperature setting (fine position, such as Vacation, Low or Hot) <b id="setv">${setTxt()}</b></label><input type="range" min="100" max="160" step="5" value="${S.set}" id="set"${S.knob==='ON'?'':' disabled aria-disabled="true"'}>
+  <div class="ref">Dial based on the Honeywell control in the book (p.18-21: OFF · PILOT · VAC · LOW · HOT · A · B · C · VERY HOT). This simulator uses only VAC, LOW and HOT. The °F numbers (VAC 100 / LOW 120 / HOT 160) are simulation values, not from the book.</div><div class="ar">القرص مأخوذ من صمام Honeywell بالكتاب (ص 18-21: OFF · PILOT · VAC · LOW · HOT · A · B · C · VERY HOT). هذا المحاكي يستعمل بس VAC و LOW و HOT. أرقام الفهرنهايت (VAC = 100، LOW = 120، HOT = 160) أرقام محاكاة، مو من الكتاب.</div>
   <label class="sw">Hot water tap <button class="btn ${S.tap?'g':''}" id="tap">${S.tap?'RUNNING':'CLOSED'}</button></label>
   <label class="sw">Cold inlet shut-off <button class="btn ${S.inlet?'g':'r'}" id="inlet">${S.inlet?'OPEN':'CLOSED'}</button></label>
   <label class="sw">Fault: thermostat stuck (won't shut off) <button class="btn ${S.f.stuck?'r':''}" id="stuck">${S.f.stuck?'ON':'OFF'}</button></label>
@@ -458,13 +461,16 @@ function operateHTML(){
   <div class="ref">Lighting rules & sequence: G2 p.18-17, 18-19, 18-20. Simulated: 40 gal, 40,000 Btuh, cold water 50°F, no mixing valve.</div>`;
 }
 const tcText=()=>'Thermocouple heat '+(S.tc>.6?'— enough to hold safety valve':'— keep holding');
+function revealMsg(){ // phones: scroll the panel just enough to show #lmsg, never past the dial row
+  const lm=panel.querySelector('#lmsg'),dk=panel.querySelector('[data-k]');if(!lm||!dk||!S.msg)return;
+  const pr=panel.getBoundingClientRect(),lr=lm.getBoundingClientRect(),dr=dk.closest('label').getBoundingClientRect();
+  if(lr.bottom>pr.bottom)panel.scrollTop+=Math.max(0,Math.min(lr.bottom-pr.bottom+6,dr.top-pr.top));}
 function setMsg(m){S.msg=m;const e=panel.querySelector('#msg');if(e){e.textContent=m;e.style.display=m?'':'none';}}
 function liveOperate(){ // refreshed every frame from the loop (no rebuild of the hold button)
   const pb=panel.querySelector('#purge');if(!pb)return;
   pb.style.display=S.pilot?'none':'';
   const sec=Math.ceil(S.purge/PURGE*300),txt=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
   const pc=panel.querySelector('#pclock');if(pc.textContent!==txt){pc.textContent=txt;pc.style.color=sec>0?'#ffc24b':'#5fd38a';}
-  const pw=panel.querySelector('#pwarn'),pz=S.purge>0&&!valveOff();if(pw&&pw.style.display!==(pz?'':'none'))pw.style.display=pz?'':'none';
   const L=panel.querySelector('#light');if(L)L.style.opacity=S.purge>0?'.45':'';
   const tt=panel.querySelector('#tctext');if(tt&&tt.textContent!==tcText())tt.textContent=tcText();
   ['#msg','#lmsg'].forEach(id=>{const m=panel.querySelector(id);if(m&&m.textContent!==S.msg){m.textContent=S.msg;m.style.display=S.msg?'':'none';}}); // #lmsg mirrors #msg next to the HOLD button
@@ -521,7 +527,7 @@ function release(e){if(!S.holding)return;if(e&&e.pointerId!=null&&(holdKey||e.po
   // decide now (same rule step() applies next frame), not from S.pilot later
   const holds=S.pilot&&S.gas&&S.knob!=='OFF'&&safetyHeld();
   S.holding=false;holdPid=null;holdKey=false;
-  if(holds){setMsg(S.knob==='ON'?'Pilot stayed lit. Dial is at a temperature setting — thermostat now controls the burner.':'Pilot stayed lit. Now turn the dial from PILOT to a temperature setting (Vacation–Hot).');return;}
+  if(holds){setMsg(S.knob==='ON'?'Pilot stayed lit. Dial is at a temperature setting — thermostat now controls the burner.':'Pilot stayed lit. Now turn the dial from PILOT to a temperature setting (such as Vacation, Low or Hot).');return;}
   // any release before the thermocouple is hot (the pilot lights on the first frame of a hold, so this covers every short tap)
   S.pilot=false;startPurge();
   setMsg(!S.gas||S.knob==='OFF'?PILOT_OUT:
@@ -537,18 +543,18 @@ function wire(){
   if(q('#back'))q('#back').onclick=()=>selectPart(null);
   if(q('#tour'))q('#tour').onclick=()=>{const k=Object.keys(PARTS);selectPart(k[(k.indexOf(sel)+1)%k.length]);};
   if(q('#cut'))q('#cut').onclick=()=>{cutOn=!cutOn;clipMats.forEach(m=>{m.clippingPlanes=cutOn?clips:[];m.needsUpdate=true;});render();};
-  if(q('#gas'))q('#gas').onclick=()=>{S.gas=!S.gas;if(!S.gas&&S.pilot){S.pilot=false;startPurge();S.msg=PILOT_OUT;}render();};
+  if(q('#gas'))q('#gas').onclick=()=>{S.gas=!S.gas;if(!S.gas&&S.pilot){S.pilot=false;startPurge();S.msg=valveOff()?PILOT_OUT:'Pilot out — gas to the pilot was shut off. '+purgeWaitMsg();}render();};
   qa('[data-k]').forEach(b=>b.onclick=()=>{const k=b.dataset.k,nk=(k in DIAL)?'ON':k; // VACATION/LOW/HOT = internal 'ON' + setpoint
     if(nk==='OFF'&&S.pilot){startPurge();S.pilot=false;S.msg=PILOT_OUT;} // pilot out → full 5 min
+    else if(nk!=='OFF'&&S.purge>0){if(S.knob==='OFF')S.restarted=true;S.purge=PURGE;S.msg=purgeWaitMsg();} // knob left OFF during the wait → restart from 5:00 (same rule as purgeTick); message shows in #lmsg next to the dial
     else if(nk==='ON'&&!S.pilot)S.msg='Dial is at a temperature setting ('+DIALN[k]+') but the pilot is out — no gas will flow to the burner.';else S.msg='';
     if(k in DIAL)S.set=DIAL[k];
-    if(nk!=='OFF'&&S.purge>0)S.purge=PURGE; // knob left OFF during the wait → restart from 5:00 (same rule as purgeTick)
-    S.knob=nk;render();});
+    S.knob=nk;render();revealMsg();});
   const L=q('#light');
   if(L){const down=e=>{e.preventDefault();if(S.holding)return;
-      if(S.purge>0){setMsg(valveOff()?'Not yet — the full 5 minutes are not up.':'The knob left OFF, so the 5-minute wait restarted from 5:00. Turn the gas valve knob back to OFF — the 5 minutes only count with the valve OFF.');return;}
-      if(!S.gas){setMsg('Open the appliance gas shut-off first.');return;}
-      if(S.knob!=='PILOT'){setMsg('Turn the knob to PILOT first, then depress it.');return;}
+      if(S.purge>0){setMsg(valveOff()?'Not yet — the full 5 minutes are not up.':purgeWaitMsg());revealMsg();return;}
+      if(!S.gas){setMsg('Open the appliance gas shut-off first.');revealMsg();return;}
+      if(S.knob!=='PILOT'){setMsg('Turn the knob to PILOT first, then depress it.');revealMsg();return;}
       holdKey=e.pointerId==null;if(!holdKey){holdPid=e.pointerId;try{L.setPointerCapture(e.pointerId);}catch(_){}}
       S.holding=true;setMsg('Holding knob down… keep holding until thermocouple is hot.');};
     L.addEventListener('pointerdown',down);L.addEventListener('lostpointercapture',release);L.oncontextmenu=e=>e.preventDefault();
@@ -640,8 +646,7 @@ function loop(now){
   flames.children.forEach((f,i)=>{f.scale.y=.8+.35*Math.sin(clock*18+i*1.7);f.material.color.setHex(i%2?0x4aa8ff:0x6fc0ff);});
   pilotFlame.visible=S.pilot;pilotFlame.scale.y=.9+.2*Math.sin(clock*20);
   ledM.color.setHex(S.burner?0x22ff66:(S.pilot?0x1a8a3a:0x331111));
-  knob.rotation.z={OFF:0,PILOT:Math.PI/2,ON:Math.PI+(S.set-100)/60*Math.PI/2}[S.knob];knob.position.z=S.holding?.24:.27;
-  dial.rotation.z=(S.set-100)/60*Math.PI*1.4;
+  knob.rotation.y={OFF:0,PILOT:Math.PI/2,ON:Math.PI+(S.set-100)/60*Math.PI/2}[S.knob];knob.position.z=S.holding?.24:.27; // Euler XYZ: local Y spin first, then X=PI/2 → turns about its own axis
   gasShut.rotation.y=S.gas?0:Math.PI/2;coldHandle.rotation.y=S.inlet?0:Math.PI/2;
   dipFull.visible=!S.f.dip;dipBroken.visible=!!S.f.dip;
   sediment.visible=!!S.f.sed;
