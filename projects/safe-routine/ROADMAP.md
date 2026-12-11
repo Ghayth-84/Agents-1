@@ -584,7 +584,7 @@ show in the office so the management will know."
       can delay saving again — try once without it; (2) add a test where one save removes 2-3 records (count must
       stay right in both tabs); (3) the "lost notes" count can be 1 too high if a save fails (over-count only);
       (4) "Server responded with 503" counts as a refusal (known); (5) the count across two tabs is best effort.
-    - SERVER RULE (before the real server): access-log records are create-only, written with the server time, never
+    - SERVER RULE (before the real server; text approved by the owner, Dec 2026): access-log records are create-only, written with the server time, never
       changed or deleted by anyone in the app; reads by owner (and manager if shown). One exception, needed so a phone
       can check whether an earlier try already arrived: a non-owner may read ONE record by its id only if their own user
       id is exactly the WRITER place of the id (every log line id has the writer's id in a fixed place, e.g.
