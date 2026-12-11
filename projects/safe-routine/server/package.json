@@ -1,0 +1,19 @@
+{
+  "name": "saferoutine-server",
+  "private": true,
+  "description": "SafeRoutine Firestore security rules and their tests, run on the local Firebase emulator (project demo-saferoutine, no Firebase account).",
+  "scripts": {
+    "build-rules": "node build-rules.js",
+    "check-rules": "node build-rules.js --check",
+    "pretest": "node build-rules.js --check",
+    "test": "firebase emulators:exec --only firestore --project demo-saferoutine \"node --test 'tests/**/*.test.js'\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "6.0.0",
+    "firebase": "13.5.0",
+    "firebase-tools": "15.39.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

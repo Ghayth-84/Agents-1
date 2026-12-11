@@ -1,0 +1,13 @@
+// BUILT FILE - do not edit. Made by build-rules.js from rules/*.rules.
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default: refuse everything. Later parts add narrow "allow" rules for their own paths.
+    // A request is allowed if ANY matching rule allows it, so this never blocks them.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
