@@ -16,13 +16,13 @@ You are an independent tester. You did not write or fix this code. Your job is t
 2. Use the pre-installed Playwright Chromium: `require('playwright')`, `chromium.launch()`. Do not run `playwright install`.
 3. If external CDN scripts are blocked by the network, download the exact same versions with `npm pack <pkg>@<version>` into the scratchpad and serve them with `page.route(...)`. Say in the report that local copies were used.
 4. Test at least:
-   - Phone viewport (e.g. `devices['iPhone 13']` or 390×844 with `hasTouch:true`) and one desktop viewport (1280×800).
+   - Phone viewport: ALWAYS a real device profile with its high pixel ratio (`devices['iPhone 13']`, ratio 3) — a 390×844 viewport at ratio 1 hides canvas-sizing bugs. Also check landscape (`devices['iPhone 13 landscape']`) and one desktop viewport (1280×800).
    - Page load: collect ALL `console` errors/warnings and `pageerror` events.
    - Every main button, tab, slider and input: does it respond, does the UI stay usable afterwards?
    - Touch interactions (tap, press-and-hold) where the page uses them.
    - Layout: anything cut off, overlapping, or causing horizontal scroll on the phone size.
    - The specific behaviours named in the prompt (step by step, with timings where relevant).
-5. Take screenshots of important states at deviceScaleFactor 1 into the scratchpad and look at them (Read the image) before judging the layout.
+5. Take screenshots of important states into the scratchpad and look at them (Read the image) before judging the layout. Check that the canvas CSS size equals the viewport (canvas.clientWidth === innerWidth).
 
 ## Output format
 ### Tested
