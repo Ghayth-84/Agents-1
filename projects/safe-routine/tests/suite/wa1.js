@@ -17,7 +17,9 @@
 // Round 5: A10 a refused "dropped" record is never dropped; A26 split (each temporary pattern alone); A29 unrelated numbers /
 // plain "unavailable" / code "unknown" are dropped after 5; A30 "dropped" records never dropped (any kind, 30 s spacing);
 // A31 the cap never takes the line being sent; A32 live merge skips preview lines.
-// M1-M34: mutation proofs — the built page is changed by string replacement and the matching check must FAIL.
+// Round 6: A26 + common real temporary texts and code "unknown" with "HTTP 503"; A29 + exit code 500 / zip code 512; A33 the 50
+// cap counts lost "dropped" records (lostNotes, lowered on acceptance) + the owner warning; A34 code "unknown" offline -> never counted.
+// M1-M43: mutation proofs — the built page is changed by string replacement and the matching check must FAIL.
 // Phone (390x844) + desktop (1280x800).
 const fs = require('fs');
 const { chromium } = require('playwright');
@@ -219,7 +221,7 @@ const flush = (p, n) => safe(p, async n => { for (let i = 0; i < (n || 1); i++) 
 // The same, but each pass as if 30 s had passed since the last refusal (the next-try time of every line is cleared first).
 const flushLate = (p, n) => safe(p, async n => { for (let i = 0; i < (n || 1); i++) { while (AX_RUN) await new Promise(r => setTimeout(r, 30)); axQ().forEach(e => { e.nt = 0; }); await axFlush(true); } }, n || 1);
 // Empties the queue in memory (and its stored copy): a check starts from a known queue.
-const clearQ = p => safe(p, async () => { while (AX_RUN) await new Promise(r => setTimeout(r, 30)); axQ().forEach(e => AX_GONE.add(e.id)); axQ().splice(0); axQSave(); });
+const clearQ = p => safe(p, async () => { while (AX_RUN) await new Promise(r => setTimeout(r, 30)); axQ().forEach(e => AX_GONE.add(e.id)); axQ().splice(0); axQSave(); AX_LOST = {}; axLostSave(); });
 // db.doc stub: get() of these access-log ids is refused for good (permission-denied); everything else is normal.
 const refuse = (p, test) => safe(p, src => { window.__origDoc = window.__origDoc || db.doc.bind(db); const t = new Function('id', 'return ' + src);
   db.doc = path => { const r = window.__origDoc(path); const m = /^accesslog\/(.+)$/.exec(String(path)); if (m && t(m[1])) { r.get = async () => { const e = new Error('Missing or insufficient permissions.'); e.code = 'permission-denied'; throw e; }; } return r; }; }, test);
@@ -495,7 +497,7 @@ async function chkA22(p, vn) {
     axQAdd('ax_20990101_u_owner_customer_dcnew', rec(999));
     const drops = axQ().filter(e => e.rec.kind === 'dropped');
     const out = { lines: axQ().filter(e => e.rec.kind !== 'dropped').length, drops: drops.length, old0: drops.some(e => e.id === 'ax_drop_u_owner_old0'), full: drops.filter(e => e.rec.why === 'full').map(e => e.rec.lineId) };
-    axQ().forEach(e => AX_GONE.add(e.id)); axQ().splice(0); axQSave(); AX_RUN = false; return out; });
+    axQ().forEach(e => AX_GONE.add(e.id)); axQ().splice(0); axQSave(); AX_LOST = {}; axLostSave(); AX_RUN = false; return out; });
   const ok = r.n === 301 && r.lines === 300 && r.gone0 && r.has1 && r.hasNew && r.drops.length === 1 && r.drops[0].why === 'full' && r.drops[0].lineId === 'ax_20990101_u_owner_customer_cap0' && r.drops[0].cust === null
     && back.hasNew && back.gone0 && back.lines === 300
     && dc.lines === 300 && dc.drops === 50 && !dc.old0 && dc.full.length === 1 && dc.full[0] === 'ax_20990101_u_owner_customer_dc0';
@@ -559,25 +561,33 @@ const queueLines = (p, tag, n) => safe(p, ([tag, n]) => { AX_RUN = true; const i
 // (code "unauthenticated") and each temporary server answer named only in the message, each pattern on its own line.
 const A26_TEMP = [['The sign-in has expired.', 'unauthenticated'], ['HTTP 503', null], ['HTTP/1.1 500 (test)', null], ['Request failed, status: 502', null],
   ['code=429', null], ['Service Unavailable', null], ['Too Many Requests', null], ['UNAVAILABLE', null], ['RESOURCE_EXHAUSTED: quota (test)', null],
-  ['DEADLINE_EXCEEDED', null], ['resource-exhausted', null], ['deadline-exceeded', null]];
+  ['DEADLINE_EXCEEDED', null], ['resource-exhausted', null], ['deadline-exceeded', null],
+  // Round 6 (review W1): common real server texts.
+  ['502 Bad Gateway', null], ['500 Internal Server Error', null], ['HTTP Error 503: Service Temporarily Unavailable', null], ['Service Temporarily Unavailable', null],
+  ['The service is currently unavailable.', null], ['Deadline exceeded', null], ['resource exhausted', null], ['Quota exceeded.', null], ['HTTP error 503', null],
+  ['statusCode: 503', null], ['{"status":503}', null], ['{"error":{"code":503}}', null], ['HTTP/2 502', null], ['Request failed with status code 503', null],
+  ['14 UNAVAILABLE: x', null],
+  // Round 6 (review W2): the code "unknown" with a temporary message is temporary too.
+  ['HTTP 503', 'unknown']];
 async function chkA26(p, vn) {
   await as(p, 'u_acct'); await clearQ(p);
   const ids = await queueLines(p, 'tmp', A26_TEMP.length);
   await failMap(p, Object.fromEntries(ids.map((id, i) => [id, A26_TEMP[i]])));
-  await flushLate(p, 40); // at most 3 lines with no answer per pass: 40 passes give every line 8 tries or more
+  await flushLate(p, 100); // at most 3 lines with no answer per pass: 100 passes give each of the 29 lines 8 tries or more
   const res = await safe(p, ids => ids.map(id => { const e = axQ().find(x => x.id === id); return { inQ: !!e, t: e ? (e.t || 0) : null, tries: window.__tries[id] || 0 }; }), ids);
   const drops = await safe(p, () => axQ().filter(x => x.id.startsWith('ax_drop_')).length);
-  await unrefuse(p); await flushLate(p, 5);
+  await unrefuse(p); await flushLate(p, 12);
   const on = (await ax(p)).map(r => r.id), onDrops = on.filter(id => id.startsWith('ax_drop_u_acct_'));
   const per = A26_TEMP.map((m, i) => ({ msg: m[0], ok: !!res[i] && res[i].inQ && res[i].t === 0 && res[i].tries >= 8 && on.includes(ids[i]) }));
   const ok = ids.length === A26_TEMP.length && per.every(x => x.ok) && drops === 0 && onDrops.length === 0;
-  check(`${vn} A26 an expired sign-in and each temporary answer alone (HTTP 503, HTTP/1.1 500, status: 502, code=429, Service Unavailable, Too Many Requests, UNAVAILABLE, RESOURCE_EXHAUSTED, DEADLINE_EXCEEDED, resource-exhausted, deadline-exceeded): 8+ tries each, never counted, never dropped, no "dropped" record; sent once the server accepts`, ok, { bad: per.filter(x => !x.ok).map(x => x.msg), res, drops, onDrops });
+  check(`${vn} A26 an expired sign-in and each temporary answer alone (${A26_TEMP.slice(1).map(m => m[0] + (m[1] ? ' [code ' + m[1] + ']' : '')).join(' | ')}): 8+ tries each, never counted, never dropped, no "dropped" record; sent once the server accepts`, ok, { bad: per.filter(x => !x.ok).map(x => x.msg), res, drops, onDrops });
   return ok;
 }
 // A29 (round 5): refusals with NO recognizable reason are dropped after 5 tries with a "dropped" record, also when the message
 // holds an unrelated number or the plain word "unavailable", and the database code "unknown".
 const A29_OTHER = [['Rule failed at line 512', null], ['field n must be <= 500', null], ['Write denied (request 9f2-503-a1)', null],
-  ['Not allowed: the access log is unavailable to technicians', null], ['Record too large: 1,048,576 bytes max', null], ['An unknown error occurred (test)', 'unknown']];
+  ['Not allowed: the access log is unavailable to technicians', null], ['Record too large: 1,048,576 bytes max', null], ['An unknown error occurred (test)', 'unknown'],
+  ['<= 500', null], ['Process ended with exit code 500', null], ['zip code 512 invalid', null]];
 async function chkA29(p, vn) {
   await as(p, 'u_acct'); await clearQ(p);
   const ids = await queueLines(p, 'oth', A29_OTHER.length);
@@ -588,7 +598,7 @@ async function chkA29(p, vn) {
   await unrefuse(p);
   const per = A29_OTHER.map((m, i) => ({ msg: m[0], ok: !!res[i] && !res[i].inQ && res[i].tries === 5 && res[i].rec }));
   const ok = ids.length === A29_OTHER.length && per.every(x => x.ok);
-  check(`${vn} A29 no recognizable reason (line 512, <= 500, an id with 503, "unavailable to technicians", 1,048,576 bytes, code "unknown"): each dropped after 5 tries with a "dropped" record`, ok, { bad: per.filter(x => !x.ok).map(x => x.msg), res });
+  check(`${vn} A29 no recognizable reason (line 512, <= 500, an id with 503, "unavailable to technicians", 1,048,576 bytes, code "unknown" online, exit code 500, zip code 512): each dropped after 5 tries with a "dropped" record`, ok, { bad: per.filter(x => !x.ok).map(x => x.msg), res });
   return ok;
 }
 // A30 (owner decision, round 5): a "dropped" record is never dropped, whatever the failure kind: refused for good
@@ -646,6 +656,94 @@ async function chkA32(p, vn) {
     return out; });
   const ok = !!r && r.pv === false && r.lv === true;
   check(`${vn} A32 live mode: another tab's preview line (storage event) is not merged; its live line is`, ok, r);
+  return ok;
+}
+// A33 (owner decision, round 6: "counter + warning"): a "dropped" record the 50 cap removes is counted (AX_LOST, stored in
+// sr_accq_lost); the newest waiting "dropped" record never tried carries the count (lostNotes); when a carrier is accepted the
+// count goes DOWN by what it carried (not to 0); the owner (only) sees a warning once per page load and on the Access log
+// screen; a "dropped" record refused for 10+ minutes also warns.
+const A33_WARN = 'Some access-log notes could not reach the server from this phone';
+async function chkA33(p, vn) {
+  await as(p, 'u_owner'); await clearQ(p);
+  const cap = await safe(p, () => {
+    AX_RUN = true; const t = Date.now() - 7200000;
+    const drec = i => ({ at: new Date(t + i * 1000).toISOString(), day: '2099-01-09', byId: 'u_owner', by: null, role: null, kind: 'dropped', view: null, customerId: null, jobId: null, projectId: null, teamId: null, what: 'customer', n: null, lineId: 'ax_y' + i, lineAt: null, lineDay: null, why: 'refused', v: 1 });
+    const q = axQ(), id = i => `ax_drop_u_owner_lost${i}`;
+    for (let i = 0; i < AX_DROP_MAX; i++) q.push({ id: id(i), rec: drec(i), m: mode, c: t + i * 1000, tr: 1 });
+    q.forEach(axStampSeen);
+    const lostOf = () => ({ mem: axLostN(AX_LOST, mode), stored: axLostN(axLostStored(), mode) });
+    const notes = () => Object.fromEntries(axQ().filter(e => e.rec.lostNotes).map(e => [e.id, e.rec.lostNotes]));
+    // One more (never tried): the first-made record goes, the count is 1 and rides on the new one.
+    q.push({ id: id(50), rec: drec(50), m: mode, c: axStamp() }); axCap(q); axQSave();
+    const a = { lost: lostOf(), notes: notes(), gone0: !axQ().some(e => e.id === id(0)), n: axQ().length };
+    // Another one: count 2, only the newest untried record carries it.
+    q.push({ id: id(51), rec: drec(51), m: mode, c: axStamp() }); axCap(q); axQSave();
+    const b = { lost: lostOf(), notes: notes() };
+    // lost51 was tried with 2 (may have arrived with it); one more is lost: the count 3 goes on the new record, lost51 keeps 2.
+    axQ().find(e => e.id === id(51)).tr = 1;
+    q.push({ id: id(52), rec: drec(52), m: mode, c: axStamp() }); axCap(q); axQSave();
+    const c = { lost: lostOf(), notes: notes() };
+    AX_RUN = false; return { a, b, c };
+  });
+  // The server accepts only lost51 (carried 2): the count goes from 3 to 1 (not 0). Refused "dropped" records get r0.
+  await refuse(p, `id !== 'ax_drop_u_owner_lost51'`);
+  await flush(p, 1);
+  const d = await safe(p, () => ({ lost: axLostN(AX_LOST, mode), stored: axLostN(axLostStored(), mode), r0: axQ().filter(e => Number.isFinite(e.r0)).length, n: axQ().length }));
+  // Then lost52 (carried 3): 1 - 3 -> 0 (never below 0).
+  await refuse(p, `id !== 'ax_drop_u_owner_lost52'`);
+  await flushLate(p, 1);
+  const e = await safe(p, () => ({ lost: axLostN(AX_LOST, mode), storedKey: mode in axLostStored() }));
+  await unrefuse(p); await clearQ(p);
+  // The warning: a technician never sees it; the owner sees it once per page load (an info notice), and on the Access log screen.
+  await safe(p, () => { document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); AX_OWNER_WARNED = false; axLostAdd(mode, 2);
+    window.__axW = 0; window.__moW = new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.textContent && n.textContent.includes('could not reach the server from this phone')) window.__axW++; })));
+    window.__moW.observe(document.getElementById('toasts'), { childList: true }); });
+  await as(p, 'u_tech1'); await W(p, 300);
+  const tech = await safe(p, () => window.__axW);
+  await as(p, 'u_owner'); await W(p, 300);
+  const own = await safe(p, () => ({ n: window.__axW, text: [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).find(t => t.includes('could not reach')) || null }));
+  await safe(p, () => { for (let i = 0; i < 3; i++) render(); }); await safe(p, () => axFlush(true)); await W(p, 300);
+  const again = await safe(p, () => window.__axW);
+  await safe(p, () => { S.ui.axF = null; go('access'); }); await W(p, 500);
+  const screen = await safe(p, () => document.querySelector('#main #axLost')?.textContent || '');
+  // Stuck: a "dropped" record refused 1 minute ago -> no warning; refused 11 minutes ago -> the warning (count 0).
+  await safe(p, () => { AX_LOST = {}; axLostSave(); AX_OWNER_WARNED = false; window.__axW = 0; document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); go('dashboard'); });
+  const stuck = await safe(p, async () => {
+    AX_RUN = true; const out = {};
+    axQ().push({ id: 'ax_drop_u_owner_stuck0', rec: { at: new Date().toISOString(), day: '2099-01-09', byId: 'u_owner', by: null, role: null, kind: 'dropped', view: null, customerId: null, jobId: null, projectId: null, teamId: null, what: 'customer', n: null, lineId: 'ax_z0', lineAt: null, lineDay: null, why: 'refused', v: 1 }, m: mode, c: axStamp(), tr: 1, r0: Date.now() - 60000, nt: Date.now() + 30000 });
+    render(); await new Promise(r => setTimeout(r, 200)); out.early = window.__axW;
+    axQ().find(e => e.id === 'ax_drop_u_owner_stuck0').r0 = Date.now() - 11 * 60000;
+    render(); await new Promise(r => setTimeout(r, 200)); out.late = window.__axW;
+    out.text = [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).find(t => t.includes('could not reach')) || null;
+    AX_RUN = false; return out; });
+  await safe(p, () => { window.__moW.disconnect(); document.querySelectorAll('#toasts .toast').forEach(t => t.remove()); AX_OWNER_WARNED = true; });
+  await clearQ(p);
+  const r = { cap, d, e, tech, own, again, screen, stuck };
+  const ok = !!cap && cap.a.lost.mem === 1 && cap.a.lost.stored === 1 && cap.a.gone0 && cap.a.n === 50 && JSON.stringify(cap.a.notes) === JSON.stringify({ ax_drop_u_owner_lost50: 1 })
+    && cap.b.lost.mem === 2 && JSON.stringify(cap.b.notes) === JSON.stringify({ ax_drop_u_owner_lost51: 2 })
+    && cap.c.lost.mem === 3 && cap.c.notes.ax_drop_u_owner_lost51 === 2 && cap.c.notes.ax_drop_u_owner_lost52 === 3 && Object.keys(cap.c.notes).length === 2
+    && d.lost === 1 && d.stored === 1 && d.r0 >= 40 && e.lost === 0 && e.storedKey === false
+    && tech === 0 && own.n === 1 && !!own.text && own.text.includes('(2 lost)') && again === 1 && screen.includes(A33_WARN) && screen.includes('(2 lost)')
+    && stuck.early === 0 && stuck.late === 1 && !!stuck.text && stuck.text.includes('(1 refused for more than 10 minutes)');
+  check(`${vn} A33 the 50 cap: a "dropped" record it removes is counted (memory + sr_accq_lost) and the count rides on the newest untried record (lostNotes); accepted carriers lower the count by what they carried (3 -> 1 -> 0, not reset); the owner warning: not for a technician, once per page load for the owner, on the Access log screen, and for a record refused 10+ minutes`, ok, r);
+  return ok;
+}
+// A34 (round 6, review W2): the code "unknown" while the phone is offline is not a refusal: never counted or dropped.
+async function chkA34(p, vn) {
+  await as(p, 'u_acct'); await clearQ(p);
+  const ids = await queueLines(p, 'unk', 1);
+  await safe(p, id => { window.__origDoc = window.__origDoc || db.doc.bind(db); window.__tries = {}; window.__off = false;
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => !window.__off });
+    db.doc = path => { const r = window.__origDoc(path); if (String(path) === 'accesslog/' + id) r.get = async () => { window.__tries[id] = (window.__tries[id] || 0) + 1; window.__off = true; const e = new Error('An unknown error occurred (test)'); e.code = 'unknown'; throw e; }; return r; }; }, ids[0]);
+  const runs = [];
+  for (let i = 0; i < 7; i++) { await safe(p, () => { window.__off = false; }); await flushLate(p, 1); runs.push(await safe(p, id => { const e = axQ().find(x => x.id === id); return e ? (e.t || 0) : 'gone'; }, ids[0])); }
+  const tries = await safe(p, id => window.__tries[id] || 0, ids[0]);
+  await safe(p, () => { window.__off = false; delete navigator.onLine; });
+  await unrefuse(p); await flushLate(p, 1);
+  const on = (await ax(p)).map(r => r.id);
+  await clearQ(p);
+  const ok = tries === 7 && runs.every(t => t === 0) && on.includes(ids[0]) && !on.includes('ax_drop_u_acct_' + ids[0].slice(3));
+  check(`${vn} A34 code "unknown" while the phone is offline: 7 tries, never counted, never dropped, no "dropped" record; sent once back`, ok, { tries, runs });
   return ok;
 }
 // A27 (round 3 S5): a next-try time more than 60 s ahead (the phone clock was moved back) counts as due; one 20 s ahead waits.
@@ -746,16 +844,25 @@ const MUTS = [
   ['M14 the too-many-toasts trimming may drop the notice -> A12 fails', 'const ok = rest.filter(x=>!isInfoToast(x) && !hasToastAction(x)), plain', 'const ok = rest.filter(x=>!hasToastAction(x)), plain', chkA12],
   ['M15 export ids without the writer id (uid("ax")) -> A20 fails', '`ax_exp_${u.id}_${axRnd8()}`', 'uid("ax")', chkA20x],
   ['M19 an expired sign-in ("auth") counted like an unknown refusal -> A26 fails', 'if (k==="network" || k==="auth") return "net";', 'if (k==="network") return "net";', chkA26],
-  ['M20 a temporary server answer in the message not recognized -> A26 fails', 'return AX_TEMP_RX.test(m) || AX_TEMP_CODE_RX.test(m) ? "net" : "other";', 'return "other";', chkA26],
+  ['M20 a temporary server answer in the message not recognized -> A26 fails', 'return temp ? "net" : "other";', 'return "other";', chkA26],
   ['M24 a refused "dropped" record is counted and dropped like a line (round-4 behaviour) -> A30 fails', 'if (!(e.rec && e.rec.kind==="dropped")){', 'if (true){', chkA30],
   ['M25 the same, checked by A10 (refused "dropped" record never dropped) -> A10 fails', 'if (!(e.rec && e.rec.kind==="dropped")){', 'if (true){', chkA10],
-  ['M26 the round-4 broad message pattern (any 5xx number, any "unavailable") -> A29 fails', String.raw`/\b(?:HTTP\/?[\d.]*|status|code)[ :=]*(?:5\d\d|429)\b|too many requests|service unavailable|`, String.raw`/\b(?:5\d\d|429)\b|unavailable|too many requests|service unavailable|`, chkA29],
-  ['M27 no HTTP-number pattern -> A26 fails (HTTP 503, HTTP/1.1 500, status: 502, code=429)', String.raw`/\b(?:HTTP\/?[\d.]*|status|code)[ :=]*(?:5\d\d|429)\b|too many requests|`, '/too many requests|', chkA26],
-  ['M28 no "too many requests" -> A26 fails', '|too many requests|service unavailable|', '|service unavailable|', chkA26],
-  ['M29 no "service unavailable" -> A26 fails', '|too many requests|service unavailable|', '|too many requests|', chkA26],
-  ['M30 no capital code words (UNAVAILABLE, RESOURCE_EXHAUSTED, DEADLINE_EXCEEDED) -> A26 fails', 'return AX_TEMP_RX.test(m) || AX_TEMP_CODE_RX.test(m) ? "net" : "other";', 'return AX_TEMP_RX.test(m) ? "net" : "other";', chkA26],
-  ['M31 no resource-exhausted / deadline-exceeded words -> A26 fails', String.raw`|service unavailable|\bresource-exhausted\b|\bdeadline-exceeded\b/i;`, '|service unavailable/i;', chkA26],
-  ['M32 the code "unknown" treated as temporary (writeFailKind as is) -> A29 fails', 'if (fsCode(e)==="unknown") return "other";', '', chkA29],
+  ['M26 the round-4 broad message pattern (any 5xx number, any "unavailable") -> A29 fails', String.raw`/\b(?:HTTP(?:\/[\d.]+)?(?: error)?|status(?: ?code)?)["' :=]*(?:5\d\d|429)\b|\bcode["']?\s*[:=]\s*["']?(?:5\d\d|429)\b|`, String.raw`/\b(?:5\d\d|429)\b|unavailable|`, chkA29],
+  ['M27 no HTTP-number / code-field pattern -> A26 fails (HTTP 503, HTTP/1.1 500, status: 502, code=429, HTTP error 503, statusCode: 503, {"status":503}, {"code":503} ...)', String.raw`/\b(?:HTTP(?:\/[\d.]+)?(?: error)?|status(?: ?code)?)["' :=]*(?:5\d\d|429)\b|\bcode["']?\s*[:=]\s*["']?(?:5\d\d|429)\b|too many requests|`, '/too many requests|', chkA26],
+  ['M28 no "too many requests" -> A26 fails', '|too many requests|service (?:temporarily )?unavailable|', '|service (?:temporarily )?unavailable|', chkA26],
+  ['M29 no "service (temporarily) unavailable" -> A26 fails', '|too many requests|service (?:temporarily )?unavailable|', '|too many requests|', chkA26],
+  ['M30 no capital code words (UNAVAILABLE, RESOURCE_EXHAUSTED, DEADLINE_EXCEEDED) -> A26 fails', 'temp = AX_TEMP_RX.test(m) || AX_TEMP_CODE_RX.test(m);', 'temp = AX_TEMP_RX.test(m);', chkA26],
+  ['M31 resource / deadline words only with "-" (round 5) -> A26 fails (resource exhausted, Deadline exceeded)', String.raw`|\bresource[-_ ]exhausted\b|\bdeadline[-_ ]exceeded\b/i;`, String.raw`|\bresource-exhausted\b|\bdeadline-exceeded\b/i;`, chkA26],
+  ['M35 no new temporary phrases (bad gateway, internal server error, currently unavailable, quota exceeded ...) -> A26 fails', '|currently unavailable|bad gateway|internal server error|gateway time-?out|quota exceeded|', '|', chkA26],
+  ['M36 "code" before any number counts (round-5 pattern, review W3) -> A29 fails (exit code 500, zip code 512)', String.raw`|\bcode["']?\s*[:=]\s*["']?(?:5\d\d|429)\b|`, String.raw`|\bcode[ :=]*(?:5\d\d|429)\b|`, chkA29],
+  ['M32 the code "unknown" treated as temporary (writeFailKind as is) -> A29 fails', 'if (fsCode(e)==="unknown" && !isOffline() && !e?.srTimeout && !e?.srUnsure && !temp && !NET_RX.test(m)) return "other";', '', chkA29],
+  ['M37 code "unknown" is "other" even when offline (round 5) -> A34 fails', 'if (fsCode(e)==="unknown" && !isOffline() && ', 'if (fsCode(e)==="unknown" && ', chkA34],
+  ['M38 code "unknown" is "other" even with a temporary message (round 5) -> A26 fails', ' && !temp && !NET_RX.test(m)) return "other";', ') return "other";', chkA26],
+  ['M39 a "dropped" record lost at the cap is not counted -> A33 fails', 'else axLostAdd(x.m, 1);', 'else {}', chkA33],
+  ['M40 the owner warning is not shown -> A33 fails', '  AX_OWNER_WARNED = true;\n  toast(t, "info", 15000);', '  AX_OWNER_WARNED = true;', chkA33],
+  ['M41 an accepted carrier resets the count to 0 (not lowered by what it carried) -> A33 fails', 'axLostAdd(e.m, -n);', 'axLostAdd(e.m, -Infinity);', chkA33],
+  ['M42 the warning also shown to technicians -> A33 fails', 'if (AX_OWNER_WARNED || S.role!=="owner" || !me()) return;', 'if (AX_OWNER_WARNED || !me()) return;', chkA33],
+  ['M43 a refused "dropped" record never marked (no 10-minute warning) -> A33 fails', 'if (e.rec && e.rec.kind==="dropped" && !Number.isFinite(e.r0)) e.r0 = Date.now();', '', chkA33],
   ['M33 the cap may drop the line being sent (no AX_SENDING filter) -> A31 fails', 'const list = all.filter(e=>e.id!==AX_SENDING).length ? all.filter(e=>e.id!==AX_SENDING) : all;', 'const list = all;', chkA31],
   ['M34 live mode merges another tab\'s preview lines -> A32 fails', ' && !(mode==="live" && e.m!==mode)', '', chkA32],
   ['M21 a next-try time far ahead is not treated as due -> A27 fails', ' || x.nt > t0+2*AX_RETRY_MS;', ';', chkA27],
@@ -906,6 +1013,8 @@ const MUTS = [
     await chkA30(p, vn);
     await chkA31(p, vn);
     await chkA32(p, vn);
+    await chkA33(p, vn);
+    await chkA34(p, vn);
     await chkW9(p, vn);
     await chkA10(p, vn);
     await chkA11(p, vn, ctx);

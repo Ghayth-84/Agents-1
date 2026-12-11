@@ -574,6 +574,8 @@ show in the office so the management will know."
       The Expenses CSV export is logged too (every CSV export).
       A line refused with no known reason is treated the same (tried every 30 s, dropped after 5 tries with the record).
       The small 'line dropped' record itself is never dropped; it keeps being sent every 30 s until it arrives (owner).
+      When more than 50 'line dropped' notes wait, the oldest is replaced by a count that is sent with the next note, and the
+      owner sees a warning (owner).
     - SERVER RULE (before the real server): access-log records are create-only, written with the server time, never
       changed or deleted by anyone in the app; reads by owner (and manager if shown). One exception, needed so a phone
       can check whether an earlier try already arrived: a non-owner may read ONE record by its id only if their own user
@@ -581,8 +583,8 @@ show in the office so the management will know."
       ax_<day>_<writer id>_<kind>_<target>; "the id contains it" is not enough) and the record does not exist yet or is
       their own (resource == null || resource.data.byId == request.auth.uid). The server reads the id by this fixed
       format. The writer place must be the sign-in user id (auth.uid, which has no "_"); today's user ids (u_owner in the
-      example data, user_xxxxxxxx from the live first-start setup) contain "_" and must be replaced at real login, and
-      live records that hold them (byId, technicianId, ...) must be moved too. For export ids (ax_exp_<writer id>_<random>) the
+      example data, user_xxxxxxxx made by the live app (first-start setup and every person added on the Team screen))
+      contain "_" and must be replaced at real login, and live records that hold them (byId, technicianId, ...) must be moved too. For export ids (ax_exp_<writer id>_<random>) the
       server also checks that <random> is exactly 8 letters or digits ([a-z0-9]{8}). Everything else
       (lists, other people's lines) is for the owner (and the manager, when that role exists and the owner shows it), so
       nobody can test whether someone else opened a page. Logging from the phone is a

@@ -65,8 +65,8 @@ document.addEventListener("visibilitychange", ()=>{ if (!document.hidden) wmTick
    the WRITER segment of the id (ax_<day>_<uid>_<kind>_<target>, ax_exp_<uid>_<random>, ax_drop_<uid>_<line>; not just
    "the id contains it") AND (resource == null || resource.data.byId == request.auth.uid). The server parses the id by this
    fixed format. The writer place must be the sign-in user id (auth.uid, which has no "_"); today's user ids (u_owner in the
-   example data, user_xxxxxxxx from the live first-start setup) contain "_" and must be replaced at real login, and live
-   records that hold them (byId, technicianId, ...) must be moved too. For ax_exp_<uid>_<random> the server must also check that
+   example data, user_xxxxxxxx made by the live app (first-start setup and every person added on the Team screen)) contain
+   "_" and must be replaced at real login, and live records that hold them (byId, technicianId, ...) must be moved too. For ax_exp_<uid>_<random> the server must also check that
    <random> is exactly [a-z0-9]{8} (axRnd8). Every id this phone makes has that form (axLog, axDrop), so a worker can never
    test whether someone else opened a page.
    Real login (later): send only the signed-in person's own lines (rec.byId === the signed-in user) and keep the others on
@@ -104,12 +104,14 @@ function axQSave(){
 }
 /* Boot has loaded the data (02-data-layer.js boot). Live: the lines made in the example data (preview) are removed (review S8). */
 function axBootDone(){
-  AX_BOOTED = true; AX_Q = axQStored(); AX_Q.forEach(axStampSeen);
+  AX_BOOTED = true; AX_Q = axQStored(); AX_Q.forEach(axStampSeen); AX_LOST = axLostStored();
   if (mode==="live" && AX_Q.some(e=>e.m==="preview")){ AX_Q.forEach(e=>{ if (e.m==="preview") AX_GONE.add(e.id); }); AX_Q = AX_Q.filter(e=>e.m!=="preview"); axQSave(); }
+  if (mode==="live" && AX_LOST.preview){ delete AX_LOST.preview; axLostSave(); }
 }
 /* Another tab stored its queue: its new lines are merged in, from the event's own value (a fresh read could already hold
    this tab's newer copy without them — review round 3, W2). Stored again only when something was added. */
 window.addEventListener("storage", ev=>{
+  if (ev.key===AX_LOST_KEY && AX_BOOTED){ AX_LOST = axLostParse(ev.newValue); return; } /* the other tab's latest count */
   if (ev.key!==AX_Q_KEY || AX_Q===null || !AX_BOOTED) return;
   let a = [];
   try{ a = JSON.parse(ev.newValue||"[]"); }catch(e){ a = []; }
@@ -121,9 +123,31 @@ window.addEventListener("storage", ev=>{
 });
 /* The queue is full (owner decision, round 3): at most AX_Q_MAX log lines; past that the line made FIRST (creation time, not
    queue order: failed lines move to the end) goes, and a "dropped" record (why "full") takes note of it. At most AX_DROP_MAX
-   "dropped" records wait; past that the first-made one goes with no new record (no loops). Each step removes one line, so
-   this always ends. */
+   "dropped" records wait; past that the first-made one goes with no new record (no loops), but never without a trace
+   (owner decision, round 6: "counter + warning"): it is counted in AX_LOST (below). Each step removes one line, so this
+   always ends. */
 const AX_DROP_MAX = 50;
+/* AX_LOST = {mode: number of "dropped" records the cap removed on this phone and not yet reported to the server}. In memory
+   (the truth while the page is open) and stored, best effort, in localStorage "sr_accq_lost" (mode-separated like the queue;
+   another tab's newer count is taken on the "storage" event). The count rides on a waiting "dropped" record of that mode:
+   the newest one never tried yet and not being sent gets rec.lostNotes = the count (axLostAttach; the others never tried
+   lose theirs, so only one carries it; a record already tried keeps what it was sent with). When a record carrying
+   lostNotes is accepted, the count goes DOWN by the number it carried (more may have been lost meanwhile); never below 0. */
+const AX_LOST_KEY = "sr_accq_lost";
+let AX_LOST = {};
+const axLostN = (o, m)=> o && Number.isFinite(o[m]) && o[m] > 0 ? Math.floor(o[m]) : 0;
+function axLostParse(v){ try{ const o = JSON.parse(v||"{}"); return o && typeof o==="object" && !Array.isArray(o) ? o : {}; }catch(e){ return {}; } }
+const axLostStored = ()=> axLostParse(lsGet(AX_LOST_KEY));
+function axLostSave(){ try{ localStorage.setItem(AX_LOST_KEY, JSON.stringify(AX_LOST)); }catch(e){ /* kept in memory (the queue save already warns) */ } }
+function axLostAdd(m, d){ AX_LOST[m] = Math.max(0, axLostN(AX_LOST, m)+d); if (!AX_LOST[m]) delete AX_LOST[m]; axLostSave(); }
+function axLostAttach(q, m){
+  const n = axLostN(AX_LOST, m); if (!n) return;
+  const free = q.filter(e=> e.m===m && e.rec && e.rec.kind==="dropped" && !e.tr && e.id!==AX_SENDING);
+  if (!free.length) return; /* no free record now: the count waits for the next "dropped" record */
+  const x = free.reduce((a, b)=> axMade(b) >= axMade(a) ? b : a);
+  free.forEach(e=>{ if (e!==x) delete e.rec.lostNotes; });
+  x.rec.lostNotes = n;
+}
 const axMade = e=> Number.isFinite(e.c) ? e.c : (Date.parse(e.rec && e.rec.at) || 0);
 /* c = when the entry was made, never going back on this page (round 4): if the phone clock is moved back, a new line still
    counts as made after every line already in the queue, so the cap never takes the new line for the first-made one. */
@@ -135,12 +159,14 @@ function axCap(q){
   for (;;){
     const isDrop = e=> e.rec && e.rec.kind==="dropped", lines = q.filter(e=>!isDrop(e)), drops = q.filter(isDrop);
     const all = lines.length > AX_Q_MAX ? lines : drops.length > AX_DROP_MAX ? drops : null;
-    if (!all) return;
+    if (!all){ Object.keys(AX_LOST).forEach(m=>axLostAttach(q, m)); return; }
     const list = all.filter(e=>e.id!==AX_SENDING).length ? all.filter(e=>e.id!==AX_SENDING) : all;
     const x = list.reduce((a, b)=> axMade(b) < axMade(a) ? b : a);
     q.splice(q.indexOf(x), 1); AX_GONE.add(x.id);
     if (!AX_CAP_WARNED){ AX_CAP_WARNED = true; console.warn("access log queue full: the first-made lines are dropped (shown once)", x.id); }
     if (!isDrop(x)){ const d = axDropEntry(x, "full"); if (d && !q.some(e=>e.id===d.id)){ q.push(d); AX_DONE.add(d.id); } }
+    else axLostAdd(x.m, 1); /* a "dropped" record lost at the cap: counted (round 6) */
+    Object.keys(AX_LOST).forEach(m=>axLostAttach(q, m));
   }
 }
 /* true = the line is in the queue (in memory). c = the time it was made (for the cap). */
@@ -190,23 +216,27 @@ function axExport(what, n){ axLog("export", {what, n}, false); }
    - "hard" = refused for good (a real database code: permission-denied, invalid-argument …): counted, dropped after 5.
    - "net" = a KNOWN temporary reason: no answer / no signal / a copy from the cache / a temporary database code
      (writeFailKind "network"), an expired sign-in (writeFailKind "auth": works again after signing in), or a temporary
-     server answer named in the message (the ones 02-data-layer.js hardRefused calls temporary). The number must follow an
-     HTTP word ("HTTP 503", "HTTP/1.1 500", "status: 502", "code=429"); or the words "Too Many Requests" / "Service
-     Unavailable"; or a code word (UNAVAILABLE, RESOURCE_EXHAUSTED, DEADLINE_EXCEEDED in capitals, or resource-exhausted /
-     deadline-exceeded). Any other number (line 512, <= 500, an id with 503 in it) or a plain "unavailable" is NOT temporary
-     (round 5). Never counted, never dropped.
+     server answer named in the message (the ones 02-data-layer.js hardRefused calls temporary). A 5xx / 429 number must
+     follow an HTTP word ("HTTP 503", "HTTP/2 502", "HTTP Error 503", "status: 502", "statusCode: 503", "status code 503",
+     {"status":503}) or a code field ("code=429", "code: 500", {"code":503}); or a temporary phrase ("Too Many Requests",
+     "Service (Temporarily) Unavailable", "currently unavailable", "Bad Gateway", "Internal Server Error", "Gateway Timeout",
+     "Quota exceeded"); or a code word (UNAVAILABLE, RESOURCE_EXHAUSTED, DEADLINE_EXCEEDED in capitals, or resource
+     exhausted / deadline exceeded with "-", "_" or a space). Any other number (line 512, <= 500, an id with 503 in it,
+     "exit code 500", "zip code 512") or a plain "unavailable" is NOT temporary (rounds 5-6). A bare number with no such word
+     ("Server responded with 503") is not recognized either. Never counted, never dropped.
    - "other" = refused with NO recognizable reason: treated like "hard" (owner decision, round 3: tried every 30 s, counted,
-     dropped after 5 with the record). The database code "unknown" means exactly that, so it is "other" here (round 5; only
-     for the access log: writeFailKind itself still calls it "network" for the rest of the app). */
-const AX_TEMP_RX = /\b(?:HTTP\/?[\d.]*|status|code)[ :=]*(?:5\d\d|429)\b|too many requests|service unavailable|\bresource-exhausted\b|\bdeadline-exceeded\b/i;
+     dropped after 5 with the record). The database code "unknown" is "other" too, but only when nothing else names a
+     temporary reason: the phone is online, it is not a time-out or an unsure read, and the message is not a temporary or
+     network one (round 6; only for the access log: writeFailKind itself still calls "unknown" "network" for the app). */
+const AX_TEMP_RX = /\b(?:HTTP(?:\/[\d.]+)?(?: error)?|status(?: ?code)?)["' :=]*(?:5\d\d|429)\b|\bcode["']?\s*[:=]\s*["']?(?:5\d\d|429)\b|too many requests|service (?:temporarily )?unavailable|currently unavailable|bad gateway|internal server error|gateway time-?out|quota exceeded|\bresource[-_ ]exhausted\b|\bdeadline[-_ ]exceeded\b/i;
 const AX_TEMP_CODE_RX = /\b(?:UNAVAILABLE|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED)\b/; /* capitals only: code words, not the English word */
 function axFailKind(e){
   const k = writeFailKind(e);
   if (hardRefused(k, e)) return "hard";
-  if (fsCode(e)==="unknown") return "other";
+  const m = String(e?.message||e||""), temp = AX_TEMP_RX.test(m) || AX_TEMP_CODE_RX.test(m);
+  if (fsCode(e)==="unknown" && !isOffline() && !e?.srTimeout && !e?.srUnsure && !temp && !NET_RX.test(m)) return "other";
   if (k==="network" || k==="auth") return "net";
-  const m = String(e?.message||e||"");
-  return AX_TEMP_RX.test(m) || AX_TEMP_CODE_RX.test(m) ? "net" : "other";
+  return temp ? "net" : "other";
 }
 /* Silent create-only write: read first (an earlier try may have arrived), then set. No toast; LAST_WRITE, NET and the network
    chip are not changed. "ok", or the failure kind ("hard" / "net" / "other"); the line stays queued. */
@@ -221,7 +251,8 @@ async function accPut(id, rec){
 /* Owner decision (after the review; round 3: also a line refused with no known reason): a refused line is dropped after 5 refusals, and a small "dropped"
    record (ids only: the dropped line's id, its kind, byId, day, time) is queued so the owner knows a line was lost.
    A "dropped" record is never dropped for refusals (owner decision, round 5): it is not counted and keeps being tried every
-   30 s until it arrives; it never makes another "dropped" record (no loops). Only the cap (AX_DROP_MAX) can remove one. */
+   30 s until it arrives; it never makes another "dropped" record (no loops). Only the cap (AX_DROP_MAX) can remove one, and
+   then it is counted (AX_LOST) and the count is sent as lostNotes (a number) on a waiting record (owner decision, round 6). */
 /* The queue entry of the "dropped" record for line e (why: "refused" | "full"), or null (e is itself a "dropped" record,
    or the record is already made). */
 function axDropEntry(e, why){
@@ -260,13 +291,14 @@ async function axFlush(force){
       if (isOffline()){ failed = true; break; }
       const t0 = Date.now(), due = x=> !(x.nt > t0) || x.nt > t0+2*AX_RETRY_MS;
       const e = axQ().find(x=>x.m===mode && !tried.has(x.id) && due(x)); if (!e) break;
-      tried.add(e.id);
+      tried.add(e.id); e.tr = 1; /* tried once: its lostNotes is never changed again (it may have arrived with it) */
       AX_SENDING = e.id;
       const r = await accPut(e.id, e.rec).finally(()=>{ AX_SENDING = null; });
-      if (r==="ok"){ axQDel(e.id); waits = 0; continue; }
+      if (r==="ok"){ const n = e.rec && e.rec.lostNotes; axQDel(e.id); if (Number.isFinite(n) && n > 0) axLostAdd(e.m, -n); waits = 0; continue; }
       failed = true;
       if (r==="hard" || r==="other"){
         e.nt = Date.now()+AX_RETRY_MS; /* the next counted try: not before 30 s */
+        if (e.rec && e.rec.kind==="dropped" && !Number.isFinite(e.r0)) e.r0 = Date.now(); /* first refusal (owner warning) */
         if (!(e.rec && e.rec.kind==="dropped")){ /* a "dropped" record is never counted or dropped (owner, round 5) */
           e.t = (Number.isFinite(e.t) ? e.t : 0)+1;
           console.warn(`access log line refused by the server (${e.t} of ${AX_HARD_MAX})`, e.id);
@@ -279,6 +311,7 @@ async function axFlush(force){
       if (r==="net"){ if (++waits >= AX_WAIT_MAX) break; } else waits = 0;
     }
     AX_NEXT = failed ? Date.now()+AX_RETRY_MS : 0;
+    axOwnerWarn();
   }catch(e){ console.error("access log flush", e); }
   finally{ AX_RUN = false; }
 }
@@ -288,6 +321,7 @@ function axReset(){
   AX_DONE.clear(); AX_ROWS = null; AX_VIEW = null; AX_FULL = false;
   const q = axQ(); q.forEach(e=>{ if (e.m==="preview") AX_GONE.add(e.id); });
   AX_Q = q.filter(e=>e.m!=="preview"); axQSave();
+  if (AX_LOST.preview){ delete AX_LOST.preview; axLostSave(); }
 }
 /* Workers are told once: a one-time notice per person (this device), for every role that is logged (all except Solo).
    Owner decision: an information notice for 9 seconds, with a close button; it never removes other notices (errors).
@@ -300,10 +334,29 @@ function axNotice(){
   AX_NOTED.add(k); lsSet(k, "1");
   toast(AX_NOTE, "info", 9000);
 }
-/* After every render: the watermark, the one-time notice, and the queue (only when its retry wait is over). */
+/* Owner warning (owner decision, round 6: "counter + warning"): access-log notes from this phone are lost (AX_LOST) or
+   "dropped" records have been refused for AX_STUCK_MS or more. Owner role only; a non-blocking information notice once per
+   page load (AX_OWNER_WARNED), and a callout on the Access log screen while it is true. Current mode only. */
+const AX_STUCK_MS = 10*60000;
+let AX_OWNER_WARNED = false;
+function axOwnerWarnText(){
+  if (!AX_BOOTED || AX_Q===null) return "";
+  const lost = axLostN(AX_LOST, mode), t0 = Date.now();
+  const stuck = axQ().filter(e=> e.m===mode && e.rec && e.rec.kind==="dropped" && Number.isFinite(e.r0) && t0-e.r0 >= AX_STUCK_MS).length;
+  if (!lost && !stuck) return "";
+  const why = [lost ? `${lost} lost` : "", stuck ? `${stuck} refused for more than 10 minutes` : ""].filter(Boolean).join(", ");
+  return `Some access-log notes could not reach the server from this phone (${why}). Check the connection or the server rules.`;
+}
+function axOwnerWarn(){
+  if (AX_OWNER_WARNED || S.role!=="owner" || !me()) return;
+  const t = axOwnerWarnText(); if (!t) return;
+  AX_OWNER_WARNED = true;
+  toast(t, "info", 15000);
+}
+/* After every render: the watermark, the one-time notice, the owner warning, and the queue (only when its retry wait is over). */
 function afterRender(){
   try{ renderWm(); }catch(e){ console.error("watermark", e); }
-  setTimeout(()=>{ try{ axNotice(); }catch(e){ console.error(e); } axFlush(false); }, 0);
+  setTimeout(()=>{ try{ axNotice(); }catch(e){ console.error(e); } try{ axOwnerWarn(); }catch(e){ console.error(e); } axFlush(false); }, 0);
 }
 
 /* The Access log screen: owner only (navFor). Loaded when the screen is opened (not in loadAll, not in S). */
@@ -341,9 +394,11 @@ function renderAccess(){
     <div class="field"><label for="axFrom">From</label><input type="date" id="axFrom" data-nodraft="1" value="${esc(f.from)}"></div>
     <div class="field"><label for="axTo">To</label><input type="date" id="axTo" data-nodraft="1" value="${esc(f.to)}"></div>
     <div><button class="btn ghost sm" id="axClr" type="button">Clear filters</button></div></div>`));
+  const axW = axOwnerWarnText();
+  if (axW) $("#f", wrap).appendChild(el(`<div class="callout warn" id="axLost" style="margin-bottom:10px">${icon("alert","sm")}<div>${esc(axW)}</div></div>`));
   if (AX_ERR) $("#f", wrap).appendChild(el(`<div class="callout bad" style="margin-bottom:10px">${icon("alert","sm")}<div>Couldn't load the access log. Check the connection and open this screen again.</div></div>`));
   const whatOf = r=>{
-    if (r.kind==="dropped") return `${r.why==="full" ? "Queue on the phone full, dropped" : "Refused by the server and dropped"}: ${AX_KINDS[r.what]||"a line"}${r.lineDay ? " from "+r.lineDay : ""}`;
+    if (r.kind==="dropped") return `${r.why==="full" ? "Queue on the phone full, dropped" : "Refused by the server and dropped"}: ${AX_KINDS[r.what]||"a line"}${r.lineDay ? " from "+r.lineDay : ""}${Number.isFinite(r.lostNotes) && r.lostNotes > 0 ? ` · ${r.lostNotes} more such note(s) were lost on the phone (too many waiting)` : ""}`;
     if (r.kind==="export") return `Export: ${AX_WHAT[r.what]||String(r.what||"CSV")}${Number.isFinite(r.n) ? ` (${r.n} rows)` : ""}`;
     const j = r.jobId ? jobById(r.jobId) : null, c = r.customerId ? customerById(r.customerId) : null;
     if (r.kind==="job") return `${j ? j.refNumber : "Job "+(r.jobId||"?")}${c ? " · "+c.name : ""}`;
