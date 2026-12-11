@@ -970,6 +970,20 @@ show in the office so the management will know."
   - Optional automatic backup to the company's own Google Drive or OneDrive, paid by the company.
   - Later option: photos stored in the company's own Drive instead of our server.
   Build with Architecture part 2 (the copy and the backup use the tested export of every collection).
+- Architecture part 2 plan: see ARCH2-PLAN.md (steps S0-S10 server rules on the local emulator, A1-A11 app).
+  Owner (Dec 2026) accepted all 12 recommendations:
+  1. Login: email + password, with email check (no SMS: it costs per message).
+  2. Accounts only by an invite code from the owner; no open sign-up.
+  3. Phones stay signed in; the owner can sign out a lost phone from anywhere.
+  4. Offline copy on the phone: own jobs only (Firestore offline storage). Lawyer question C1 still applies.
+  5. Workspace id added to all live data during the import (OFFLINE-PLAN D7).
+  6. Existing live data is moved to the server if it holds real data.
+  7. Office copy: every 30 min while its page is open, no photos in version 1, protected by the PC's disk encryption.
+  8. Drive/OneDrive backup: by saving the office copy into the sync folder (no extra code in version 1).
+  9. The owner does not punch in/out.
+  10. The app is blocked until the pledge is accepted; the pilot starts only with the lawyer's pledge text.
+  11. Pilot: one company, 3-5 technicians, 4 weeks.
+  12. Pilot web address: the free Firebase address until trademark question A7 is answered.
 - Architecture part 1 — DONE (Dec 2026): A1 tests in repo + GitHub CI (50 tests, 4 shards); B1 index.html built
   from src/ by a dependency-free build.js (byte-identical, CI checks it); B2 big files split into topic parts.
   Claude's decision: the move to real ES modules / Vite and the single storage layer is moved into Architecture
