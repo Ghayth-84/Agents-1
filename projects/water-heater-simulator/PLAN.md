@@ -38,3 +38,12 @@ orbit is confusing.
 ## Later (not yet planned)
 Scald table + mixing valve (p.18-23), venting details, tankless (18.2),
 combo heating (18.3), direct-vent and condensing heaters.
+
+## Status (paused 2026-12-12)
+- Live page = v7 (commit 19080dc). All review/fact-check/test rounds clean; desktop dial buttons 34 px (accepted).
+- Owner to test v7 on a real iPhone (only Chromium was tested; Safari imitated).
+- Next, in order:
+  1. Make the FVIR fault reachable in Operate (today it exists only in Diagnose, so the FVIR release message is never shown).
+  2. FVIR message: add p.18-25 point that after a flammable-vapour event most manufacturers recommend replacing the heater.
+  3. Landscape phone layout (side-by-side) — design decision for the owner.
+  4. Then PLAN Parts A–D as above.
