@@ -1,0 +1,396 @@
+    // ---------------------------------------------------------------------------------------------
+    // Safety records (step S7): red tags companies/{cid}/hazards/{hzId}, hazard reports hzreports/{repId}.
+    // SR12 (add-only, DATA-MODEL D1): the first record is CREATE-ONLY; it is never updated or deleted. Every later
+    // change is a NEW doc in hazards/{hzId}/updates/{id} or hzreports/{repId}/updates/{id}:
+    //   {at (server time), by (name), byId (= the writer), change {field: new value}, reason (optional)}.
+    //   The adapter builds the current state = first record + updates (step A2).
+    // SR25 (DATA-MODEL 2.4): the full address is not in the record; it lives in .../contact/main {siteAddress}, read only
+    //   by who may read the job's contact/main (jobs_canReadContact: office in scope, Solo own job, technician inside the
+    //   visit window), never the accountant (d). The records hold no customer name field (only customerId).
+    // SR21 note: red tags and hazard reports stay allowed on closed / canceled jobs (no job-status check here;
+    //   06-redtag-page.js:3-4 "NEVER refused because the job was reassigned or closed"; 04-lookups-permissions-pause.js:436-437).
+    // D2: server time in NEW fields only: record `serverAt` and update `at` must equal request.time. The app's own `at`
+    //   (phone time, ISO text) stays as it is.
+    // D3: every actor name field has its *Id (byId on records and updates; closedById / taggedById in updates).
+    //
+    // LICENCE / GAS-CODE CHECKS ARE NOT HERE (owner decision, ROADMAP "Server rules, step S3 jobs": licence checks only
+    // after the owner approves CODE-RULES.md). So "G2+ for red tags" (can.redTag, safetyLicOk), "G3 reports instead"
+    // (g3Reporter) and the TSSA-number rule (R39) are app-only. Fields whose allowed VALUES come from a code rule
+    // (hazardLevel, tagOutcome, noTagReason, codeRef, the shut-off / told steps, immediate) are checked for type and size
+    // only — "needs CODE-RULES approval".
+    //
+    // Who (roles only, from the app's permission code; r = jobs_role(cid), j = the linked job):
+    //   red tag create  = jobs_fieldWhoAs: owner, Team Leader in team scope, technician / Solo on his own job, the job's
+    //                     named supervisor (rtScope, 04-lookups-permissions-pause.js:401; save 06-redtag-page.js:642-645).
+    //   hazard report create and "step" updates = safety_whoAs: the same + a dispatcher in team scope (hzScope :406,
+    //                     g3Reporter :411-414; paperworkRole :393; steps 05-safety-notices-hazard-cards-removal.js:546-547).
+    //   red tag "edit" updates (any field that is not a step / restore / removal field) = rtCanEdit
+    //                     (06-redtag-page.js:8): the person who recorded it, owner, Team Leader in scope, named supervisor.
+    //   hazard report status updates (link / close) = hzrManageOk (04-redtag-drafts-hazard-reports.js:346) = safety_whoAs;
+    //                     the "told" flags also by the reporter himself (hzrToldFlag :450, called from his own send :293).
+    //   read = owner: all; others (never the accountant, owner decision S7 (d)): whoever may read the linked job
+    //          (jobs_canReadAs), or the writer of the record (his own late-write check, createCheck / createDocR,
+    //          06-redtag-page.js:669, 04-redtag-drafts-hazard-reports.js:264). A get of a missing id is allowed for active
+    //          non-accountant members (same check; ids are random).
+    // Owner decisions, S7 fix round (Dec 2026):
+    //   (a) a technician on a job may read the RED TAGS recorded on the SAME appliance (equipmentId) from other jobs, the
+    //       tag only (record + its updates), never its contact/main. The app shows them today: jobHazards
+    //       (04-lookups-permissions-pause.js:483-485) and the Safety tab list (04-redtag-drafts-hazard-reports.js:159).
+    //       Rules cannot search "one of my jobs has this equipmentId", so the reader names the job in an "equipment pass":
+    //       safetyEqPass/{uid}/equipment/{eqId} = {jobId}, written by the person himself (only for a job he is on that
+    //       has that equipmentId) and RE-CHECKED on every read (the job must still be his and still have that appliance),
+    //       so an old pass gives nothing. Claude, technical (smallest design: no change to job writes or tag writes).
+    //   (b) the job's last technician (lastTechId) may still save a red tag / hazard report / step update after the
+    //       office reassigned the job (late offline save, 06-redtag-page.js:3-4, :680). The office still reads it (job scope).
+    //   (c) the remover's home address is never stored (removal / restore refuse any address field); his TSSA number is
+    //       stored only in updates/{id}/private/main, read by the owner only (manager: safety_managerMayReadTssa, false).
+    //   (d) the accountant reads no hazards, hzreports, updates or safety contact docs.
+    // COST: every helper takes r = jobs_role(cid) once; doc reads go through `? :` (A && B does not stop early).
+    // ---------------------------------------------------------------------------------------------
+
+    match /companies/{cid} {
+
+      match /hazards/{hzId} {
+        allow get: if resource == null ? jobs_nonAcct(jobs_role(cid)) : safety_readData(cid, resource.data, true);
+        allow list: if safety_readData(cid, resource.data, true);
+        allow create: if safety_hzCreateOk(cid, hzId);
+        // update, delete: nobody (SR12, D1).
+
+        match /updates/{upId} {
+          allow get, list: if safety_parentReadOk(cid, safety_hzPath(cid, hzId), true);
+          allow create: if safety_hzUpdateOk(cid, hzId, upId);
+          // (c) the remover's TSSA number (removal update only): owner reads; create in the same batch as the update.
+          match /private/main {
+            allow get: if safety_tssaReadOk(cid);
+            allow create: if safety_tssaCreateOk(cid, hzId, upId);
+          }
+        }
+        match /contact/main {
+          allow get: if safety_contactReadOk(cid, safety_hzPath(cid, hzId));
+          allow create: if safety_contactCreateOk(safety_hzPath(cid, hzId));
+        }
+      }
+
+      match /hzreports/{repId} {
+        allow get: if resource == null ? jobs_nonAcct(jobs_role(cid)) : safety_readData(cid, resource.data, false);
+        allow list: if safety_readData(cid, resource.data, false);
+        allow create: if safety_repCreateOk(cid, repId);
+        // update, delete: nobody (SR12, D1).
+
+        match /updates/{upId} {
+          allow get, list: if safety_parentReadOk(cid, safety_repPath(cid, repId), false);
+          allow create: if safety_repUpdateOk(cid, repId, upId);
+        }
+        match /contact/main {
+          allow get: if safety_contactReadOk(cid, safety_repPath(cid, repId));
+          allow create: if safety_contactCreateOk(safety_repPath(cid, repId));
+        }
+      }
+
+      // (a) equipment pass: "I am on job {jobId}, which has appliance {eqId}". Only the person himself reads / writes it.
+      match /safetyEqPass/{uid}/equipment/{eqId} {
+        allow get: if signedIn() && request.auth.uid == uid;
+        allow create, update: if signedIn() && request.auth.uid == uid && safety_eqPassWriteOk(cid, eqId);
+        allow delete: if signedIn() && request.auth.uid == uid;
+      }
+    }
+
+    // ---- paths and ids ----
+    function safety_hzPath(cid, hzId) {
+      return /databases/$(database)/documents/companies/$(cid)/hazards/$(hzId);
+    }
+    function safety_repPath(cid, repId) {
+      return /databases/$(database)/documents/companies/$(cid)/hzreports/$(repId);
+    }
+    // Ids the app makes: uid("hzr") / newHz ids, SAFE_ID (letters, digits, "_", "-"). Claude, technical: max 100.
+    function safety_idOk(id) {
+      return id.size() <= 100 && id.matches('^[A-Za-z0-9_-]+$');
+    }
+
+    // ---- who ----
+    // Hazard report scope (hzScope = rtScope + a dispatcher in scope): technician / Solo on his own job, the named
+    // supervisor, owner, dispatcher / Team Leader in team scope. Never the accountant (rtGate S.role!=="accountant").
+    function safety_whoAs(cid, r, j) {
+      return jobs_isTechOnJobAs(r, j) || jobs_isNamedSupAs(r, j) || safety_lastTechAs(r, j) || jobs_officeScopeAs(cid, r, j);
+    }
+    // (b) owner decision: the job's last technician after the office reassigned it (lastTechId, set on every reassign /
+    // Forward, 02-job-form-readings.js:371, 08-pause-resume.js:466).
+    function safety_lastTechAs(r, j) {
+      return (r == 'technician' || r == 'solo') && j.get('lastTechId', null) == request.auth.uid;
+    }
+    // rtCanEdit without the licence part: recorder (any non-accountant role), owner, Team Leader in scope, named supervisor.
+    function safety_editWhoAs(cid, r, p, j) {
+      return (p.get('byId', null) == request.auth.uid && jobs_nonAcct(r))
+        || r == 'owner'
+        || jobs_isNamedSupAs(r, j)
+        || (r == 'supervisor' && jobs_teamScope(cid, j));
+    }
+
+    // ---- read ----
+    // d = record data. Owner: every record. Never the accountant (d). The writer: his own record. Others: the linked job
+    // must be one they may read (SR25, SR26); for a red tag (eq == true) also through an equipment pass (a).
+    function safety_readData(cid, d, eq) {
+      return safety_readAs(cid, jobs_role(cid), d, eq);
+    }
+    function safety_readAs(cid, r, d, eq) {
+      return r == 'owner'
+        || (jobs_nonAcct(r) && d.get('byId', null) == request.auth.uid)
+        || (jobs_nonAcct(r) && d.get('jobId', null) is string && safety_jobReadAs(cid, r, d.jobId))
+        || (eq && jobs_nonAcct(r) && d.get('equipmentId', null) is string && safety_eqReadAs(cid, r, d.equipmentId));
+    }
+    // (a) the pass names a job; that job must STILL be his (technician / Solo on it, or its named supervisor) and still
+    // have this appliance.
+    function safety_eqPassPath(cid, eqId) {
+      return /databases/$(database)/documents/companies/$(cid)/safetyEqPass/$(request.auth.uid)/equipment/$(eqId);
+    }
+    function safety_eqReadAs(cid, r, eqId) {
+      return exists(safety_eqPassPath(cid, eqId))
+        ? safety_eqJobAs(cid, r, eqId, get(safety_eqPassPath(cid, eqId)).data.get('jobId', null))
+        : false;
+    }
+    function safety_eqJobAs(cid, r, eqId, jobId) {
+      return jobId is string
+        ? (exists(jobs_path(cid, jobId)) ? safety_eqJobDataOk(r, eqId, get(jobs_path(cid, jobId)).data) : false)
+        : false;
+    }
+    function safety_eqJobDataOk(r, eqId, j) {
+      return j.get('equipmentId', null) == eqId && (jobs_isTechOnJobAs(r, j) || jobs_isNamedSupAs(r, j));
+    }
+    function safety_eqPassWriteOk(cid, eqId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['jobId']) && safety_eqJobAs(cid, jobs_role(cid), eqId, d.get('jobId', null));
+    }
+    function safety_jobReadAs(cid, r, jobId) {
+      return exists(jobs_path(cid, jobId)) ? jobs_canReadAs(cid, r, get(jobs_path(cid, jobId)).data) : false;
+    }
+    // updates: whoever may read the record.
+    function safety_parentReadOk(cid, pp, eq) {
+      return exists(pp) ? safety_readData(cid, get(pp).data, eq) : false;
+    }
+    // contact/main (SR25): the job's contact/main rule (jobs_canReadContact, SR18 window); the owner always; never the
+    // accountant (d), and never through an equipment pass (a).
+    function safety_contactReadOk(cid, pp) {
+      return exists(pp) ? safety_contactReadData(cid, get(pp).data) : false;
+    }
+    function safety_contactReadData(cid, p) {
+      let r = jobs_role(cid);
+      return r == 'owner'
+        || (jobs_nonAcct(r) && p.get('jobId', null) is string && jobs_canReadContact(cid, p.jobId, true));
+    }
+
+    // ---- contact/main write ----
+    // Create-only, in the SAME batch as the record (the record does not exist before and exists after), by the record's
+    // writer. Only siteAddress (no customer name: DATA-MODEL 2.4). Size as the job form (300, 02-job-form-readings.js:90).
+    function safety_contactCreateOk(pp) {
+      let d = request.resource.data;
+      return !exists(pp)
+        && (existsAfter(pp) ? getAfter(pp).data.get('byId', null) == request.auth.uid : false)
+        && d.keys().hasOnly(['siteAddress'])
+        && d.siteAddress is string && d.siteAddress.size() <= 300;
+    }
+
+    // ---- common record checks ----
+    // byId = the writer (D3); serverAt = server time (D2, NEW); by = name; at = phone time ISO text (as today).
+    function safety_recCommonOk(d) {
+      return d.get('byId', null) == request.auth.uid
+        && d.get('serverAt', null) == request.time
+        && d.get('by', null) is string && d.by.size() <= 100
+        && jobs_isoOk(d.get('at', null))
+        && d.get('jobId', null) is string && d.jobId.size() <= 100
+        && optStrOrNull(d, 'equipmentId', 100)
+        && optStrOrNull(d, 'customerId', 100)
+        && optList(d, 'attachments', 100);   // Claude, technical (the record size limit rtTooBig stops the app first)
+    }
+
+    // ---- red tag create ----
+    // Fields: the red tag page record (06-redtag-page.js:682-697: collect() :497-498 + rtMapped :33-41 + HZ_STEPS by/rec
+    // fields, 04-lookups-permissions-pause.js:487-491) and DATA-MODEL 2.4; + serverAt (D2). NOT allowed: siteAddress
+    // (goes to contact/main, SR25), any customer / resident name.
+    function safety_hzKeys() {
+      return ['rtv', 'tagOutcome', 'noTagReason', 'noTagNote', 'equipmentId', 'hazardLevel', 'description', 'codeRef',
+              'tssaNotified', 'shutoff', 'told', 'gasShutOff', 'gasShutOffAt', 'customerInformedAt', 'distributorNotifiedAt',
+              'writtenNoticeSentAt', 'tagAffixed', 'userNoticeGiven', 'jobId', 'customerId', 'attachments', 'status', 'by',
+              'byId', 'at', 'createdAt', 'history', 'gasShutOffBy', 'gasShutOffRecordedAt', 'customerInformedBy',
+              'customerInformedRecordedAt', 'distributorNotifiedRecordedBy', 'distributorNotifiedRecordedAt',
+              'writtenNoticeSentBy', 'writtenNoticeSentRecordedAt', 'ratingMark', 'writtenNoticeDueAt', 'writtenNoticeLate',
+              'leftSite', 'fromReportId', 'fromReportBy', 'uploadFailedCount', 'incomplete', 'missingAtSave', 'serverAt'];
+    }
+    function safety_hzCreateOk(cid, hzId) {
+      let d = request.resource.data;
+      return safety_idOk(hzId)
+        && d.keys().hasOnly(safety_hzKeys())
+        && safety_recCommonOk(d)
+        && safety_hzShapeOk(d)
+        && (d.get('jobId', null) is string && exists(jobs_path(cid, d.jobId))
+              ? safety_hzJobOk(cid, jobs_role(cid), d, get(jobs_path(cid, d.jobId)).data) : false);
+    }
+    function safety_hzJobOk(cid, r, d, j) {
+      return (jobs_fieldWhoAs(cid, r, j) || safety_lastTechAs(r, j))
+        && d.get('customerId', null) == j.get('customerId', null);   // the job's customer (06-redtag-page.js:682)
+    }
+    // Types and sizes only. Sizes: Claude, technical (the page has no maxlength on these today).
+    // Values that come from the gas code (hazardLevel, tagOutcome, noTagReason, codeRef, shutoff, told): type / size only,
+    // needs CODE-RULES approval before any value check.
+    function safety_hzShapeOk(d) {
+      return d.get('status', null) in ['open', 'no_tag']          // 06-redtag-page.js:683
+        && optStr(d, 'description', 5000)
+        && optStr(d, 'codeRef', 200)
+        && optStr(d, 'hazardLevel', 40)
+        && optStr(d, 'tagOutcome', 40)
+        && optStr(d, 'noTagReason', 40)
+        && optStr(d, 'noTagNote', 1000)
+        && optStrOrNull(d, 'fromReportId', 100)
+        && optStr(d, 'fromReportBy', 100)
+        && optBool(d, 'tssaNotified')
+        && optBool(d, 'incomplete')
+        && (!('createdAt' in d) || d.createdAt == d.at)            // createdAt:at (06-redtag-page.js:684)
+        && optList(d, 'history', 1)                                 // only the "started by" line (:684); later lines = updates
+        && optList(d, 'missingAtSave', 50);
+    }
+
+    // ---- hazard report create ----
+    // Fields: 04-redtag-drafts-hazard-reports.js:256-262 and DATA-MODEL 2.4, + serverAt (D2). NOT allowed: siteAddress
+    // (contact/main, SR25).
+    function safety_repKeys() {
+      return ['jobId', 'equipmentId', 'customerId', 'description', 'immediate', 'attachments', 'status', 'by', 'byId', 'byLic',
+              'at', 'supervisorId', 'notifiedIds', 'notifiedRoles', 'reporterNoTssa', 'savedOnPhoneAt', 'fromRedTagDraft',
+              'followUpOf', 'serverAt'];
+    }
+    function safety_repCreateOk(cid, repId) {
+      let d = request.resource.data;
+      return safety_idOk(repId)
+        && d.keys().hasOnly(safety_repKeys())
+        && safety_recCommonOk(d)
+        && safety_repShapeOk(d)
+        && (d.get('jobId', null) is string && exists(jobs_path(cid, d.jobId))
+              ? safety_repJobOk(cid, jobs_role(cid), d, get(jobs_path(cid, d.jobId)).data) : false);
+    }
+    function safety_repJobOk(cid, r, d, j) {
+      return safety_whoAs(cid, r, j)
+        && d.get('customerId', null) == j.get('customerId', null)
+        && d.get('supervisorId', null) == j.get('supervisorId', null);  // j.supervisorId||null (:257)
+    }
+    function safety_repShapeOk(d) {
+      return d.get('status', null) == 'open'
+        && d.get('description', null) is string && d.description.size() >= 1 && d.description.size() <= 1000  // maxlength 1000 (:206)
+        && d.get('immediate', null) is bool        // yes / no (needs CODE-RULES approval for its meaning; type only)
+        && optStr(d, 'byLic', 20)
+        && optList(d, 'notifiedIds', 200)
+        && optList(d, 'notifiedRoles', 10)
+        && optBool(d, 'reporterNoTssa')
+        && optBool(d, 'fromRedTagDraft')
+        && optStr(d, 'savedOnPhoneAt', 40)
+        && optStrOrNull(d, 'followUpOf', 100);
+    }
+
+    // ---- updates (D1) ----
+    // {at, by, byId, change, reason}. at = server time; byId = the writer; change = a map of 1-60 field -> new value.
+    // The change values are not type-checked (rules cannot loop over a map; the adapter applies them in order).
+    function safety_updCommonOk(upId) {
+      let d = request.resource.data;
+      return safety_idOk(upId)
+        && d.keys().hasOnly(['at', 'by', 'byId', 'change', 'reason'])
+        && d.get('at', null) == request.time
+        && d.get('byId', null) == request.auth.uid
+        && d.get('by', null) is string && d.by.size() <= 100
+        && optStr(d, 'reason', 1000)
+        && d.get('change', null) is map && d.change.size() >= 1 && d.change.size() <= 60;
+    }
+    // Red tag "step" fields: anyone in the hazard scope (can.redTag / paperworkRole), 05-safety-notices-hazard-cards-removal.js:
+    // steps :550-559 (HZ_STEPS + "Replaced" copies + the written-notice office fields), removal :741-744; restore
+    // 06-redtag-page.js:1003-1006. (c) NOT allowed: removerAddress (never stored), removerTssaCert (private/main only).
+    function safety_hzStepKeys() {
+      return ['gasShutOffAt', 'gasShutOffBy', 'gasShutOffRecordedAt', 'customerInformedAt', 'customerInformedBy',
+              'customerInformedRecordedAt', 'distributorNotifiedAt', 'distributorNotifiedRecordedBy',
+              'distributorNotifiedRecordedAt', 'writtenNoticeSentAt', 'writtenNoticeSentBy', 'writtenNoticeSentRecordedAt',
+              'gasShutOffAtReplaced', 'customerInformedAtReplaced', 'distributorNotifiedAtReplaced',
+              'writtenNoticeSentAtReplaced', 'gasShutOff', 'writtenNoticeDue', 'writtenNoticeLate', 'writtenNoticeOffice',
+              'writtenNoticeById', 'writtenNoticeByRole', 'restored',
+              'status', 'removedByType', 'removerName', 'removerUserId',
+              'correctiveAction', 'clearedAt', 'distributorClearNoticeAt', 'clearRecordedBy', 'clearRecordedById',
+              'resolution', 'safeReason', 'resolvedBy', 'resolvedAt', 'removalAttachments'];
+    }
+    // Fields an "edit" may change (rtCanEdit: the edit page 06-redtag-page.js:790-850 and the shut-off fix :960-975):
+    // the form fields + attachments, shutoffErrors, upgradedToImmediate. Never: jobId, customerId, by, byId, at,
+    // createdAt, serverAt, history (who / when / where of the first record; history is now the updates themselves).
+    function safety_hzEditKeys() {
+      return ['rtv', 'tagOutcome', 'noTagReason', 'noTagNote', 'equipmentId', 'hazardLevel', 'description', 'codeRef',
+              'tssaNotified', 'shutoff', 'told', 'tagAffixed', 'userNoticeGiven', 'attachments', 'ratingMark',
+              'writtenNoticeDueAt', 'leftSite', 'uploadFailedCount', 'incomplete', 'missingAtSave', 'shutoffErrors',
+              'upgradedToImmediate'];
+    }
+    function safety_hzUpdateOk(cid, hzId, upId) {
+      let pp = safety_hzPath(cid, hzId);
+      return safety_updCommonOk(upId)
+        && safety_restoredOk(request.resource.data.change)
+        && (exists(pp) ? safety_hzUpdWho(cid, jobs_role(cid), get(pp).data, request.resource.data.change.keys()) : false);
+    }
+    // (c) restore: restored = {meter?, utility?}, each {at, who, ref, checked, by, byId, recordedAt, attachments}
+    // (06-redtag-page.js:1003-1004). No address field.
+    function safety_restoredOk(c) {
+      return !('restored' in c)
+        || (c.restored is map && c.restored.keys().hasOnly(['meter', 'utility'])
+              && safety_restoreRecOk(c.restored.get('meter', {})) && safety_restoreRecOk(c.restored.get('utility', {})));
+    }
+    function safety_restoreRecOk(x) {
+      return x is map && x.keys().hasOnly(['at', 'who', 'ref', 'checked', 'by', 'byId', 'recordedAt', 'attachments']);
+    }
+
+    // (c) updates/{upId}/private/main = {removerTssaCert}: only on a removal update (change.status == "resolved") written
+    // in the SAME batch by the same person. Size: the Team form limit 60 (05-equipment.js:596); no format check (no
+    // TSSA format is known; never guessed).
+    function safety_tssaCreateOk(cid, hzId, upId) {
+      let up = /databases/$(database)/documents/companies/$(cid)/hazards/$(hzId)/updates/$(upId);
+      let d = request.resource.data;
+      return !exists(up)
+        && (existsAfter(up) ? safety_tssaUpdOk(getAfter(up).data) : false)
+        && d.keys().hasOnly(['removerTssaCert'])
+        && d.removerTssaCert is string && d.removerTssaCert.size() >= 1 && d.removerTssaCert.size() <= 60;
+    }
+    function safety_tssaUpdOk(u) {
+      return u.get('byId', null) == request.auth.uid && u.change.get('status', null) == 'resolved';
+    }
+    // Owner only (owner decision S7 (c)); the manager later, when that role and its owner switch exist (SR16).
+    function safety_tssaReadOk(cid) {
+      return jobs_role(cid) == 'owner' || safety_managerMayReadTssa(cid);
+    }
+    function safety_managerMayReadTssa(cid) {
+      return false;
+    }
+    function safety_hzUpdWho(cid, r, p, ks) {
+      return ks.hasOnly(safety_hzStepKeys())
+        ? safety_onJobAs(cid, r, p, false)
+        : (ks.hasOnly(safety_hzStepKeys().concat(safety_hzEditKeys())) && safety_onJobAs(cid, r, p, true));
+    }
+    // edit == false: the hazard scope; edit == true: rtCanEdit. Owner: also a record with no job (old example data).
+    function safety_onJobAs(cid, r, p, edit) {
+      return r == 'owner'
+        || (r != '' && p.get('jobId', null) is string
+              ? (exists(jobs_path(cid, p.jobId))
+                   ? (edit ? safety_editWhoAs(cid, r, p, get(jobs_path(cid, p.jobId)).data)
+                           : safety_whoAs(cid, r, get(jobs_path(cid, p.jobId)).data))
+                   : false)
+              : false);
+    }
+
+    // Hazard report updates: link to a red tag / close "not a hazard" / chain close (hzLinkForm, hzCloseForm, hzReportLink,
+    // hzrCloseChain: 05-safety-notices-hazard-cards-removal.js:430, :453; 04-redtag-drafts-hazard-reports.js:593, :414) and
+    // the "told" flags (hzrToldFlag :450).
+    function safety_repChangeKeys() {
+      return ['status', 'hazardId', 'taggedBy', 'taggedById', 'taggedAt', 'linkedManually', 'linkedLaterBy', 'linkedLaterAt',
+              'closedReason', 'closedBy', 'closedById', 'closedAt', 'chainNote', 'chainOf', 'handledChainToldAt',
+              'immKeptToldAt'];
+    }
+    function safety_repUpdateOk(cid, repId, upId) {
+      let pp = safety_repPath(cid, repId);
+      let c = request.resource.data.change;
+      return safety_updCommonOk(upId)
+        && c.keys().hasOnly(safety_repChangeKeys())
+        && (!('status' in c) || c.status in ['tagged', 'closed'])
+        && (!('closedById' in c) || c.closedById == request.auth.uid)
+        && (exists(pp) ? safety_repUpdWho(cid, jobs_role(cid), get(pp).data, c.keys()) : false);
+    }
+    function safety_repUpdWho(cid, r, p, ks) {
+      return (ks.hasOnly(['handledChainToldAt', 'immKeptToldAt']) && jobs_nonAcct(r) && p.get('byId', null) == request.auth.uid)
+        || safety_onJobAs(cid, r, p, false);
+    }

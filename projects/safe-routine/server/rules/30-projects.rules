@@ -1,0 +1,391 @@
+    // ---------------------------------------------------------------------------------------------
+    // Projects (step S4): companies/{cid}/projects/{pid}, companies/{cid}/projectCards/{pid}, and the SR8 job hooks
+    // (20-jobs.rules: jobs_projectHookOk / jobs_projectMoveHookOk call projects_jobCreateOk / projects_jobMoveOk).
+    // SR2 (technician gets only the card {name} of projects that hold his own jobs), SR3 (no project records for
+    // technicians; office in scope + accountant + Solo own), SR8 (no new / moved job into a closed or inactive project),
+    // SR9 (only the owner sets reopenSeenAt), SR10 (who may change billing). DATA-MODEL 2.5, D4.
+    // Sources: SERVER-RULES.md rows, ROADMAP "Jobs and Projects" (Q1-Q18, P4 decisions D1-D10, "Seeing is not editing",
+    // "Taking a project out of its team", "Accountant and project notes", "Solo projects", lines 494-501) and the app:
+    // src/js/12-projects.js (who: :24-62; create :297-301; edit :312-330), src/js/12c-project-actions.js (close :86-125,
+    // billing :128-153, reopen / Seen :156-212, inactive :215-238, move a job :241-370), job form
+    // src/js/04-job-detail/02-job-form-readings.js:458-466, add units src/js/12b-project-units.js:466-472.
+    // NOT BUILT (fail closed, see the report / server README):
+    //   - SR8 close part: rules cannot look at the project's jobs, so "no close while a job is not closed" cannot be proven.
+    //     projects_noOpenJobsProven is false: every close is refused until a design is chosen.
+    //   - SR10 lock part: Deferred (DATA-MODEL D7, waits for the "invoiced" mark of Payments step 1).
+    //   - Changing a project's paying customer (allowed by the app only while the project has no jobs): not provable, refused.
+    // NARROWER THAN THE APP (refused here, app allows): a dispatcher / Team Leader who manages EVERY team (projManagesAll)
+    // has no extra power (rules cannot loop over teams); a project seen only because one of its jobs is in my scope (Q11 a)
+    // is not readable; "No team" projects under company rule "team" are not seen by other dispatchers.
+    // COST: the job hooks run only for a job that names a project (create) or changes projectId (move).
+    // ---------------------------------------------------------------------------------------------
+
+    match /companies/{cid} {
+
+      match /projects/{pid} {
+        // SR3: owner and accountant (notes too: owner decision "Accountant and project notes"); dispatcher / Team Leader in
+        // scope (projInTeamScope); Solo own. Never a technician. list: the query must prove it (dispatcher: where teamId ==
+        // one of his teams, or where createdById == me for his no-team projects).
+        allow get, list: if projects_readOk(cid, resource.data);
+        allow create: if projects_createOk(cid);
+        allow update: if projects_updateOk(cid, pid);
+        // delete: nobody (owner Q3: no delete, "inactive" instead).
+      }
+
+      // SR2 / DATA-MODEL D4: the card a technician reads instead of the project: {name, techIds, lastJobId}.
+      match /projectCards/{pid} {
+        allow get, list: if projects_cardReadOk(cid, resource.data);
+        allow create, update: if projects_cardWriteOk(cid, pid);
+        // delete: nobody.
+      }
+    }
+
+    // ---- paths ----
+    function projects_path(cid, pid) {
+      return /databases/$(database)/documents/companies/$(cid)/projects/$(pid);
+    }
+    function projects_cardPath(cid, pid) {
+      return /databases/$(database)/documents/companies/$(cid)/projectCards/$(pid);
+    }
+    function projects_jobPath(cid, jobId) {
+      return /databases/$(database)/documents/companies/$(cid)/jobs/$(jobId);
+    }
+    function projects_teamPath(cid, t) {
+      return /databases/$(database)/documents/companies/$(cid)/teams/$(t);
+    }
+    function projects_custPath(cid, c) {
+      return /databases/$(database)/documents/companies/$(cid)/customers/$(c);
+    }
+    function projects_configPath(cid) {
+      return /databases/$(database)/documents/companies/$(cid)/config/main;
+    }
+
+    // ---- who ----
+    // My active role ('' = not an active member, or an activeRole I do not hold). Same meaning as hasActiveRole
+    // (05-helpers.rules), member doc read once (COST).
+    function projects_role(cid) {
+      return signedIn() && exists(myMemberPath(cid)) ? projects_roleOf(get(myMemberPath(cid)).data) : '';
+    }
+    function projects_roleOf(m) {
+      let a = m.get('activeRole', m.get('role', ''));
+      return m.get('active', false) == true && (a == m.get('role', '') || m.get('roles', []).hasAny([a])) ? a : '';
+    }
+    function projects_mine(p) {
+      return p.get('createdById', null) == request.auth.uid;
+    }
+    // Team t exists and I manage it (managedTeams = teams whose managerIds hold me).
+    function projects_managed(cid, t) {
+      return t is string && t != ''
+        ? (exists(projects_teamPath(cid, t))
+             ? get(projects_teamPath(cid, t)).data.get('managerIds', []).hasAny([request.auth.uid]) : false)
+        : false;
+    }
+    // projBySolo (12-projects.js:31): the creator's record is missing or his role is solo (fails closed).
+    function projects_bySolo(cid, p) {
+      let c = p.get('createdById', null);
+      return c is string && c != ''
+        ? (exists(memberPath(cid, c)) ? get(memberPath(cid, c)).data.get('role', '') == 'solo' : true)
+        : true;
+    }
+    // Company rule "Who sees unassigned jobs" = "office" (also used for no-team projects, owner decision "Project with NO team").
+    function projects_unassignedOffice(cid) {
+      return exists(projects_configPath(cid))
+        ? get(projects_configPath(cid)).data.get('companyRules', {}).get('unassigned', 'team') == 'office' : false;
+    }
+    // SEE (projVisible / projInTeamScope, 12-projects.js:41-48, :77-83): owner and accountant all; dispatcher / Team Leader:
+    // a project of a team they manage; a no-team project they created, or (company rule "office") one not made by a Solo;
+    // Solo: own projects. Technicians: never (SR3).
+    function projects_seeAs(cid, r, p) {
+      return r == 'owner' || r == 'accountant'
+        || (r == 'solo' && projects_mine(p))
+        || ((r == 'dispatcher' || r == 'supervisor')
+              && (p.get('teamId', null) != null
+                    ? projects_managed(cid, p.teamId)
+                    : (projects_mine(p) || (projects_unassignedOffice(cid) && !projects_bySolo(cid, p)))));
+    }
+    // EDIT (projEditScope, 12-projects.js:54-61; "Seeing is not editing"): owner any; dispatcher / Team Leader: a project of a
+    // team they manage, or a no-team project they created; Solo: own projects.
+    function projects_editAs(cid, r, p) {
+      return r == 'owner'
+        || (r == 'solo' && projects_mine(p))
+        || ((r == 'dispatcher' || r == 'supervisor')
+              && (p.get('teamId', null) != null ? projects_managed(cid, p.teamId) : projects_mine(p)));
+    }
+
+    // ---- small value checks ----
+    function projects_isoOk(s) {
+      return s is string && s.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$');
+    }
+    // Project name (form maxlength 120, required, 12-projects.js:273).
+    function projects_nameOk(n) {
+      return n is string && n.size() >= 1 && n.size() <= 120;
+    }
+    // Reason of a reopen / inactive / reactivate (maxlength 400, required, 12c-project-actions.js:162, :221).
+    function projects_reasonOk(s) {
+      return s is string && s.size() >= 1 && s.size() <= 400;
+    }
+
+    // ---- SR3 read ----
+    function projects_readOk(cid, p) {
+      return projects_seeAs(cid, projects_role(cid), p);
+    }
+
+    // ---- create (Q1: owner, dispatcher, Team Leader; Solo own. 12-projects.js:25, record :299-300) ----
+    function projects_createKeys() {
+      return ['name', 'customerId', 'siteAddress', 'status', 'active', 'billing', 'billingAt', 'billingBy', 'billingById',
+              'notes', 'teamId', 'createdAt', 'createdBy', 'createdById', 'closedAt', 'closedBy', 'closedById'];
+    }
+    function projects_createOk(cid) {
+      let d = request.resource.data;
+      let r = projects_role(cid);
+      return (r == 'owner' || r == 'dispatcher' || r == 'supervisor' || r == 'solo')
+        && d.keys().hasOnly(projects_createKeys())
+        && d.get('status', null) == 'open'
+        && d.get('active', true) == true
+        && d.get('billing', 'project') == 'project'
+        && d.get('billingAt', null) == null && d.get('billingBy', null) == null && d.get('billingById', null) == null
+        && d.get('closedAt', null) == null && d.get('closedBy', null) == null && d.get('closedById', null) == null
+        && d.get('createdById', null) == request.auth.uid
+        && projects_isoOk(d.get('createdAt', null))
+        && optStr(d, 'createdBy', 100)
+        && projects_nameOk(d.get('name', null))
+        && optStrOrNull(d, 'siteAddress', 300)
+        && optStr(d, 'notes', 2000)
+        && (d.get('customerId', null) is string && d.customerId.matches('^[A-Za-z0-9_-]{1,128}$')
+              ? exists(projects_custPath(cid, d.customerId)) : false)
+        && projects_newTeamOk(cid, r, d.get('teamId', null));
+    }
+    // A team the project may be put in (projTeamChoices, 12-projects.js:218-222): none; owner any existing team;
+    // dispatcher / Team Leader a team they manage; Solo none (the form has no team field for Solo).
+    function projects_newTeamOk(cid, r, t) {
+      return t == null
+        || (r == 'owner'
+              ? (t is string && t.matches('^[A-Za-z0-9_-]{1,128}$') ? exists(projects_teamPath(cid, t)) : false)
+              : ((r == 'dispatcher' || r == 'supervisor') && projects_managed(cid, t)));
+    }
+
+    // ---- update: one route per action, each with its own field list ----
+    function projects_updateOk(cid, pid) {
+      return projects_updAs(cid, pid, projects_role(cid), resource.data, request.resource.data, changedKeys());
+    }
+    function projects_updAs(cid, pid, r, o, d, ch) {
+      return (!ch.hasAny(['lastOp']) || (d.get('lastOp', null) is string && d.lastOp.size() <= 100))
+        && (o.get('status', 'open') != d.get('status', 'open')
+              ? (o.get('status', 'open') == 'closed' && d.get('status', null) == 'open'
+                   ? projects_reopenOk(cid, r, o, d, ch)
+                   : (o.get('status', 'open') == 'open' && d.get('status', null) == 'closed'
+                        ? projects_closeOk(cid, pid, r, o, d, ch) : false))
+              : (ch.hasAny(['billing', 'billingAt', 'billingBy', 'billingById'])
+                   ? projects_billingOk(r, o, d, ch)
+                   : (ch.hasAny(['reopenSeenAt', 'reopenSeenById'])
+                        ? projects_seenOk(r, o, d, ch)
+                        : (ch.hasAny(['active'])
+                             ? projects_activeOk(cid, r, o, d, ch)
+                             : projects_editOk(cid, pid, r, o, d, ch)))));
+    }
+
+    // Edit (12-projects.js:312-330): only while open and active (projEditable); name, site address, team, notes.
+    // The paying customer (customerId) is NOT changeable here: the app allows it only while the project has no jobs, which
+    // a rule cannot prove (refused; see the report). A new name must be copied to the project card in the same batch (SR2).
+    function projects_editOk(cid, pid, r, o, d, ch) {
+      return ch.hasOnly(['name', 'siteAddress', 'teamId', 'notes', 'lastOp'])
+        && o.get('status', 'open') == 'open' && o.get('active', true) != false
+        && projects_editAs(cid, r, o)
+        && (!ch.hasAny(['name']) || (projects_nameOk(d.get('name', null)) && projects_cardNameOk(cid, pid, d.name)))
+        && (!ch.hasAny(['siteAddress']) || optStrOrNull(d, 'siteAddress', 300))
+        && (!ch.hasAny(['notes']) || optStr(d, 'notes', 2000))
+        && (!ch.hasAny(['teamId']) || projects_teamChangeOk(cid, r, d.get('teamId', null)));
+    }
+    // "Taking a project out of its team" (owner decision): "No team" only by the owner (the dispatcher / Team Leader of
+    // EVERY team is not provable here); a dispatcher / Team Leader moves it only to a team they manage (projClearsTeam,
+    // projTeamChoices, 12-projects.js:242-245, :218-222).
+    function projects_teamChangeOk(cid, r, t) {
+      return t == null ? r == 'owner' : (r != 'solo' && projects_newTeamOk(cid, r, t));
+    }
+    function projects_cardNameOk(cid, pid, n) {
+      return existsAfter(projects_cardPath(cid, pid))
+        ? getAfter(projects_cardPath(cid, pid)).data.get('name', null) == n : true;
+    }
+
+    // Close (12c-project-actions.js:86-125): the project editors (can.closeProject = can.editProject), open -> closed
+    // (an inactive project too: it becomes closed + active, W6). SR8: refused while a job of the project is not closed.
+    function projects_closeOk(cid, pid, r, o, d, ch) {
+      return ch.hasOnly(['status', 'active', 'closedAt', 'closedBy', 'closedById', 'lastOp'])
+        && d.get('active', true) == true
+        && d.get('closedById', null) == request.auth.uid
+        && projects_isoOk(d.get('closedAt', null))
+        && optStr(d, 'closedBy', 100)
+        && projects_editAs(cid, r, o)
+        && projects_noOpenJobsProven(cid, pid);
+    }
+    // SR8 close part: NOT BUILT. A rule cannot list or count the project's jobs, so it cannot prove "every job is closed".
+    // Until a design is chosen (e.g. an open-jobs counter on the project kept by the job rules in the same batch as every
+    // create / move / close of a project job, or the close done by server code), every close is REFUSED (fail closed).
+    function projects_noOpenJobsProven(cid, pid) {
+      return false;
+    }
+
+    // Reopen (Q4, D4; 12c-project-actions.js:156-187): owner or dispatcher in edit scope, Solo own; NOT the Team Leader
+    // (can.reopenProject). Reason required. reopenRole = my active role. SR9: a reopen CLEARS the owner's "Seen" (null);
+    // only the owner ever sets it.
+    function projects_reopenOk(cid, r, o, d, ch) {
+      return ch.hasOnly(['status', 'closedAt', 'closedBy', 'closedById', 'reopenedAt', 'reopenedBy', 'reopenedById',
+                         'reopenReason', 'reopenRole', 'reopenSeenAt', 'reopenSeenById', 'lastOp'])
+        && (r == 'owner' || r == 'dispatcher' || r == 'solo')
+        && d.get('closedAt', null) == null && d.get('closedBy', null) == null && d.get('closedById', null) == null
+        && d.get('reopenedById', null) == request.auth.uid
+        && d.get('reopenRole', null) == r
+        && projects_reasonOk(d.get('reopenReason', null))
+        && projects_isoOk(d.get('reopenedAt', null))
+        && optStr(d, 'reopenedBy', 100)
+        && d.get('reopenSeenAt', null) == null && d.get('reopenSeenById', null) == null
+        && projects_editAs(cid, r, o);
+    }
+
+    // SR9 "Seen" (D7; 12c-project-actions.js:189-212): only the owner, only on a dispatcher reopen not yet seen.
+    function projects_seenOk(r, o, d, ch) {
+      return ch.hasOnly(['reopenSeenAt', 'reopenSeenById', 'lastOp'])
+        && r == 'owner'
+        && o.get('reopenRole', null) == 'dispatcher'
+        && o.get('reopenedAt', null) != null
+        && o.get('reopenSeenAt', null) == null
+        && d.get('reopenSeenById', null) == request.auth.uid
+        && projects_isoOk(d.get('reopenSeenAt', null));
+    }
+
+    // SR10 who (Q8, D5; can.billProject, 12c-project-actions.js:44): owner, accountant, Solo on own projects; any status.
+    // Lock once invoiced: Deferred (D7).
+    function projects_billingOk(r, o, d, ch) {
+      return ch.hasOnly(['billing', 'billingAt', 'billingBy', 'billingById', 'lastOp'])
+        && (r == 'owner' || r == 'accountant' || (r == 'solo' && projects_mine(o)))
+        && (d.get('billing', null) == 'project' || d.get('billing', null) == 'job')
+        && d.get('billingById', null) == request.auth.uid
+        && projects_isoOk(d.get('billingAt', null))
+        && optStr(d, 'billingBy', 100);
+    }
+
+    // Inactive / reactivate (Q3, D3; 12c-project-actions.js:215-238): the project editors, reason required; only an OPEN
+    // active project can be made inactive; reactivate only an inactive one.
+    function projects_activeOk(cid, r, o, d, ch) {
+      return (d.get('active', null) == false
+                ? (o.get('active', true) != false && o.get('status', 'open') == 'open'
+                     && ch.hasOnly(['active', 'inactiveAt', 'inactiveBy', 'inactiveById', 'inactiveReason', 'lastOp'])
+                     && d.get('inactiveById', null) == request.auth.uid
+                     && projects_isoOk(d.get('inactiveAt', null))
+                     && optStr(d, 'inactiveBy', 100)
+                     && projects_reasonOk(d.get('inactiveReason', null)))
+                : (o.get('active', true) == false && d.get('active', null) == true
+                     && ch.hasOnly(['active', 'reactivatedAt', 'reactivatedBy', 'reactivatedById', 'reactivateReason', 'lastOp'])
+                     && d.get('reactivatedById', null) == request.auth.uid
+                     && projects_isoOk(d.get('reactivatedAt', null))
+                     && optStr(d, 'reactivatedBy', 100)
+                     && projects_reasonOk(d.get('reactivateReason', null))))
+        && projects_editAs(cid, r, o);
+    }
+
+    // ---- SR2 project cards (DATA-MODEL D4) ----
+    // Read: an active member named in techIds (the job's technician or named supervisor, OQ6 / OQ8). A technician lists
+    // his cards with where('techIds', 'array-contains', <his uid>).
+    function projects_cardReadOk(cid, c) {
+      return isMember(cid) && c.get('techIds', []).hasAny([request.auth.uid]);
+    }
+    // Write: {name, techIds, lastJobId} only; name = the project's name after the batch.
+    //   ADD uid(s): each added uid is the technician or named supervisor of job lastJobId AFTER the batch, that job is in
+    //     this project after the batch, nothing is removed in the same write, and the job's project / technician /
+    //     supervisor changed in the same batch (so the job rule checked the writer) or I may edit the project (repair).
+    //   REMOVE only: myself, or a project editor (the app removes a person whose last job left the project).
+    //   No change of techIds (create an empty card, or copy a new name): any active member (it shows nothing new).
+    function projects_cardWriteOk(cid, pid) {
+      let d = request.resource.data;
+      let r = projects_role(cid);
+      let pp = projects_path(cid, pid);
+      return r != ''
+        && d.keys().hasOnly(['name', 'techIds', 'lastJobId'])
+        && d.get('techIds', null) is list && d.techIds.size() <= 300
+        && (existsAfter(pp) ? d.get('name', null) == getAfter(pp).data.get('name', null) : false)
+        && projects_cardIdsOk(cid, pid, r, d,
+             (resource == null ? [] : resource.data.get('techIds', [])).toSet(), d.techIds.toSet());
+    }
+    function projects_cardIdsOk(cid, pid, r, d, os, ns) {
+      return ns.difference(os).size() == 0
+        ? (os.difference(ns).size() == 0
+             || os.difference(ns).hasOnly([request.auth.uid])
+             || projects_editAs(cid, r, getAfter(projects_path(cid, pid)).data))
+        : (os.difference(ns).size() == 0 && projects_cardAddOk(cid, pid, r, d, ns.difference(os)));
+    }
+    function projects_cardAddOk(cid, pid, r, d, added) {
+      let j = d.get('lastJobId', null);
+      return j is string && j.matches('^[A-Za-z0-9_-]{1,128}$')
+        ? (existsAfter(projects_jobPath(cid, j))
+             ? projects_cardJobOk(cid, pid, r, added, projects_jobPath(cid, j), getAfter(projects_jobPath(cid, j)).data)
+             : false)
+        : false;
+    }
+    function projects_cardJobOk(cid, pid, r, added, jp, ja) {
+      return ja.get('projectId', null) == pid
+        && added.hasOnly([ja.get('technicianId', null), ja.get('supervisorId', null)])
+        && (!exists(jp)
+              || get(jp).data.get('projectId', null) != pid
+              || get(jp).data.get('technicianId', null) != ja.get('technicianId', null)
+              || get(jp).data.get('supervisorId', null) != ja.get('supervisorId', null)
+              || projects_editAs(cid, r, getAfter(projects_path(cid, pid)).data));
+    }
+
+    // ---- SR8 job hooks (called from 20-jobs.rules) ----
+    // A NEW job with a projectId (job form 02-job-form-readings.js:458-466; add units 12b-project-units.js:466-472, :555-559)
+    // and a job MOVED into a project (12c-project-actions.js:333-350, D1): the project is open and active, I may edit it
+    // (can.editProject), it is not a Solo's no-team project unless I am that Solo (projSoloAddOk), and the job's customer is
+    // the project's paying customer (a move that switches the customer writes the new customerId in the same write, D1).
+    // D4: the job's technician and named supervisor are on the project card after the batch.
+    // A move OUT of a project: the old project is not closed (an inactive one is fine, D9) and I may edit it.
+    // COST (measured in S4): the heaviest job create (Team Leader, technician + named supervisor + tasks) has only ~150-200
+    // of its 1000 expressions spare, so the hooks skip what 20-jobs.rules has already proven in the same rule (the rule is
+    // an AND of all its parts):
+    //   - FAST PATH, no role read: the job is assigned to someone else than me (technicianId not null and not me) and the
+    //     project is in the job's team. Then I am the owner, or a dispatcher / Team Leader who manages that team: a create
+    //     needs jobs_createRoleOk (office scope; a Solo may only assign himself), and projectId is an OFFICE field
+    //     (jobs_whoMayChange: office scope on the job before and, when technician / team change, after the write); for an
+    //     assigned job the team scope means "I manage the job's team" (jobs_teamScope).
+    //   - Otherwise (projects_hookSlow) my active role is read raw from my member doc: jobs_role in the same rule already
+    //     proved it is valid (active member, active role held).
+    //   - A missing project or card makes get() / getAfter() fail: the write is refused (fail closed).
+    function projects_jobCreateOk(cid, d) {
+      return projects_intoOk(cid, d, get(projects_path(cid, d.projectId)).data);
+    }
+    function projects_intoOk(cid, d, p) {
+      return p.get('status', null) == 'open'
+        && p.get('active', true) != false
+        && d.get('customerId', null) == p.get('customerId', null)
+        && (projects_hookFast(d, p) ? true : projects_hookSlow(cid, d, p))
+        && projects_cardHasOk(d.get('technicianId', null), d.get('supervisorId', null), cid, d.projectId);
+    }
+    function projects_hookFast(j, p) {
+      return j.get('teamId', null) != null && p.get('teamId', null) == j.teamId
+        && j.get('technicianId', null) != null && j.technicianId != request.auth.uid;
+    }
+    function projects_hookSlow(cid, j, p) {
+      return projects_hookSlowAs(cid, get(myMemberPath(cid)).data, p);
+    }
+    // m = my member doc (role proven valid by jobs_role in the calling rule).
+    function projects_hookSlowAs(cid, m, p) {
+      return projects_editAs(cid, m.get('activeRole', m.get('role', '')), p)
+        && (p.get('teamId', null) != null || m.get('activeRole', m.get('role', '')) == 'solo' || !projects_bySolo(cid, p));
+    }
+    // t = technicianId, s = supervisorId of the job after the write.
+    function projects_cardHasOk(t, s, cid, pid) {
+      return t == null && s == null
+        ? true
+        : getAfter(projects_cardPath(cid, pid)).data.techIds.hasAll([t, s].removeAll([null]));
+    }
+    function projects_jobMoveOk(cid, o, d) {
+      return (o.get('projectId', null) == null
+                ? true
+                : projects_moveOutOk(cid, o, get(projects_path(cid, o.projectId)).data))
+        && (d.get('projectId', null) == null
+              ? true
+              : projects_intoOk(cid, d, get(projects_path(cid, d.projectId)).data));
+    }
+    function projects_moveOutOk(cid, o, p) {
+      return p.get('status', null) != 'closed'
+        && (projects_hookFast(o, p) ? true : projects_editAs(cid, projects_role(cid), p));
+    }

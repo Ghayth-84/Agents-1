@@ -489,16 +489,16 @@
         && getAfter(jp).data.get('refNumber', null) == 'JOB-' + string(o.next);
     }
 
-    // ---- SR8 HOOK (projects step) ----
-    // A job that names a project must be checked against that project (open, active, the creator's to add jobs to, the
-    // same paying customer: src/js/04-job-detail/02-job-form-readings.js:452-461; SR8). That check belongs to the
-    // projects step. UNTIL THAT STEP REPLACES THESE TWO FUNCTIONS, a job create or move that names a project is
-    // REFUSED (fail closed). Jobs already in a project can still be edited (projectId unchanged).
+    // ---- SR8 HOOK (projects step S4, 30-projects.rules) ----
+    // A job that names a project is checked against that project (open, active, mine to add jobs to, the same paying
+    // customer, the technician / named supervisor on the project card: src/js/04-job-detail/02-job-form-readings.js:458-466;
+    // SR8, DATA-MODEL D4). COST: a job with no projectId pays one cheap test; the move hook is called only when projectId
+    // changes (jobs_openChainRestOk). Jobs already in a project can still be edited (projectId unchanged).
     function jobs_projectHookOk(cid, d) {
-      return d.get('projectId', null) == null;
+      return d.get('projectId', null) == null ? true : projects_jobCreateOk(cid, d);
     }
     function jobs_projectMoveHookOk(cid, o, d) {
-      return d.get('projectId', null) == o.get('projectId', null) || jobs_projectHookOk(cid, d);
+      return projects_jobMoveOk(cid, o, d);
     }
 
     // ---- update ----

@@ -1,0 +1,272 @@
+    // ---------------------------------------------------------------------------------------------
+    // Notes and timeline (step S5): companies/{cid}/jobs/{jobId}/notes, /noteHistory, /events, /officeEvents.
+    // SR4  removed note text and old note versions never reach technicians (ROADMAP lines 249-250): the note doc keeps
+    //      only the CURRENT text (a removed note keeps no text and no attachments); every old version / removed text is
+    //      a create-only doc noteHistory/{noteId}_{n}, read only by the roles the app shows history to.
+    // SR5  timeline lines marked office:true are kept away from technicians and the accountant (ROADMAP line 499):
+    //      they live in officeEvents (with addrFrom / addrTo lines and the "lost" reason), never in events.
+    // SR19 (lost-reason part) the "unsentlost" line stays in events WITHOUT its reason; the reason is a matching line
+    //      (same id) in officeEvents, written in the same batch (ROADMAP line 329; DATA-MODEL 2.2).
+    //      The team-scope part of SR19 (notices) is NOT here: notifications.test.js, later.
+    // SR12 (timeline part only) events, officeEvents and noteHistory are create-only: no update, no delete.
+    // Server time (DATA-MODEL D2): at / editedAt / removedAt / replacedAt == request.time (the adapter sends
+    // serverTimestamp()). eventAt (when the event happened, phone time) stays ISO text.
+    // Uses the jobs_* helpers of 20-jobs.rules (job read scope, office scope, technician / named supervisor).
+    // Everything not allowed here stays refused (90-deny-all.rules).
+    // ---------------------------------------------------------------------------------------------
+
+    match /companies/{cid}/jobs/{jobId} {
+
+      // Notes. Read: whoever may read the job (SR26 + office scope). The doc never holds old text (SR4).
+      // Create: can.note (src/js/01-core-data/04-lookups-permissions-pause.js:455): not closed, not the accountant,
+      //   technician / Solo on his own job, the named supervisor, or the office in scope. Writers: Add note
+      //   (04-job-detail/03-addbar-notes-media-leak-materials.js:304-306), the job form note (02-job-form-readings.js:483-488),
+      //   the supervision contact log (11-calendar-teams/03-move-form-supervision-settings.js:143-145).
+      // Update: only the author, only by can.note, a note not removed yet (changeNote, 03-addbar-...:248-259), and the old
+      //   text goes to noteHistory in the same batch. Delete: nobody (the app never deletes a note).
+      match /notes/{noteId} {
+        allow get, list: if jobs_canRead(cid, jobId);
+        allow create: if notes_createOk(cid, jobId);
+        allow update: if notes_updateOk(cid, jobId, noteId);
+      }
+
+      // Old versions and removed text (SR4). Read: the roles the app shows them to (custFullRole =
+      // CUST_FULL_ROLES: owner, dispatcher, Team Leader, accountant, Solo; 04-lookups-permissions-pause.js:233-234,
+      // 03-addbar-...:224 and :245) when they may read the job. Never a technician. Create-only, only together with the
+      // note update it belongs to; never changed or deleted.
+      match /noteHistory/{hid} {
+        allow get, list: if notes_historyReadOk(cid, jobId);
+        allow create: if notes_historyCreateOk(cid, jobId, hid);
+      }
+
+      // Timeline (logEvent, 01-core-data/03-offline-drafts.js:453-458; fixed ids: logEventOnce :467-477,
+      // pzLineOnce 08-pause-resume.js:298-307, onceDoc 12b-project-units.js:367-389, added by hand
+      // 04-job-detail/05-safety-notices-hazard-cards-removal.js:242-245). Read: whoever may read the job.
+      // Create: whoever may read the job, except the accountant (no accountant action writes a line); plus two narrow
+      // routes (owner decisions, S5 fix round): the last technician's red-tag lines, and appliance lines named through
+      // a job of the same appliance (notes_evWriterScope). Create-only.
+      match /events/{eid} {
+        allow get, list: if jobs_canRead(cid, jobId);
+        allow create: if notes_eventOk(cid, jobId, eid, false);
+      }
+
+      // Office-only timeline lines (SR5, SR19): office:true lines (12c-project-actions.js:372), the address-change line
+      // with addrFrom / addrTo (04-job-detail/02-job-form-readings.js:387) and the lost reason (08-pause-resume.js:157).
+      // Read: office roles who may read the job, and Solo on his own job (jobTimeline offOk,
+      // 04-job-detail/07-checklist-reminders-timeline-help.js:439-441) but never the lost-reason line (shown to
+      // OFFICE_ROLES only, :428). Never a technician or the accountant. Create-only.
+      match /officeEvents/{eid} {
+        allow get, list: if notes_officeReadOk(cid, jobId);
+        allow create: if notes_eventOk(cid, jobId, eid, true);
+      }
+    }
+
+    // ---- paths ----
+    function notes_notePath(cid, jobId, noteId) {
+      return /databases/$(database)/documents/companies/$(cid)/jobs/$(jobId)/notes/$(noteId);
+    }
+    function notes_histPath(cid, jobId, hid) {
+      return /databases/$(database)/documents/companies/$(cid)/jobs/$(jobId)/noteHistory/$(hid);
+    }
+    function notes_evPath(cid, jobId, kind, eid) {
+      return /databases/$(database)/documents/companies/$(cid)/jobs/$(jobId)/$(kind)/$(eid);
+    }
+
+    // ---- who ----
+    // can.note without the Solo R27 licence check (licence checks wait for CODE-RULES approval, owner decision S3):
+    // not closed; technician / Solo on his own job, the named supervisor (never an accountant), or the office in scope.
+    function notes_mayNoteAs(cid, r, j) {
+      return !jobs_isClosed(j)
+        && (jobs_isTechOnJobAs(r, j) || jobs_isNamedSupAs(r, j) || jobs_officeScopeAs(cid, r, j));
+    }
+    // COST: "exists ? get : false" so a missing job never runs the rest (1000-expression limit).
+    function notes_mayNote(cid, jobId) {
+      return exists(jobs_path(cid, jobId))
+        ? notes_mayNoteAs(cid, jobs_role(cid), get(jobs_path(cid, jobId)).data) : false;
+    }
+    function notes_historyReadOk(cid, jobId) {
+      return exists(jobs_path(cid, jobId)) ? notes_historyReadAs(cid, jobs_role(cid), get(jobs_path(cid, jobId)).data) : false;
+    }
+    function notes_historyReadAs(cid, r, j) {
+      return r in ['owner', 'dispatcher', 'supervisor', 'accountant', 'solo'] && jobs_canReadAs(cid, r, j);
+    }
+    function notes_officeReadOk(cid, jobId) {
+      return exists(jobs_path(cid, jobId)) ? notes_officeReadAs(cid, jobs_role(cid), get(jobs_path(cid, jobId)).data) : false;
+    }
+    // Office roles who may read the job; Solo on his own job, never the lost-reason line (a Solo list query must
+    // filter on type, e.g. where("type", "in", [...]) without "unsentlost"). resource.data.type is read directly, not
+    // with get(): with get() a list query that does not filter on type was allowed (measured on the emulator, S5).
+    function notes_officeReadAs(cid, r, j) {
+      return (r in jobs_officeRoles() && jobs_canReadAs(cid, r, j))
+        || (r == 'solo' && jobs_isTechOnJobAs(r, j) && resource.data.type != 'unsentlost');
+    }
+
+    // ---- notes ----
+    function notes_noteKeys() {
+      return ['text', 'by', 'byId', 'at', 'attachments', 'supervision', 'editedAt', 'editedBy', 'editedById',
+              'removed', 'removedAt', 'removedBy', 'removedById', 'histN'];
+    }
+    // Text limits are technical (Claude): the app's note box has no maxlength; a Firestore doc is at most 1 MiB.
+    function notes_createOk(cid, jobId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['text', 'by', 'byId', 'at', 'attachments', 'supervision'])
+        && d.text is string && d.text.size() <= 100000
+        && (d.text.size() > 0 || d.get('attachments', []).size() > 0)
+        && d.by is string && d.by.size() <= 200
+        && d.byId == request.auth.uid
+        && d.at == request.time
+        && optList(d, 'attachments', 100)
+        && (!('supervision' in d) || (d.supervision is map
+              && d.supervision.keys().hasOnly(['type', 'supervisorId', 'supervisionType'])))
+        && notes_mayNote(cid, jobId);
+    }
+    // One edit or one removal per write. histN = how many history docs the note has; it goes up by exactly 1 and
+    // noteHistory/{noteId}_{histN} must exist after the batch (its own rule checks it holds the old text).
+    // versions[] (today's in-doc history) is never allowed: the import moves it to noteHistory (step A4).
+    function notes_updateOk(cid, jobId, noteId) {
+      let o = resource.data;
+      let d = request.resource.data;
+      let n = d.get('histN', 0);
+      return o.get('byId', null) == request.auth.uid
+        && o.get('removed', false) != true
+        && n is int && n == o.get('histN', 0) + 1
+        && d.keys().hasOnly(notes_noteKeys())
+        && (d.get('removed', false) == true ? notes_removeOk(d) : notes_editOk(o, d))
+        && existsAfter(notes_histPath(cid, jobId, noteId + '_' + string(n)))
+        && notes_mayNote(cid, jobId);
+    }
+    function notes_editOk(o, d) {
+      return onlyChanged(['text', 'editedAt', 'editedBy', 'editedById', 'histN'])
+        && d.text is string && d.text.size() > 0 && d.text.size() <= 100000 && d.text != o.get('text', null)
+        && d.editedAt == request.time
+        && d.editedBy is string && d.editedBy.size() <= 200
+        && d.editedById == request.auth.uid;
+    }
+    // A removed note keeps no text and no attachments (SR4); the technician still sees "Note removed".
+    function notes_removeOk(d) {
+      return onlyChanged(['text', 'attachments', 'removed', 'removedAt', 'removedBy', 'removedById', 'histN'])
+        && !('text' in d) && !('attachments' in d)
+        && d.removedAt == request.time
+        && d.removedBy is string && d.removedBy.size() <= 200
+        && d.removedById == request.auth.uid;
+    }
+    // noteHistory/{noteId}_{n}: the old version, copied from the note as it was BEFORE the batch, in the same batch as
+    // the note update that raises histN to n (so it can never be written alone or with made-up text).
+    function notes_historyCreateOk(cid, jobId, hid) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['noteId', 'n', 'text', 'attachments', 'at', 'by', 'byId',
+                               'replacedAt', 'replacedBy', 'replacedById', 'removed'])
+        && d.noteId is string && d.n is int && hid == d.noteId + '_' + string(d.n)
+        && d.replacedAt == request.time
+        && d.replacedBy is string && d.replacedBy.size() <= 200
+        && d.replacedById == request.auth.uid
+        && (exists(notes_notePath(cid, jobId, d.noteId))
+              ? notes_historyMatch(d, get(notes_notePath(cid, jobId, d.noteId)).data,
+                                   getAfter(notes_notePath(cid, jobId, d.noteId)).data)
+              : false);
+    }
+    // o = the note before the batch, a = after. The author only (o.byId), the next number, the old content exactly.
+    function notes_historyMatch(d, o, a) {
+      return o.get('byId', null) == request.auth.uid
+        && o.get('histN', 0) + 1 == d.n && a.get('histN', 0) == d.n
+        && d.text == o.text
+        && (a.get('removed', false) == true ? d.get('attachments', null) == o.get('attachments', null) : !('attachments' in d))
+        && d.at == o.get('editedAt', o.at)
+        && d.by == o.get('editedBy', o.by)
+        && d.byId == o.byId
+        && d.removed == (a.get('removed', false) == true);
+    }
+
+    // ---- timeline lines ----
+    // Field names the app writes on a line (src/js callers of logEvent / logEventOnce / pzLineOnce / onceDoc).
+    // office / addrFrom / addrTo only in officeEvents (SR5).
+    function notes_evKeys() {
+      return ['type', 'at', 'eventAt', 'by', 'byId', 'recordedBy', 'recordedById', 'note', 'status', 'techId',
+              'addedByHand', 'addedBy', 'addedById', 'hzReportId', 'causeReportId', 'hazardId', 'equipmentId',
+              'supervisorId', 'supervisionType', 'lostBy', 'lostById', 'lostAt', 'reason', 'site', 'pausedAt',
+              'fromTechId', 'toTechId', 'viaJobId'];
+    }
+    function notes_officeKeys() {
+      return notes_evKeys().concat(['office', 'addrFrom', 'addrTo']);
+    }
+    // COST (1000-expression limit): only the fields the rules or the office screens rely on are type-checked; the other
+    // names (ids copied from other records, lostBy/lostAt, site, pausedAt, ...) are allowed by name only. Measured: a
+    // type check on every field took a full line by a dispatcher over the limit (S5).
+    function notes_evShapeOk(d, office) {
+      return d.keys().hasOnly(office ? notes_officeKeys() : notes_evKeys())
+        && d.type is string && d.type.size() > 0 && d.type.size() <= 40
+        && d.at == request.time
+        && d.by is string && d.by.size() <= 200
+        && optStr(d, 'note', 20000) && optStrOrNull(d, 'eventAt', 40) && optStr(d, 'reason', 300)
+        && (!office || (optBool(d, 'office') && optStr(d, 'addrFrom', 300) && optStr(d, 'addrTo', 300)));
+    }
+    // The writer: recordedById when the line names another actor (logEventOnce, added by hand), else byId.
+    // A line added by hand (D9) is written by an office role, with addedById = the writer.
+    function notes_writerOk(r, d) {
+      return ('recordedById' in d ? d.recordedById == request.auth.uid : d.get('byId', null) == request.auth.uid)
+        && (!('addedByHand' in d) || (d.addedByHand == true && r in jobs_officeRoles()))
+        && (!('addedById' in d) || d.addedById == request.auth.uid);
+    }
+    function notes_eventOk(cid, jobId, eid, office) {
+      let d = request.resource.data;
+      return notes_evShapeOk(d, office)
+        && (exists(jobs_path(cid, jobId))
+              ? notes_eventWhoAs(cid, jobId, eid, office, jobs_role(cid), get(jobs_path(cid, jobId)).data, d)
+              : false);
+    }
+    // events: anyone who may read the job except the accountant. officeEvents: office roles who may read the job,
+    // Solo on his own job. The "unsentlost" line (SR19): office roles only (LOST_ROLES = OFFICE_ROLES,
+    // 08-pause-resume.js:116); the events line has no reason; the officeEvents line with the same id has the reason
+    // (1-300, the form's maxlength, :134); both in one batch.
+    function notes_eventWhoAs(cid, jobId, eid, office, r, j, d) {
+      return notes_writerOk(r, d)
+        && (office
+              ? ((r in jobs_officeRoles() && jobs_canReadAs(cid, r, j)) || (r == 'solo' && jobs_isTechOnJobAs(r, j)))
+              : (jobs_nonAcct(r) && notes_evWriterScope(cid, jobId, r, j, d)))
+        && (d.type != 'unsentlost' || (r in jobs_officeRoles() && notes_lostPairOk(cid, jobId, eid, office, d)));
+    }
+    function notes_lostPairOk(cid, jobId, eid, office, d) {
+      return (office ? (d.get('reason', '') is string && d.get('reason', '').size() > 0) : !('reason' in d))
+        && (existsAfter(notes_evPath(cid, jobId, office ? 'events' : 'officeEvents', eid))
+              ? getAfter(notes_evPath(cid, jobId, office ? 'events' : 'officeEvents', eid)).data.get('type', '') == 'unsentlost'
+              : false);
+    }
+
+    // Who may write an events line on job j (r = my active role, never the accountant here). COST: the normal case
+    // (I may read the job) is checked first; the two extra routes run only when it fails, each on its own line type.
+    //   1. Owner decision (S5 fix round): a red tag saved after the job moved to another technician is accepted from
+    //      the job's lastTechId, so its "hazard" lines (06-redtag-page.js:721-723) are too. The line must name
+    //      (hazardId) a red tag of THIS job written by the writer (hazards/{hzId}: jobId, byId; also when it is created
+    //      in the same batch).
+    //   2. Owner decision (S5 fix round): lines on OTHER jobs of the same appliance: the input-rating change
+    //      (type "equipment", 05-equipment.js:134) and the "left safe" clear (type "readings", 06-redtag-page.js:939).
+    //      Rules cannot search for "a job with this appliance that I may read", so the line names one: viaJobId (NEW
+    //      field, app change). Allowed when I may read the via job, both jobs carry the same equipmentId (not empty),
+    //      and an equipmentId on the line (if any) is that appliance. Nobody who cannot read a job of that appliance
+    //      gets in.
+    function notes_evWriterScope(cid, jobId, r, j, d) {
+      return jobs_canReadAs(cid, r, j) ? true
+        : (d.type == 'hazard' ? notes_lastTechHzOk(cid, jobId, j, d)
+        : ((d.type == 'equipment' || d.type == 'readings') ? notes_viaOk(cid, jobId, r, j, d) : false));
+    }
+    function notes_hzPath(cid, hzId) {
+      return /databases/$(database)/documents/companies/$(cid)/hazards/$(hzId);
+    }
+    function notes_lastTechHzOk(cid, jobId, j, d) {
+      return j.get('lastTechId', null) == request.auth.uid && d.get('hazardId', null) is string
+        && (existsAfter(notes_hzPath(cid, d.hazardId))
+              ? notes_myHzOn(getAfter(notes_hzPath(cid, d.hazardId)).data, jobId) : false);
+    }
+    function notes_myHzOn(h, jobId) {
+      return h.get('jobId', null) == jobId && h.get('byId', null) == request.auth.uid;
+    }
+    function notes_viaOk(cid, jobId, r, j, d) {
+      return d.get('viaJobId', null) is string && d.viaJobId != jobId
+        && j.get('equipmentId', null) is string && j.equipmentId != ''
+        && d.get('equipmentId', j.equipmentId) == j.equipmentId
+        && (exists(jobs_path(cid, d.viaJobId))
+              ? notes_viaJobOk(cid, r, j, get(jobs_path(cid, d.viaJobId)).data) : false);
+    }
+    function notes_viaJobOk(cid, r, j, v) {
+      return v.get('equipmentId', null) == j.equipmentId && jobs_canReadAs(cid, r, v);
+    }
