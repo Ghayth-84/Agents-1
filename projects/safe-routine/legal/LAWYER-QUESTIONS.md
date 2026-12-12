@@ -397,6 +397,14 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   the sign-in service (Google, see B9b) and for the company's own member list?
 - Lawyer's answer:
 
+**D14. The worker's TSSA number on safety records** (added Dec 2026)
+- Q: When a technician removes a red tag, the app records who did it. The owner decided coworkers must not see each
+  other's personal details: the worker's home address is never stored in the record, and his TSSA certificate number is
+  kept in a private record only the owner (and a general manager) can read. Is that enough? Must the TSSA number appear
+  on the red-tag record or on a paper/PDF copy given to the customer, TSSA or an inspector? Is a TSSA certificate
+  number personal information under PIPEDA that needs the worker's consent to store or show?
+- Lawyer's answer:
+
 ## E. Records as evidence
 
 **E1. Can the app's records prove what happened?**
@@ -524,6 +532,7 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-12: D14 added (worker's TSSA number on safety records).
 - 2026-12-11: B9b note added (sign-in data location); B17, C5, C6, D12, D13 added (Architecture part 2: Google terms,
   office computer copy, Drive/OneDrive backup, departed worker accounts, worker email retention). The pledge click
   question is already D6.

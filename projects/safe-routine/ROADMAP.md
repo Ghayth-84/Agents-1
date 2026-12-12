@@ -1016,6 +1016,15 @@ show in the office so the management will know."
     choice. Claude's design: a company setting the OWNER chooses in Settings (not the dispatcher, who could otherwise
     keep his own access): "closed jobs stay with the old team" (default) or "closed jobs move with the technician".
     The owner always sees everything. Built with the team-move step (needs server code or a batch write; not yet built).
+  Server rules, step S7 safety records (owner, Dec 2026):
+  - A technician on a job still sees red tags recorded on the SAME appliance from earlier jobs (other technicians).
+    He sees the tag itself only, not extra address or customer details (safety: he must know the appliance was tagged).
+  - A red tag saved offline is still accepted after the office moved the job to another technician, if he was the
+    job's technician before the move (last technician). A safety record must never be lost. The office sees it.
+  - Remover's details: coworkers must not see each other's personal information. The remover's home address is never
+    put in the tag record. His TSSA number is kept in a private record that only the owner (and the general manager,
+    when that role exists) can read; it appears in official output only if needed (lawyer question D14).
+  - The accountant does NOT read safety records (red tags, hazard reports, safety updates).
 - Architecture part 1 — DONE (Dec 2026): A1 tests in repo + GitHub CI (50 tests, 4 shards); B1 index.html built
   from src/ by a dependency-free build.js (byte-identical, CI checks it); B2 big files split into topic parts.
   Claude's decision: the move to real ES modules / Vite and the single storage layer is moved into Architecture

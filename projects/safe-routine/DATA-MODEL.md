@@ -125,7 +125,8 @@ sees that his work was marked lost, as today); the reason is written as a matchi
 `removedBy`, `removedById`, `versions[{text,at,by,replacedAt,replacedBy}]` (`04-job-detail/03-addbar-notes-media-leak-materials.js:257`).
 Problem: old versions and removed text sit in the same doc a technician downloads. A rule cannot hide one field.
 **NEW** `jobs/{jobId}/noteHistory/{noteId}_{n}`: `text`, `at`, `by`, `byId`, `replacedAt`, `replacedBy`, `replacedById`,
-`removed`. Office roles only, add-only. The note doc keeps only the current text; a removed note keeps no `text`.
+`removed`. Read by the roles the app shows it to today (owner, dispatcher/Team Leader in scope, accountant, Solo on
+his own jobs; never a technician), add-only (S5, Claude: follows the app). The note doc keeps only the current text; a removed note keeps no `text`.
 Note: `versions[]` and `editedBy` have no user ids today (names only).
 
 ### 2.4 Safety records (SR12)
