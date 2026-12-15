@@ -811,3 +811,20 @@ describe("Q4 / Q5 a no_tag record before its reopen (lockCore off, 06-redtag-pag
     await deny(b.commit());
   });
 });
+
+describe("R4 a reopen and a normal edit in ONE batch: the edit is locked like a reopened tag", () => {
+  test("refused: reopen + edit with none_needed / lowered hazardLevel / appliance change in one batch", async () => {
+    for (const c of [{ tagOutcome: "none_needed" }, { hazardLevel: "not_immediate" }, { equipmentId: "e2" }]) {
+      const db = as("techA"); const b = writeBatch(db);
+      b.set(HU(db, "hzNoTag", "reopen"), REOPEN("techA"));
+      b.set(HU(db, "hzNoTag", "uR4"), upd("techA", c));
+      await deny(b.commit());
+    }
+  });
+  test("allowed (control): reopen + an edit that keeps the lock, in one batch", async () => {
+    const db = as("techA"); const b = writeBatch(db);
+    b.set(HU(db, "hzNoTag", "reopen"), REOPEN("techA"));
+    b.set(HU(db, "hzNoTag", "uR5"), upd("techA", { hazardLevel: "immediate", description: "x" }));
+    await assertSucceeds(b.commit());
+  });
+});

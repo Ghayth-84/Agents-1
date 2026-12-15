@@ -397,7 +397,8 @@
         ? safety_reopenOk(cid, r, p, c)
         : (c.get('status', null) == 'resolved'
             ? (c.keys().hasOnly(safety_rmKeys()) && safety_removalOk(c)
-                 && (p.get('status', null) != 'no_tag' ? true : exists(safety_reopenPath(cid, hzId)))
+                 && (p.get('status', null) != 'no_tag' ? true : exists(safety_reopenPath(cid, hzId)))  // before the batch on
+                 // purpose: a reopen + removal in one batch stays refused (the reopen must be stored first)
                  && safety_stepWhoAs(cid, r, p))
             : (c.keys().hasOnly(safety_hzStepKeys())
                 ? (safety_restoredOk(c) && safety_stepWhoAs(cid, r, p))
@@ -429,7 +430,7 @@
         ? safety_openLockOk(c)
         : (!c.keys().hasAny(['hazardLevel', 'tagOutcome', 'equipmentId'])
             ? true
-            : (exists(safety_reopenPath(cid, hzId))
+            : (existsAfter(safety_reopenPath(cid, hzId))   // R4: a reopen in the SAME batch counts as reopened
                 ? safety_openLockOk(c)
                 : ((!('tagOutcome' in c) || c.tagOutcome == 'none_needed')
                      && (!('equipmentId' in c) || safety_editEqOk(cid, p, c.equipmentId)))));
