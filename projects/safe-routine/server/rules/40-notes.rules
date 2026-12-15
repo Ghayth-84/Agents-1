@@ -45,6 +45,11 @@
       // Create: whoever may read the job, except the accountant (no accountant action writes a line); plus two narrow
       // routes (owner decisions, S5 fix round): the last technician's red-tag lines, and appliance lines named through
       // a job of the same appliance (notes_evWriterScope). Create-only.
+      // Closed jobs: lines MAY be written on a closed job (SR21's "no writes" does not apply to timeline lines): the app
+      // writes them around closing and after it, e.g. the "Approved and closed" line after the close write
+      // (04-job-detail/01-job-page-status-flow.js:379-381), the technician's "OK, I did not work on it" line after the
+      // office cancel closes the job (07-tasks-work-done/02-office-cancel.js:340), a red tag saved after the job was
+      // closed (04-job-detail/06-redtag-page.js:722). A line only records what happened; it changes no job data.
       match /events/{eid} {
         allow get, list: if jobs_canRead(cid, jobId);
         allow create: if notes_eventOk(cid, jobId, eid, false);
@@ -87,8 +92,12 @@
     function notes_historyReadOk(cid, jobId) {
       return exists(jobs_path(cid, jobId)) ? notes_historyReadAs(cid, jobs_role(cid), get(jobs_path(cid, jobId)).data) : false;
     }
+    // Solo: only on his own job. A Solo is a field role (fieldRoles, 01-core-data/04-lookups-permissions-pause.js:107)
+    // and the app shows him only jobs with technicianId == him (visibleJobs, :169-170), so the history toggle
+    // (03-addbar-notes-media-leak-materials.js:245) never shows him another job's history, even as named supervisor.
     function notes_historyReadAs(cid, r, j) {
-      return r in ['owner', 'dispatcher', 'supervisor', 'accountant', 'solo'] && jobs_canReadAs(cid, r, j);
+      return (r in ['owner', 'dispatcher', 'supervisor', 'accountant'] && jobs_canReadAs(cid, r, j))
+        || (r == 'solo' && jobs_isTechOnJobAs(r, j));
     }
     function notes_officeReadOk(cid, jobId) {
       return exists(jobs_path(cid, jobId)) ? notes_officeReadAs(cid, jobs_role(cid), get(jobs_path(cid, jobId)).data) : false;
@@ -225,11 +234,15 @@
               : (jobs_nonAcct(r) && notes_evWriterScope(cid, jobId, r, j, d)))
         && (d.type != 'unsentlost' || (r in jobs_officeRoles() && notes_lostPairOk(cid, jobId, eid, office, d)));
     }
+    // Same batch on both halves (review S5, P3): the other half must NOT exist before this request and must exist
+    // after it (each half is create-only, so this half is new too). COST: "?:" so nothing after a failed read runs.
     function notes_lostPairOk(cid, jobId, eid, office, d) {
       return (office ? (d.get('reason', '') is string && d.get('reason', '').size() > 0) : !('reason' in d))
-        && (existsAfter(notes_evPath(cid, jobId, office ? 'events' : 'officeEvents', eid))
-              ? getAfter(notes_evPath(cid, jobId, office ? 'events' : 'officeEvents', eid)).data.get('type', '') == 'unsentlost'
-              : false);
+        && notes_otherHalfNew(notes_evPath(cid, jobId, office ? 'events' : 'officeEvents', eid));
+    }
+    function notes_otherHalfNew(p) {
+      return exists(p) ? false
+        : (existsAfter(p) ? getAfter(p).data.get('type', '') == 'unsentlost' : false);
     }
 
     // Who may write an events line on job j (r = my active role, never the accountant here). COST: the normal case
@@ -241,32 +254,54 @@
     //   2. Owner decision (S5 fix round): lines on OTHER jobs of the same appliance: the input-rating change
     //      (type "equipment", 05-equipment.js:134) and the "left safe" clear (type "readings", 06-redtag-page.js:939).
     //      Rules cannot search for "a job with this appliance that I may read", so the line names one: viaJobId (NEW
-    //      field, app change). Allowed when I may read the via job, both jobs carry the same equipmentId (not empty),
-    //      and an equipmentId on the line (if any) is that appliance. Nobody who cannot read a job of that appliance
-    //      gets in.
+    //      field, app change). Allowed when I may read the via job, both jobs carry the same equipmentId, that id is a
+    //      REAL equipment record (companies/{cid}/equipment/{eqId}, DATA-MODEL section 2) whose siteCustomerId is the
+    //      customerId of BOTH jobs (review S5 P11: equipmentId alone can be typed on any job), and an equipmentId on the
+    //      line (if any) is that appliance. Only the keys the app writes there (05-equipment.js:134: note, equipmentId;
+    //      06-redtag-page.js:939: note; plus logEvent's type, at, by, byId, 03-offline-drafts.js:454) and viaJobId.
+    //   Ids used to build a path (hazardId, viaJobId, the job's equipmentId) must be one plain segment (no "/"):
+    //   otherwise "jA/events/x" might point the rule at a doc of another kind (review S5). Tested in the emulator: a
+    //   "/" inside $(...) stays one (missing) segment, so such a write is refused even without this check; it is a
+    //   second guard, kept in case production builds paths differently. Same for "viaJobId != jobId": the via route
+    //   only runs when I may NOT read the target, so the target can never pass as my via job; also a second guard.
     function notes_evWriterScope(cid, jobId, r, j, d) {
       return jobs_canReadAs(cid, r, j) ? true
-        : (d.type == 'hazard' ? notes_lastTechHzOk(cid, jobId, j, d)
+        : (d.type == 'hazard' ? ((r == 'technician' || r == 'solo') ? notes_lastTechHzOk(cid, jobId, r, j, d) : false)
         : ((d.type == 'equipment' || d.type == 'readings') ? notes_viaOk(cid, jobId, r, j, d) : false));
     }
     function notes_hzPath(cid, hzId) {
       return /databases/$(database)/documents/companies/$(cid)/hazards/$(hzId);
     }
-    function notes_lastTechHzOk(cid, jobId, j, d) {
-      return j.get('lastTechId', null) == request.auth.uid && d.get('hazardId', null) is string
+    // One plain path segment (the id characters the app makes: SAFE_ID-like letters, digits, "_" and "-").
+    function notes_seg(x) {
+      return x is string && x.matches('[A-Za-z0-9_-]{1,128}');
+    }
+    // Review S5 P4: the last technician route is for field roles only (technician, Solo), never an office role.
+    function notes_lastTechHzOk(cid, jobId, r, j, d) {
+      return j.get('lastTechId', null) == request.auth.uid && notes_seg(d.get('hazardId', null))
         && (existsAfter(notes_hzPath(cid, d.hazardId))
               ? notes_myHzOn(getAfter(notes_hzPath(cid, d.hazardId)).data, jobId) : false);
     }
     function notes_myHzOn(h, jobId) {
       return h.get('jobId', null) == jobId && h.get('byId', null) == request.auth.uid;
     }
-    function notes_viaOk(cid, jobId, r, j, d) {
-      return d.get('viaJobId', null) is string && d.viaJobId != jobId
-        && j.get('equipmentId', null) is string && j.equipmentId != ''
-        && d.get('equipmentId', j.equipmentId) == j.equipmentId
-        && (exists(jobs_path(cid, d.viaJobId))
-              ? notes_viaJobOk(cid, r, j, get(jobs_path(cid, d.viaJobId)).data) : false);
+    function notes_eqPath(cid, eqId) {
+      return /databases/$(database)/documents/companies/$(cid)/equipment/$(eqId);
     }
+    function notes_viaOk(cid, jobId, r, j, d) {
+      return d.keys().hasOnly(['type', 'at', 'by', 'byId', 'note', 'equipmentId', 'viaJobId'])
+        && notes_seg(d.get('viaJobId', null)) && d.viaJobId != jobId
+        && notes_seg(j.get('equipmentId', null)) && j.get('customerId', null) is string
+        && d.get('equipmentId', j.equipmentId) == j.equipmentId
+        && notes_viaJobOk(cid, r, j, get(jobs_path(cid, d.viaJobId)).data);
+    }
+    // LIMIT: Firestore allows only a few document reads (exists / get calls) per write (10 for a single write).
+    // This route reads the most: my member doc, the target job, the target's team, the via job, the via job's team,
+    // the equipment record. So the via job and the equipment record are read with get() only (no exists() first):
+    // a missing doc makes get() fail, and a failed rule is a refusal. COST: cheap field checks first.
     function notes_viaJobOk(cid, r, j, v) {
-      return v.get('equipmentId', null) == j.equipmentId && jobs_canReadAs(cid, r, v);
+      return (v.get('equipmentId', null) == j.equipmentId && v.get('customerId', null) == j.customerId)
+        ? (get(notes_eqPath(cid, j.equipmentId)).data.get('siteCustomerId', null) == j.customerId
+           && jobs_canReadAs(cid, r, v))
+        : false;
     }

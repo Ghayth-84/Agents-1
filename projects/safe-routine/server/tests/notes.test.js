@@ -78,6 +78,18 @@ const SEED = {
   "companies/A/jobs/jEqT2": job({ refNumber: "JOB-1033", technicianId: "tech2A", equipmentId: "eq1" }),
   "companies/A/jobs/jEq2": job({ refNumber: "JOB-1034", technicianId: "tech2A", equipmentId: "eq2" }),
   "companies/A/jobs/jNoEq": job({ refNumber: "JOB-1035", technicianId: "tech2A" }),
+  // Review S5 P11: equipment records (DATA-MODEL section 2: equipment/{eqId}.siteCustomerId).
+  "companies/A/equipment/eq1": { manufacturer: "Acme", siteCustomerId: "c1" },
+  "companies/A/equipment/eq2": { manufacturer: "Acme", siteCustomerId: "c1" },
+  "companies/A/jobs/jFake1": job({ refNumber: "JOB-1040", equipmentId: "eqFake" }),
+  "companies/A/jobs/jFakeT": job({ refNumber: "JOB-1041", technicianId: "tech2A", equipmentId: "eqFake" }),
+  "companies/A/jobs/jEqC2": job({ refNumber: "JOB-1042", customerId: "c2", equipmentId: "eq1" }),
+  "companies/A/jobs/jEqC2b": job({ refNumber: "JOB-1043", customerId: "c2", equipmentId: "eq1" }),
+  "companies/A/jobs/jEqTC2": job({ refNumber: "JOB-1044", technicianId: "tech2A", customerId: "c2", equipmentId: "eq1" }),
+  // Solo as named supervisor on another technician's job (review S5 P6).
+  "companies/A/jobs/jSoloSup": job({ refNumber: "JOB-1045", technicianId: "tech2A", supervisorId: "soloA" }),
+  "companies/A/jobs/jSoloSup/noteHistory/n_x_1": { noteId: "n_x", n: 1, text: "old", at: T0, by: "Tom", byId: "tech2A",
+    replacedAt: T0, replacedBy: "Tom", replacedById: "tech2A", removed: false },
   "companies/B/members/ownerB": { name: "Bob", role: "owner", active: true },
   "companies/B/jobs/j9": job({ technicianId: "techA" }),
 };
@@ -247,6 +259,13 @@ describe("SR4: edit / remove a note moves the old text to noteHistory", () => {
     await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), `${A}/jobs/jClosed/notes/n_c`), o));
     await deny(editNote("techA", "jClosed", "n_c", o, false));
   });
+  test("refused: removal whose history attachments differ from the note's; removal patch that keeps the attachments", async () => {
+    const att = { text: "with photo", by: "Tariq", byId: "techA", at: T0, attachments: [{ url: "https://x/1.jpg" }] };
+    await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), `${A}/jobs/jA/notes/n_p`), att));
+    await deny(editNote("techA", "jA", "n_p", att, true, { hist: { attachments: [{ url: "https://x/other.jpg" }] } }));
+    await deny(editNote("techA", "jA", "n_p", att, true, { hist: { attachments: null } }));
+    await deny(editNote("techA", "jA", "n_p", att, true, { patch: { attachments: att.attachments } }));
+  });
   test("refused: delete a note; change or delete a history doc (add-only)", async () => {
     await deny(deleteDoc(N(as("techA"), "jA", "n_1")));
     await deny(deleteDoc(N(as("ownerA"), "jA", "n_1")));
@@ -269,6 +288,9 @@ describe("SR4: noteHistory read (old versions, removed text)", () => {
     await deny(getDocs(collection(as("supTechA"), `${A}/jobs/jSup/noteHistory`)));
     await deny(getDoc(NH(as("dispOther"), "jA", "n_2_1")));
     await deny(getDoc(NH(as("soloA"), "jA", "n_2_1")));
+    // Review S5 P6: a Solo named as supervisor on another technician's job (the app shows a Solo only his own jobs).
+    await deny(getDoc(NH(as("soloA"), "jSoloSup", "n_x_1")));
+    await deny(getDocs(collection(as("soloA"), `${A}/jobs/jSoloSup/noteHistory`)));
   });
 });
 
@@ -327,8 +349,11 @@ describe("timeline: events create (create-only, server time)", () => {
   });
 });
 
-describe("owner decisions (S5 fix round): lines from the last technician and from a job of the same appliance", () => {
+describe("owner decisions (S5 fix rounds): lines from the last technician and from a job of the same appliance", () => {
   const HZ = (hz, extra) => LINE("techA", Object.assign({ type: "hazard", status: null, note: "Red tag recorded after the job was reassigned/closed.", hazardId: hz }, extra || {}));
+  // Appliance lines: only the keys the app writes (05-equipment.js:134, 06-redtag-page.js:939) plus viaJobId.
+  const VIA = (uid, extra) => Object.assign({ type: "readings", at: serverTimestamp(), by: "X", byId: uid, viaJobId: "jEq1",
+    note: "“Left in safe operating condition” cleared — red tag (same appliance, red tag on JOB-1031)" }, extra || {});
   test("allowed: the last technician writes the red-tag lines of HIS red tag on the moved job (06-redtag-page.js:721-723)", async () => {
     await assertSucceeds(setDoc(EV(as("techA"), "jMoved", "h1"), HZ("hz1")));
     await assertSucceeds(setDoc(EV(as("techA"), "jMoved", "h2"), HZ("hz1", { note: "Had to leave the site" })));
@@ -342,19 +367,26 @@ describe("owner decisions (S5 fix round): lines from the last technician and fro
     await deny(setDoc(EV(db, "jMoved", "h1"), LINE("techA", { type: "note", hazardId: "hz1" })));
     await deny(setDoc(OE(db, "jMoved", "h1"), HZ("hz1")));
   });
-  test("refused: a technician who is not the last technician, with the same red tag", async () => {
-    await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), `${A}/hazards/hzS`), { jobId: "jMoved", byId: "supTechA" }));
-    await deny(setDoc(EV(as("supTechA"), "jMoved", "h1"), LINE("supTechA", { type: "hazard", hazardId: "hzS", status: null })));
+  test("refused: hazardId with a \"/\" pointing at another doc that has jobId + byId (hazards/hz1/updates/u1)", async () => {
+    await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), `${A}/hazards/hzX/updates/u1`), { jobId: "jMoved", byId: "techA" }));
+    await deny(setDoc(EV(as("techA"), "jMoved", "h1"), HZ("hzX/updates/u1")));
   });
-  test("allowed: equipment / left-safe lines on another job of the same appliance, through a job the writer may read", async () => {
-    await assertSucceeds(setDoc(EV(as("techA"), "jEqT", "q1"), LINE("techA", { type: "readings", status: null, viaJobId: "jEq1",
-      note: "“Left in safe operating condition” cleared — red tag (same appliance, red tag on JOB-1031)" })));
-    await assertSucceeds(setDoc(EV(as("techA"), "jEqT", "q2"), LINE("techA", { type: "equipment", status: null, viaJobId: "jEq1",
-      equipmentId: "eq1", note: "Input rating changed" })));
+  test("refused: a technician who is not the last technician; an office role who is the last technician (P4)", async () => {
+    await env.withSecurityRulesDisabled(async (c) => {
+      await setDoc(doc(c.firestore(), `${A}/hazards/hzS`), { jobId: "jMoved", byId: "supTechA" });
+      await setDoc(doc(c.firestore(), `${A}/jobs/jMovedD`), job({ refNumber: "JOB-1037", technicianId: "tech2A", lastTechId: "dispOther" }));
+      await setDoc(doc(c.firestore(), `${A}/hazards/hzD`), { jobId: "jMovedD", byId: "dispOther" });
+    });
+    await deny(setDoc(EV(as("supTechA"), "jMoved", "h1"), LINE("supTechA", { type: "hazard", hazardId: "hzS", status: null })));
+    await deny(setDoc(EV(as("dispOther"), "jMovedD", "h1"), LINE("dispOther", { type: "hazard", hazardId: "hzD", status: null })));
+  });
+  test("allowed: equipment / left-safe lines on another job of the same appliance and customer, through a job the writer may read", async () => {
+    await assertSucceeds(setDoc(EV(as("techA"), "jEqT", "q1"), VIA("techA")));
+    await assertSucceeds(setDoc(EV(as("techA"), "jEqT", "q2"), VIA("techA", { type: "equipment", equipmentId: "eq1", note: "Input rating changed" })));
   });
   test("refused: via a job he cannot read, via another appliance, target with no appliance, wrong equipmentId, no via, other types, accountant", async () => {
     const db = as("techA");
-    const L = (extra) => LINE("techA", Object.assign({ type: "readings", status: null, viaJobId: "jEq1" }, extra || {}));
+    const L = (extra) => VIA("techA", extra);
     await deny(setDoc(EV(db, "jEqT", "q1"), L({ viaJobId: "jEqT2" })));
     await deny(setDoc(EV(db, "jEqT", "q1"), L({ viaJobId: "jA" })));
     await deny(setDoc(EV(db, "jEq2", "q1"), L({ type: "equipment" })));
@@ -365,7 +397,26 @@ describe("owner decisions (S5 fix round): lines from the last technician and fro
     await deny(setDoc(EV(db, "jEqT", "q1"), L({ type: "status" })));
     await deny(setDoc(EV(db, "jEqT", "q1"), L({ type: "note" })));
     await deny(setDoc(OE(db, "jEqT", "q1"), L()));
-    await deny(setDoc(EV(as("acctA"), "jEqT", "q1"), LINE("acctA", { type: "readings", status: null, viaJobId: "jEq1" })));
+    await deny(setDoc(EV(as("acctA"), "jEqT", "q1"), VIA("acctA")));
+  });
+  test("refused (P11): the appliance must be a real equipment record of the SAME customer on both jobs", async () => {
+    const db = as("techA");
+    // eqFake: no equipment record; both jobs carry it (a dispatcher can type any equipmentId on his own job).
+    await deny(setDoc(EV(db, "jFakeT", "q1"), VIA("techA", { viaJobId: "jFake1" })));
+    // via job of another customer, same appliance id
+    await deny(setDoc(EV(db, "jEqT", "q1"), VIA("techA", { viaJobId: "jEqC2" })));
+    // target of another customer than the equipment record
+    await deny(setDoc(EV(db, "jEqTC2", "q1"), VIA("techA", { viaJobId: "jEqC2b" })));
+  });
+  test("refused: via job = the target itself; viaJobId with a \"/\" (a timeline line posing as a job); extra keys on a via line", async () => {
+    const db = as("techA");
+    await deny(setDoc(EV(db, "jEqT", "q1"), VIA("techA", { viaJobId: "jEqT" })));
+    await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), `${A}/jobs/jEq1/events/fake`),
+      { equipmentId: "eq1", customerId: "c1", technicianId: "techA" }));
+    await deny(setDoc(EV(db, "jEqT", "q1"), VIA("techA", { viaJobId: "jEq1/events/fake" })));
+    await deny(setDoc(EV(db, "jEqT", "q1"), VIA("techA", { status: null })));
+    await deny(setDoc(EV(db, "jEqT", "q1"), VIA("techA", { recordedBy: "T", recordedById: "techA" })));
+    await deny(setDoc(EV(db, "jEqT", "q1"), VIA("techA", { hazardId: "hz1" })));
   });
 });
 
@@ -426,6 +477,14 @@ describe("SR19: the lost reason only in officeEvents", () => {
     b.set(OE(db, "jA", "lost_y"), { type: "unsentlost", at: serverTimestamp(), by: "Dina", byId: "dispA", reason: "x" });
     await deny(b.commit());
   });
+  test("refused (P3): a lone half whose other half was written EARLIER (not in this batch)", async () => {
+    await env.withSecurityRulesDisabled(async (c) => {
+      await setDoc(doc(c.firestore(), `${A}/jobs/jA/officeEvents/lost_o`), { type: "unsentlost", at: T0, by: "Dina", byId: "dispA", reason: "old" });
+      await setDoc(doc(c.firestore(), `${A}/jobs/jA/events/lost_e`), { type: "unsentlost", at: T0, by: "Dina", byId: "dispA" });
+    });
+    await deny(lostPair("dispA", "jA", "lost_o", { noOffice: true }));
+    await deny(lostPair("dispA", "jA", "lost_e", { noEvent: true }));
+  });
   test("refused: a technician or Solo marks work lost (LOST_ROLES = office roles)", async () => {
     await deny(lostPair("techA", "jA", "lost_a"));
     await deny(lostPair("soloA", "jSolo", "lost_a"));
@@ -434,8 +493,9 @@ describe("SR19: the lost reason only in officeEvents", () => {
 
 // COST GUARD: the HEAVIEST real app write of each route, one test each. Firestore stops a request after 1000 expressions;
 // a later change that makes one of these too costly fails HERE. Margin (extra list elements added to the rule before the
-// write fails), measured Dec 2026 (S5 fix round): appliance (via) route ~250, lost pair ~380, full events line ~460,
-// last-technician red-tag line ~520, note removal ~590, its history doc ~770.
+// write fails), measured Dec 2026 (S5 fix round 2): appliance (via) route ~220, lost pair ~390, full events line ~460,
+// last-technician red-tag line ~505, note removal ~590, its history doc ~770. The via route also makes the most document
+// reads (member, target job, its team, via job, its team, equipment record); Firestore limits reads per write.
 describe("COST GUARD: heaviest real app writes of notes / timeline stay under the 1000-expression limit", () => {
   test("COST GUARD office line: Team Leader writes the 'Mark as lost' pair with every lost field (08-pause-resume.js:157)", async () => {
     await assertSucceeds(lostPair("supA", "jA", "lost_g", { ev: { eventAt: iso(0), recordedBy: "Sami", recordedById: "supA" },
@@ -451,8 +511,8 @@ describe("COST GUARD: heaviest real app writes of notes / timeline stay under th
     await env.withSecurityRulesDisabled(async (c) => {
       await setDoc(doc(c.firestore(), `${A}/jobs/jEqO`), job({ refNumber: "JOB-1036", technicianId: "techB", teamId: "t2", equipmentId: "eq1" }));
     });
-    await assertSucceeds(setDoc(EV(as("dispA"), "jEqO", "q9"), LINE("dispA", { type: "equipment", status: null, viaJobId: "jEq1",
-      equipmentId: "eq1", note: "Input rating changed", recordedBy: "Dina", recordedById: "dispA", eventAt: iso(0) })));
+    await assertSucceeds(setDoc(EV(as("dispA"), "jEqO", "q9"), { type: "equipment", at: serverTimestamp(), by: "Dina", byId: "dispA",
+      viaJobId: "jEq1", equipmentId: "eq1", note: "Input rating of Acme changed: 100000 → 80000 (while a red tag is open)" }));
   });
   test("COST GUARD notes: dispatcher in scope removes a note with attachments (history in the same batch)", async () => {
     const att = { text: "with photo", by: "Dina", byId: "dispA", at: T0, attachments: [{ url: "https://x/1.jpg" }], editedAt: T0,
