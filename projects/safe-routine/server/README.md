@@ -175,6 +175,22 @@ Open points for these parts:
   only when it changes. Values written through the rules are always valid, so this only matters for data written
   around the rules: the import (A4) must check these fields itself. The full job edit by a Team Leader / dispatcher has
   ~2 pad units of expressions and ~2 document reads spare.
+- S7: the equipment pass trusts the job's `customerId` / `equipmentId`. The office can point any in-scope job (and a
+  Solo his own new job) at another team's appliance; the job's technician then writes a pass and reads, and can add
+  steps or a removal to, every red tag on that appliance in the company. Same kind of gap as S5 above; stays inside the
+  company and is traceable (writer + job).
+- S7 / S9 tag photos: files are stored under the uploader's CURRENT job, not under the tag record. A removal photo
+  taken by a returning technician on a job of another team is not readable by the office of the tag's own job (it can
+  read the removal record). A technician who reads an old tag through his equipment pass does not see its original
+  photos (fits SR25: tag photos follow the address window). Planned fix: a server step copies tag photos to the
+  record's own folder.
+- S4 (narrower than the app): a dispatcher who manages every team gets no extra project power; a project seen only
+  through one of its jobs (Q11 a) cannot be read; "No team" projects under company rule "team" are not seen by other
+  dispatchers. Changing a project's paying customer is refused in every case for now.
+- SR12 statements: no rule yet for `jobs/{jobId}/statements/{id}` (refused). Today's statements are `readings` fields of
+  the job, which the field side can still overwrite.
+- Storage rules read up to 4 Firestore docs per dispatcher file request (each with `exists()` then `get()`). Check the
+  official Cloud Storage limit on Firestore calls before launch; cut `exists()` if needed.
 - S9: download-token links skip the Storage rules until the server token-strip step exists (ROADMAP launch gate 7).
 - Doc-read and cost limits are tight on job create (about 4 spare document reads in a project, small expression spare). A
   lighter jobs create rule is needed before more checks are added there.
@@ -203,11 +219,15 @@ The rules are ahead of the app. Until these are done, the real app's writes on t
   refuses types with `;`, `,` or spaces. Server step still to build: remove download tokens (ROADMAP launch gate 7).
 - Notes and timeline (step S5): `serverTimestamp()` for times; every note change writes the old version to
   `noteHistory` in the same batch; office-only lines go to `officeEvents`; "Mark as lost" writes the `unsentlost` line
-  (no reason) and the reason in `officeEvents` in one batch; Solo's history query filters on his own job; a note from
+  (no reason) and the reason in `officeEvents` in one batch; Solo's `officeEvents` list query filters on `type` and leaves
+  out `unsentlost` (an unfiltered list is refused); never put a note or timeline line in the same batch as the job
+  create (the note rules read the job as it was BEFORE the batch); a note from
   another job of the same appliance carries `viaJobId`; import moves old versions out of `versions[]` into `noteHistory`.
-- Safety (step S7): the job writes `safetyEqPass` for its appliance; no `removerAddress` anywhere; the worker's TSSA
+- Safety (step S7): the technician or Solo on the job writes his own pass
+  (`safetyEqPass/{his uid}/equipment/{eqId}`) when he opens the job (a named supervisor or the office cannot); no `removerAddress` anywhere; the worker's TSSA
   number goes to `private/main`; a removal is its own full `updates` doc; a reopen is written once at `updates/reopen`;
   the restore patch carries no history.
 - Projects (step S4): job create / move / reassign / Forward also write the project card (`projectCards`) in the same
   batch, with the new technician and supervisor in `techIds`; unit / resident clears go to `contact/main`; a project
-  close stays refused until the server step exists; the paying customer is changed only while the project has no jobs.
+  close stays refused until the server step exists; the app must not offer a change of a project's paying customer
+  for now (the rules refuse it; later: only while the project has no jobs).
