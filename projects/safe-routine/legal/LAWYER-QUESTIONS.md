@@ -222,7 +222,9 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
 **B17. Optional AI reading of instrument photos** (added Dec 2026)
 - Q: The app can read numbers from a photo of a test instrument. By default this happens on the phone, with no
   internet, and the photo is not sent anywhere for it. As an OPTION the owner may turn on an AI mode that sends the
-  photo to an outside AI company to read it better. The photo may show a customer's address, name or home. What must
+  photo to an outside AI company to read it better. The analyzer itself does not know the customer, so the readings usually carry no personal data. But a photo may
+  still show some: a name or address the technician wrote or typed into the instrument's site memory (some analyzers
+  print it), or the inside of the customer's home in the background. What must
   the business tell customers and workers before turning it on? Is consent needed? Does it matter where that company
   stores data (outside Canada, see B9b), and whether it may keep or learn from the photos? What must the app's terms
   say?

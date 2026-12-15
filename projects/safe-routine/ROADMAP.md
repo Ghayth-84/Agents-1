@@ -925,7 +925,9 @@ Claude's notes (honest):
 - The offline reader adds size to the app (a few MB, downloaded once and kept for offline use).
 - Mapping text to the right field differs per instrument brand; start with the printouts the owner's technicians use
   most (owner to give sample photos, with customer details covered).
-- Privacy of the AI mode (photo may show an address or customer name): lawyer question B17.
+- Privacy of the AI mode: the analyzer does not know the customer (owner's point), so the numbers carry no personal
+  data. Small remaining risk: a name/address typed into some analyzers' site memory and printed, handwriting on the
+  ticket, or the home in the background. The app can crop the photo to the readings before sending. Lawyer question B17.
 
 ## Later list (small UI items found during reviews)
 - Light mode: the small coloured pills across the whole app are below 4.5:1 contrast (older, app-wide). The hero
