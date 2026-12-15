@@ -998,16 +998,18 @@ service cloud.firestore {
         && getAfter(jp).data.get('refNumber', null) == 'JOB-' + string(o.next);
     }
 
-    // ---- SR8 HOOK (projects step) ----
-    // A job that names a project must be checked against that project (open, active, the creator's to add jobs to, the
-    // same paying customer: src/js/04-job-detail/02-job-form-readings.js:452-461; SR8). That check belongs to the
-    // projects step. UNTIL THAT STEP REPLACES THESE TWO FUNCTIONS, a job create or move that names a project is
-    // REFUSED (fail closed). Jobs already in a project can still be edited (projectId unchanged).
+    // ---- SR8 HOOK (projects step S4, 30-projects.rules) ----
+    // A job that names a project is checked against that project (open, active, mine to add jobs to, the same paying
+    // customer, the technician / named supervisor on the project card: src/js/04-job-detail/02-job-form-readings.js:458-466;
+    // SR8, DATA-MODEL D4). COST: a job with no projectId pays one cheap test; a new project job reads only the project
+    // card (1 document read: the create is near the 10-reads-per-write limit; the card rule checks the project, see
+    // 30-projects.rules "COST and DOCUMENT READS"); the move hook is called only when projectId changes
+    // (jobs_openChainRestOk). Jobs already in a project can still be edited (projectId unchanged).
     function jobs_projectHookOk(cid, d) {
-      return d.get('projectId', null) == null;
+      return d.get('projectId', null) == null ? true : projects_jobCreateOk(cid, d);
     }
     function jobs_projectMoveHookOk(cid, o, d) {
-      return d.get('projectId', null) == o.get('projectId', null) || jobs_projectHookOk(cid, d);
+      return projects_jobMoveOk(cid, o, d);
     }
 
     // ---- update ----
@@ -1660,6 +1662,727 @@ service cloud.firestore {
         && get(memberPath(cid, t)).data.active == false;
     }
     // ---------------------------------------------------------------------------------------------
+    // Projects (step S4): companies/{cid}/projects/{pid}, companies/{cid}/projectCards/{pid}, and the SR8 job hooks
+    // (20-jobs.rules: jobs_projectHookOk / jobs_projectMoveHookOk call projects_jobCreateOk / projects_jobMoveOk).
+    // SR2 (technician gets only the card {name} of projects that hold his own jobs), SR3 (no project records for
+    // technicians; office in scope + accountant + Solo own), SR8 (no new / moved job into a closed or inactive project),
+    // SR9 (only the owner sets reopenSeenAt), SR10 (who may change billing). DATA-MODEL 2.5, D4.
+    // Sources: SERVER-RULES.md rows, ROADMAP "Jobs and Projects" (Q1-Q18, P4 decisions D1-D10, "Seeing is not editing",
+    // "Taking a project out of its team", "Accountant and project notes", "Solo projects", lines 494-501) and the app:
+    // src/js/12-projects.js (who: :24-62; create :297-301; edit :312-330), src/js/12c-project-actions.js (close :86-125,
+    // billing :128-153, reopen / Seen :156-212, inactive :215-238, move a job :241-370), job form
+    // src/js/04-job-detail/02-job-form-readings.js:458-466, add units src/js/12b-project-units.js:466-472.
+    // NOT BUILT (fail closed, see the report / server README):
+    //   - SR8 close part: rules cannot look at the project's jobs, so "no close while a job is not closed" cannot be proven.
+    //     projects_noOpenJobsProven is false: every close is refused until a design is chosen.
+    //   - SR10 lock part: Deferred (DATA-MODEL D7, waits for the "invoiced" mark of Payments step 1).
+    //   - Changing a project's paying customer (allowed by the app only while the project has no jobs): not provable, refused.
+    // NARROWER THAN THE APP (refused here, app allows): a dispatcher / Team Leader who manages EVERY team (projManagesAll)
+    // has no extra power (rules cannot loop over teams); a project seen only because one of its jobs is in my scope (Q11 a)
+    // is not readable; "No team" projects under company rule "team" are not seen by other dispatchers.
+    // COST: the job hooks run only for a job that names a project (create) or changes projectId (move); a new project job
+    // reads only its card (see "COST and DOCUMENT READS" at the SR8 hooks).
+    // ---------------------------------------------------------------------------------------------
+
+    match /companies/{cid} {
+
+      match /projects/{pid} {
+        // SR3: owner and accountant (notes too: owner decision "Accountant and project notes"); dispatcher / Team Leader in
+        // scope (projInTeamScope); Solo own. Never a technician. list: the query must prove it (dispatcher: where teamId ==
+        // one of his teams, or where createdById == me for his no-team projects).
+        allow get, list: if projects_readOk(cid, resource.data);
+        allow create: if projects_createOk(cid);
+        allow update: if projects_updateOk(cid, pid);
+        // delete: nobody (owner Q3: no delete, "inactive" instead).
+      }
+
+      // SR2 / DATA-MODEL D4: the card a technician reads instead of the project: {name, techIds, lastJobId}.
+      match /projectCards/{pid} {
+        allow get, list: if projects_cardReadOk(cid, resource.data);
+        allow create, update: if projects_cardWriteOk(cid, pid);
+        // delete: nobody.
+      }
+    }
+
+    // ---- paths ----
+    function projects_path(cid, pid) {
+      return /databases/$(database)/documents/companies/$(cid)/projects/$(pid);
+    }
+    function projects_cardPath(cid, pid) {
+      return /databases/$(database)/documents/companies/$(cid)/projectCards/$(pid);
+    }
+    function projects_jobPath(cid, jobId) {
+      return /databases/$(database)/documents/companies/$(cid)/jobs/$(jobId);
+    }
+    function projects_teamPath(cid, t) {
+      return /databases/$(database)/documents/companies/$(cid)/teams/$(t);
+    }
+    function projects_custPath(cid, c) {
+      return /databases/$(database)/documents/companies/$(cid)/customers/$(c);
+    }
+    function projects_configPath(cid) {
+      return /databases/$(database)/documents/companies/$(cid)/config/main;
+    }
+
+    // ---- who ----
+    // My active role ('' = not an active member, or an activeRole I do not hold). Same meaning as hasActiveRole
+    // (05-helpers.rules), member doc read once (COST).
+    function projects_role(cid) {
+      return signedIn() && exists(myMemberPath(cid)) ? projects_roleOf(get(myMemberPath(cid)).data) : '';
+    }
+    function projects_roleOf(m) {
+      let a = m.get('activeRole', m.get('role', ''));
+      return m.get('active', false) == true && (a == m.get('role', '') || m.get('roles', []).hasAny([a])) ? a : '';
+    }
+    function projects_mine(p) {
+      return p.get('createdById', null) == request.auth.uid;
+    }
+    // Team t exists and I manage it (managedTeams = teams whose managerIds hold me).
+    function projects_managed(cid, t) {
+      return t is string && t != ''
+        ? (exists(projects_teamPath(cid, t))
+             ? get(projects_teamPath(cid, t)).data.get('managerIds', []).hasAny([request.auth.uid]) : false)
+        : false;
+    }
+    // projBySolo (12-projects.js:31): the creator's record is missing or his role is solo (fails closed).
+    function projects_bySolo(cid, p) {
+      let c = p.get('createdById', null);
+      return c is string && c != ''
+        ? (exists(memberPath(cid, c)) ? get(memberPath(cid, c)).data.get('role', '') == 'solo' : true)
+        : true;
+    }
+    // Company rule "Who sees unassigned jobs" = "office" (also used for no-team projects, owner decision "Project with NO team").
+    function projects_unassignedOffice(cid) {
+      return exists(projects_configPath(cid))
+        ? get(projects_configPath(cid)).data.get('companyRules', {}).get('unassigned', 'team') == 'office' : false;
+    }
+    // SEE (projVisible / projInTeamScope, 12-projects.js:41-48, :77-83): owner and accountant all; dispatcher / Team Leader:
+    // a project of a team they manage; a no-team project they created, or (company rule "office") one not made by a Solo;
+    // Solo: own projects. Technicians: never (SR3).
+    function projects_seeAs(cid, r, p) {
+      return r == 'owner' || r == 'accountant'
+        || (r == 'solo' && projects_mine(p))
+        || ((r == 'dispatcher' || r == 'supervisor')
+              && (p.get('teamId', null) != null
+                    ? projects_managed(cid, p.teamId)
+                    : (projects_mine(p) || (projects_unassignedOffice(cid) && !projects_bySolo(cid, p)))));
+    }
+    // EDIT (projEditScope, 12-projects.js:54-61; "Seeing is not editing"): owner any; dispatcher / Team Leader: a project of a
+    // team they manage, or a no-team project they created; Solo: own projects.
+    function projects_editAs(cid, r, p) {
+      return r == 'owner'
+        || (r == 'solo' && projects_mine(p))
+        || ((r == 'dispatcher' || r == 'supervisor')
+              && (p.get('teamId', null) != null ? projects_managed(cid, p.teamId) : projects_mine(p)));
+    }
+
+    // ---- small value checks ----
+    function projects_isoOk(s) {
+      return s is string && s.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$');
+    }
+    // Project name (form maxlength 120, required, 12-projects.js:273).
+    function projects_nameOk(n) {
+      return n is string && n.size() >= 1 && n.size() <= 120;
+    }
+    // Reason of a reopen / inactive / reactivate (maxlength 400, required, 12c-project-actions.js:162, :221).
+    function projects_reasonOk(s) {
+      return s is string && s.size() >= 1 && s.size() <= 400;
+    }
+
+    // ---- SR3 read ----
+    function projects_readOk(cid, p) {
+      return projects_seeAs(cid, projects_role(cid), p);
+    }
+
+    // ---- create (Q1: owner, dispatcher, Team Leader; Solo own. 12-projects.js:25, record :299-300) ----
+    function projects_createKeys() {
+      return ['name', 'customerId', 'siteAddress', 'status', 'active', 'billing', 'billingAt', 'billingBy', 'billingById',
+              'notes', 'teamId', 'createdAt', 'createdBy', 'createdById', 'closedAt', 'closedBy', 'closedById'];
+    }
+    function projects_createOk(cid) {
+      let d = request.resource.data;
+      let r = projects_role(cid);
+      return (r == 'owner' || r == 'dispatcher' || r == 'supervisor' || r == 'solo')
+        && d.keys().hasOnly(projects_createKeys())
+        && d.get('status', null) == 'open'
+        && d.get('active', true) == true
+        && d.get('billing', 'project') == 'project'
+        && d.get('billingAt', null) == null && d.get('billingBy', null) == null && d.get('billingById', null) == null
+        && d.get('closedAt', null) == null && d.get('closedBy', null) == null && d.get('closedById', null) == null
+        && d.get('createdById', null) == request.auth.uid
+        && projects_isoOk(d.get('createdAt', null))
+        && optStr(d, 'createdBy', 100)
+        && projects_nameOk(d.get('name', null))
+        && optStrOrNull(d, 'siteAddress', 300)
+        && optStr(d, 'notes', 2000)
+        && (d.get('customerId', null) is string && d.customerId.matches('^[A-Za-z0-9_-]{1,128}$')
+              ? exists(projects_custPath(cid, d.customerId)) : false)
+        && projects_newTeamOk(cid, r, d.get('teamId', null));
+    }
+    // A team the project may be put in (projTeamChoices, 12-projects.js:218-222): none; owner any existing team;
+    // dispatcher / Team Leader a team they manage; Solo none (the form has no team field for Solo).
+    function projects_newTeamOk(cid, r, t) {
+      return t == null
+        || (r == 'owner'
+              ? (t is string && t.matches('^[A-Za-z0-9_-]{1,128}$') ? exists(projects_teamPath(cid, t)) : false)
+              : ((r == 'dispatcher' || r == 'supervisor') && projects_managed(cid, t)));
+    }
+
+    // ---- update: one route per action, each with its own field list ----
+    function projects_updateOk(cid, pid) {
+      return projects_updAs(cid, pid, projects_role(cid), resource.data, request.resource.data, changedKeys());
+    }
+    function projects_updAs(cid, pid, r, o, d, ch) {
+      return (!ch.hasAny(['lastOp']) || (d.get('lastOp', null) is string && d.lastOp.size() <= 100))
+        && (o.get('status', 'open') != d.get('status', 'open')
+              ? (o.get('status', 'open') == 'closed' && d.get('status', null) == 'open'
+                   ? projects_reopenOk(cid, r, o, d, ch)
+                   : (o.get('status', 'open') == 'open' && d.get('status', null) == 'closed'
+                        ? projects_closeOk(cid, pid, r, o, d, ch) : false))
+              : (ch.hasAny(['billing', 'billingAt', 'billingBy', 'billingById'])
+                   ? projects_billingOk(r, o, d, ch)
+                   : (ch.hasAny(['reopenSeenAt', 'reopenSeenById'])
+                        ? projects_seenOk(r, o, d, ch)
+                        : (ch.hasAny(['active'])
+                             ? projects_activeOk(cid, r, o, d, ch)
+                             : projects_editOk(cid, pid, r, o, d, ch)))));
+    }
+
+    // Edit (12-projects.js:312-330): only while open and active (projEditable); name, site address, team, notes.
+    // The paying customer (customerId) is NOT changeable here: the app allows it only while the project has no jobs, which
+    // a rule cannot prove (refused; see the report). A new name must be copied to the project card in the same batch (SR2).
+    function projects_editOk(cid, pid, r, o, d, ch) {
+      return ch.hasOnly(['name', 'siteAddress', 'teamId', 'notes', 'lastOp'])
+        && o.get('status', 'open') == 'open' && o.get('active', true) != false
+        && projects_editAs(cid, r, o)
+        && (!ch.hasAny(['name']) || (projects_nameOk(d.get('name', null)) && projects_cardNameOk(cid, pid, d.name)))
+        && (!ch.hasAny(['siteAddress']) || optStrOrNull(d, 'siteAddress', 300))
+        && (!ch.hasAny(['notes']) || optStr(d, 'notes', 2000))
+        && (!ch.hasAny(['teamId']) || projects_teamChangeOk(cid, r, d.get('teamId', null)));
+    }
+    // "Taking a project out of its team" (owner decision): "No team" only by the owner (the dispatcher / Team Leader of
+    // EVERY team is not provable here); a dispatcher / Team Leader moves it only to a team they manage (projClearsTeam,
+    // projTeamChoices, 12-projects.js:242-245, :218-222).
+    function projects_teamChangeOk(cid, r, t) {
+      return t == null ? r == 'owner' : (r != 'solo' && projects_newTeamOk(cid, r, t));
+    }
+    function projects_cardNameOk(cid, pid, n) {
+      return existsAfter(projects_cardPath(cid, pid))
+        ? getAfter(projects_cardPath(cid, pid)).data.get('name', null) == n : true;
+    }
+
+    // Close (12c-project-actions.js:86-125): the project editors (can.closeProject = can.editProject), open -> closed
+    // (an inactive project too: it becomes closed + active, W6). SR8: refused while a job of the project is not closed.
+    function projects_closeOk(cid, pid, r, o, d, ch) {
+      return ch.hasOnly(['status', 'active', 'closedAt', 'closedBy', 'closedById', 'lastOp'])
+        && d.get('active', true) == true
+        && d.get('closedById', null) == request.auth.uid
+        && projects_isoOk(d.get('closedAt', null))
+        && optStr(d, 'closedBy', 100)
+        && projects_editAs(cid, r, o)
+        && projects_noOpenJobsProven(cid, pid);
+    }
+    // SR8 close part: NOT BUILT. A rule cannot list or count the project's jobs, so it cannot prove "every job is closed".
+    // Until a design is chosen (e.g. an open-jobs counter on the project kept by the job rules in the same batch as every
+    // create / move / close of a project job, or the close done by server code), every close is REFUSED (fail closed).
+    function projects_noOpenJobsProven(cid, pid) {
+      return false;
+    }
+
+    // Reopen (Q4, D4; 12c-project-actions.js:156-187): owner or dispatcher in edit scope, Solo own; NOT the Team Leader
+    // (can.reopenProject). Reason required. reopenRole = my active role. SR9: a reopen CLEARS the owner's "Seen" (null);
+    // only the owner ever sets it.
+    function projects_reopenOk(cid, r, o, d, ch) {
+      return ch.hasOnly(['status', 'closedAt', 'closedBy', 'closedById', 'reopenedAt', 'reopenedBy', 'reopenedById',
+                         'reopenReason', 'reopenRole', 'reopenSeenAt', 'reopenSeenById', 'lastOp'])
+        && (r == 'owner' || r == 'dispatcher' || r == 'solo')
+        && d.get('closedAt', null) == null && d.get('closedBy', null) == null && d.get('closedById', null) == null
+        && d.get('reopenedById', null) == request.auth.uid
+        && d.get('reopenRole', null) == r
+        && projects_reasonOk(d.get('reopenReason', null))
+        && projects_isoOk(d.get('reopenedAt', null))
+        && optStr(d, 'reopenedBy', 100)
+        && d.get('reopenSeenAt', null) == null && d.get('reopenSeenById', null) == null
+        && projects_editAs(cid, r, o);
+    }
+
+    // SR9 "Seen" (D7; 12c-project-actions.js:189-212): only the owner, only on a dispatcher reopen not yet seen.
+    function projects_seenOk(r, o, d, ch) {
+      return ch.hasOnly(['reopenSeenAt', 'reopenSeenById', 'lastOp'])
+        && r == 'owner'
+        && o.get('reopenRole', null) == 'dispatcher'
+        && o.get('reopenedAt', null) != null
+        && o.get('reopenSeenAt', null) == null
+        && d.get('reopenSeenById', null) == request.auth.uid
+        && projects_isoOk(d.get('reopenSeenAt', null));
+    }
+
+    // SR10 who (Q8, D5; can.billProject, 12c-project-actions.js:44): owner, accountant, Solo on own projects; any status.
+    // Lock once invoiced: Deferred (D7).
+    function projects_billingOk(r, o, d, ch) {
+      return ch.hasOnly(['billing', 'billingAt', 'billingBy', 'billingById', 'lastOp'])
+        && (r == 'owner' || r == 'accountant' || (r == 'solo' && projects_mine(o)))
+        && (d.get('billing', null) == 'project' || d.get('billing', null) == 'job')
+        && d.get('billingById', null) == request.auth.uid
+        && projects_isoOk(d.get('billingAt', null))
+        && optStr(d, 'billingBy', 100);
+    }
+
+    // Inactive / reactivate (Q3, D3; 12c-project-actions.js:215-238): the project editors, reason required; only an OPEN
+    // active project can be made inactive; reactivate only an inactive one.
+    function projects_activeOk(cid, r, o, d, ch) {
+      return (d.get('active', null) == false
+                ? (o.get('active', true) != false && o.get('status', 'open') == 'open'
+                     && ch.hasOnly(['active', 'inactiveAt', 'inactiveBy', 'inactiveById', 'inactiveReason', 'lastOp'])
+                     && d.get('inactiveById', null) == request.auth.uid
+                     && projects_isoOk(d.get('inactiveAt', null))
+                     && optStr(d, 'inactiveBy', 100)
+                     && projects_reasonOk(d.get('inactiveReason', null)))
+                : (o.get('active', true) == false && d.get('active', null) == true
+                     && ch.hasOnly(['active', 'reactivatedAt', 'reactivatedBy', 'reactivatedById', 'reactivateReason', 'lastOp'])
+                     && d.get('reactivatedById', null) == request.auth.uid
+                     && projects_isoOk(d.get('reactivatedAt', null))
+                     && optStr(d, 'reactivatedBy', 100)
+                     && projects_reasonOk(d.get('reactivateReason', null))))
+        && projects_editAs(cid, r, o);
+    }
+
+    // ---- SR2 project cards (DATA-MODEL D4) ----
+    // Read: an active member named in techIds (the job's technician or named supervisor, OQ6 / OQ8). A technician lists
+    // his cards with where('techIds', 'array-contains', <his uid>).
+    function projects_cardReadOk(cid, c) {
+      return isMember(cid) && c.get('techIds', []).hasAny([request.auth.uid]);
+    }
+    // Write: {name, techIds, lastJobId} only; name = the project's name after the batch.
+    //   lastJobId: unchanged, or it names a job that is in this project after the batch. If that job is NEW (created in
+    //     this batch), the SR8 "into" checks run HERE for that job (projects_intoBaseOk): the job rule's hook only reads
+    //     the card and checks that lastJobId names the job being created (projects_jobCardOk). Sound because every
+    //     lastJobId a write sets names a job that exists after that write, and jobs are never deleted (20-jobs.rules: no
+    //     delete): a card that names a job created in this batch was written in this batch, so this rule ran on it.
+    //   ADD uid(s): each added uid is the technician or named supervisor of job lastJobId AFTER the batch, nothing is
+    //     removed in the same write, and the job is new, or its project / technician / supervisor changed in the same
+    //     batch (so the job rule checked the writer), or I may edit the project (repair).
+    //   REMOVE only: myself, or a project editor (the app removes a person whose last job left the project).
+    //   No change of techIds or lastJobId (create an empty card, or copy a new name): any active member.
+    function projects_cardWriteOk(cid, pid) {
+      let d = request.resource.data;
+      let r = projects_role(cid);
+      let os = (resource == null ? [] : resource.data.get('techIds', [])).toSet();
+      let j = d.get('lastJobId', null);
+      return r != ''
+        && d.keys().hasOnly(['name', 'techIds', 'lastJobId'])
+        && d.get('techIds', null) is list && d.techIds.size() <= 300
+        && d.get('name', null) == getAfter(projects_path(cid, pid)).data.get('name', null)
+        && (d.techIds.toSet().difference(os).size() == 0 && j == (resource == null ? null : resource.data.get('lastJobId', null))
+              ? projects_cardRemoveOk(cid, pid, r, os.difference(d.techIds.toSet()))
+              : (j is string && j.matches('^[A-Za-z0-9_-]{1,128}$')
+                   ? projects_cardJobOk(cid, pid, r, os, d.techIds.toSet(), projects_jobPath(cid, j),
+                       getAfter(projects_jobPath(cid, j)).data)
+                   : false));
+    }
+    function projects_cardRemoveOk(cid, pid, r, gone) {
+      return gone.size() == 0 || gone.hasOnly([request.auth.uid])
+        || projects_editAs(cid, r, getAfter(projects_path(cid, pid)).data);
+    }
+    function projects_cardJobOk(cid, pid, r, os, ns, jp, ja) {
+      let isNew = !exists(jp);
+      return ja.get('projectId', null) == pid
+        && (isNew ? projects_intoBaseOk(cid, ja, getAfter(projects_path(cid, pid)).data) : true)
+        && (ns.difference(os).size() == 0
+              ? projects_cardRemoveOk(cid, pid, r, os.difference(ns))
+              : (os.difference(ns).size() == 0
+                   && ns.difference(os).hasOnly([ja.get('technicianId', null), ja.get('supervisorId', null)])
+                   && (isNew
+                         || get(jp).data.get('projectId', null) != pid
+                         || get(jp).data.get('technicianId', null) != ja.get('technicianId', null)
+                         || get(jp).data.get('supervisorId', null) != ja.get('supervisorId', null)
+                         || projects_editAs(cid, r, getAfter(projects_path(cid, pid)).data))));
+    }
+
+    // ---- SR8 job hooks (called from 20-jobs.rules) ----
+    // A NEW job with a projectId (job form 02-job-form-readings.js:458-466; add units 12b-project-units.js:466-472, :555-559)
+    // and a job MOVED into a project (12c-project-actions.js:333-350, D1): the project is open and active, I may edit it
+    // (can.editProject), it is not a Solo's no-team project unless I am that Solo (projSoloAddOk), and the job's customer is
+    // the project's paying customer (a move that switches the customer writes the new customerId in the same write, D1).
+    // D4: the job's technician and named supervisor are on the project card after the batch.
+    // (For a NEW job these checks run in the card rule, see below.)
+    // A move OUT of a project: the old project is not closed (an inactive one is fine, D9) and I may edit it.
+    // COST and DOCUMENT READS (measured in S4): the heaviest job create (Team Leader, technician + named supervisor + tasks)
+    // is at the edge of two Firestore limits on the JOB write: 1000 expressions, and 10 document reads (get / exists /
+    // getAfter) per write. With two reads here (project + card) it failed at random ("Service call error"). So:
+    //   - A NEW job in a project reads ONLY the card (1 read): the card is written in the same batch and names THIS job as
+    //     lastJobId, so the card rule ran the SR8 "into" checks for this job (projects_cardJobOk -> projects_intoBaseOk),
+    //     and the card holds the job's technician and named supervisor (D4). A missing card, or a card naming another job:
+    //     refused. So the app must write the card with EVERY new job in a project (also an unassigned one).
+    //   - A MOVE (projects_jobMoveOk) still checks the project(s) and the card on the job write (moves have room).
+    //   - FAST PATH in projects_intoBaseOk, no role read: the job is assigned to someone else than me (technicianId not
+    //     null and not me) and the project is in the job's team. Then I am the owner, or a dispatcher / Team Leader who
+    //     manages that team: a create needs jobs_createRoleOk (office scope; a Solo may only assign himself), and projectId
+    //     is an OFFICE field (jobs_whoMayChange: office scope on the job before and, when technician / team change, after
+    //     the write); for an assigned job the team scope means "I manage the job's team" (jobs_teamScope).
+    //   - Otherwise (projects_hookSlow) my active role is read raw from my member doc: jobs_role in the job rule of the
+    //     same request already proved it is valid (active member, active role held).
+    //   - A missing project or card makes get() / getAfter() fail: the write is refused (fail closed).
+    function projects_jobCreateOk(cid, d) {
+      return projects_jobCardOk(cid, d, getAfter(projects_cardPath(cid, d.projectId)).data);
+    }
+    function projects_jobCardOk(cid, d, c) {
+      return request.path == projects_jobPath(cid, c.lastJobId)
+        && c.techIds.hasAll([d.get('technicianId', null), d.get('supervisorId', null)].removeAll([null]));
+    }
+    function projects_intoOk(cid, d, p) {
+      return projects_intoBaseOk(cid, d, p)
+        && projects_cardHasOk(d.get('technicianId', null), d.get('supervisorId', null), cid, d.projectId);
+    }
+    function projects_intoBaseOk(cid, d, p) {
+      return p.get('status', null) == 'open'
+        && p.get('active', true) != false
+        && d.get('customerId', null) == p.get('customerId', null)
+        && (projects_hookFast(d, p) ? true : projects_hookSlow(cid, d, p));
+    }
+    function projects_hookFast(j, p) {
+      return j.get('teamId', null) != null && p.get('teamId', null) == j.teamId
+        && j.get('technicianId', null) != null && j.technicianId != request.auth.uid;
+    }
+    function projects_hookSlow(cid, j, p) {
+      return projects_hookSlowAs(cid, get(myMemberPath(cid)).data, p);
+    }
+    // m = my member doc (role proven valid by jobs_role in the calling rule).
+    function projects_hookSlowAs(cid, m, p) {
+      return projects_editAs(cid, m.get('activeRole', m.get('role', '')), p)
+        && (p.get('teamId', null) != null || m.get('activeRole', m.get('role', '')) == 'solo' || !projects_bySolo(cid, p));
+    }
+    // t = technicianId, s = supervisorId of the job after the write.
+    function projects_cardHasOk(t, s, cid, pid) {
+      return t == null && s == null
+        ? true
+        : getAfter(projects_cardPath(cid, pid)).data.techIds.hasAll([t, s].removeAll([null]));
+    }
+    function projects_jobMoveOk(cid, o, d) {
+      return (o.get('projectId', null) == null
+                ? true
+                : projects_moveOutOk(cid, o, get(projects_path(cid, o.projectId)).data))
+        && (d.get('projectId', null) == null
+              ? true
+              : projects_intoOk(cid, d, getAfter(projects_path(cid, d.projectId)).data));
+    }
+    function projects_moveOutOk(cid, o, p) {
+      return p.get('status', null) != 'closed'
+        && (projects_hookFast(o, p) ? true : projects_editAs(cid, projects_role(cid), p));
+    }
+    // ---------------------------------------------------------------------------------------------
+    // Notes and timeline (step S5): companies/{cid}/jobs/{jobId}/notes, /noteHistory, /events, /officeEvents.
+    // SR4  removed note text and old note versions never reach technicians (ROADMAP lines 249-250): the note doc keeps
+    //      only the CURRENT text (a removed note keeps no text and no attachments); every old version / removed text is
+    //      a create-only doc noteHistory/{noteId}_{n}, read only by the roles the app shows history to.
+    // SR5  timeline lines marked office:true are kept away from technicians and the accountant (ROADMAP line 499):
+    //      they live in officeEvents (with addrFrom / addrTo lines and the "lost" reason), never in events.
+    // SR19 (lost-reason part) the "unsentlost" line stays in events WITHOUT its reason; the reason is a matching line
+    //      (same id) in officeEvents, written in the same batch (ROADMAP line 329; DATA-MODEL 2.2).
+    //      The team-scope part of SR19 (notices) is NOT here: notifications.test.js, later.
+    // SR12 (timeline part only) events, officeEvents and noteHistory are create-only: no update, no delete.
+    // Server time (DATA-MODEL D2): at / editedAt / removedAt / replacedAt == request.time (the adapter sends
+    // serverTimestamp()). eventAt (when the event happened, phone time) stays ISO text.
+    // Uses the jobs_* helpers of 20-jobs.rules (job read scope, office scope, technician / named supervisor).
+    // Everything not allowed here stays refused (90-deny-all.rules).
+    // ---------------------------------------------------------------------------------------------
+
+    match /companies/{cid}/jobs/{jobId} {
+
+      // Notes. Read: whoever may read the job (SR26 + office scope). The doc never holds old text (SR4).
+      // Create: can.note (src/js/01-core-data/04-lookups-permissions-pause.js:455): not closed, not the accountant,
+      //   technician / Solo on his own job, the named supervisor, or the office in scope. Writers: Add note
+      //   (04-job-detail/03-addbar-notes-media-leak-materials.js:304-306), the job form note (02-job-form-readings.js:483-488),
+      //   the supervision contact log (11-calendar-teams/03-move-form-supervision-settings.js:143-145).
+      // Update: only the author, only by can.note, a note not removed yet (changeNote, 03-addbar-...:248-259), and the old
+      //   text goes to noteHistory in the same batch. Delete: nobody (the app never deletes a note).
+      match /notes/{noteId} {
+        allow get, list: if jobs_canRead(cid, jobId);
+        allow create: if notes_createOk(cid, jobId);
+        allow update: if notes_updateOk(cid, jobId, noteId);
+      }
+
+      // Old versions and removed text (SR4). Read: the roles the app shows them to (custFullRole =
+      // CUST_FULL_ROLES: owner, dispatcher, Team Leader, accountant, Solo; 04-lookups-permissions-pause.js:233-234,
+      // 03-addbar-...:224 and :245) when they may read the job. Never a technician. Create-only, only together with the
+      // note update it belongs to; never changed or deleted.
+      match /noteHistory/{hid} {
+        allow get, list: if notes_historyReadOk(cid, jobId);
+        allow create: if notes_historyCreateOk(cid, jobId, hid);
+      }
+
+      // Timeline (logEvent, 01-core-data/03-offline-drafts.js:453-458; fixed ids: logEventOnce :467-477,
+      // pzLineOnce 08-pause-resume.js:298-307, onceDoc 12b-project-units.js:367-389, added by hand
+      // 04-job-detail/05-safety-notices-hazard-cards-removal.js:242-245). Read: whoever may read the job.
+      // Create: whoever may read the job, except the accountant (no accountant action writes a line); plus two narrow
+      // routes (owner decisions, S5 fix round): the last technician's red-tag lines, and appliance lines named through
+      // a job of the same appliance (notes_evWriterScope). Create-only.
+      // Closed jobs: lines MAY be written on a closed job (SR21's "no writes" does not apply to timeline lines): the app
+      // writes them around closing and after it, e.g. the "Approved and closed" line after the close write
+      // (04-job-detail/01-job-page-status-flow.js:379-381), the technician's "OK, I did not work on it" line after the
+      // office cancel closes the job (07-tasks-work-done/02-office-cancel.js:340), a red tag saved after the job was
+      // closed (04-job-detail/06-redtag-page.js:722). A line only records what happened; it changes no job data.
+      match /events/{eid} {
+        allow get, list: if jobs_canRead(cid, jobId);
+        allow create: if notes_eventOk(cid, jobId, eid, false);
+      }
+
+      // Office-only timeline lines (SR5, SR19): office:true lines (12c-project-actions.js:372), the address-change line
+      // with addrFrom / addrTo (04-job-detail/02-job-form-readings.js:387) and the lost reason (08-pause-resume.js:157).
+      // Read: office roles who may read the job, and Solo on his own job (jobTimeline offOk,
+      // 04-job-detail/07-checklist-reminders-timeline-help.js:439-441) but never the lost-reason line (shown to
+      // OFFICE_ROLES only, :428). Never a technician or the accountant. Create-only.
+      match /officeEvents/{eid} {
+        allow get, list: if notes_officeReadOk(cid, jobId);
+        allow create: if notes_eventOk(cid, jobId, eid, true);
+      }
+    }
+
+    // ---- paths ----
+    function notes_notePath(cid, jobId, noteId) {
+      return /databases/$(database)/documents/companies/$(cid)/jobs/$(jobId)/notes/$(noteId);
+    }
+    function notes_histPath(cid, jobId, hid) {
+      return /databases/$(database)/documents/companies/$(cid)/jobs/$(jobId)/noteHistory/$(hid);
+    }
+    function notes_evPath(cid, jobId, kind, eid) {
+      return /databases/$(database)/documents/companies/$(cid)/jobs/$(jobId)/$(kind)/$(eid);
+    }
+
+    // ---- who ----
+    // can.note without the Solo R27 licence check (licence checks wait for CODE-RULES approval, owner decision S3):
+    // not closed; technician / Solo on his own job, the named supervisor (never an accountant), or the office in scope.
+    function notes_mayNoteAs(cid, r, j) {
+      return !jobs_isClosed(j)
+        && (jobs_isTechOnJobAs(r, j) || jobs_isNamedSupAs(r, j) || jobs_officeScopeAs(cid, r, j));
+    }
+    // COST: "exists ? get : false" so a missing job never runs the rest (1000-expression limit).
+    function notes_mayNote(cid, jobId) {
+      return exists(jobs_path(cid, jobId))
+        ? notes_mayNoteAs(cid, jobs_role(cid), get(jobs_path(cid, jobId)).data) : false;
+    }
+    function notes_historyReadOk(cid, jobId) {
+      return exists(jobs_path(cid, jobId)) ? notes_historyReadAs(cid, jobs_role(cid), get(jobs_path(cid, jobId)).data) : false;
+    }
+    // Solo: only on his own job. A Solo is a field role (fieldRoles, 01-core-data/04-lookups-permissions-pause.js:107)
+    // and the app shows him only jobs with technicianId == him (visibleJobs, :169-170), so the history toggle
+    // (03-addbar-notes-media-leak-materials.js:245) never shows him another job's history, even as named supervisor.
+    function notes_historyReadAs(cid, r, j) {
+      return (r in ['owner', 'dispatcher', 'supervisor', 'accountant'] && jobs_canReadAs(cid, r, j))
+        || (r == 'solo' && jobs_isTechOnJobAs(r, j));
+    }
+    function notes_officeReadOk(cid, jobId) {
+      return exists(jobs_path(cid, jobId)) ? notes_officeReadAs(cid, jobs_role(cid), get(jobs_path(cid, jobId)).data) : false;
+    }
+    // Office roles who may read the job; Solo on his own job, never the lost-reason line (a Solo list query must
+    // filter on type, e.g. where("type", "in", [...]) without "unsentlost"). resource.data.type is read directly, not
+    // with get(): with get() a list query that does not filter on type was allowed (measured on the emulator, S5).
+    function notes_officeReadAs(cid, r, j) {
+      return (r in jobs_officeRoles() && jobs_canReadAs(cid, r, j))
+        || (r == 'solo' && jobs_isTechOnJobAs(r, j) && resource.data.type != 'unsentlost');
+    }
+
+    // ---- notes ----
+    function notes_noteKeys() {
+      return ['text', 'by', 'byId', 'at', 'attachments', 'supervision', 'editedAt', 'editedBy', 'editedById',
+              'removed', 'removedAt', 'removedBy', 'removedById', 'histN'];
+    }
+    // Text limits are technical (Claude): the app's note box has no maxlength; a Firestore doc is at most 1 MiB.
+    function notes_createOk(cid, jobId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['text', 'by', 'byId', 'at', 'attachments', 'supervision'])
+        && d.text is string && d.text.size() <= 100000
+        && (d.text.size() > 0 || d.get('attachments', []).size() > 0)
+        && d.by is string && d.by.size() <= 200
+        && d.byId == request.auth.uid
+        && d.at == request.time
+        && optList(d, 'attachments', 100)
+        && (!('supervision' in d) || (d.supervision is map
+              && d.supervision.keys().hasOnly(['type', 'supervisorId', 'supervisionType'])))
+        && notes_mayNote(cid, jobId);
+    }
+    // One edit or one removal per write. histN = how many history docs the note has; it goes up by exactly 1 and
+    // noteHistory/{noteId}_{histN} must exist after the batch (its own rule checks it holds the old text).
+    // versions[] (today's in-doc history) is never allowed: the import moves it to noteHistory (step A4).
+    function notes_updateOk(cid, jobId, noteId) {
+      let o = resource.data;
+      let d = request.resource.data;
+      let n = d.get('histN', 0);
+      return o.get('byId', null) == request.auth.uid
+        && o.get('removed', false) != true
+        && n is int && n == o.get('histN', 0) + 1
+        && d.keys().hasOnly(notes_noteKeys())
+        && (d.get('removed', false) == true ? notes_removeOk(d) : notes_editOk(o, d))
+        && existsAfter(notes_histPath(cid, jobId, noteId + '_' + string(n)))
+        && notes_mayNote(cid, jobId);
+    }
+    function notes_editOk(o, d) {
+      return onlyChanged(['text', 'editedAt', 'editedBy', 'editedById', 'histN'])
+        && d.text is string && d.text.size() > 0 && d.text.size() <= 100000 && d.text != o.get('text', null)
+        && d.editedAt == request.time
+        && d.editedBy is string && d.editedBy.size() <= 200
+        && d.editedById == request.auth.uid;
+    }
+    // A removed note keeps no text and no attachments (SR4); the technician still sees "Note removed".
+    function notes_removeOk(d) {
+      return onlyChanged(['text', 'attachments', 'removed', 'removedAt', 'removedBy', 'removedById', 'histN'])
+        && !('text' in d) && !('attachments' in d)
+        && d.removedAt == request.time
+        && d.removedBy is string && d.removedBy.size() <= 200
+        && d.removedById == request.auth.uid;
+    }
+    // noteHistory/{noteId}_{n}: the old version, copied from the note as it was BEFORE the batch, in the same batch as
+    // the note update that raises histN to n (so it can never be written alone or with made-up text).
+    function notes_historyCreateOk(cid, jobId, hid) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['noteId', 'n', 'text', 'attachments', 'at', 'by', 'byId',
+                               'replacedAt', 'replacedBy', 'replacedById', 'removed'])
+        && d.noteId is string && d.n is int && hid == d.noteId + '_' + string(d.n)
+        && d.replacedAt == request.time
+        && d.replacedBy is string && d.replacedBy.size() <= 200
+        && d.replacedById == request.auth.uid
+        && (exists(notes_notePath(cid, jobId, d.noteId))
+              ? notes_historyMatch(d, get(notes_notePath(cid, jobId, d.noteId)).data,
+                                   getAfter(notes_notePath(cid, jobId, d.noteId)).data)
+              : false);
+    }
+    // o = the note before the batch, a = after. The author only (o.byId), the next number, the old content exactly.
+    function notes_historyMatch(d, o, a) {
+      return o.get('byId', null) == request.auth.uid
+        && o.get('histN', 0) + 1 == d.n && a.get('histN', 0) == d.n
+        && d.text == o.text
+        && (a.get('removed', false) == true ? d.get('attachments', null) == o.get('attachments', null) : !('attachments' in d))
+        && d.at == o.get('editedAt', o.at)
+        && d.by == o.get('editedBy', o.by)
+        && d.byId == o.byId
+        && d.removed == (a.get('removed', false) == true);
+    }
+
+    // ---- timeline lines ----
+    // Field names the app writes on a line (src/js callers of logEvent / logEventOnce / pzLineOnce / onceDoc).
+    // office / addrFrom / addrTo only in officeEvents (SR5).
+    function notes_evKeys() {
+      return ['type', 'at', 'eventAt', 'by', 'byId', 'recordedBy', 'recordedById', 'note', 'status', 'techId',
+              'addedByHand', 'addedBy', 'addedById', 'hzReportId', 'causeReportId', 'hazardId', 'equipmentId',
+              'supervisorId', 'supervisionType', 'lostBy', 'lostById', 'lostAt', 'reason', 'site', 'pausedAt',
+              'fromTechId', 'toTechId', 'viaJobId'];
+    }
+    function notes_officeKeys() {
+      return notes_evKeys().concat(['office', 'addrFrom', 'addrTo']);
+    }
+    // COST (1000-expression limit): only the fields the rules or the office screens rely on are type-checked; the other
+    // names (ids copied from other records, lostBy/lostAt, site, pausedAt, ...) are allowed by name only. Measured: a
+    // type check on every field took a full line by a dispatcher over the limit (S5).
+    function notes_evShapeOk(d, office) {
+      return d.keys().hasOnly(office ? notes_officeKeys() : notes_evKeys())
+        && d.type is string && d.type.size() > 0 && d.type.size() <= 40
+        && d.at == request.time
+        && d.by is string && d.by.size() <= 200
+        && optStr(d, 'note', 20000) && optStrOrNull(d, 'eventAt', 40) && optStr(d, 'reason', 300)
+        && (!office || (optBool(d, 'office') && optStr(d, 'addrFrom', 300) && optStr(d, 'addrTo', 300)));
+    }
+    // The writer: recordedById when the line names another actor (logEventOnce, added by hand), else byId.
+    // A line added by hand (D9) is written by an office role, with addedById = the writer.
+    function notes_writerOk(r, d) {
+      return ('recordedById' in d ? d.recordedById == request.auth.uid : d.get('byId', null) == request.auth.uid)
+        && (!('addedByHand' in d) || (d.addedByHand == true && r in jobs_officeRoles()))
+        && (!('addedById' in d) || d.addedById == request.auth.uid);
+    }
+    function notes_eventOk(cid, jobId, eid, office) {
+      let d = request.resource.data;
+      return notes_evShapeOk(d, office)
+        && (exists(jobs_path(cid, jobId))
+              ? notes_eventWhoAs(cid, jobId, eid, office, jobs_role(cid), get(jobs_path(cid, jobId)).data, d)
+              : false);
+    }
+    // events: anyone who may read the job except the accountant. officeEvents: office roles who may read the job,
+    // Solo on his own job. The "unsentlost" line (SR19): office roles only (LOST_ROLES = OFFICE_ROLES,
+    // 08-pause-resume.js:116); the events line has no reason; the officeEvents line with the same id has the reason
+    // (1-300, the form's maxlength, :134); both in one batch.
+    function notes_eventWhoAs(cid, jobId, eid, office, r, j, d) {
+      return notes_writerOk(r, d)
+        && (office
+              ? ((r in jobs_officeRoles() && jobs_canReadAs(cid, r, j)) || (r == 'solo' && jobs_isTechOnJobAs(r, j)))
+              : (jobs_nonAcct(r) && notes_evWriterScope(cid, jobId, r, j, d)))
+        && (d.type != 'unsentlost' || (r in jobs_officeRoles() && notes_lostPairOk(cid, jobId, eid, office, d)));
+    }
+    // Same batch on both halves (review S5, P3): the other half must NOT exist before this request and must exist
+    // after it (each half is create-only, so this half is new too). COST: "?:" so nothing after a failed read runs.
+    function notes_lostPairOk(cid, jobId, eid, office, d) {
+      return (office ? (d.get('reason', '') is string && d.get('reason', '').size() > 0) : !('reason' in d))
+        && notes_otherHalfNew(notes_evPath(cid, jobId, office ? 'events' : 'officeEvents', eid));
+    }
+    function notes_otherHalfNew(p) {
+      return exists(p) ? false
+        : (existsAfter(p) ? getAfter(p).data.get('type', '') == 'unsentlost' : false);
+    }
+
+    // Who may write an events line on job j (r = my active role, never the accountant here). COST: the normal case
+    // (I may read the job) is checked first; the two extra routes run only when it fails, each on its own line type.
+    //   1. Owner decision (S5 fix round): a red tag saved after the job moved to another technician is accepted from
+    //      the job's lastTechId, so its "hazard" lines (06-redtag-page.js:721-723) are too. The line must name
+    //      (hazardId) a red tag of THIS job written by the writer (hazards/{hzId}: jobId, byId; also when it is created
+    //      in the same batch).
+    //   2. Owner decision (S5 fix round): lines on OTHER jobs of the same appliance: the input-rating change
+    //      (type "equipment", 05-equipment.js:134) and the "left safe" clear (type "readings", 06-redtag-page.js:939).
+    //      Rules cannot search for "a job with this appliance that I may read", so the line names one: viaJobId (NEW
+    //      field, app change). Allowed when I may read the via job, both jobs carry the same equipmentId, that id is a
+    //      REAL equipment record (companies/{cid}/equipment/{eqId}, DATA-MODEL section 2) whose siteCustomerId is the
+    //      customerId of BOTH jobs (review S5 P11: equipmentId alone can be typed on any job), and an equipmentId on the
+    //      line (if any) is that appliance. Only the keys the app writes there (05-equipment.js:134: note, equipmentId;
+    //      06-redtag-page.js:939: note; plus logEvent's type, at, by, byId, 03-offline-drafts.js:454) and viaJobId.
+    //   Ids used to build a path (hazardId, viaJobId, the job's equipmentId) must be one plain segment (no "/"):
+    //   otherwise "jA/events/x" might point the rule at a doc of another kind (review S5). Tested in the emulator: a
+    //   "/" inside $(...) stays one (missing) segment, so such a write is refused even without this check; it is a
+    //   second guard, kept in case production builds paths differently. Same for "viaJobId != jobId": the via route
+    //   only runs when I may NOT read the target, so the target can never pass as my via job; also a second guard.
+    //   KNOWN LIMIT (review S5 round 2, Claude accepted): the office may set a job's customerId and equipmentId (as the
+    //   app allows), so an office person can point his own in-scope job at any real appliance of any customer of the
+    //   company and then write an equipment/readings line on another team's job for that appliance. It stays inside
+    //   the company and the line names viaJobId and the writer, so it is traceable. Closing it needs a customer/team
+    //   link check on job writes, which the jobs create rule has no spare document reads for today (S4 report).
+    function notes_evWriterScope(cid, jobId, r, j, d) {
+      return jobs_canReadAs(cid, r, j) ? true
+        : (d.type == 'hazard' ? ((r == 'technician' || r == 'solo') ? notes_lastTechHzOk(cid, jobId, r, j, d) : false)
+        : ((d.type == 'equipment' || d.type == 'readings') ? notes_viaOk(cid, jobId, r, j, d) : false));
+    }
+    function notes_hzPath(cid, hzId) {
+      return /databases/$(database)/documents/companies/$(cid)/hazards/$(hzId);
+    }
+    // One plain path segment (the id characters the app makes: SAFE_ID-like letters, digits, "_" and "-").
+    function notes_seg(x) {
+      return x is string && x.matches('[A-Za-z0-9_-]{1,128}');
+    }
+    // Review S5 P4: the last technician route is for field roles only (technician, Solo), never an office role.
+    function notes_lastTechHzOk(cid, jobId, r, j, d) {
+      return j.get('lastTechId', null) == request.auth.uid && notes_seg(d.get('hazardId', null))
+        && (existsAfter(notes_hzPath(cid, d.hazardId))
+              ? notes_myHzOn(getAfter(notes_hzPath(cid, d.hazardId)).data, jobId) : false);
+    }
+    function notes_myHzOn(h, jobId) {
+      return h.get('jobId', null) == jobId && h.get('byId', null) == request.auth.uid;
+    }
+    function notes_eqPath(cid, eqId) {
+      return /databases/$(database)/documents/companies/$(cid)/equipment/$(eqId);
+    }
+    function notes_viaOk(cid, jobId, r, j, d) {
+      return d.keys().hasOnly(['type', 'at', 'by', 'byId', 'note', 'equipmentId', 'viaJobId'])
+        && notes_seg(d.get('viaJobId', null)) && d.viaJobId != jobId
+        && notes_seg(j.get('equipmentId', null)) && j.get('customerId', null) is string
+        && d.get('equipmentId', j.equipmentId) == j.equipmentId
+        && notes_viaJobOk(cid, r, j, get(jobs_path(cid, d.viaJobId)).data);
+    }
+    // LIMIT: Firestore allows only a few document reads (exists / get calls) per write (10 for a single write).
+    // This route reads the most: my member doc, the target job, the target's team, the via job, the via job's team,
+    // the equipment record. So the via job and the equipment record are read with get() only (no exists() first):
+    // a missing doc makes get() fail, and a failed rule is a refusal. COST: cheap field checks first.
+    function notes_viaJobOk(cid, r, j, v) {
+      return (v.get('equipmentId', null) == j.equipmentId && v.get('customerId', null) == j.customerId)
+        ? (get(notes_eqPath(cid, j.equipmentId)).data.get('siteCustomerId', null) == j.customerId
+           && jobs_canReadAs(cid, r, v))
+        : false;
+    }
+    // ---------------------------------------------------------------------------------------------
     // Access log (step S6): SR11 (the owner-APPROVED text, ROADMAP lines 587-600, copied in SERVER-RULES.md
     // "SR11 - approved text") and SR24 (byId = the signed-in user, src/js/14-watermark-access.js:61-62).
     // Path: companies/{cid}/accesslog/{axId}. Everything not allowed here stays refused.
@@ -1831,6 +2554,532 @@ service cloud.firestore {
         && ax_none(d, 'by') && ax_none(d, 'role') && ax_none(d, 'view')
         && ax_none(d, 'customerId') && ax_none(d, 'jobId') && ax_none(d, 'projectId') && ax_none(d, 'teamId')
         && ax_none(d, 'n');
+    }
+    // ---------------------------------------------------------------------------------------------
+    // Safety records (step S7): red tags companies/{cid}/hazards/{hzId}, hazard reports hzreports/{repId}.
+    // SR12 (add-only, DATA-MODEL D1): the first record is CREATE-ONLY; it is never updated or deleted. Every later
+    // change is a NEW doc in hazards/{hzId}/updates/{id} or hzreports/{repId}/updates/{id}:
+    //   {at (server time), by (name), byId (= the writer), change {field: new value}, reason (optional)}.
+    //   The adapter builds the current state = first record + updates (step A2).
+    // SR25 (DATA-MODEL 2.4): the full address is not in the record; it lives in .../contact/main {siteAddress}, read only
+    //   by who may read the job's contact/main (jobs_canReadContact: office in scope, Solo own job, technician inside the
+    //   visit window), never the accountant (d). The records hold no customer name field (only customerId).
+    // SR21 note: red tags and hazard reports stay allowed on closed / canceled jobs (no job-status check here;
+    //   06-redtag-page.js:3-4 "NEVER refused because the job was reassigned or closed"; 04-lookups-permissions-pause.js:436-437).
+    // D2: server time in NEW fields only: record `serverAt` and update `at` must equal request.time. The app's own `at`
+    //   (phone time, ISO text) stays as it is.
+    // D3: every actor name field has its *Id (byId on records and updates; closedById / taggedById in updates).
+    //
+    // LICENCE / GAS-CODE CHECKS ARE NOT HERE (owner decision, ROADMAP "Server rules, step S3 jobs": licence checks only
+    // after the owner approves CODE-RULES.md). So "G2+ for red tags" (can.redTag, safetyLicOk), "G3 reports instead"
+    // (g3Reporter) and the TSSA-number rule (R39) are app-only. Fields whose allowed VALUES come from a code rule
+    // (hazardLevel, tagOutcome, noTagReason, codeRef, the shut-off / told steps, immediate) are checked for type and size
+    // only — "needs CODE-RULES approval".
+    //
+    // Who (roles only, from the app's permission code; r = jobs_role(cid), j = the linked job):
+    //   red tag create  = jobs_fieldWhoAs: owner, Team Leader in team scope, technician / Solo on his own job, the job's
+    //                     named supervisor (rtScope, 04-lookups-permissions-pause.js:401; save 06-redtag-page.js:642-645).
+    //   hazard report create and "step" updates = safety_whoAs: the same + a dispatcher in team scope (hzScope :406,
+    //                     g3Reporter :411-414; paperworkRole :393; steps 05-safety-notices-hazard-cards-removal.js:546-547).
+    //   red tag "edit" updates (any field that is not a step / restore / removal field) = rtCanEdit
+    //                     (06-redtag-page.js:8): the person who recorded it, owner, Team Leader in scope, named supervisor.
+    //   hazard report status updates (link / close) = hzrManageOk (04-redtag-drafts-hazard-reports.js:346) = safety_whoAs;
+    //                     the "told" flags also by the reporter himself (hzrToldFlag :450, called from his own send :293).
+    //   read = owner: all; others (never the accountant, owner decision S7 (d)): whoever may read the linked job
+    //          (jobs_canReadAs), or the writer of the record (his own late-write check, createCheck / createDocR,
+    //          06-redtag-page.js:669, 04-redtag-drafts-hazard-reports.js:264). A get of a missing id is allowed for active
+    //          non-accountant members (same check; ids are random).
+    // Owner decisions, S7 fix round (Dec 2026):
+    //   (a) a technician on a job may read the RED TAGS recorded on the SAME appliance (equipmentId) from other jobs, the
+    //       tag only (record + its updates), never its contact/main. The app shows them today: jobHazards
+    //       (04-lookups-permissions-pause.js:483-485) and the Safety tab list (04-redtag-drafts-hazard-reports.js:159).
+    //       Rules cannot search "one of my jobs has this equipmentId", so the reader names the job in an "equipment pass":
+    //       safetyEqPass/{uid}/equipment/{eqId} = {jobId}, written by the person himself and RE-CHECKED on every use: the
+    //       job must STILL be his (technician / Solo on it; not its named supervisor, not the office), still have that
+    //       equipmentId, and the appliance must be a real equipment record (equipment/{eqId}) of the SAME customer as
+    //       that job. So an old pass, or a job pointed at another customer's appliance, gives nothing. Claude, technical
+    //       (smallest design: no change to job writes or tag writes).
+    //       The same checked pass lets a technician who comes back on a NEW job to the same appliance record steps,
+    //       the removal and the restore on the old red tag (the app shows them on his new job: jobHazards
+    //       04-lookups-permissions-pause.js:485; buttons 05-safety-notices-hazard-cards-removal.js:511, :526). Not edits.
+    //   (b) the job's last technician (lastTechId) may still save a red tag / hazard report after the office reassigned
+    //       the job (late offline save, 06-redtag-page.js:3-4, :680), and write updates ONLY on records he wrote himself
+    //       (byId == him): never remove / close / link / step someone else's record. No time limit. The office still
+    //       reads it (job scope).
+    //   (c) the remover's home address is never stored: the removal and restore updates have a fixed key list with no
+    //       address key (removerAddress refused). Free-text fields (correctiveAction, safeReason, resolution, checked,
+    //       reason, description, notes) cannot be checked by rules: someone could still type an address there. Also NOT
+    //       deep-checked (rules cannot loop): the items inside attachments / removalAttachments lists, the step values
+    //       (e.g. gasShutOffBy, customerInformedAt), the told / shutoff / ratingMark maps, leftSite values (keys only),
+    //       and each item of notifiedIds / notifiedRoles. His TSSA
+    //       number is stored only in updates/{id}/private/main, read by the owner only (manager:
+    //       safety_managerMayReadTssa, false).
+    //   (d) the accountant reads no hazards, hzreports, updates or safety contact docs.
+    // COST: every helper takes r = jobs_role(cid) once; doc reads go through `? :` (A && B does not stop early).
+    // ---------------------------------------------------------------------------------------------
+
+    match /companies/{cid} {
+
+      match /hazards/{hzId} {
+        allow get: if resource == null ? jobs_nonAcct(jobs_role(cid)) : safety_readData(cid, resource.data, true);
+        allow list: if safety_readData(cid, resource.data, true);
+        allow create: if safety_hzCreateOk(cid, hzId);
+        // update, delete: nobody (SR12, D1).
+
+        match /updates/{upId} {
+          allow get, list: if safety_parentReadOk(cid, safety_hzPath(cid, hzId), true);
+          allow create: if safety_hzUpdateOk(cid, hzId, upId);
+          // (c) the remover's TSSA number (removal update only): owner reads; create in the same batch as the update.
+          match /private/main {
+            allow get: if safety_tssaReadOk(cid);
+            allow create: if safety_tssaCreateOk(cid, hzId, upId);
+          }
+        }
+        match /contact/main {
+          allow get: if safety_contactReadOk(cid, safety_hzPath(cid, hzId));
+          allow create: if safety_contactCreateOk(safety_hzPath(cid, hzId));
+        }
+      }
+
+      match /hzreports/{repId} {
+        allow get: if resource == null ? jobs_nonAcct(jobs_role(cid)) : safety_readData(cid, resource.data, false);
+        allow list: if safety_readData(cid, resource.data, false);
+        allow create: if safety_repCreateOk(cid, repId);
+        // update, delete: nobody (SR12, D1).
+
+        match /updates/{upId} {
+          allow get, list: if safety_parentReadOk(cid, safety_repPath(cid, repId), false);
+          allow create: if safety_repUpdateOk(cid, repId, upId);
+        }
+        match /contact/main {
+          allow get: if safety_contactReadOk(cid, safety_repPath(cid, repId));
+          allow create: if safety_contactCreateOk(safety_repPath(cid, repId));
+        }
+      }
+
+      // (a) equipment pass: "I am on job {jobId}, which has appliance {eqId}". Only the person himself reads / writes it.
+      match /safetyEqPass/{uid}/equipment/{eqId} {
+        allow get: if signedIn() && request.auth.uid == uid;
+        allow create, update: if signedIn() && request.auth.uid == uid && safety_eqPassWriteOk(cid, eqId);
+        allow delete: if signedIn() && request.auth.uid == uid;
+      }
+    }
+
+    // ---- paths and ids ----
+    function safety_hzPath(cid, hzId) {
+      return /databases/$(database)/documents/companies/$(cid)/hazards/$(hzId);
+    }
+    function safety_repPath(cid, repId) {
+      return /databases/$(database)/documents/companies/$(cid)/hzreports/$(repId);
+    }
+    // Ids the app makes: uid("hzr") / newHz ids, SAFE_ID (letters, digits, "_", "-"). Claude, technical: max 100.
+    function safety_idOk(id) {
+      return id.size() <= 100 && id.matches('^[A-Za-z0-9_-]+$');
+    }
+
+    // ---- who ----
+    // Hazard report scope (hzScope = rtScope + a dispatcher in scope): technician / Solo on his own job, the named
+    // supervisor, owner, dispatcher / Team Leader in team scope. Never the accountant (rtGate S.role!=="accountant").
+    // mine = the record is (or will be) the writer's own (byId == him): only then the last technician too (b).
+    function safety_whoAs(cid, r, j, mine) {
+      return jobs_isTechOnJobAs(r, j) || jobs_isNamedSupAs(r, j) || (mine && safety_lastTechAs(r, j))
+        || jobs_officeScopeAs(cid, r, j);
+    }
+    // (b) owner decision: the job's last technician after the office reassigned it (lastTechId, set on every reassign /
+    // Forward, 02-job-form-readings.js:371, 08-pause-resume.js:466).
+    function safety_lastTechAs(r, j) {
+      return (r == 'technician' || r == 'solo') && j.get('lastTechId', null) == request.auth.uid;
+    }
+    // rtCanEdit without the licence part: recorder (any non-accountant role), owner, Team Leader in scope, named supervisor.
+    function safety_editWhoAs(cid, r, p, j) {
+      return (p.get('byId', null) == request.auth.uid && jobs_nonAcct(r))
+        || r == 'owner'
+        || jobs_isNamedSupAs(r, j)
+        || (r == 'supervisor' && jobs_teamScope(cid, j));
+    }
+
+    // ---- read ----
+    // d = record data. Owner: every record. Never the accountant (d). The writer: his own record. Others: the linked job
+    // must be one they may read (SR25, SR26); for a red tag (eq == true) also through an equipment pass (a).
+    function safety_readData(cid, d, eq) {
+      return safety_readAs(cid, jobs_role(cid), d, eq);
+    }
+    function safety_readAs(cid, r, d, eq) {
+      return r == 'owner'
+        || (jobs_nonAcct(r) && d.get('byId', null) == request.auth.uid)
+        || (jobs_nonAcct(r) && d.get('jobId', null) is string && safety_jobReadAs(cid, r, d.jobId))
+        || (eq && jobs_nonAcct(r) && d.get('equipmentId', null) is string && safety_eqReadAs(cid, r, d.equipmentId));
+    }
+    // (a) the pass names a job; that job must STILL be his (technician / Solo on it) and still have this appliance, and
+    // the appliance must be a real equipment record of that job's customer (siteCustomerId, 05-equipment.js:101).
+    function safety_eqPassPath(cid, eqId) {
+      return /databases/$(database)/documents/companies/$(cid)/safetyEqPass/$(request.auth.uid)/equipment/$(eqId);
+    }
+    // NO exists() before get() here: Firestore counts exists() and get() of one doc as two calls (max 10 per write), and
+    // the returning-technician update (P2) needs member + record + its job + pass + pass job + equipment. A get() of a
+    // missing pass / job / equipment doc is an evaluation error = refused; these checks are always the LAST alternative.
+    function safety_eqReadAs(cid, r, eqId) {
+      return safety_eqJobAs(cid, r, eqId, get(safety_eqPassPath(cid, eqId)).data.get('jobId', null));
+    }
+    function safety_eqJobAs(cid, r, eqId, jobId) {
+      return jobId is string ? safety_eqJobDataOk(cid, r, eqId, get(jobs_path(cid, jobId)).data) : false;
+    }
+    function safety_eqJobDataOk(cid, r, eqId, j) {
+      return (j.get('equipmentId', null) == eqId && jobs_isTechOnJobAs(r, j))
+        ? safety_eqOfCust(cid, eqId, j.get('customerId', null)) : false;
+    }
+    // A real equipment record of this customer (one get(); a missing doc = evaluation error = refused).
+    function safety_eqPath(cid, eqId) {
+      return /databases/$(database)/documents/companies/$(cid)/equipment/$(eqId);
+    }
+    function safety_eqOfCust(cid, eqId, custId) {
+      return custId is string ? get(safety_eqPath(cid, eqId)).data.get('siteCustomerId', null) == custId : false;
+    }
+    function safety_eqPassWriteOk(cid, eqId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['jobId']) && safety_eqJobAs(cid, jobs_role(cid), eqId, d.get('jobId', null));
+    }
+    function safety_jobReadAs(cid, r, jobId) {
+      return exists(jobs_path(cid, jobId)) ? jobs_canReadAs(cid, r, get(jobs_path(cid, jobId)).data) : false;
+    }
+    // updates: whoever may read the record.
+    function safety_parentReadOk(cid, pp, eq) {
+      return exists(pp) ? safety_readData(cid, get(pp).data, eq) : false;
+    }
+    // contact/main (SR25): the job's contact/main rule (jobs_canReadContact, SR18 window); the owner always; never the
+    // accountant (d), and never through an equipment pass (a).
+    function safety_contactReadOk(cid, pp) {
+      return exists(pp) ? safety_contactReadData(cid, get(pp).data) : false;
+    }
+    function safety_contactReadData(cid, p) {
+      let r = jobs_role(cid);
+      return r == 'owner'
+        || (jobs_nonAcct(r) && p.get('jobId', null) is string && jobs_canReadContact(cid, p.jobId, true));
+    }
+
+    // ---- contact/main write ----
+    // Create-only, in the SAME batch as the record (the record does not exist before and exists after), by the record's
+    // writer. Only siteAddress (no customer name: DATA-MODEL 2.4). Size as the job form (300, 02-job-form-readings.js:90).
+    function safety_contactCreateOk(pp) {
+      let d = request.resource.data;
+      return !exists(pp)
+        && (existsAfter(pp) ? getAfter(pp).data.get('byId', null) == request.auth.uid : false)
+        && d.keys().hasOnly(['siteAddress'])
+        && d.siteAddress is string && d.siteAddress.size() <= 300;
+    }
+
+    // ---- common record checks ----
+    // byId = the writer (D3); serverAt = server time (D2, NEW); by = name; at = phone time ISO text (as today).
+    // customerId: must equal the job's (checked with the job). equipmentId: red tag = safety_newEqOk (none, the job's,
+    // or a real equipment doc; anything else fails), hazard report = text in safety_repShapeOk.
+    function safety_recCommonOk(d) {
+      return d.get('byId', null) == request.auth.uid
+        && d.get('serverAt', null) == request.time
+        && d.get('by', null) is string && d.by.size() <= 100
+        && jobs_isoOk(d.get('at', null))
+        && d.get('jobId', null) is string && d.jobId.size() <= 100
+        && optList(d, 'attachments', 100);   // Claude, technical (the record size limit rtTooBig stops the app first)
+    }
+
+    // ---- red tag create ----
+    // Fields: the red tag page record (06-redtag-page.js:682-697: collect() :497-498 + rtMapped :33-41 + HZ_STEPS by/rec
+    // fields, 04-lookups-permissions-pause.js:487-491) and DATA-MODEL 2.4; + serverAt (D2). NOT allowed: siteAddress
+    // (goes to contact/main, SR25), any customer / resident name.
+    function safety_hzKeys() {
+      return ['rtv', 'tagOutcome', 'noTagReason', 'noTagNote', 'equipmentId', 'hazardLevel', 'description', 'codeRef',
+              'tssaNotified', 'shutoff', 'told', 'gasShutOff', 'gasShutOffAt', 'customerInformedAt', 'distributorNotifiedAt',
+              'writtenNoticeSentAt', 'tagAffixed', 'userNoticeGiven', 'jobId', 'customerId', 'attachments', 'status', 'by',
+              'byId', 'at', 'createdAt', 'history', 'gasShutOffBy', 'gasShutOffRecordedAt', 'customerInformedBy',
+              'customerInformedRecordedAt', 'distributorNotifiedRecordedBy', 'distributorNotifiedRecordedAt',
+              'writtenNoticeSentBy', 'writtenNoticeSentRecordedAt', 'ratingMark', 'writtenNoticeDueAt', 'writtenNoticeLate',
+              'leftSite', 'fromReportId', 'fromReportBy', 'uploadFailedCount', 'incomplete', 'missingAtSave', 'serverAt'];
+    }
+    function safety_hzCreateOk(cid, hzId) {
+      let d = request.resource.data;
+      return safety_idOk(hzId)
+        && d.keys().hasOnly(safety_hzKeys())
+        && safety_recCommonOk(d)
+        && safety_hzShapeOk(d)
+        && (exists(jobs_path(cid, d.jobId))       // jobId is text: safety_recCommonOk above
+              ? safety_hzJobOk(cid, jobs_role(cid), d, get(jobs_path(cid, d.jobId)).data) : false);
+    }
+    function safety_hzJobOk(cid, r, d, j) {
+      return (jobs_fieldWhoAs(cid, r, j) || safety_lastTechAs(r, j))
+        && d.get('customerId', null) == j.get('customerId', null)    // the job's customer (06-redtag-page.js:682)
+        && safety_newEqOk(cid, d.get('equipmentId', null), j);
+    }
+    // The appliance of a NEW red tag, as the page offers it (06-redtag-page.js:164-166): none ("Not linked"), the job's
+    // own appliance, or a real equipment record of the job's customer. The equipment doc is read only in the last case.
+    function safety_newEqOk(cid, eq, j) {
+      return (eq == null || eq == j.get('equipmentId', null)) ? true : safety_eqOfCust(cid, eq, j.get('customerId', null));
+    }
+    // Types and sizes only. Sizes: Claude, technical (the page has no maxlength on these today).
+    // Values that come from the gas code (hazardLevel, tagOutcome, noTagReason, codeRef, shutoff, told): type / size only,
+    // needs CODE-RULES approval before any value check.
+    function safety_hzShapeOk(d) {
+      return d.get('status', null) in ['open', 'no_tag']          // 06-redtag-page.js:683
+        && optStr(d, 'description', 5000)
+        && optStr(d, 'codeRef', 200)
+        && optStr(d, 'hazardLevel', 40)
+        && optStr(d, 'tagOutcome', 40)
+        && optStr(d, 'noTagReason', 40)
+        && optStr(d, 'noTagNote', 1000)
+        && optStrOrNull(d, 'fromReportId', 100)
+        && optStr(d, 'fromReportBy', 100)
+        && optBool(d, 'tssaNotified')
+        && optBool(d, 'incomplete')
+        && (!('createdAt' in d) || d.createdAt == d.at)            // createdAt:at (06-redtag-page.js:684)
+        && optList(d, 'history', 1)                                 // only the "started by" line (:684); later lines = updates
+        && optList(d, 'missingAtSave', 50)
+        && (!('leftSite' in d) || safety_leftOk(d.leftSite));
+    }
+    // "Had to leave the site" (06-redtag-page.js:660-661): null or {at, reason, note, by, byId}. reason is one of the app's
+    // LEAVE_REASONS keys (01-core-data/05-redtag-hazard-records-notifications.js:18). Keys only (no address or other key);
+    // the values are not type-checked, to keep the red tag create under the cost limit (the record size limit covers them).
+    function safety_leftOk(x) {
+      return x == null
+        || (x is map && x.keys().hasOnly(['at', 'reason', 'note', 'by', 'byId']));
+    }
+
+    // ---- hazard report create ----
+    // Fields: 04-redtag-drafts-hazard-reports.js:256-262 and DATA-MODEL 2.4, + serverAt (D2). NOT allowed: siteAddress
+    // (contact/main, SR25).
+    function safety_repKeys() {
+      return ['jobId', 'equipmentId', 'customerId', 'description', 'immediate', 'attachments', 'status', 'by', 'byId', 'byLic',
+              'at', 'supervisorId', 'notifiedIds', 'notifiedRoles', 'reporterNoTssa', 'savedOnPhoneAt', 'fromRedTagDraft',
+              'followUpOf', 'serverAt'];
+    }
+    function safety_repCreateOk(cid, repId) {
+      let d = request.resource.data;
+      return safety_idOk(repId)
+        && d.keys().hasOnly(safety_repKeys())
+        && safety_recCommonOk(d)
+        && safety_repShapeOk(d)
+        && (d.get('jobId', null) is string && exists(jobs_path(cid, d.jobId))
+              ? safety_repJobOk(cid, jobs_role(cid), d, get(jobs_path(cid, d.jobId)).data) : false);
+    }
+    function safety_repJobOk(cid, r, d, j) {
+      return safety_whoAs(cid, r, j, true)
+        && d.get('customerId', null) == j.get('customerId', null)
+        && d.get('supervisorId', null) == j.get('supervisorId', null);  // j.supervisorId||null (:257)
+    }
+    function safety_repShapeOk(d) {
+      return d.get('status', null) == 'open'
+        && d.get('description', null) is string && d.description.size() >= 1 && d.description.size() <= 1000  // maxlength 1000 (:206)
+        && d.get('immediate', null) is bool        // yes / no (needs CODE-RULES approval for its meaning; type only)
+        && optStr(d, 'byLic', 20)
+        && optList(d, 'notifiedIds', 200)      // lists; rules cannot check that EACH item is a string (no loops; tested:
+        && optList(d, 'notifiedRoles', 10)     // join() turns numbers into text, so it does not help)
+        && optBool(d, 'reporterNoTssa')
+        && optBool(d, 'fromRedTagDraft')
+        && optStr(d, 'savedOnPhoneAt', 40)
+        && optStrOrNull(d, 'followUpOf', 100)
+        && optStrOrNull(d, 'equipmentId', 100);
+    }
+
+    // ---- updates (D1) ----
+    // {at, by, byId, change, reason}. at = server time; byId = the writer; change = a map of 1-60 field -> new value.
+    // Rules cannot loop over a map, so only the change values named in safety_hzUpdWho are type-checked (removal,
+    // restore, leftSite, status, equipmentId); the others only by key. The adapter applies them in order.
+    function safety_updCommonOk(upId) {
+      let d = request.resource.data;
+      return safety_idOk(upId)
+        && d.keys().hasOnly(['at', 'by', 'byId', 'change', 'reason'])
+        && d.get('at', null) == request.time
+        && d.get('byId', null) == request.auth.uid
+        && d.get('by', null) is string && d.by.size() <= 100
+        && optStr(d, 'reason', 1000)
+        && d.get('change', null) is map && d.change.size() >= 1 && d.change.size() <= 60;
+    }
+    // Red tag "step" fields: anyone in the hazard scope (can.redTag / paperworkRole), 05-safety-notices-hazard-cards-removal.js:
+    // steps :550-559 (HZ_STEPS + "Replaced" copies + the written-notice office fields); restore 06-redtag-page.js:1003-1006.
+    // No status here: status is only the removal ("resolved", its own key list below) or the edit page's reopen ("open").
+    function safety_hzStepKeys() {
+      return ['gasShutOffAt', 'gasShutOffBy', 'gasShutOffRecordedAt', 'customerInformedAt', 'customerInformedBy',
+              'customerInformedRecordedAt', 'distributorNotifiedAt', 'distributorNotifiedRecordedBy',
+              'distributorNotifiedRecordedAt', 'writtenNoticeSentAt', 'writtenNoticeSentBy', 'writtenNoticeSentRecordedAt',
+              'gasShutOffAtReplaced', 'customerInformedAtReplaced', 'distributorNotifiedAtReplaced',
+              'writtenNoticeSentAtReplaced', 'gasShutOff', 'writtenNoticeDue', 'writtenNoticeLate', 'writtenNoticeOffice',
+              'writtenNoticeById', 'writtenNoticeByRole', 'restored'];
+    }
+    // The removal update: exactly the keys the app writes (05-safety-notices-hazard-cards-removal.js:750-752) without
+    // removerAddress (never stored, (c)) and removerTssaCert (private/main only, (c)). Nothing else in that update.
+    function safety_rmKeys() {
+      return ['status', 'removedByType', 'removerName', 'removerUserId', 'correctiveAction', 'clearedAt',
+              'distributorClearNoticeAt', 'clearRecordedBy', 'clearRecordedById', 'resolution', 'safeReason', 'resolvedBy',
+              'resolvedAt', 'removalAttachments'];
+    }
+    // Fields an "edit" may change (rtCanEdit: the edit page 06-redtag-page.js:790-850 and the shut-off fix :960-975):
+    // the form fields + attachments, shutoffErrors, upgradedToImmediate. Never: jobId, customerId, by, byId, at,
+    // createdAt, serverAt, history (who / when / where of the first record; history is now the updates themselves).
+    function safety_hzEditKeys() {
+      return ['rtv', 'tagOutcome', 'noTagReason', 'noTagNote', 'equipmentId', 'hazardLevel', 'description', 'codeRef',
+              'tssaNotified', 'shutoff', 'told', 'tagAffixed', 'userNoticeGiven', 'attachments', 'ratingMark',
+              'writtenNoticeDueAt', 'leftSite', 'uploadFailedCount', 'incomplete', 'missingAtSave', 'shutoffErrors',
+              'upgradedToImmediate', 'status'];
+    }
+    // No exists(pp) first: an update of a missing red tag is an evaluation error = refused. Doc calls (max 10 per write;
+    // exists() and get() count apart) for the heaviest real removal (Team Leader, reopened no_tag tag, unassigned job):
+    // about member 2, red tag 1, updates/reopen 1, job 1, config 2, team 2 (the COST GUARD unassigned-job test fits).
+    function safety_hzUpdateOk(cid, hzId, upId) {
+      let pp = safety_hzPath(cid, hzId);
+      let c = request.resource.data.change;
+      return safety_updCommonOk(upId)
+        && safety_hzUpdWho(cid, hzId, upId, jobs_role(cid), get(pp).data, c);
+    }
+    // The stored record is read first (every record has byId text): a missing red tag fails here, also for the owner.
+    function safety_hzUpdWho(cid, hzId, upId, r, p, c) {
+      return p.get('byId', null) is string && safety_hzUpdKindOk(cid, hzId, upId, r, p, c);
+    }
+    // The reopen update has the FIXED id updates/reopen (create-only like every update), so a red tag is reopened once only.
+    function safety_reopenPath(cid, hzId) {
+      return /databases/$(database)/documents/companies/$(cid)/hazards/$(hzId)/updates/reopen;
+    }
+    // Four kinds of red tag update (each value check runs only for its own kind / only when its key is there):
+    //   reopen (id "reopen" only, once): the edit page's "no red tag needed" -> red tag (06-redtag-page.js:776-779): the
+    //     stored record is "no_tag", status "open", tagOutcome text and not "none_needed"; the ONLY update that may set
+    //     status "open" or change the appliance (none, or a real equipment record of the record's customer, :164);
+    //     who = rtCanEdit.
+    //   removal (change.status == "resolved"): exactly the removal keys, type-checked; never on a "no_tag" record that was
+    //     not reopened (05-safety-notices-hazard-cards-removal.js:526 !noTag); who = the step scope or (a) pass.
+    //   step / restore (only step keys, no status): who = the hazard scope on the tag's job, or (a) the technician back
+    //     on a NEW job on the same appliance through his checked equipment pass (P2).
+    //   edit (any edit key, steps allowed too): rtCanEdit; no status, no appliance (lockCore, 06-redtag-page.js:159); once
+    //     the tag is open (stored "open", or reopened) hazardLevel only to "immediate" and tagOutcome never "none_needed"
+    //     (R38 / lockCore, :160-162, :766). These are the app's own lock values, not a code-rule check.
+    // Any other status ("no_tag", "closed", "", null, "open" outside the reopen...) is refused.
+    function safety_hzUpdKindOk(cid, hzId, upId, r, p, c) {
+      return upId == 'reopen'
+        ? safety_reopenOk(cid, r, p, c)
+        : (c.get('status', null) == 'resolved'
+            ? (c.keys().hasOnly(safety_rmKeys()) && safety_removalOk(c)
+                 && (p.get('status', null) != 'no_tag' ? true : exists(safety_reopenPath(cid, hzId)))
+                 && safety_stepWhoAs(cid, r, p))
+            : (c.keys().hasOnly(safety_hzStepKeys())
+                ? (safety_restoredOk(c) && safety_stepWhoAs(cid, r, p))
+                : (c.keys().hasOnly(safety_hzStepKeys().concat(safety_hzEditKeys()))
+                     && !c.keys().hasAny(['status', 'equipmentId'])
+                     && safety_restoredOk(c)
+                     && (!('leftSite' in c) || safety_leftOk(c.leftSite))
+                     && safety_lockOk(cid, hzId, p, c)
+                     && safety_onJobAs(cid, r, p, true))));
+    }
+    function safety_reopenOk(cid, r, p, c) {
+      return p.get('status', null) == 'no_tag'
+        && c.get('status', null) == 'open'
+        && c.get('tagOutcome', null) is string && c.tagOutcome != 'none_needed' && c.tagOutcome.size() <= 40
+        && c.keys().hasOnly(safety_hzStepKeys().concat(safety_hzEditKeys()))
+        && safety_restoredOk(c)
+        && (!('leftSite' in c) || safety_leftOk(c.leftSite))
+        && (!('equipmentId' in c) || safety_editEqOk(cid, p, c.equipmentId))
+        && safety_onJobAs(cid, r, p, true);
+    }
+    // Q3: the lock reads updates/reopen only when an edit lowers / clears what the lock protects.
+    function safety_lockOk(cid, hzId, p, c) {
+      return ((!('hazardLevel' in c) || c.hazardLevel == 'immediate')
+              && (!('tagOutcome' in c) || c.tagOutcome != 'none_needed'))
+        ? true
+        : (p.get('status', null) == 'no_tag' && !exists(safety_reopenPath(cid, hzId)));
+    }
+    function safety_stepWhoAs(cid, r, p) {
+      return safety_onJobAs(cid, r, p, false) ? true : safety_passStepAs(cid, r, p);
+    }
+    // (c) restore: restored = {meter?, utility?}, each {at, who, ref, checked, by, byId, recordedAt, attachments?}
+    // (06-redtag-page.js:1003-1006; the app sends both kinds: the stored one and the new one). No address key.
+    // Checked: the keys, who / ref / checked as text with a size, attachments as a list. Sizes: Claude, technical.
+    function safety_restoredOk(c) {
+      return !('restored' in c)
+        || (c.restored is map && c.restored.size() >= 1 && c.restored.keys().hasOnly(['meter', 'utility'])
+              && (!('meter' in c.restored) || safety_restoreRecOk(c.restored.meter))
+              && (!('utility' in c.restored) || safety_restoreRecOk(c.restored.utility)));
+    }
+    // who and checked are always written by the app (:1003): a missing one is an evaluation error = refused.
+    function safety_restoreRecOk(x) {
+      return x is map && x.keys().hasOnly(['at', 'who', 'ref', 'checked', 'by', 'byId', 'recordedAt', 'attachments'])
+        && x.who is string && x.who.size() <= 100
+        && x.checked is string && x.checked.size() <= 2000
+        && x.get('ref', '') is string && x.get('ref', '').size() <= 200
+        && x.get('attachments', []) is list && x.get('attachments', []).size() <= 100;
+    }
+    // Removal values (05-safety-notices-hazard-cards-removal.js:718-752). Every required key is read directly, so a
+    // missing one is an evaluation error = refused (cheaper than hasAll). "Who removed it" is the app's own list
+    // ("technician" | "tssa_inspector", not a code value); removerUserId = the writer for "technician", else null;
+    // clearRecordedById = the writer. Text sizes: Claude, technical (the textareas have no maxlength today). Dates: text.
+    function safety_removalOk(c) {
+      return c.removedByType in ['technician', 'tssa_inspector']
+        && c.removerUserId == (c.removedByType == 'technician' ? request.auth.uid : null)
+        && c.clearRecordedById == request.auth.uid
+        && c.removerName is string && c.removerName.size() >= 1 && c.removerName.size() <= 100
+        && c.resolvedBy is string && c.resolvedBy.size() >= 1 && c.resolvedBy.size() <= 200
+        && c.correctiveAction is string && c.correctiveAction.size() >= 1 && c.correctiveAction.size() <= 2000
+        && c.safeReason is string && c.safeReason.size() >= 1 && c.safeReason.size() <= 2000
+        && c.resolution is string && c.resolution.size() <= 2000
+        && c.clearRecordedBy is string && c.clearRecordedBy.size() <= 100
+        && c.clearedAt is string && c.resolvedAt is string && c.distributorClearNoticeAt is string
+        && optList(c, 'removalAttachments', 100);
+    }
+
+    // (c) updates/{upId}/private/main = {removerTssaCert}: only on a removal by a technician (removedByType "technician") written
+    // in the SAME batch by the same person. Size: the Team form limit 60 (05-equipment.js:596); no format check (no
+    // TSSA format is known; never guessed).
+    function safety_tssaCreateOk(cid, hzId, upId) {
+      let up = /databases/$(database)/documents/companies/$(cid)/hazards/$(hzId)/updates/$(upId);
+      let d = request.resource.data;
+      return !exists(up)
+        && (existsAfter(up) ? safety_tssaUpdOk(getAfter(up).data) : false)
+        && d.keys().hasOnly(['removerTssaCert'])
+        && d.removerTssaCert is string && d.removerTssaCert.size() >= 1 && d.removerTssaCert.size() <= 60;
+    }
+    function safety_tssaUpdOk(u) {
+      return u.get('byId', null) == request.auth.uid && u.change.get('status', null) == 'resolved'
+        && u.change.get('removedByType', null) == 'technician';   // P8: only "Me" removed it (05-…-removal.js:722, :736)
+    }
+    // Owner only (owner decision S7 (c)); the manager later, when that role and its owner switch exist (SR16).
+    function safety_tssaReadOk(cid) {
+      return jobs_role(cid) == 'owner' || safety_managerMayReadTssa(cid);
+    }
+    function safety_managerMayReadTssa(cid) {
+      return false;
+    }
+    // P7 / Q2: the appliance changes only in the reopen (the record is "no_tag" there): to none, the same one, or a real
+    // equipment record of the record's customer (06-redtag-page.js:164).
+    function safety_editEqOk(cid, p, eq) {
+      return (eq == null || eq == p.get('equipmentId', null)) ? true : safety_eqOfCust(cid, eq, p.get('customerId', null));
+    }
+    function safety_passStepAs(cid, r, p) {
+      return (r == 'technician' || r == 'solo') && p.get('equipmentId', null) is string
+        ? safety_eqReadAs(cid, r, p.equipmentId) : false;
+    }
+    // edit == false: the hazard scope; edit == true: rtCanEdit. Owner: also a record with no job (old example data).
+    // No exists() before get(): one doc call less (jobs are never deleted, 20-jobs.rules); a missing job = refused.
+    function safety_onJobAs(cid, r, p, edit) {
+      return r == 'owner'
+        || (r != '' && p.get('jobId', null) is string
+              ? (edit ? safety_editWhoAs(cid, r, p, get(jobs_path(cid, p.jobId)).data)
+                      : safety_whoAs(cid, r, get(jobs_path(cid, p.jobId)).data, p.get('byId', null) == request.auth.uid))
+              : false);
+    }
+
+    // Hazard report updates: link to a red tag / close "not a hazard" / chain close (hzLinkForm, hzCloseForm, hzReportLink,
+    // hzrCloseChain: 05-safety-notices-hazard-cards-removal.js:430, :453; 04-redtag-drafts-hazard-reports.js:593, :414) and
+    // the "told" flags (hzrToldFlag :450).
+    function safety_repChangeKeys() {
+      return ['status', 'hazardId', 'taggedBy', 'taggedById', 'taggedAt', 'linkedManually', 'linkedLaterBy', 'linkedLaterAt',
+              'closedReason', 'closedBy', 'closedById', 'closedAt', 'chainNote', 'chainOf', 'handledChainToldAt',
+              'immKeptToldAt'];
+    }
+    function safety_repUpdateOk(cid, repId, upId) {
+      let pp = safety_repPath(cid, repId);
+      let c = request.resource.data.change;
+      return safety_updCommonOk(upId)
+        && c.keys().hasOnly(safety_repChangeKeys())
+        && (!('status' in c) || c.status in ['tagged', 'closed'])
+        && (!('closedById' in c) || c.closedById == request.auth.uid)
+        && (exists(pp) ? safety_repUpdWho(cid, jobs_role(cid), get(pp).data, c.keys()) : false);
+    }
+    function safety_repUpdWho(cid, r, p, ks) {
+      return (ks.hasOnly(['handledChainToldAt', 'immKeptToldAt']) && jobs_nonAcct(r) && p.get('byId', null) == request.auth.uid)
+        || safety_onJobAs(cid, r, p, false);
     }
     // ---------------------------------------------------------------------------------------------
     // Confidentiality pledge (step S8): SR14. ROADMAP lines 601-604: "The acceptance is stored (who,

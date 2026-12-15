@@ -264,6 +264,11 @@
     //   "/" inside $(...) stays one (missing) segment, so such a write is refused even without this check; it is a
     //   second guard, kept in case production builds paths differently. Same for "viaJobId != jobId": the via route
     //   only runs when I may NOT read the target, so the target can never pass as my via job; also a second guard.
+    //   KNOWN LIMIT (review S5 round 2, Claude accepted): the office may set a job's customerId and equipmentId (as the
+    //   app allows), so an office person can point his own in-scope job at any real appliance of any customer of the
+    //   company and then write an equipment/readings line on another team's job for that appliance. It stays inside
+    //   the company and the line names viaJobId and the writer, so it is traceable. Closing it needs a customer/team
+    //   link check on job writes, which the jobs create rule has no spare document reads for today (S4 report).
     function notes_evWriterScope(cid, jobId, r, j, d) {
       return jobs_canReadAs(cid, r, j) ? true
         : (d.type == 'hazard' ? ((r == 'technician' || r == 'solo') ? notes_lastTechHzOk(cid, jobId, r, j, d) : false)
