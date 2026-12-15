@@ -435,20 +435,24 @@
     function jobs_createOk(cid, jobId) {
       let d = request.resource.data;
       let c = jobs_counterPath(cid);
-      return jobs_createRoleOk(cid, jobs_role(cid), d)
+      // COST (S4 fix round): the role and the counter are read ONCE (no exists() before get(): a missing counter makes
+      // get() fail, which refuses the write; each exists() is one more of the 10 document reads a write may make).
+      let r = jobs_role(cid);
+      let n = get(c).data.next;
+      let a = getAfter(c).data;
+      return jobs_createRoleOk(cid, r, d)
         && d.keys().hasOnly(jobs_createKeys())
         && d.status == 'assigned'
         && d.get('createdById', null) == request.auth.uid
         && jobs_shapeOk(d)
-        && exists(c)
-        && get(c).data.next is int
-        && d.refNumber == 'JOB-' + string(get(c).data.next)
-        && getAfter(c).data.next == get(c).data.next + 1
-        && getAfter(c).data.get('lastJobId', null) == jobId
+        && n is int
+        && d.refNumber == 'JOB-' + string(n)
+        && a.next == n + 1
+        && a.get('lastJobId', null) == jobId
         && jobs_teamFitOk(cid, d)
         && jobs_supTargetOk(cid, d)
-        && jobs_assignTargetOk(cid, jobs_role(cid), jobs_tech(d))
-        && jobs_projectHookOk(cid, d);
+        && jobs_assignTargetOk(cid, r, jobs_tech(d))
+        && jobs_projectHookOk(cid, jobId, d);
     }
     // The job's team (A-2, jobTeamFor, 11-calendar-teams/01-scheduling-rules-save.js:104-115): an assigned job's team is a
     // team the technician is a member of, or none (the app writes null when the technician is in no team). An unassigned
@@ -472,7 +476,8 @@
       return s == null || (s is string && s != jobs_tech(d) && jobs_supMemberOk(memberPath(cid, s)));
     }
     function jobs_supMemberOk(p) {
-      return exists(p) && get(p).data.active == true && !(get(p).data.role in ['solo', 'accountant']);
+      // (No exists() first: a missing member doc makes get() fail = refused; COST, S4 fix round.)
+      return get(p).data.active == true && !(get(p).data.role in ['solo', 'accountant']);
     }
     // SR6, the counter side: +1 only, server time, bound to a NEW job in the same batch with the matching number.
     function jobs_counterOk(cid) {
@@ -495,12 +500,25 @@
     // SR8, DATA-MODEL D4). COST: a job with no projectId pays one cheap test; a new project job reads only the project
     // card (1 document read: the create is near the 10-reads-per-write limit; the card rule checks the project, see
     // 30-projects.rules "COST and DOCUMENT READS"); the move hook is called only when projectId changes
-    // (jobs_openChainRestOk). Jobs already in a project can still be edited (projectId unchanged).
-    function jobs_projectHookOk(cid, d) {
-      return d.get('projectId', null) == null ? true : projects_jobCreateOk(cid, d);
+    // (jobs_openChainRestOk). Jobs already in a project can still be edited (projectId unchanged), except:
+    //   - W1: the customer of a job in a project is the project's paying customer: customerId changes only together with a
+    //     move (02-job-form-readings.js:232; 12c-project-actions.js:361);
+    //   - W2: pjMoveOp (the move's operation id, 12c-project-actions.js:360, uid("op") = "op_" + 8 characters) is written
+    //     only with a move, as a string of at most 100 characters;
+    //   - W3 / D4: a new technician or named supervisor of a job in a project must be on the project card after the batch
+    //     (the app writes the card in the same batch, like create / move). The Forward route checks it too.
+    function jobs_projectHookOk(cid, jobId, d) {
+      return d.get('projectId', null) == null ? true : projects_jobCreateOk(cid, jobId, d);
     }
-    function jobs_projectMoveHookOk(cid, o, d) {
-      return projects_jobMoveOk(cid, o, d);
+    function jobs_projectChOk(cid, o, d, ch) {
+      return ch.hasAny(['projectId'])
+        ? (!ch.hasAny(['pjMoveOp']) || (d.get('pjMoveOp', null) is string && d.pjMoveOp.size() <= 100))
+            && projects_jobMoveOk(cid, o, d)
+        : !ch.hasAny(['pjMoveOp'])
+            && (o.get('projectId', null) == null
+                  || (!ch.hasAny(['customerId'])
+                        && (!ch.hasAny(['technicianId', 'supervisorId'])
+                              || projects_cardHasOk(jobs_tech(d), jobs_sup(d), cid, o.projectId))));
     }
 
     // ---- update ----
@@ -718,7 +736,9 @@
              && jobs_isEdit(o.status)
              && (!ch.hasAny(['technicianId', 'lastTechId']) || jobs_lastTechOk(cid, r, o, d, ch))
              && (!ch.hasAny(['paused']) || jobs_pausedValueOk(o, d, ch, os))
-             && (!ch.hasAny(['technicianId']) || jobs_sup(d) == null || jobs_sup(d) != jobs_tech(d)))
+             && (!ch.hasAny(['technicianId']) || jobs_sup(d) == null || jobs_sup(d) != jobs_tech(d))
+             // W3 / D4 (S4): the new technician of a job in a project is on the card after the batch.
+             && (o.get('projectId', null) == null || projects_cardHasOk(jobs_tech(d), null, cid, o.projectId)))
         : jobs_openChainRestOk(cid, r, o, d, ch, os);
     }
     function jobs_openChainRestOk(cid, r, o, d, ch, os) {
@@ -733,7 +753,8 @@
         && (!ch.hasAny(['closeRem']) || jobs_closeRemOk(r, o, d, ch, os))
         && (!ch.hasAny(['supervisorId']) || jobs_supTargetOk(cid, d))
         && (!ch.hasAny(['technicianId']) || jobs_sup(d) == null || jobs_sup(d) != jobs_tech(d))
-        && (!ch.hasAny(['projectId']) || jobs_projectMoveHookOk(cid, o, d))
+        && (!ch.hasAny(['projectId', 'pjMoveOp', 'customerId', 'technicianId', 'supervisorId'])
+              || jobs_projectChOk(cid, o, d, ch))
         && (!ch.hasAny(['unsentLostLast']) || jobs_lostMarkOk(d.get('unsentLostLast', null)));
     }
 
@@ -775,7 +796,8 @@
         || (t is string && jobs_techMemberOk(memberPath(cid, t)));
     }
     function jobs_techMemberOk(p) {
-      return exists(p) && get(p).data.active == true && get(p).data.role == 'technician';
+      // (No exists() first: a missing member doc makes get() fail = refused; COST, S4 fix round.)
+      return get(p).data.active == true && get(p).data.role == 'technician';
     }
 
     // Fields the OFFICE writes (dispatcher / Team Leader in scope, owner): the job form (02-job-form-readings.js:267-270,
@@ -788,7 +810,7 @@
       return ['customerId', 'siteShort', 'scheduledAt', 'durationMin', 'tz', 'technicianId', 'teamId', 'lastTechId',
               'supervisorId', 'supervisionType', 'requiredTrade', 'requiredLicence', 'firstActivation', 'g3Task', 'priority',
               'jobType', 'equipmentId', 'projectId', 'status', 'closedAt', 'canceled', 'cancelReq', 'cancelReqHist', 'paused',
-              'lastPause', 'unsentLostLast', 'review', 'sendBacks', 'closeRem', 'statusLogId'];
+              'lastPause', 'unsentLostLast', 'review', 'sendBacks', 'closeRem', 'statusLogId', 'pjMoveOp'];
     }
     // Fields the field side writes (technician / solo on his job, the named supervisor; also owner / Team Leader): status
     // steps (01-job-page-status-flow.js:257-263), readings (02-job-form-readings.js:653), leak test
@@ -811,7 +833,7 @@
               'jobType', 'equipmentId', 'projectId', 'status', 'closedAt', 'canceled', 'cancelReq', 'cancelReqHist', 'paused',
               'lastPause', 'unsentLostLast', 'review', 'sendBacks', 'closeRem', 'statusLogId', 'arrivedAt',
               'onSiteAt', 'submittedAt', 'submittedBy', 'submittedById', 'readings', 'leakTest', 'leakHistory', 'tasks',
-              'gasRecords', 'closeRemSnap', 'forwarded'];
+              'gasRecords', 'closeRemSnap', 'forwarded', 'pjMoveOp'];
     }
     // Field work: only while the job is in an editable status (EDITABLE_READING_STATUSES, 01-job-page-status-flow.js:227;
     // locked in review: 03-addbar-notes-media-leak-materials.js:430, tasksOpenStatus 01-tasks-work-done.js:26). Review S3 W1.

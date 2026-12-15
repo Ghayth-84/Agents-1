@@ -416,12 +416,69 @@ describe("Inactive / reactivate (Q3, D3)", () => {
   });
 });
 
+// S4 fix round (review of bd32193, W1-W4).
+describe("S4 fix round: W1 customer, W2 pjMoveOp, W3 new person on the card, W4 card writes", () => {
+  const paused = () => ({ at: iso(-H), by: "Tariq", byId: "techA", reason: "parts", schedAt: null });
+  const fwd = (to) => ({ technicianId: to, lastTechId: "techA",
+    forwarded: { by: "Tariq", byId: "techA", toId: to, to: "X", at: iso(0), op: "f1", fromId: "techA" } });
+  test("W1 refused: change the customer of a job in a project without a move (02-job-form-readings.js:232)", async () => {
+    await deny(updateDoc(J(as("ownerA"), "jA"), { customerId: "c2" }));
+    await deny(updateDoc(J(as("dispA"), "jA"), { customerId: "c2", priority: "high" }));
+  });
+  test("W1 allowed: the customer of a job in no project; the customer with a move (D1)", async () => {
+    await assertSucceeds(updateDoc(J(as("ownerA"), "jFree"), { customerId: "c2" }));
+    await assertSucceeds(updateDoc(J(as("ownerA"), "jFreeC2"), { projectId: "pOpen", customerId: "c1", pjMoveOp: "op_a1b2c3d4" }));
+  });
+  test("W2 allowed: the app's move patch {projectId, pjMoveOp} (12c-project-actions.js:360); move out with pjMoveOp", async () => {
+    await assertSucceeds(updateDoc(J(as("dispA"), "jFree"), { projectId: "pOpen", pjMoveOp: "op_k3j4h5g6" }));
+    await assertSucceeds(updateDoc(J(as("ownerA"), "jInInact"), { projectId: null, pjMoveOp: "op_z9y8x7w6" }));
+  });
+  test("W2 refused: pjMoveOp without a move; pjMoveOp not a string or too long; pjMoveOp on a new job", async () => {
+    await deny(updateDoc(J(as("ownerA"), "jA"), { pjMoveOp: "op_k3j4h5g6" }));
+    await deny(updateDoc(J(as("dispA"), "jFree"), { projectId: "pOpen", pjMoveOp: 7 }));
+    await deny(updateDoc(J(as("dispA"), "jFree"), { projectId: "pOpen", pjMoveOp: "x".repeat(101) }));
+    await deny(createJob("ownerA", "jN", { projectId: null, technicianId: null, pjMoveOp: "op_1" }));
+  });
+  test("W3 refused: reassign / new named supervisor of a project job without the new person on the card", async () => {
+    await deny(updateDoc(J(as("dispA"), "jA"), { technicianId: "tech2A", lastTechId: "techA" }));
+    await deny(updateDoc(J(as("ownerA"), "jA"), { supervisorId: "supTechA" }));
+  });
+  test("W3 allowed: the new person added to the card in the same batch; a person already on the card; no project", async () => {
+    await assertSucceeds(jobAndCard("ownerA", "jA", { supervisorId: "supTechA" }, "pOpen",
+      { name: "Maple Condos", techIds: ["techA", "supTechA"], lastJobId: "jA" }));
+    await seed(`${A}/projectCards/pOpen`, { name: "Maple Condos", techIds: ["techA", "tech2A", "supTechA"], lastJobId: "jA" });
+    await assertSucceeds(updateDoc(J(as("dispA"), "jA"), { technicianId: "tech2A", lastTechId: "techA" }));
+    await assertSucceeds(updateDoc(J(as("dispA"), "jFree"), { technicianId: "tech2A", lastTechId: "techA" }));
+  });
+  test("W3 Forward: refused without the new technician on the card; allowed with the card in the same batch", async () => {
+    await seed(`${A}/jobs/jP`, job({ refNumber: "JOB-1009", status: "working", projectId: "pOpen", paused: paused() }));
+    await deny(updateDoc(J(as("techA"), "jP"), fwd("tech2A")));
+    await assertSucceeds(jobAndCard("techA", "jP", fwd("tech2A"), "pOpen",
+      { name: "Maple Condos", techIds: ["techA", "tech2A"], lastJobId: "jP" }));
+  });
+  test("W4 refused: a card write that changes nothing, or only points lastJobId at an unchanged job, by a non-editor", async () => {
+    await seed(`${A}/jobs/jA2`, job({ refNumber: "JOB-1010", projectId: "pOpen" }));
+    const same = { name: "Maple Condos", techIds: ["techA"], lastJobId: "jA" };
+    await deny(setDoc(CARD(as("techA"), "pOpen"), same));
+    await deny(setDoc(CARD(as("acctA"), "pOpen"), same));
+    await deny(setDoc(CARD(as("soloA"), "pOpen"), same));
+    await deny(setDoc(CARD(as("techA"), "pOpen"), { name: "Maple Condos", techIds: ["techA"], lastJobId: "jA2" }));
+    await deny(setDoc(CARD(as("dispOther"), "pOpen"), { name: "Maple Condos", techIds: ["techA"], lastJobId: "jA2" }));
+  });
+  test("W4 allowed: the project editor's same writes; a person removes himself", async () => {
+    await seed(`${A}/jobs/jA2`, job({ refNumber: "JOB-1010", projectId: "pOpen" }));
+    await assertSucceeds(setDoc(CARD(as("dispA"), "pOpen"), { name: "Maple Condos", techIds: ["techA"], lastJobId: "jA" }));
+    await assertSucceeds(setDoc(CARD(as("ownerA"), "pOpen"), { name: "Maple Condos", techIds: ["techA"], lastJobId: "jA2" }));
+    await assertSucceeds(updateDoc(CARD(as("techA"), "pOpen"), { techIds: [] }));
+  });
+});
+
 // COST GUARD: the heaviest real app writes that run the project rules, one test each. Firestore stops a write after
 // 1000 expressions AND after 10 document reads (get / exists / getAfter; a batch: 20 in all). Over the read limit the
-// emulator says "Service call error" (S4 found this at random on the job create when the hook read project + card).
-// Measured in S4 on the job create below: the project hook now reads only the card (1 read) and costs less than one pad
-// unit (a function of ten "1 == 1" joined by &&); the same create WITHOUT a project has the same spare (2 units pass,
-// 4 fail): the tight part is the job rule itself. One more read on the job write fails at random.
+// emulator says "Service call error" (it hit the job create at random when the hook read project + card).
+// Spare measured in the S4 fix round (pad unit = a function of ten "1 == 1" joined by &&; extra reads = exists() of
+// docs that do not exist), on the job write: see the S4 report; the numbers are also in 30-projects.rules
+// "COST and DOCUMENT READS".
 describe("COST GUARD: heaviest project writes stay under the 1000-expression limit", () => {
   test("COST GUARD job create: a Team Leader adds a unit with technician + named supervisor + card (job form / add units)", async () => {
     // A big project: 297 people already on the card (the card allows 300).
@@ -431,11 +488,23 @@ describe("COST GUARD: heaviest project writes stay under the 1000-expression lim
       tasks: [{ id: "t1", text: "Check vent" }] },
       { pid: "pOpen", data: { name: "Maple Condos", techIds: many.concat(["tech2A", "supTechA"]), lastJobId: "jN" } }));
   });
-  test("COST GUARD move: the Team Leader moves a job between projects with the customer switch and the card (12c :333-350)", async () => {
+  test("COST GUARD move: the Team Leader moves a job between projects, the app's patch with the customer switch + card (12c :356-361)", async () => {
     await seed(`${A}/projects/pOld`, proj({ name: "Old", customerId: "c2" }));
     await seed(`${A}/jobs/jM`, job({ refNumber: "JOB-1008", customerId: "c2", projectId: "pOld", technicianId: "tech2A", supervisorId: "supTechA" }));
-    await assertSucceeds(jobAndCard("supA", "jM", { projectId: "pOpen", customerId: "c1" }, "pOpen",
+    await assertSucceeds(jobAndCard("supA", "jM", { projectId: "pOpen", pjMoveOp: "op_m1n2b3v4", customerId: "c1" }, "pOpen",
       { name: "Maple Condos", techIds: ["techA", "tech2A", "supTechA"], lastJobId: "jM" }));
+  });
+  test("COST GUARD reassign: the owner reassigns a project job to another technician + a new named supervisor + card (job form)", async () => {
+    await assertSucceeds(jobAndCard("ownerA", "jA", { technicianId: "tech2A", lastTechId: "techA", supervisorId: "supTechA",
+      cancelReq: { op: "qq", byId: "ownerA", status: "open" }, cancelReqHist: [] }, "pOpen",
+      { name: "Maple Condos", techIds: ["techA", "tech2A", "supTechA"], lastJobId: "jA" }));
+  });
+  test("COST GUARD Forward: the technician forwards a paused project job to a technician of another team + card", async () => {
+    await seed(`${A}/jobs/jP`, job({ refNumber: "JOB-1009", status: "working", projectId: "pOpen",
+      paused: { at: iso(-H), by: "Tariq", byId: "techA", reason: "parts", schedAt: null } }));
+    await assertSucceeds(jobAndCard("techA", "jP", { technicianId: "techB", lastTechId: "techA", teamId: "t2",
+      forwarded: { by: "Tariq", byId: "techA", toId: "techB", to: "Ben", at: iso(0), op: "f2", fromId: "techA", note: "" } }, "pOpen",
+      { name: "Maple Condos", techIds: ["techA", "techB"], lastJobId: "jP" }));
   });
   test("COST GUARD project edit: the Team Leader renames (card in batch), changes team, site and notes", async () => {
     await seed(`${A}/teams/t3`, { name: "East", managerIds: ["supA"], memberIds: [], active: true });

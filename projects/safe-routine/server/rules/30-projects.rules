@@ -300,7 +300,11 @@
     //     removed in the same write, and the job is new, or its project / technician / supervisor changed in the same
     //     batch (so the job rule checked the writer), or I may edit the project (repair).
     //   REMOVE only: myself, or a project editor (the app removes a person whose last job left the project).
-    //   No change of techIds or lastJobId (create an empty card, or copy a new name): any active member.
+    //   Review W4 (S4 fix round): a write that changes nothing, or only points lastJobId at an EXISTING job that did not
+    //     change in the batch (no create / move / reassign), is for project editors only (copy a new name, repair).
+    //     Before, any member could write such cards and learn from the answer which job ids exist in which project.
+    // Accepted and documented (review W5, not changed): techIds are internal user ids (no name, phone or e-mail);
+    // lastJobId is an id only; a person keeps reading the card (the project's name) until an editor removes him.
     function projects_cardWriteOk(cid, pid) {
       let d = request.resource.data;
       let r = projects_role(cid);
@@ -318,22 +322,24 @@
                    : false));
     }
     function projects_cardRemoveOk(cid, pid, r, gone) {
-      return gone.size() == 0 || gone.hasOnly([request.auth.uid])
+      return (gone.size() != 0 && gone.hasOnly([request.auth.uid]))
         || projects_editAs(cid, r, getAfter(projects_path(cid, pid)).data);
     }
+    // jp / ja = job lastJobId (path / after the batch). "Bound": the job is new, or its project / technician / named
+    // supervisor changed in this batch (so the job rule checked the writer), or I may edit the project.
     function projects_cardJobOk(cid, pid, r, os, ns, jp, ja) {
       let isNew = !exists(jp);
       return ja.get('projectId', null) == pid
         && (isNew ? projects_intoBaseOk(cid, ja, getAfter(projects_path(cid, pid)).data) : true)
         && (ns.difference(os).size() == 0
-              ? projects_cardRemoveOk(cid, pid, r, os.difference(ns))
+              ? (os.difference(ns).size() == 0 || projects_cardRemoveOk(cid, pid, r, os.difference(ns)))
               : (os.difference(ns).size() == 0
-                   && ns.difference(os).hasOnly([ja.get('technicianId', null), ja.get('supervisorId', null)])
-                   && (isNew
-                         || get(jp).data.get('projectId', null) != pid
-                         || get(jp).data.get('technicianId', null) != ja.get('technicianId', null)
-                         || get(jp).data.get('supervisorId', null) != ja.get('supervisorId', null)
-                         || projects_editAs(cid, r, getAfter(projects_path(cid, pid)).data))));
+                   && ns.difference(os).hasOnly([ja.get('technicianId', null), ja.get('supervisorId', null)])))
+        && (isNew
+              || get(jp).data.get('projectId', null) != pid
+              || get(jp).data.get('technicianId', null) != ja.get('technicianId', null)
+              || get(jp).data.get('supervisorId', null) != ja.get('supervisorId', null)
+              || projects_editAs(cid, r, getAfter(projects_path(cid, pid)).data));
     }
 
     // ---- SR8 job hooks (called from 20-jobs.rules) ----
@@ -346,7 +352,15 @@
     // A move OUT of a project: the old project is not closed (an inactive one is fine, D9) and I may edit it.
     // COST and DOCUMENT READS (measured in S4): the heaviest job create (Team Leader, technician + named supervisor + tasks)
     // is at the edge of two Firestore limits on the JOB write: 1000 expressions, and 10 document reads (get / exists /
-    // getAfter) per write. With two reads here (project + card) it failed at random ("Service call error"). So:
+    // getAfter) per write. With two reads here (project + card) it failed at random ("Service call error").
+    // Spare on the JOB write after the S4 fix round (pad unit = a function of ten "1 == 1" joined by &&; spare reads =
+    // extra exists() of missing docs; one run each, the read count varies a little from run to run):
+    //   create in a project (COST GUARD job create): 4 units pass, 5 fail; 4 reads pass, 5 fail.
+    //   reassign of a project job (+ supervisor + cancel request + card): 2 units pass, 3 fail; 5 reads pass, 6 fail
+    //     (the same write on a job in no project: 3 units pass, 4 fail).
+    //   move between projects (app patch + customer switch + card): 2 units pass, 3 fail; 4 reads pass, 5 fail.
+    //   Forward of a project job to another team + card: 4 units pass, 6 fail; 3 reads pass, 4 fail.
+    // So:
     //   - A NEW job in a project reads ONLY the card (1 read): the card is written in the same batch and names THIS job as
     //     lastJobId, so the card rule ran the SR8 "into" checks for this job (projects_cardJobOk -> projects_intoBaseOk),
     //     and the card holds the job's technician and named supervisor (D4). A missing card, or a card naming another job:
@@ -360,11 +374,11 @@
     //   - Otherwise (projects_hookSlow) my active role is read raw from my member doc: jobs_role in the job rule of the
     //     same request already proved it is valid (active member, active role held).
     //   - A missing project or card makes get() / getAfter() fail: the write is refused (fail closed).
-    function projects_jobCreateOk(cid, d) {
-      return projects_jobCardOk(cid, d, getAfter(projects_cardPath(cid, d.projectId)).data);
+    function projects_jobCreateOk(cid, jobId, d) {
+      return projects_jobCardOk(jobId, d, getAfter(projects_cardPath(cid, d.projectId)).data);
     }
-    function projects_jobCardOk(cid, d, c) {
-      return request.path == projects_jobPath(cid, c.lastJobId)
+    function projects_jobCardOk(jobId, d, c) {
+      return c.lastJobId == jobId
         && c.techIds.hasAll([d.get('technicianId', null), d.get('supervisorId', null)].removeAll([null]));
     }
     function projects_intoOk(cid, d, p) {

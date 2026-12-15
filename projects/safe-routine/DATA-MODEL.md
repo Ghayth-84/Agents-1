@@ -53,7 +53,7 @@ Legend: "SR" = server rule in `SERVER-RULES.md`. "NEW" = not in the app today.
 | `jobs/{jobId}/materials/{id}` (expenses) | `description`, `qty`, `unitCost`, `source`, `status` (pending / approved / clarify / ...), `clarifyMsg`, `reply`, `repliedAt`, `decidedBy` (NAME only), `decidedAt`, receipt fields, `by`, `byId`, `at`. | SR1, SR10 (lock once invoiced — Deferred, see 2.6) |
 | `jobs/{jobId}/help/{id}` | `message`, `attachments[]`, `status` (open / resolved), `response`, `resolvedBy` (NAME only), `resolvedAt`, `by`, `byId`, `at`. | SR1 |
 | `projects/{projectId}` | see 2.5 | SR1, SR3, SR8, SR9, SR10 |
-| `projectCards/{projectId}` **NEW** | `name`, `techIds[]` (who may read this card). Only `{id, name}` is shown. | SR2 |
+| `projectCards/{projectId}` **NEW** | `name` (always the project's name after the batch), `techIds[]` (up to 300 user ids: technicians and named supervisors of the project's jobs; internal ids only; who may read this card), `lastJobId` (id of the last job whose write updated the card; when it changes it must name a job in this project after the write). Only `{id, name}` is shown. No delete. | SR2 |
 | `counters/jobNumber` **NEW** | `next` (whole number), `updatedAt`. | SR6 |
 | `hazards/{hzId}` (red tags) | see 2.4 | SR12, SR13, SR25 |
 | `hazards/{hzId}/updates/{id}` **NEW** | see 2.4 | SR12 |
@@ -241,7 +241,11 @@ both docs back into one user object for the owner and the person himself; other 
   keeps the "move later" goal. — Decided (Claude, technical)
 - D3 Name-only actor fields: from the server step on, each gets a matching `*Id` field written with it; old records keep
   the name only (history, not migrated). — Decided (Claude, technical)
-- D4 `projectCards.techIds`: written by the app in the same transaction as the job assignment; the rule checks it matches.
+- D4 `projectCards`: every new job in a project writes the card in the same batch, even an unassigned one, with
+  `lastJobId` = the new job's id and its technician / named supervisor added to `techIds`. The same for a move into a
+  project and for a reassign or Forward that brings in a person not yet on the card (the rules check all of these).
+  On a rename the editor copies the new name to the card. The app removes a person whose last job left the project;
+  the rules cannot force this (S4, README known gaps).
   — Decided (Claude, technical)
 - D5 (owner decision, recorded here — not Claude's) Outside the visit window the job doc keeps street + city only (street only when the city is unsure). This is the
   owner's own decision (ROADMAP lines 166-167, 236-237).

@@ -165,6 +165,9 @@ Open points for these parts:
   new customer, the new customer's technician sees its old red tags (fits owner decision S7 (a), "same appliance").
 - S5: the office may point its own in-scope job at any real appliance of any customer and then write an
   equipment/readings line on another team's job for that appliance (traceable: viaJobId + writer). See 40-notes.rules.
+- S4: a person keeps reading a project card (project name, coworkers' internal ids, lastJobId) until an editor
+  removes him; the rules cannot force the removal. Closing a project is refused until a server step can prove it has no
+  open jobs. The job reassign and move routes have only ~2 pad units of expressions spare.
 - S9: download-token links skip the Storage rules until the server token-strip step exists (ROADMAP launch gate 7).
 - Doc-read and cost limits are tight on job create (0 spare document reads in a project, small expression spare). A
   lighter jobs create rule is needed before more checks are added there.
