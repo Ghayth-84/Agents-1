@@ -191,6 +191,10 @@ Open points for these parts:
   the job, which the field side can still overwrite.
 - Storage rules read up to 4 Firestore docs per dispatcher file request (each with `exists()` then `get()`). Check the
   official Cloud Storage limit on Firestore calls before launch; cut `exists()` if needed.
+- Storage tests: Storage returns only `storage/unauthorized`, so a Storage refusal test cannot tell a rule refusal from
+  a cost-limit stop. Each Storage refusal needs a matching allowed case that differs in one field.
+- The last technician may upload (never read) red-tag photos under the job he was moved off, with no time limit and also
+  on a closed job (same as the Firestore side, owner decision S7 (b)).
 - S9: download-token links skip the Storage rules until the server token-strip step exists (ROADMAP launch gate 7).
 - Doc-read and cost limits are tight on job create (about 4 spare document reads in a project, small expression spare). A
   lighter jobs create rule is needed before more checks are added there.

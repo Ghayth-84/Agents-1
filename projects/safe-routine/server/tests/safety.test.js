@@ -144,6 +144,7 @@ async function deny(p) {
   try { await p; } catch (e) {
     const m = String((e && e.message) || e);
     if (/maximum of 1000/.test(m)) throw new Error("refused by the 1000-expression limit, not by a rule: " + m.slice(0, 300));
+    if (/Service call error/.test(m)) throw new Error("refused by the document-read limit (10 per write, 20 per batch), not by a rule: " + m.slice(0, 300));
     if ((e && e.code) === "permission-denied" || /PERMISSION_DENIED|permission-denied/i.test(m)) return;
     throw e;
   }
@@ -604,6 +605,29 @@ describe("P1 the equipment pass: only the job's technician / Solo, and only a re
     await seed(`${A}/hazards/hz9`, stored(hzRec("ownerA", "jB", { equipmentId: "e9", customerId: "c2" })));
     await seed(`${A}/safetyEqPass/techA/equipment/e9`, { jobId: "jEX" });
     await deny(getDoc(HZ(as("techA"), "hz9")));
+  });
+});
+
+describe("FIX S7 review: the person's own equipment pass get / delete need an active member", () => {
+  test("allowed: an active technician reads and deletes his own pass", async () => {
+    await seed(`${A}/safetyEqPass/techA/equipment/e1`, { jobId: "jE" });
+    await assertSucceeds(getDoc(PASS(as("techA"), "techA", "e1")));
+    await assertSucceeds(deleteDoc(PASS(as("techA"), "techA", "e1")));
+  });
+  test("refused: a turned-off member, a removed member (no member doc), a stored activeRole he does not hold", async () => {
+    await seed(`${A}/safetyEqPass/offTechA/equipment/e1`, { jobId: "jE" });
+    await seed(`${A}/safetyEqPass/goneTech/equipment/e1`, { jobId: "jE" });
+    await seed(`${A}/members/badRoleA`, { name: "Bad", role: "technician", activeRole: "owner", active: true });
+    await seed(`${A}/safetyEqPass/badRoleA/equipment/e1`, { jobId: "jE" });
+    for (const uid of ["offTechA", "goneTech", "badRoleA"]) {
+      await deny(getDoc(PASS(as(uid), uid, "e1")));
+      await deny(deleteDoc(PASS(as(uid), uid, "e1")));
+    }
+  });
+  test("refused: someone else's pass, also for the owner", async () => {
+    await seed(`${A}/safetyEqPass/techA/equipment/e1`, { jobId: "jE" });
+    await deny(getDoc(PASS(as("ownerA"), "techA", "e1")));
+    await deny(deleteDoc(PASS(as("tech2A"), "techA", "e1")));
   });
 });
 

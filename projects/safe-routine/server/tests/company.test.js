@@ -88,6 +88,7 @@ async function deny(p) {
   const e = await assertFails(p);
   const msg = String((e && e.message) || "");
   if (msg.includes("maximum of 1000")) throw new Error("refused only by the 1000-expression cost limit, not by the rule: " + msg);
+  if (/Service call error/.test(msg)) throw new Error("refused only by the document-read limit (10 per write, 20 per batch), not by the rule: " + msg);
   return e;
 }
 

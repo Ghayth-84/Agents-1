@@ -33,13 +33,18 @@ rules_version = '2';
 //
 // WHO
 //   upload (create only): an active member who is not an accountant and who may READ the job (copy of jobs_canReadAs,
-//     20-jobs.rules). The accountant never uploads in the app: notes (can.note), field work (can.fieldWork), red tags
-//     (can.redTag) all exclude him (src/js/01-core-data/04-lookups-permissions-pause.js:439-454). The record write
+//     20-jobs.rules). Also, for "tagfiles" ONLY: the job's last technician (job.lastTechId == him, technician / Solo
+//     role), owner decision S7 (b): a red tag / hazard report saved offline is still accepted after the office moved the
+//     job (same route as safety_lastTechAs, 60-safety.rules; no time limit and no job-status check there either, SR21).
+//     He may only CREATE there: no read of the job's files or tag files, no overwrite, no delete.
+//     The accountant never uploads in the app: notes (can.note), field work (can.fieldWork), red tags (can.redTag) all
+//     exclude him (src/js/01-core-data/04-lookups-permissions-pause.js:439-454). The record write
 //     (Firestore rules) is the real check; a file left with no record is removed by the server cleanup (orphan files).
 //   read "files": whoever may read the job (copy of jobs_canReadAs, SR26 + office scope).
 //   read "tagfiles": the same people as the job's customer address (copy of jobs_contactReadAs with main = true,
-//     SR18 window, SR25): owner, accountant (owner decision S3: name + address), dispatcher / Team Leader in scope,
-//     solo on his own job, technician / named supervisor (technician role) only inside the visit window.
+//     SR18 window, SR25): owner, dispatcher / Team Leader in scope, solo on his own job, technician / named supervisor
+//     (technician role) only inside the visit window. NEVER the accountant (owner decision S7 (d): the accountant reads
+//     no safety records), although he reads the job's customer address (S3) and every job's "files".
 //   list: nobody (the app reads files only by the storage path kept in the record).
 //   update (overwrite, metadata change), delete: nobody. The app never deletes or replaces a file (no delete call in
 //     src/js); the orphan cleanup is server code (Admin SDK), not the app.
@@ -63,7 +68,7 @@ service firebase.storage {
   match /b/{bucket}/o {
     match /companies/{cid}/jobs/{jobId}/{kind}/{uid}/{fileId} {
       allow get: if st_kindOk(kind) && st_readOk(cid, jobId, kind);
-      allow create: if st_kindOk(kind) && st_uploadOk(cid, jobId, uid, fileId);
+      allow create: if st_kindOk(kind) && st_uploadOk(cid, jobId, kind, uid, fileId);
       // list, update, delete: no rule, so refused. An upload over an existing file is checked as "create" by Storage,
       // so st_uploadOk also needs resource == null (no overwrite).
     }
@@ -98,7 +103,7 @@ service firebase.storage {
     }
 
     // ---- upload ----
-    function st_uploadOk(cid, jobId, uid, fileId) {
+    function st_uploadOk(cid, jobId, kind, uid, fileId) {
       let r = st_role(cid);
       return request.auth != null
         && resource == null
@@ -108,7 +113,15 @@ service firebase.storage {
         && st_noCustomMeta(request.resource)
         && r != '' && r != 'accountant'
         && (firestore.exists(st_jobPath(cid, jobId))
-              ? st_canReadAs(cid, r, firestore.get(st_jobPath(cid, jobId)).data) : false);
+              ? st_uploadJobAs(cid, r, firestore.get(st_jobPath(cid, jobId)).data, kind) : false);
+    }
+    // No extra Firestore read: the last-technician check uses the job doc already read.
+    function st_uploadJobAs(cid, r, j, kind) {
+      return st_canReadAs(cid, r, j) || (kind == 'tagfiles' && st_lastTechAs(r, j));
+    }
+    // = safety_lastTechAs (60-safety.rules, owner decision S7 (b)). Upload of tag files only; it gives no read.
+    function st_lastTechAs(r, j) {
+      return (r == 'technician' || r == 'solo') && j.get('lastTechId', null) == request.auth.uid;
     }
     // fileProblem, src/js/01-core-data/03-offline-drafts.js:390-396 (the app lower-cases the type first), made an
     // allow-list (see LIMITS at the top). Rules matches() checks the WHOLE string; the ^ and $ only make that clear.
@@ -128,10 +141,12 @@ service firebase.storage {
     }
 
     // ---- read ----
-    // Owner and accountant read every job's files and tag files without reading the job doc (cheaper).
+    // Owner reads every job's files and tag files, accountant every job's files, without reading the job doc (cheaper).
+    // The accountant never reads tag files (owner decision S7 (d)); refused here before st_contactReadAs, which lets
+    // him read the customer address (S3).
     function st_readOk(cid, jobId, kind) {
       let r = st_role(cid);
-      return r == '' ? false
+      return r == '' || (r == 'accountant' && kind == 'tagfiles') ? false
         : (r == 'owner' || r == 'accountant' ? true
             : (firestore.exists(st_jobPath(cid, jobId))
                  ? st_readJobAs(cid, r, firestore.get(st_jobPath(cid, jobId)).data, kind) : false));

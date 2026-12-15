@@ -136,6 +136,7 @@ async function deny(p) {
   try { await p; } catch (e) {
     const m = String((e && e.message) || e);
     if (/maximum of 1000/.test(m)) throw new Error("refused by the 1000-expression limit, not by a rule: " + m.slice(0, 300));
+    if (/Service call error/.test(m)) throw new Error("refused by the document-read limit (10 per write, 20 per batch), not by a rule: " + m.slice(0, 300));
     if ((e && e.code) === "storage/unauthorized" || /permission|unauthorized/i.test(m)) return;
     throw e;
   }
@@ -379,11 +380,10 @@ describe("SR13 read: job files follow the job's readers (SR26 + office scope)", 
 });
 
 describe("SR25 read: tag photos follow the customer-address window", () => {
-  test("allowed: owner, accountant (owner decision S3), Team Leader in scope, Solo on his own job", async () => {
+  test("allowed: owner, Team Leader in scope, Solo on his own job", async () => {
     await seedFile(TAG("jFar", "techA"));
     await seedFile(TAG("jSolo", "soloA"));
     await assertSucceeds(read("ownerA", TAG("jFar", "techA")));
-    await assertSucceeds(read("acctA", TAG("jFar", "techA")));
     await assertSucceeds(read("supA", TAG("jFar", "techA")));
     await assertSucceeds(read("dispA", TAG("jFar", "techA")));
     await assertSucceeds(read("soloA", TAG("jSolo", "soloA")));
@@ -409,12 +409,74 @@ describe("SR25 read: tag photos follow the customer-address window", () => {
     await seedFile(FILE("jFar", "techA"));
     await assertSucceeds(read("techA", FILE("jFar", "techA")));
   });
+  test("refused: the accountant reads no tag photos (owner decision S7 (d)); his read of the same job's files stays", async () => {
+    await seedFile(TAG("jFar", "techA"));
+    await seedFile(TAG("jA", "techA"));
+    await seedFile(FILE("jFar", "techA"));
+    await deny(read("acctA", TAG("jFar", "techA")));
+    await deny(read("acctA", TAG("jA", "techA")));
+    await deny(getBytes(R("acctA", TAG("jFar", "techA"))));
+    await assertSucceeds(read("acctA", FILE("jFar", "techA")));   // control: job files are still allowed
+  });
   test("refused: the last technician of a waiting office cancel (window hidden); other technician; dispatcher out of scope", async () => {
     await seedFile(TAG("jOcxLast", "dispA"));
     await seedFile(TAG("jA", "techA"));
     await deny(read("techA", TAG("jOcxLast", "dispA")));
     await deny(read("tech2A", TAG("jA", "techA")));
     await deny(read("dispOther", TAG("jA", "techA")));
+  });
+});
+
+describe("owner decision S7 (b): the job's last technician may still UPLOAD a tag photo after the office moved the job", () => {
+  // jMoved: the office moved the job from techA (lastTechId) to tech2A; a closed job too (no job-status check, SR21).
+  const moved = (extra) => job(Object.assign({ refNumber: "JOB-1020", technicianId: "tech2A", lastTechId: "techA" }, extra || {}));
+  test("allowed: the last technician uploads a tag photo (also on a closed job, as the record write allows)", async () => {
+    await seedDoc(`${A}/jobs/jMoved`, moved());
+    await seedDoc(`${A}/jobs/jMovedDone`, moved({ status: "completed" }));
+    await assertSucceeds(put("techA", TAG("jMoved", "techA", "tag_last_01")));
+    await assertSucceeds(put("techA", TAG("jMovedDone", "techA", "tag_last_02"), 64, { contentType: "application/pdf" }));
+  });
+  test("allowed: a Solo as the last technician", async () => {
+    await seedDoc(`${A}/jobs/jMovedSolo`, moved({ lastTechId: "soloA" }));
+    await assertSucceeds(put("soloA", TAG("jMovedSolo", "soloA", "tag_last_03")));
+  });
+  test("refused: the last technician uploads a normal job file", async () => {
+    await seedDoc(`${A}/jobs/jMoved`, moved());
+    await deny(put("techA", FILE("jMoved", "techA", "file_last_1")));
+  });
+  test("refused: the last technician reads tag photos (his own too) or files of that job; overwrite; delete", async () => {
+    await seedDoc(`${A}/jobs/jMoved`, moved());
+    await seedFile(TAG("jMoved", "techA", "tag_mine_01"));
+    await seedFile(TAG("jMoved", "tech2A", "tag_other_1"));
+    await seedFile(FILE("jMoved", "tech2A", "file_othr_1"));
+    await deny(read("techA", TAG("jMoved", "techA", "tag_mine_01")));
+    await deny(read("techA", TAG("jMoved", "tech2A", "tag_other_1")));
+    await deny(read("techA", FILE("jMoved", "tech2A", "file_othr_1")));
+    await deny(put("techA", TAG("jMoved", "techA", "tag_mine_01")));
+    await deny(deleteObject(R("techA", TAG("jMoved", "techA", "tag_mine_01"))));
+  });
+  test("refused: the same type / size / metadata limits; and under another person's uid", async () => {
+    await seedDoc(`${A}/jobs/jMoved`, moved());
+    await deny(put("techA", TAG("jMoved", "techA", "tag_svg_001"), 16, { contentType: "image/svg+xml" }));
+    await deny(put("techA", TAG("jMoved", "techA", "tag_big_001"), 10 * MB + 1));
+    await deny(put("techA", TAG("jMoved", "techA", "tag_meta_01"), 16, { contentType: "image/jpeg", customMetadata: { job: "jMoved" } }));
+    await deny(put("techA", TAG("jMoved", "tech2A", "tag_uid_001")));
+  });
+  test("refused: a technician who is not the last technician; turned-off / accountant / dispatcher as lastTechId", async () => {
+    await seedDoc(`${A}/jobs/jMoved`, moved());
+    await deny(put("supTechA", TAG("jMoved", "supTechA", "tag_nope_01")));
+    await deny(put("techB", TAG("jMoved", "techB", "tag_nope_02")));
+    await seedDoc(`${A}/jobs/jMovedOff`, moved({ lastTechId: "offTechA" }));
+    await deny(put("offTechA", TAG("jMovedOff", "offTechA", "tag_nope_03")));
+    await seedDoc(`${A}/jobs/jMovedAcct`, moved({ lastTechId: "acctA" }));
+    await deny(put("acctA", TAG("jMovedAcct", "acctA", "tag_nope_04")));
+    await seedDoc(`${A}/jobs/jMovedDisp`, moved({ lastTechId: "dispOther" }));
+    await deny(put("dispOther", TAG("jMovedDisp", "dispOther", "tag_nope_05")));
+  });
+  test("refused: a member of another company named as lastTechId (SR1)", async () => {
+    await seedDoc("companies/B/members/techBB", { name: "Bea", role: "technician", active: true });
+    await seedDoc(`${A}/jobs/jMovedB`, moved({ lastTechId: "techBB" }));
+    await deny(put("techBB", TAG("jMovedB", "techBB", "tag_nope_06")));
   });
 });
 
