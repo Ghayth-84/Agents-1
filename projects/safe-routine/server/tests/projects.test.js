@@ -183,6 +183,10 @@ describe("SR2 project cards: a technician gets only {name} of projects holding h
     await deny(setDoc(CARD(as("dispA"), "pOpen"), { name: "Maple Condos", techIds: ["techA", "tech2A"], lastJobId: "jA" }));
     await deny(setDoc(CARD(as("techA"), "pOpen"), { name: "Maple Condos", techIds: ["techA", "tech2A"], lastJobId: "jFree" }));
     await deny(setDoc(CARD(as("dispA"), "pOpen"), { name: "Maple Condos", techIds: ["techA", "tech2A"] }));
+    // A job that is NOT new and did not change in this batch: only a project editor may add its people (repair).
+    await seed(`${A}/projectCards/pOpen`, { name: "Maple Condos", techIds: [], lastJobId: "jA" });
+    await deny(setDoc(CARD(as("techA"), "pOpen"), { name: "Maple Condos", techIds: ["techA"], lastJobId: "jA" }));
+    await assertSucceeds(setDoc(CARD(as("ownerA"), "pOpen"), { name: "Maple Condos", techIds: ["techA"], lastJobId: "jA" }));
   });
   test("refused: card name not the project's name; extra fields; other company; add + remove in one write", async () => {
     await deny(setDoc(CARD(as("ownerA"), "pOpen"), { name: "Other", techIds: ["techA"] }));
@@ -265,29 +269,53 @@ describe("Edit a project (name, site, team, notes)", () => {
 
 describe("SR8 no new / moved job into a closed or inactive project", () => {
   const add2 = { pid: "pOpen", data: { name: "Maple Condos", techIds: ["techA", "tech2A"], lastJobId: "jN" } };
+  // The card write that names the new job (S4 cost fix: every new project job writes the card in the same batch).
+  const NAMES = { pOpen: "Maple Condos", pClosed: "Done Tower", pInact: "Paused Site", pNone: "None", pT2: "South Block", pSolo: "Sol's Duplex" };
+  const cardOf = (pid, ids) => ({ pid, data: { name: NAMES[pid], techIds: ids, lastJobId: "jN" } });
   test("allowed: dispatcher creates a project job for a new technician with the card update in the same batch", async () => {
     await assertSucceeds(createJob("dispA", "jN", { projectId: "pOpen", technicianId: "tech2A" }, add2));
   });
-  test("allowed: an unassigned unit (no technician) needs no card; a job for a technician already on the card", async () => {
-    await assertSucceeds(createJob("ownerA", "jN", { projectId: "pOpen", technicianId: null }));
+  test("allowed: an unassigned unit (card written, nobody added); a job for a technician already on the card (card names the job)", async () => {
+    await assertSucceeds(createJob("ownerA", "jN", { projectId: "pOpen", technicianId: null }, cardOf("pOpen", ["techA"])));
     await seed(`${A}/counters/jobNumber`, { next: 1005 });
-    await assertSucceeds(createJob("ownerA", "jN2", { projectId: "pOpen" }));
+    await assertSucceeds(createJob("ownerA", "jN2", { projectId: "pOpen" },
+      { pid: "pOpen", data: { name: "Maple Condos", techIds: ["techA"], lastJobId: "jN2" } }));
+  });
+  test("refused (S4 cost fix): a new project job (even unassigned) needs the card in the same batch naming THIS job, even if he is on it", async () => {
+    await deny(createJob("ownerA", "jN", { projectId: "pOpen" }));
+    await deny(createJob("ownerA", "jN", { projectId: "pOpen", technicianId: null }));
+    // The card names another (older) job: refused, the card checks did not run for jN.
+    await deny(createJob("ownerA", "jN", { projectId: "pOpen" },
+      { pid: "pOpen", data: { name: "Maple Condos", techIds: ["techA"], lastJobId: "jA" } }));
+  });
+  test("refused: the card-side SR8 checks for a new job (closed, inactive, other customer, card of another project)", async () => {
+    await deny(createJob("ownerA", "jN", { projectId: "pClosed" },
+      { pid: "pClosed", data: { name: "Done Tower", techIds: ["techA"], lastJobId: "jN" } }));
+    await deny(createJob("ownerA", "jN", { projectId: "pInact" },
+      { pid: "pInact", data: { name: "Paused Site", techIds: ["techA"], lastJobId: "jN" } }));
+    await deny(createJob("ownerA", "jN", { projectId: "pOpen", customerId: "c2" },
+      { pid: "pOpen", data: { name: "Maple Condos", techIds: ["techA"], lastJobId: "jN" } }));
+  });
+  test("refused: a card write whose new lastJobId is a job outside this project, or no job", async () => {
+    await deny(setDoc(CARD(as("ownerA"), "pOpen"), { name: "Maple Condos", techIds: ["techA"], lastJobId: "jFree" }));
+    await deny(setDoc(CARD(as("ownerA"), "pOpen"), { name: "Maple Condos", techIds: ["techA"], lastJobId: "jNone" }));
+    await assertSucceeds(setDoc(CARD(as("ownerA"), "pOpen"), { name: "Maple Condos", techIds: ["techA"], lastJobId: "jA" }));
   });
   test("refused: a new job in a closed / inactive / missing project", async () => {
-    await deny(createJob("ownerA", "jN", { projectId: "pClosed", technicianId: null }));
-    await deny(createJob("ownerA", "jN", { projectId: "pInact", technicianId: null }));
-    await deny(createJob("ownerA", "jN", { projectId: "pNone", technicianId: null }));
+    await deny(createJob("ownerA", "jN", { projectId: "pClosed", technicianId: null }, cardOf("pClosed", [])));
+    await deny(createJob("ownerA", "jN", { projectId: "pInact", technicianId: null }, cardOf("pInact", [])));
+    await deny(createJob("ownerA", "jN", { projectId: "pNone", technicianId: null }, cardOf("pNone", [])));
   });
   test("refused: another customer than the project's; new technician without the card; card added but missing him", async () => {
-    await deny(createJob("ownerA", "jN", { projectId: "pOpen", technicianId: null, customerId: "c2" }));
+    await deny(createJob("ownerA", "jN", { projectId: "pOpen", technicianId: null, customerId: "c2" }, cardOf("pOpen", ["techA"])));
     await deny(createJob("dispA", "jN", { projectId: "pOpen", technicianId: "tech2A" }));
     await deny(createJob("dispA", "jN", { projectId: "pOpen", technicianId: "tech2A", supervisorId: "supTechA" }, add2));
   });
   test("refused: a dispatcher adds a job to another team's project; the owner adds to a Solo's project", async () => {
-    await deny(createJob("dispA", "jN", { projectId: "pT2", technicianId: null }));
+    await deny(createJob("dispA", "jN", { projectId: "pT2", technicianId: null }, cardOf("pT2", [])));
     // Assigned job of HIS team into another team's project (the fast path needs the project in the job's team).
     await deny(createJob("dispA", "jN", { projectId: "pT2" }, { pid: "pT2", data: { name: "South Block", techIds: ["techA"], lastJobId: "jN" } }));
-    await deny(createJob("ownerA", "jN", { projectId: "pSolo", technicianId: null, teamId: null }));
+    await deny(createJob("ownerA", "jN", { projectId: "pSolo", technicianId: null, teamId: null }, cardOf("pSolo", [])));
   });
   test("allowed: Solo adds his own job to his own project (card in the same batch)", async () => {
     await assertSucceeds(createJob("soloA", "jN", { projectId: "pSolo", technicianId: "soloA", teamId: null },
@@ -388,8 +416,12 @@ describe("Inactive / reactivate (Q3, D3)", () => {
   });
 });
 
-// COST GUARD: the heaviest real app writes that run the project rules, one test each. Firestore stops a request after
-// 1000 expressions. Margin measured in step S4 (see the report): pad method below.
+// COST GUARD: the heaviest real app writes that run the project rules, one test each. Firestore stops a write after
+// 1000 expressions AND after 10 document reads (get / exists / getAfter; a batch: 20 in all). Over the read limit the
+// emulator says "Service call error" (S4 found this at random on the job create when the hook read project + card).
+// Measured in S4 on the job create below: the project hook now reads only the card (1 read) and costs less than one pad
+// unit (a function of ten "1 == 1" joined by &&); the same create WITHOUT a project has the same spare (2 units pass,
+// 4 fail): the tight part is the job rule itself. One more read on the job write fails at random.
 describe("COST GUARD: heaviest project writes stay under the 1000-expression limit", () => {
   test("COST GUARD job create: a Team Leader adds a unit with technician + named supervisor + card (job form / add units)", async () => {
     // A big project: 297 people already on the card (the card allows 300).

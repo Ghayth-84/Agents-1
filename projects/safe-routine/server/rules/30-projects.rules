@@ -17,7 +17,8 @@
     // NARROWER THAN THE APP (refused here, app allows): a dispatcher / Team Leader who manages EVERY team (projManagesAll)
     // has no extra power (rules cannot loop over teams); a project seen only because one of its jobs is in my scope (Q11 a)
     // is not readable; "No team" projects under company rule "team" are not seen by other dispatchers.
-    // COST: the job hooks run only for a job that names a project (create) or changes projectId (move).
+    // COST: the job hooks run only for a job that names a project (create) or changes projectId (move); a new project job
+    // reads only its card (see "COST and DOCUMENT READS" at the SR8 hooks).
     // ---------------------------------------------------------------------------------------------
 
     match /companies/{cid} {
@@ -290,45 +291,49 @@
       return isMember(cid) && c.get('techIds', []).hasAny([request.auth.uid]);
     }
     // Write: {name, techIds, lastJobId} only; name = the project's name after the batch.
-    //   ADD uid(s): each added uid is the technician or named supervisor of job lastJobId AFTER the batch, that job is in
-    //     this project after the batch, nothing is removed in the same write, and the job's project / technician /
-    //     supervisor changed in the same batch (so the job rule checked the writer) or I may edit the project (repair).
+    //   lastJobId: unchanged, or it names a job that is in this project after the batch. If that job is NEW (created in
+    //     this batch), the SR8 "into" checks run HERE for that job (projects_intoBaseOk): the job rule's hook only reads
+    //     the card and checks that lastJobId names the job being created (projects_jobCardOk). Sound because every
+    //     lastJobId a write sets names a job that exists after that write, and jobs are never deleted (20-jobs.rules: no
+    //     delete): a card that names a job created in this batch was written in this batch, so this rule ran on it.
+    //   ADD uid(s): each added uid is the technician or named supervisor of job lastJobId AFTER the batch, nothing is
+    //     removed in the same write, and the job is new, or its project / technician / supervisor changed in the same
+    //     batch (so the job rule checked the writer), or I may edit the project (repair).
     //   REMOVE only: myself, or a project editor (the app removes a person whose last job left the project).
-    //   No change of techIds (create an empty card, or copy a new name): any active member (it shows nothing new).
+    //   No change of techIds or lastJobId (create an empty card, or copy a new name): any active member.
     function projects_cardWriteOk(cid, pid) {
       let d = request.resource.data;
       let r = projects_role(cid);
-      let pp = projects_path(cid, pid);
+      let os = (resource == null ? [] : resource.data.get('techIds', [])).toSet();
+      let j = d.get('lastJobId', null);
       return r != ''
         && d.keys().hasOnly(['name', 'techIds', 'lastJobId'])
         && d.get('techIds', null) is list && d.techIds.size() <= 300
-        && (existsAfter(pp) ? d.get('name', null) == getAfter(pp).data.get('name', null) : false)
-        && projects_cardIdsOk(cid, pid, r, d,
-             (resource == null ? [] : resource.data.get('techIds', [])).toSet(), d.techIds.toSet());
+        && d.get('name', null) == getAfter(projects_path(cid, pid)).data.get('name', null)
+        && (d.techIds.toSet().difference(os).size() == 0 && j == (resource == null ? null : resource.data.get('lastJobId', null))
+              ? projects_cardRemoveOk(cid, pid, r, os.difference(d.techIds.toSet()))
+              : (j is string && j.matches('^[A-Za-z0-9_-]{1,128}$')
+                   ? projects_cardJobOk(cid, pid, r, os, d.techIds.toSet(), projects_jobPath(cid, j),
+                       getAfter(projects_jobPath(cid, j)).data)
+                   : false));
     }
-    function projects_cardIdsOk(cid, pid, r, d, os, ns) {
-      return ns.difference(os).size() == 0
-        ? (os.difference(ns).size() == 0
-             || os.difference(ns).hasOnly([request.auth.uid])
-             || projects_editAs(cid, r, getAfter(projects_path(cid, pid)).data))
-        : (os.difference(ns).size() == 0 && projects_cardAddOk(cid, pid, r, d, ns.difference(os)));
+    function projects_cardRemoveOk(cid, pid, r, gone) {
+      return gone.size() == 0 || gone.hasOnly([request.auth.uid])
+        || projects_editAs(cid, r, getAfter(projects_path(cid, pid)).data);
     }
-    function projects_cardAddOk(cid, pid, r, d, added) {
-      let j = d.get('lastJobId', null);
-      return j is string && j.matches('^[A-Za-z0-9_-]{1,128}$')
-        ? (existsAfter(projects_jobPath(cid, j))
-             ? projects_cardJobOk(cid, pid, r, added, projects_jobPath(cid, j), getAfter(projects_jobPath(cid, j)).data)
-             : false)
-        : false;
-    }
-    function projects_cardJobOk(cid, pid, r, added, jp, ja) {
+    function projects_cardJobOk(cid, pid, r, os, ns, jp, ja) {
+      let isNew = !exists(jp);
       return ja.get('projectId', null) == pid
-        && added.hasOnly([ja.get('technicianId', null), ja.get('supervisorId', null)])
-        && (!exists(jp)
-              || get(jp).data.get('projectId', null) != pid
-              || get(jp).data.get('technicianId', null) != ja.get('technicianId', null)
-              || get(jp).data.get('supervisorId', null) != ja.get('supervisorId', null)
-              || projects_editAs(cid, r, getAfter(projects_path(cid, pid)).data));
+        && (isNew ? projects_intoBaseOk(cid, ja, getAfter(projects_path(cid, pid)).data) : true)
+        && (ns.difference(os).size() == 0
+              ? projects_cardRemoveOk(cid, pid, r, os.difference(ns))
+              : (os.difference(ns).size() == 0
+                   && ns.difference(os).hasOnly([ja.get('technicianId', null), ja.get('supervisorId', null)])
+                   && (isNew
+                         || get(jp).data.get('projectId', null) != pid
+                         || get(jp).data.get('technicianId', null) != ja.get('technicianId', null)
+                         || get(jp).data.get('supervisorId', null) != ja.get('supervisorId', null)
+                         || projects_editAs(cid, r, getAfter(projects_path(cid, pid)).data))));
     }
 
     // ---- SR8 job hooks (called from 20-jobs.rules) ----
@@ -337,27 +342,40 @@
     // (can.editProject), it is not a Solo's no-team project unless I am that Solo (projSoloAddOk), and the job's customer is
     // the project's paying customer (a move that switches the customer writes the new customerId in the same write, D1).
     // D4: the job's technician and named supervisor are on the project card after the batch.
+    // (For a NEW job these checks run in the card rule, see below.)
     // A move OUT of a project: the old project is not closed (an inactive one is fine, D9) and I may edit it.
-    // COST (measured in S4): the heaviest job create (Team Leader, technician + named supervisor + tasks) has only ~150-200
-    // of its 1000 expressions spare, so the hooks skip what 20-jobs.rules has already proven in the same rule (the rule is
-    // an AND of all its parts):
-    //   - FAST PATH, no role read: the job is assigned to someone else than me (technicianId not null and not me) and the
-    //     project is in the job's team. Then I am the owner, or a dispatcher / Team Leader who manages that team: a create
-    //     needs jobs_createRoleOk (office scope; a Solo may only assign himself), and projectId is an OFFICE field
-    //     (jobs_whoMayChange: office scope on the job before and, when technician / team change, after the write); for an
-    //     assigned job the team scope means "I manage the job's team" (jobs_teamScope).
-    //   - Otherwise (projects_hookSlow) my active role is read raw from my member doc: jobs_role in the same rule already
-    //     proved it is valid (active member, active role held).
+    // COST and DOCUMENT READS (measured in S4): the heaviest job create (Team Leader, technician + named supervisor + tasks)
+    // is at the edge of two Firestore limits on the JOB write: 1000 expressions, and 10 document reads (get / exists /
+    // getAfter) per write. With two reads here (project + card) it failed at random ("Service call error"). So:
+    //   - A NEW job in a project reads ONLY the card (1 read): the card is written in the same batch and names THIS job as
+    //     lastJobId, so the card rule ran the SR8 "into" checks for this job (projects_cardJobOk -> projects_intoBaseOk),
+    //     and the card holds the job's technician and named supervisor (D4). A missing card, or a card naming another job:
+    //     refused. So the app must write the card with EVERY new job in a project (also an unassigned one).
+    //   - A MOVE (projects_jobMoveOk) still checks the project(s) and the card on the job write (moves have room).
+    //   - FAST PATH in projects_intoBaseOk, no role read: the job is assigned to someone else than me (technicianId not
+    //     null and not me) and the project is in the job's team. Then I am the owner, or a dispatcher / Team Leader who
+    //     manages that team: a create needs jobs_createRoleOk (office scope; a Solo may only assign himself), and projectId
+    //     is an OFFICE field (jobs_whoMayChange: office scope on the job before and, when technician / team change, after
+    //     the write); for an assigned job the team scope means "I manage the job's team" (jobs_teamScope).
+    //   - Otherwise (projects_hookSlow) my active role is read raw from my member doc: jobs_role in the job rule of the
+    //     same request already proved it is valid (active member, active role held).
     //   - A missing project or card makes get() / getAfter() fail: the write is refused (fail closed).
     function projects_jobCreateOk(cid, d) {
-      return projects_intoOk(cid, d, get(projects_path(cid, d.projectId)).data);
+      return projects_jobCardOk(cid, d, getAfter(projects_cardPath(cid, d.projectId)).data);
+    }
+    function projects_jobCardOk(cid, d, c) {
+      return request.path == projects_jobPath(cid, c.lastJobId)
+        && c.techIds.hasAll([d.get('technicianId', null), d.get('supervisorId', null)].removeAll([null]));
     }
     function projects_intoOk(cid, d, p) {
+      return projects_intoBaseOk(cid, d, p)
+        && projects_cardHasOk(d.get('technicianId', null), d.get('supervisorId', null), cid, d.projectId);
+    }
+    function projects_intoBaseOk(cid, d, p) {
       return p.get('status', null) == 'open'
         && p.get('active', true) != false
         && d.get('customerId', null) == p.get('customerId', null)
-        && (projects_hookFast(d, p) ? true : projects_hookSlow(cid, d, p))
-        && projects_cardHasOk(d.get('technicianId', null), d.get('supervisorId', null), cid, d.projectId);
+        && (projects_hookFast(d, p) ? true : projects_hookSlow(cid, d, p));
     }
     function projects_hookFast(j, p) {
       return j.get('teamId', null) != null && p.get('teamId', null) == j.teamId
@@ -383,7 +401,7 @@
                 : projects_moveOutOk(cid, o, get(projects_path(cid, o.projectId)).data))
         && (d.get('projectId', null) == null
               ? true
-              : projects_intoOk(cid, d, get(projects_path(cid, d.projectId)).data));
+              : projects_intoOk(cid, d, getAfter(projects_path(cid, d.projectId)).data));
     }
     function projects_moveOutOk(cid, o, p) {
       return p.get('status', null) != 'closed'
