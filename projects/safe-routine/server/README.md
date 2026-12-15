@@ -157,7 +157,8 @@ Open points for these parts:
   `roles: ["owner"]` would let that person switch himself to owner.
 
 ## Known gaps accepted (wave 2, Dec 2026)
-- S7 P2b: a red tag first saved as no_tag with no appliance and later reopened onto an appliance cannot be read through
+- S7 P2b: a red tag first saved as no_tag (with no appliance, or later moved by the no_tag appliance edit) and then
+  reopened onto an appliance cannot be read through
   that appliance's equipment pass (rules see only the first record's equipmentId); the office and the tag's own job can
   still read it.
 - S7: the equipment pass does not compare an old tag's customer with the new job's customer; if an appliance moves to a
