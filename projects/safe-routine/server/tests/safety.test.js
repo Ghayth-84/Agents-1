@@ -47,6 +47,14 @@ const repRec = (by, jobId, extra) => Object.assign({
   attachments: [], status: "open", by: "Name", byId: by, byLic: "G3", at: iso(0), supervisorId: null,
   notifiedIds: ["supA"], notifiedRoles: ["managers"], serverAt: serverTimestamp(),
 }, extra || {});
+// The removal update as the app writes it (05-safety-notices-hazard-cards-removal.js:750-752), without removerAddress
+// and removerTssaCert (owner decision (c)).
+const rmChange = (uid, extra) => Object.assign({ status: "resolved", removedByType: "technician", removerName: "Tariq",
+  removerUserId: uid, correctiveAction: "Fixed the flue", clearedAt: iso(0), distributorClearNoticeAt: iso(-H), clearRecordedBy: "Tariq",
+  clearRecordedById: uid, resolution: "Fixed the flue", safeReason: "Tested, no spillage", resolvedBy: "Tariq", resolvedAt: iso(0) }, extra || {});
+// One restore entry (06-redtag-page.js:1003-1004).
+const rstRec = (uid, extra) => Object.assign({ at: iso(-H), who: "Tariq", ref: "", checked: "Leak test ok", by: "Tariq", byId: uid,
+  recordedAt: iso(0) }, extra || {});
 const upd = (by, change, extra) => Object.assign({ at: serverTimestamp(), by: "Name", byId: by, change }, extra || {});
 // Seeded (stored) versions: a fixed Timestamp instead of serverTimestamp().
 const stored = (r) => Object.assign({}, r, { serverAt: Timestamp.fromMillis(Date.now() - 2 * H) });
@@ -63,10 +71,18 @@ const SEED = {
   "companies/A/members/supTechA": { name: "Gus", role: "technician", active: true },
   "companies/A/members/acctA": { name: "Ann", role: "accountant", active: true },
   "companies/A/members/offTechA": { name: "Off", role: "technician", active: false },
+  "companies/A/members/soloA": { name: "Sol", role: "solo", active: true },
+  // Appliances (equipment/{eqId}.siteCustomerId, 05-equipment.js:101): e1, e2 of customer c1; e9 of customer c2.
+  "companies/A/equipment/e1": { type: "furnace", siteCustomerId: "c1" },
+  "companies/A/equipment/e2": { type: "water heater", siteCustomerId: "c1" },
+  "companies/A/equipment/e9": { type: "boiler", siteCustomerId: "c2" },
   "companies/B/members/ownerB": { name: "Bob", role: "owner", active: true },
   "companies/A/teams/t1": { name: "North", managerIds: ["dispA", "supA"], memberIds: ["techA", "tech2A", "supTechA"], active: true },
   "companies/A/teams/t2": { name: "South", managerIds: ["dispOther"], memberIds: ["techB"], active: true },
+  "companies/A/config/main": { companyName: "Company A", companyRules: { unassigned: "team" } },
   "companies/A/jobs/jA": job(),
+  // An unassigned job of team t1 (the office scope reads config/main, then the team).
+  "companies/A/jobs/jU": job({ refNumber: "JOB-1017", technicianId: null }),
   "companies/A/jobs/jA/contact/main": { siteAddress: "12 Elm St, London" },
   "companies/A/jobs/jFar": job({ refNumber: "JOB-1002", scheduledAt: iso(60 * H) }),
   "companies/A/jobs/jB": job({ refNumber: "JOB-1003", technicianId: "tech2A" }),
@@ -78,6 +94,15 @@ const SEED = {
   // (b) the office reassigned it from techA to tech2A.
   "companies/A/jobs/jLast": job({ refNumber: "JOB-1008", technicianId: "tech2A", lastTechId: "techA" }),
   "companies/A/jobs/jLastAcct": job({ refNumber: "JOB-1009", technicianId: "tech2A", lastTechId: "acctA" }),
+  "companies/A/jobs/jLastOff": job({ refNumber: "JOB-1010", technicianId: "tech2A", lastTechId: "offTechA" }),
+  "companies/A/jobs/jLastGone": job({ refNumber: "JOB-1011", technicianId: "tech2A", lastTechId: "goneTech" }),
+  // P1: a job pointed at another customer's appliance (e9 is c2's), or at an appliance with no equipment record.
+  "companies/A/jobs/jEX": job({ refNumber: "JOB-1012", equipmentId: "e9" }),
+  "companies/A/jobs/jGhost": job({ refNumber: "JOB-1013", equipmentId: "eGhost" }),
+  "companies/A/jobs/jSolo": job({ refNumber: "JOB-1014", technicianId: "soloA", equipmentId: "e1", teamId: null }),
+  // On e1: techA's job with the ACCOUNTANT as named supervisor; tech2A's job with supTechA as named supervisor.
+  "companies/A/jobs/jEAcct": job({ refNumber: "JOB-1015", equipmentId: "e1", supervisorId: "acctA" }),
+  "companies/A/jobs/jESup": job({ refNumber: "JOB-1016", technicianId: "tech2A", equipmentId: "e1", supervisorId: "supTechA" }),
   "companies/A/hazards/hz1": stored(hzRec("techA", "jA")),
   "companies/A/hazards/hz1/contact/main": { siteAddress: "12 Elm St, London" },
   "companies/A/hazards/hz1/updates/u1": { at: Timestamp.fromMillis(Date.now() - H), by: "Tariq", byId: "techA", change: { customerInformedAt: at0 } },
@@ -91,6 +116,8 @@ const SEED = {
   "companies/A/hazards/hzOwn": stored(hzRec("techA", "jB")),
   // Old example data: a red tag with no job (13-preview-seed.js:150).
   "companies/A/hazards/hzNoJob": stored(hzRec("supA", null)),
+  // "No red tag needed" (06-redtag-page.js:683), recorded by techA on jA.
+  "companies/A/hazards/hzNoTag": stored(hzRec("techA", "jA", { status: "no_tag", tagOutcome: "none_needed", equipmentId: null })),
   "companies/A/hzreports/r1": stored(repRec("techA", "jA")),
   "companies/A/hzreports/r1/contact/main": { siteAddress: "12 Elm St, London" },
   "companies/A/hzreports/rOld": stored(repRec("techA", "jB")),
@@ -217,12 +244,11 @@ describe("SR12 updates (later changes are new docs)", () => {
   test("allowed: a dispatcher in scope records the written notice step (paperworkRole); a technician on the job records a step", async () => {
     await assertSucceeds(setDoc(HU(as("dispA"), "hz1", "uN1"), upd("dispA",
       { writtenNoticeSentAt: iso(-H), writtenNoticeSentBy: "Dina", writtenNoticeSentRecordedAt: iso(0), writtenNoticeOffice: true, writtenNoticeById: "dispA", writtenNoticeByRole: "dispatcher" })));
-    await assertSucceeds(setDoc(HU(as("techA"), "hz1", "uN2"), upd("techA", { restored: { meter: { at: iso(-H) } } })));
+    await assertSucceeds(setDoc(HU(as("techA"), "hz1", "uN2"), upd("techA", { restored: { meter: rstRec("techA") } })));
   });
   test("allowed: the removal by a technician on the job, on a closed job too", async () => {
     await seed(`${A}/hazards/hzC`, stored(hzRec("ownerA", "jClosed")));
-    await assertSucceeds(setDoc(HU(as("techA"), "hzC", "uN3"), upd("techA",
-      { status: "resolved", clearedAt: iso(0), correctiveAction: "Fixed", clearRecordedBy: "Tariq", clearRecordedById: "techA" })));
+    await assertSucceeds(setDoc(HU(as("techA"), "hzC", "uN3"), upd("techA", rmChange("techA"))));
   });
   test("allowed: an EDIT by the recorder, the Team Leader in scope, the named supervisor, the owner (rtCanEdit)", async () => {
     await assertSucceeds(setDoc(HU(as("techA"), "hz1", "uE1"), upd("techA", { description: "More detail", incomplete: false }, { reason: "detail" })));
@@ -332,7 +358,8 @@ describe("SR25 the address doc (contact/main)", () => {
 describe("COST GUARD: heaviest safety writes stay under the 1000-expression limit", () => {
   test("COST GUARD red tag create by the Team Leader (team-scope read) with every field + contact/main in one batch", async () => {
     const db = as("supA");
-    const rec = hzRec("supA", "jB", { fromReportId: "r1", fromReportBy: "Tariq", leftSite: { at: iso(0), reason: "x" },
+    const rec = hzRec("supA", "jB", { equipmentId: "e2", fromReportId: "r1", fromReportBy: "Tariq",
+      leftSite: { at: iso(0), reason: "other", note: "n", by: "Sami", byId: "supA" },
       ratingMark: { equipmentId: "e1", n: 0 }, uploadFailedCount: 1, writtenNoticeLate: false, customerInformedBy: "S",
       customerInformedRecordedAt: iso(0), writtenNoticeSentBy: "S", writtenNoticeSentRecordedAt: iso(0),
       history: [{ at: iso(0), startedBy: "T", startedById: "techA" }] });
@@ -342,14 +369,61 @@ describe("COST GUARD: heaviest safety writes stay under the 1000-expression limi
     await assertSucceeds(setDoc(HU(as("supA"), "hzB", "uG1"), upd("supA",
       { description: "d", shutoff: {}, attachments: [], gasShutOffAt: iso(-H), incomplete: false, missingAtSave: [] }, { reason: "r" })));
   });
-  test("COST GUARD removal update by the Team Leader with restore + private TSSA doc in one batch", async () => {
+  test("COST GUARD removal update by the Team Leader (every removal field + attachments) + private TSSA doc in one batch", async () => {
     const db = as("supA"); const b = writeBatch(db);
-    const rec = { at: iso(-H), who: "S", ref: "r", checked: "c", by: "S", byId: "supA", recordedAt: iso(0), attachments: [] };
-    b.set(HU(db, "hzB", "uG2"), upd("supA", { status: "resolved", removedByType: "technician", removerName: "Sami", removerUserId: "supA",
-      clearedAt: iso(0), correctiveAction: "Fixed", clearRecordedBy: "Sami", clearRecordedById: "supA", resolution: "Fixed", safeReason: "ok",
-      resolvedBy: "Sami", resolvedAt: iso(0), distributorClearNoticeAt: iso(0), removalAttachments: [], restored: { meter: rec, utility: rec } }, { reason: "r" }));
+    b.set(HU(db, "hzB", "uG2"), upd("supA", rmChange("supA", { removalAttachments: [{ id: "a1" }] }), { reason: "r" }));
     b.set(PV(db, "hzB", "uG2"), { removerTssaCert: "000111222" });
     await assertSucceeds(b.commit());
+  });
+  test("COST GUARD restore update by the Team Leader (both kinds, with attachments, as the app sends them)", async () => {
+    await assertSucceeds(setDoc(HU(as("supA"), "hzB", "uG4"), upd("supA",
+      { restored: { meter: rstRec("supA", { attachments: [{ id: "a1" }] }), utility: rstRec("tech2A", { ref: "T-1", attachments: [{ id: "a2" }] }) } })));
+  });
+  test("COST GUARD returning technician: removal on an old red tag through his equipment pass (all checks fail first)", async () => {
+    await seed(`${A}/safetyEqPass/techA/equipment/e1`, { jobId: "jE" });
+    const db = as("techA"); const b = writeBatch(db);
+    b.set(HU(db, "hzB", "uG5"), upd("techA", rmChange("techA", { removalAttachments: [{ id: "a1" }] }), { reason: "r" }));
+    b.set(PV(db, "hzB", "uG5"), { removerTssaCert: "000111222" });
+    await assertSucceeds(b.commit());
+  });
+  test("COST GUARD unassigned job (config + team read): red tag create by the Team Leader with every field + contact/main", async () => {
+    const db = as("supA");
+    const rec = hzRec("supA", "jU", { equipmentId: "e2", fromReportId: "r1", fromReportBy: "Tariq",
+      leftSite: { at: iso(0), reason: "other", note: "n", by: "Sami", byId: "supA" },
+      ratingMark: { equipmentId: "e1", n: 0 }, uploadFailedCount: 1, writtenNoticeLate: false, customerInformedBy: "S",
+      customerInformedRecordedAt: iso(0), writtenNoticeSentBy: "S", writtenNoticeSentRecordedAt: iso(0),
+      history: [{ at: iso(0), startedBy: "T", startedById: "techA" }] });
+    await assertSucceeds(withContact(db, HZ(db, "hzG7"), HC(db, "hzG7"), rec));
+  });
+  test("COST GUARD unassigned job: hazard report by a dispatcher; removal + TSSA doc by the Team Leader", async () => {
+    const d = as("dispA");
+    await assertSucceeds(withContact(d, RP(d, "rG7"), RC(d, "rG7"), repRec("dispA", "jU", { followUpOf: "r1", savedOnPhoneAt: iso(-H),
+      reporterNoTssa: true, fromRedTagDraft: true, notifiedIds: Array.from({ length: 50 }, (_, i) => "u" + i), notifiedRoles: ["managers", "owner"] })));
+    await seed(`${A}/hazards/hzU`, stored(hzRec("techA", "jU", { status: "no_tag", tagOutcome: "none_needed", equipmentId: null })));
+    await seed(`${A}/hazards/hzU/updates/reopen`, { at: Timestamp.now(), by: "T", byId: "techA", change: { status: "open", tagOutcome: "attached" } });
+    const db = as("supA"); const b = writeBatch(db);
+    b.set(HU(db, "hzU", "uG7"), upd("supA", rmChange("supA", { removalAttachments: [{ id: "a1" }] }), { reason: "r" }));
+    b.set(PV(db, "hzU", "uG7"), { removerTssaCert: "000111222" });
+    await assertSucceeds(b.commit());
+  });
+  test("COST GUARD last technician: red tag create with every field + contact/main; removal of his own tag + TSSA doc", async () => {
+    const db = as("techA");
+    const rec = hzRec("techA", "jLast", { equipmentId: "e2", fromReportId: "r1", fromReportBy: "Tariq",
+      leftSite: { at: iso(0), reason: "other", note: "n", by: "Tariq", byId: "techA" },
+      ratingMark: { equipmentId: "e1", n: 0 }, uploadFailedCount: 1, writtenNoticeLate: false, customerInformedBy: "S",
+      customerInformedRecordedAt: iso(0), writtenNoticeSentBy: "S", writtenNoticeSentRecordedAt: iso(0),
+      history: [{ at: iso(0), startedBy: "T", startedById: "techA" }] });
+    await assertSucceeds(withContact(db, HZ(db, "hzG8"), HC(db, "hzG8"), rec));
+    await seed(`${A}/hazards/hzLM`, stored(hzRec("techA", "jLast")));
+    const b = writeBatch(db);
+    b.set(HU(db, "hzLM", "uG8"), upd("techA", rmChange("techA", { removalAttachments: [{ id: "a1" }] }), { reason: "r" }));
+    b.set(PV(db, "hzLM", "uG8"), { removerTssaCert: "000111222" });
+    await assertSucceeds(b.commit());
+  });
+  test("COST GUARD red tag EDIT: reopen a no_tag record with a new appliance (equipment read) + leftSite", async () => {
+    await assertSucceeds(setDoc(HU(as("supA"), "hzNoTag", "reopen"), upd("supA", { status: "open", tagOutcome: "attached", equipmentId: "e2",
+      hazardLevel: "immediate", writtenNoticeDueAt: iso(0), ratingMark: { equipmentId: "e2", n: 0 },
+      leftSite: { at: iso(0), reason: "other", note: "n", by: "S", byId: "supA" } }, { reason: "r" })));
   });
   test("COST GUARD a technician reads a red tag of his appliance through the equipment pass", async () => {
     await seed(`${A}/safetyEqPass/techA/equipment/e1`, { jobId: "jE" });
@@ -357,7 +431,8 @@ describe("COST GUARD: heaviest safety writes stay under the 1000-expression limi
   });
   test("COST GUARD hazard report create by a dispatcher in scope + contact/main", async () => {
     const db = as("dispA");
-    await assertSucceeds(withContact(db, RP(db, "rG1"), RC(db, "rG1"), repRec("dispA", "jB", { followUpOf: "r1", savedOnPhoneAt: iso(-H), reporterNoTssa: true, fromRedTagDraft: true })));
+    await assertSucceeds(withContact(db, RP(db, "rG1"), RC(db, "rG1"), repRec("dispA", "jB", { followUpOf: "r1", savedOnPhoneAt: iso(-H),
+      reporterNoTssa: true, fromRedTagDraft: true, notifiedIds: Array.from({ length: 50 }, (_, i) => "u" + i), notifiedRoles: ["managers", "owner"] })));
   });
 });
 
@@ -401,11 +476,32 @@ describe("(a) owner decision: red tags of the SAME appliance from other jobs, th
 });
 
 describe("(b) owner decision: the job's last technician after the office reassigned it", () => {
-  test("allowed: techA (lastTechId) saves a red tag with its address doc, a hazard report and a step update on jLast", async () => {
+  test("allowed: techA (lastTechId) saves a red tag with its address doc, a hazard report, and updates on HIS OWN records", async () => {
     const db = as("techA");
     await assertSucceeds(withContact(db, HZ(db, "hzL1"), HC(db, "hzL1"), hzRec("techA", "jLast")));
     await assertSucceeds(setDoc(RP(db, "rL1"), repRec("techA", "jLast")));
-    await assertSucceeds(setDoc(HU(db, "hzLast", "uL1"), upd("techA", { gasShutOffAt: iso(-H) })));
+    await seed(`${A}/hazards/hzLMine`, stored(hzRec("techA", "jLast")));
+    await assertSucceeds(setDoc(HU(db, "hzLMine", "uL1"), upd("techA", { gasShutOffAt: iso(-H) })));
+    await assertSucceeds(setDoc(HU(db, "hzLMine", "uL1b"), upd("techA", rmChange("techA"))));
+    await seed(`${A}/hzreports/rLMine`, stored(repRec("techA", "jLast")));
+    await assertSucceeds(setDoc(RU(db, "rLMine", "vL1"), upd("techA", { status: "closed", closedReason: "Not a hazard", closedBy: "Tariq", closedById: "techA", closedAt: iso(0) })));
+  });
+  test("refused (P3): the last technician on someone else's tag / report on that job: step, removal, restore, close, link", async () => {
+    const db = as("techA");
+    await deny(setDoc(HU(db, "hzLast", "uL5"), upd("techA", { gasShutOffAt: iso(-H) })));
+    await deny(setDoc(HU(db, "hzLast", "uL6"), upd("techA", rmChange("techA"))));
+    await deny(setDoc(HU(db, "hzLast", "uL7"), upd("techA", { restored: { meter: rstRec("techA") } })));
+    await seed(`${A}/hzreports/rLOther`, stored(repRec("tech2A", "jLast")));
+    await deny(setDoc(RU(db, "rLOther", "vL2"), upd("techA", { status: "closed", closedById: "techA" })));
+    await deny(setDoc(RU(db, "rLOther", "vL3"), upd("techA", { status: "tagged", hazardId: "hzLast", taggedById: "techA" })));
+    await deny(getDoc(HZ(db, "hzLast")));   // he cannot read it either
+  });
+  test("refused (P3b): a turned-off or removed member as lastTechId", async () => {
+    await deny(setDoc(HZ(as("offTechA"), "hzL5"), hzRec("offTechA", "jLastOff")));
+    await deny(setDoc(RP(as("offTechA"), "rL5"), repRec("offTechA", "jLastOff")));
+    await deny(setDoc(HZ(as("goneTech"), "hzL6"), hzRec("goneTech", "jLastGone")));
+    await seed(`${A}/hazards/hzLOff`, stored(hzRec("offTechA", "jLastOff")));
+    await deny(setDoc(HU(as("offTechA"), "hzLOff", "uL8"), upd("offTechA", { gasShutOffAt: iso(-H) })));
   });
   test("allowed: the office still reads it (Team Leader in scope, owner)", async () => {
     await seed(`${A}/hazards/hzL2`, stored(hzRec("techA", "jLast")));
@@ -421,8 +517,7 @@ describe("(b) owner decision: the job's last technician after the office reassig
 });
 
 describe("(c) owner decision: no remover address; the TSSA number only in a private sub-record (owner reads)", () => {
-  const removal = { status: "resolved", removedByType: "technician", removerName: "Tariq", removerUserId: "techA", clearedAt: iso(0),
-    correctiveAction: "Fixed", clearRecordedBy: "Tariq", clearRecordedById: "techA" };
+  const removal = rmChange("techA");
   function removeWith(uid, upId, tssa, extra) {
     const db = as(uid); const b = writeBatch(db);
     b.set(HU(db, "hz1", upId), upd(uid, Object.assign({}, removal, extra || {})));
@@ -454,7 +549,7 @@ describe("(c) owner decision: no remover address; the TSSA number only in a priv
     await deny(b2.commit());
   });
   test("restore: allowed with the app's fields; refused with an address field or an unknown kind", async () => {
-    const rec = { at: iso(-H), who: "Tariq", ref: "", checked: "ok", by: "Tariq", byId: "techA", recordedAt: iso(0) };
+    const rec = rstRec("techA");
     await assertSucceeds(setDoc(HU(as("techA"), "hz1", "uT1"), upd("techA", { restored: { meter: rec } })));
     await deny(setDoc(HU(as("techA"), "hz1", "uT2"), upd("techA", { restored: { meter: Object.assign({ address: "1 Home St" }, rec) } })));
     await deny(setDoc(HU(as("techA"), "hz1", "uT3"), upd("techA", { restored: { home: rec } })));
@@ -478,5 +573,212 @@ describe("(d) owner decision: the accountant reads no safety records", () => {
     await assertSucceeds(getDoc(RP(db, "r1")));
     await assertSucceeds(getDocs(collection(db, `${A}/hazards/hz1/updates`)));
     await assertSucceeds(getDoc(RC(db, "r1")));
+  });
+});
+
+// ---- S7 fix round 2 (review): P1-P7 ----
+describe("P1 the equipment pass: only the job's technician / Solo, and only a real appliance of the job's customer", () => {
+  test("allowed: the Solo on his own job (jSolo, e1) writes a pass and reads the e1 red tag of another job", async () => {
+    const db = as("soloA");
+    await assertSucceeds(setDoc(PASS(db, "soloA", "e1"), { jobId: "jSolo" }));
+    await assertSucceeds(getDoc(HZ(db, "hzB")));
+  });
+  test("refused: the job's named supervisor (pass write, and a pass seeded for him gives no read)", async () => {
+    await deny(setDoc(PASS(as("supTechA"), "supTechA", "e1"), { jobId: "jESup" }));
+    await seed(`${A}/safetyEqPass/supTechA/equipment/e1`, { jobId: "jESup" });
+    await deny(getDoc(HZ(as("supTechA"), "hz1")));
+  });
+  test("refused: the ACCOUNTANT as named supervisor of the pass job (write, and a seeded pass gives no read)", async () => {
+    await deny(setDoc(PASS(as("acctA"), "acctA", "e1"), { jobId: "jEAcct" }));
+    await seed(`${A}/safetyEqPass/acctA/equipment/e1`, { jobId: "jEAcct" });
+    await deny(getDoc(HZ(as("acctA"), "hzB")));
+  });
+  test("refused: a dispatcher; a job pointed at another customer's appliance; an appliance with no equipment record", async () => {
+    await deny(setDoc(PASS(as("dispA"), "dispA", "e1"), { jobId: "jE" }));
+    await deny(setDoc(PASS(as("techA"), "techA", "e9"), { jobId: "jEX" }));
+    await deny(setDoc(PASS(as("techA"), "techA", "eGhost"), { jobId: "jGhost" }));
+    await seed(`${A}/hazards/hz9`, stored(hzRec("ownerA", "jB", { equipmentId: "e9", customerId: "c2" })));
+    await seed(`${A}/safetyEqPass/techA/equipment/e9`, { jobId: "jEX" });
+    await deny(getDoc(HZ(as("techA"), "hz9")));
+  });
+});
+
+describe("P6 / P7 the appliance of a red tag", () => {
+  test("allowed at create: none, the job's own appliance, or an appliance of the job's customer (06-redtag-page.js:164-166)", async () => {
+    await assertSucceeds(setDoc(HZ(as("techA"), "hzQ1"), hzRec("techA", "jA", { equipmentId: null })));
+    await assertSucceeds(setDoc(HZ(as("techA"), "hzQ2"), hzRec("techA", "jE", { equipmentId: "e1" })));
+    await assertSucceeds(setDoc(HZ(as("techA"), "hzQ3"), hzRec("techA", "jA", { equipmentId: "e2" })));
+  });
+  test("refused at create: another customer's appliance; an id with no equipment record; not text", async () => {
+    await deny(setDoc(HZ(as("techA"), "hzQ4"), hzRec("techA", "jA", { equipmentId: "e9" })));
+    await deny(setDoc(HZ(as("techA"), "hzQ5"), hzRec("techA", "jA", { equipmentId: "eGhost" })));
+    await deny(setDoc(HZ(as("techA"), "hzQ6"), hzRec("techA", "jA", { equipmentId: 5 })));
+    await deny(setDoc(HZ(as("techA"), "hzQ7"), hzRec("techA", "jA", { equipmentId: { id: "e1" } })));
+  });
+  test("refused: an edit that changes the appliance of a recorded red tag (lockCore), even by the owner", async () => {
+    await deny(setDoc(HU(as("ownerA"), "hz1", "uQ1"), upd("ownerA", { equipmentId: "e2" })));
+    await deny(setDoc(HU(as("techA"), "hz1", "uQ2"), upd("techA", { equipmentId: null })));
+    await deny(setDoc(HU(as("techA"), "hz1", "uQ3"), upd("techA", { equipmentId: "e1", description: "same appliance" })));
+  });
+  test("Q2: on a no_tag record the appliance changes ONLY inside the reopen (none or the customer's appliance)", async () => {
+    await deny(setDoc(HU(as("techA"), "hzNoTag", "uQ4"), upd("techA", { equipmentId: "e2" })));
+    await deny(setDoc(HU(as("techA"), "hzNoTag", "uQ5"), upd("techA", { equipmentId: null, description: "x" })));
+    const ro = (eq) => upd("techA", { status: "open", tagOutcome: "attached", equipmentId: eq });
+    await deny(setDoc(HU(as("techA"), "hzNoTag", "reopen"), ro("e9")));
+    await deny(setDoc(HU(as("techA"), "hzNoTag", "reopen"), ro("eGhost")));
+    await assertSucceeds(setDoc(HU(as("techA"), "hzNoTag", "reopen"), ro("e2")));
+  });
+  test("Q2: allowed reopen with no appliance", async () => {
+    await assertSucceeds(setDoc(HU(as("techA"), "hzNoTag", "reopen"), upd("techA", { status: "open", tagOutcome: "attached", equipmentId: null })));
+  });
+});
+
+describe("P3 / P5 change.status", () => {
+  test("refused: any status other than the full removal, in a step update", async () => {
+    for (const st of ["open", "no_tag", "closed", "tagged", "", null]) await deny(setDoc(HU(as("techA"), "hz1", "uS1"), upd("techA", { status: st })));
+  });
+  test("refused: status resolved without a required removal key, or removal keys without status resolved", async () => {
+    for (const k of ["removedByType", "removerName", "removerUserId", "correctiveAction", "clearedAt", "distributorClearNoticeAt",
+      "clearRecordedBy", "clearRecordedById", "resolution", "safeReason", "resolvedBy", "resolvedAt"]) {
+      const c = rmChange("techA"); delete c[k];
+      await deny(setDoc(HU(as("techA"), "hz1", "uS2"), upd("techA", c)));
+    }
+    const c = rmChange("techA"); delete c.status;
+    await deny(setDoc(HU(as("techA"), "hz1", "uS3"), upd("techA", c)));
+    await deny(setDoc(HU(as("techA"), "hz1", "uS4"), upd("techA", { safeReason: "x", resolvedAt: iso(0) })));
+  });
+  test("allowed: the edit page's reopen (no_tag -> open with a tag outcome, 06-redtag-page.js:777-779) by the recorder", async () => {
+    await assertSucceeds(setDoc(HU(as("techA"), "hzNoTag", "reopen"), upd("techA", { status: "open", tagOutcome: "attached", writtenNoticeDueAt: iso(0) })));
+  });
+  test("refused: reopen on a record stored as open; status open without tagOutcome; open with removal keys", async () => {
+    await deny(setDoc(HU(as("techA"), "hz1", "reopen"), upd("techA", { status: "open", tagOutcome: "attached" })));
+    await deny(setDoc(HU(as("techA"), "hzNoTag", "reopen"), upd("techA", { status: "open", description: "x" })));
+    await deny(setDoc(HU(as("techA"), "hzNoTag", "reopen"), upd("techA", { status: "open", tagOutcome: "attached", resolvedAt: iso(0) })));
+  });
+});
+
+describe("P4 types of the removal, restore, leftSite and notifiedIds values", () => {
+  test("allowed: a removal recorded for a TSSA inspector (removerUserId null)", async () => {
+    await assertSucceeds(setDoc(HU(as("techA"), "hz1", "uP1"), upd("techA",
+      rmChange("techA", { removedByType: "tssa_inspector", removerUserId: null, removerName: "I. Spector", resolvedBy: "TSSA inspector I. Spector" }))));
+  });
+  test("refused: wrong removal value types / sizes / ids", async () => {
+    const bad = [{ removerName: 5 }, { removerName: "" }, { correctiveAction: "x".repeat(2001) }, { safeReason: "" }, { resolution: ["x"] },
+      { removedByType: "boss" }, { removerUserId: "tech2A" }, { clearRecordedById: "tech2A" }, { clearedAt: 5 },
+      { resolvedAt: 5 }, { distributorClearNoticeAt: null }, { removalAttachments: "a" }, { resolvedBy: "" },
+      { removedByType: "tssa_inspector" }];   // inspector but removerUserId = the writer
+    for (const x of bad) await deny(setDoc(HU(as("techA"), "hz1", "uP2"), upd("techA", rmChange("techA", x))));
+  });
+  test("refused: wrong restore value types / sizes (who, ref, checked, attachments) or a missing field; an empty restored", async () => {
+    const bad = [{ who: 5 }, { who: "x".repeat(101) }, { ref: 7 }, { checked: ["x"] }, { checked: "x".repeat(2001) }, { attachments: "a" }];
+    for (const x of bad) await deny(setDoc(HU(as("techA"), "hz1", "uP3"), upd("techA", { restored: { meter: rstRec("techA", x) } })));
+    const r = rstRec("techA"); delete r.checked;
+    await deny(setDoc(HU(as("techA"), "hz1", "uP4"), upd("techA", { restored: { meter: r } })));
+    await deny(setDoc(HU(as("techA"), "hz1", "uP5"), upd("techA", { restored: {} })));
+  });
+  // leftSite: keys only (its values are not type-checked: red tag create cost).
+  test("leftSite: allowed with the app's keys (create and edit); refused with another key or when not a map", async () => {
+    const ls = { at: iso(0), reason: "fire", note: "", by: "Tariq", byId: "techA" };
+    await assertSucceeds(setDoc(HZ(as("techA"), "hzP1"), hzRec("techA", "jA", { leftSite: ls })));
+    await assertSucceeds(setDoc(HU(as("techA"), "hz1", "uP6"), upd("techA", { leftSite: ls })));
+    await deny(setDoc(HZ(as("techA"), "hzP2"), hzRec("techA", "jA", { leftSite: Object.assign({ address: "1 Home St" }, ls) })));
+    await deny(setDoc(HU(as("techA"), "hz1", "uP7"), upd("techA", { leftSite: Object.assign({ homeAddress: "1 Home St" }, ls) })));
+    await deny(setDoc(HU(as("techA"), "hz1", "uP8"), upd("techA", { leftSite: "left" })));
+  });
+  // LIMIT (documented, not enforced): rules cannot check that EACH list item is a string (no loops; join() turns
+  // numbers into text). Only "is a list" and its length are checked.
+  test("notifiedIds / notifiedRoles: refused when not a list or too long", async () => {
+    await deny(setDoc(RP(as("techA"), "rP1"), repRec("techA", "jA", { notifiedIds: "supA" })));
+    await deny(setDoc(RP(as("techA"), "rP2"), repRec("techA", "jA", { notifiedRoles: Array(11).fill("managers") })));
+    await assertSucceeds(setDoc(RP(as("techA"), "rP3"), repRec("techA", "jA", { notifiedIds: [] })));
+  });
+});
+
+describe("P2 a technician back on a NEW job on the same appliance, on the OLD red tag (checked pass)", () => {
+  test("allowed: steps, removal (+ private TSSA doc) and restore on hzB (tech2A's job jB, e1) from his job jE (e1)", async () => {
+    await seed(`${A}/safetyEqPass/techA/equipment/e1`, { jobId: "jE" });
+    const db = as("techA");
+    await assertSucceeds(setDoc(HU(db, "hzB", "uW1"), upd("techA", { gasShutOffAt: iso(-H), gasShutOffBy: "Tariq", gasShutOffRecordedAt: iso(0) })));
+    await assertSucceeds(setDoc(HU(db, "hzB", "uW2"), upd("techA", { restored: { meter: rstRec("techA") } })));
+    const b = writeBatch(db);
+    b.set(HU(db, "hzB", "uW3"), upd("techA", rmChange("techA"))); b.set(PV(db, "hzB", "uW3"), { removerTssaCert: "000111222" });
+    await assertSucceeds(b.commit());
+  });
+  test("refused: without a pass; an EDIT through the pass; a pass whose job lost him; a hazard REPORT update through the pass", async () => {
+    await deny(setDoc(HU(as("techA"), "hzB", "uW4"), upd("techA", { gasShutOffAt: iso(-H) })));
+    await seed(`${A}/safetyEqPass/techA/equipment/e1`, { jobId: "jE" });
+    await deny(setDoc(HU(as("techA"), "hzB", "uW5"), upd("techA", { description: "changed" })));
+    await seed(`${A}/hzreports/rB`, stored(repRec("tech2A", "jB")));
+    await deny(setDoc(RU(as("techA"), "rB", "vW1"), upd("techA", { status: "closed", closedById: "techA" })));
+    await seed(`${A}/jobs/jE`, job({ refNumber: "JOB-1006", equipmentId: "e1", technicianId: "tech2A" }));
+    await deny(setDoc(HU(as("techA"), "hzB", "uW6"), upd("techA", { gasShutOffAt: iso(-H) })));
+  });
+  test("refused: the named supervisor or the accountant through a seeded pass", async () => {
+    await seed(`${A}/safetyEqPass/supTechA/equipment/e1`, { jobId: "jESup" });
+    await deny(setDoc(HU(as("supTechA"), "hz1", "uW7"), upd("supTechA", { gasShutOffAt: iso(-H) })));
+    await seed(`${A}/safetyEqPass/acctA/equipment/e1`, { jobId: "jEAcct" });
+    await deny(setDoc(HU(as("acctA"), "hz1", "uW8"), upd("acctA", { gasShutOffAt: iso(-H) })));
+  });
+});
+
+describe("review extras: list by byId; the told flag by a non-reporter", () => {
+  test("allowed: a technician lists his own records (where byId == me); refused: someone else's", async () => {
+    await assertSucceeds(getDocs(query(collection(as("techA"), `${A}/hazards`), where("byId", "==", "techA"))));
+    await assertSucceeds(getDocs(query(collection(as("techA"), `${A}/hzreports`), where("byId", "==", "techA"))));
+    await deny(getDocs(query(collection(as("techA"), `${A}/hazards`), where("byId", "==", "tech2A"))));
+  });
+  test("refused: the 'told' flag on a hazard report by someone who is not the reporter and not in scope", async () => {
+    await deny(setDoc(RU(as("tech2A"), "r1", "vT1"), upd("tech2A", { handledChainToldAt: iso(0) })));
+    await deny(setDoc(RU(as("dispOther"), "r1", "vT2"), upd("dispOther", { immKeptToldAt: iso(0) })));
+    await assertSucceeds(setDoc(RU(as("techA"), "r1", "vT3"), upd("techA", { immKeptToldAt: iso(0) })));
+  });
+});
+
+// ---- S7 fix round 3 (re-review): Q1-Q3, P6, P8 ----
+const REOPEN = (uid, extra) => upd(uid, Object.assign({ status: "open", tagOutcome: "attached", writtenNoticeDueAt: iso(0) }, extra || {}));
+describe("Q1 the reopen happens once only (fixed id updates/reopen); status open nowhere else", () => {
+  test("refused: a second reopen; 'open' under another id; 'open' after no_tag -> reopen -> removal (removal not undone)", async () => {
+    const db = as("techA");
+    await assertSucceeds(setDoc(HU(db, "hzNoTag", "reopen"), REOPEN("techA")));
+    await deny(setDoc(HU(as("ownerA"), "hzNoTag", "reopen"), REOPEN("ownerA")));
+    await assertSucceeds(setDoc(HU(db, "hzNoTag", "uR1"), upd("techA", rmChange("techA"))));
+    await deny(setDoc(HU(db, "hzNoTag", "uR2"), REOPEN("techA")));
+    await deny(setDoc(HU(as("ownerA"), "hzNoTag", "uR3"), upd("ownerA", { status: "open", tagOutcome: "attached" })));
+  });
+  test("refused: the reopen id used for anything else (a step, an edit)", async () => {
+    await deny(setDoc(HU(as("techA"), "hzNoTag", "reopen"), upd("techA", { gasShutOffAt: iso(-H) })));
+    await deny(setDoc(HU(as("techA"), "hzNoTag", "reopen"), upd("techA", { description: "x" })));
+  });
+  test("Q3b refused: a reopen with tagOutcome 'none_needed', without tagOutcome, or by someone outside rtCanEdit", async () => {
+    await deny(setDoc(HU(as("techA"), "hzNoTag", "reopen"), REOPEN("techA", { tagOutcome: "none_needed" })));
+    await deny(setDoc(HU(as("techA"), "hzNoTag", "reopen"), upd("techA", { status: "open", writtenNoticeDueAt: iso(0) })));
+    await deny(setDoc(HU(as("tech2A"), "hzNoTag", "reopen"), REOPEN("tech2A")));
+  });
+});
+describe("Q3 the lock once the tag is open (R38, lockCore)", () => {
+  test("stored open: hazardLevel only to 'immediate'; tagOutcome never 'none_needed'", async () => {
+    await deny(setDoc(HU(as("techA"), "hz1", "uL1"), upd("techA", { hazardLevel: "not_immediate" })));
+    await deny(setDoc(HU(as("ownerA"), "hz1", "uL2"), upd("ownerA", { tagOutcome: "none_needed" })));
+    await assertSucceeds(setDoc(HU(as("techA"), "hz1", "uL3"), upd("techA", { hazardLevel: "immediate", tagOutcome: "attached" })));
+  });
+  test("stored no_tag, never reopened: free; after the reopen: locked like an open tag", async () => {
+    await assertSucceeds(setDoc(HU(as("techA"), "hzNoTag", "uL4"), upd("techA", { hazardLevel: "not_immediate", tagOutcome: "none_needed" })));
+    await assertSucceeds(setDoc(HU(as("techA"), "hzNoTag", "reopen"), REOPEN("techA")));
+    await deny(setDoc(HU(as("techA"), "hzNoTag", "uL5"), upd("techA", { hazardLevel: "not_immediate" })));
+    await deny(setDoc(HU(as("techA"), "hzNoTag", "uL6"), upd("techA", { tagOutcome: "none_needed" })));
+  });
+});
+describe("P6 / P8 removal limits", () => {
+  test("P6 refused: a removal on a no_tag record that was never reopened; allowed after the reopen", async () => {
+    await deny(setDoc(HU(as("techA"), "hzNoTag", "uM1"), upd("techA", rmChange("techA"))));
+    await deny(setDoc(HU(as("ownerA"), "hzNoTag", "uM2"), upd("ownerA", rmChange("ownerA"))));
+    await assertSucceeds(setDoc(HU(as("techA"), "hzNoTag", "reopen"), REOPEN("techA")));
+    await assertSucceeds(setDoc(HU(as("techA"), "hzNoTag", "uM3"), upd("techA", rmChange("techA"))));
+  });
+  test("P8 refused: the private TSSA doc on a removal recorded for a TSSA inspector", async () => {
+    const db = as("techA"); const b = writeBatch(db);
+    b.set(HU(db, "hz1", "uM4"), upd("techA", rmChange("techA", { removedByType: "tssa_inspector", removerUserId: null, resolvedBy: "TSSA inspector X" })));
+    b.set(PV(db, "hz1", "uM4"), { removerTssaCert: "000111222" });
+    await deny(b.commit());
   });
 });
