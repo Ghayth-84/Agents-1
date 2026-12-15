@@ -1,15 +1,19 @@
-# SafeRoutine server (Firestore rules)
+# SafeRoutine server (Firestore and Storage rules)
 
-Local only. Uses the Firebase Emulator Suite with project id `demo-saferoutine`
+Local only. Uses the Firebase Emulator Suite with demo project ids (`demo-saferoutine-*`)
 (a "demo-" project needs no Firebase account and never reaches a real Firebase project; the CLI itself may still try a news/settings check at firebase-public.firebaseio.com, which the proxy blocks harmlessly).
-Needs Java 21 and Node. The first `npm test` downloads the Firestore emulator JAR
+Needs Java 21 and Node. The first `npm test` downloads the Firestore and Storage emulators
 (from storage.googleapis.com) into `~/.cache/firebase/emulators/`.
 
 ## Commands (run inside `server/`)
 - `npm install` - local dev tools, pinned versions.
 - `npm run build-rules` - join `rules/*.rules` into `firestore.rules`.
 - `npm run check-rules` - exit 1 if `firestore.rules` is not the built result.
-- `npm test` - start the Firestore emulator (port 8080, no UI) and run `node --test 'tests/**/*.test.js'`.
+- `npm test` - start the Firestore (port 8080) and Storage (port 9199) emulators, no UI, with
+  `--project demo-saferoutine-storage`, and run `node --test 'tests/**/*.test.js'`. The Storage rules read Firestore with
+  `firestore.get()`, which uses the EMULATOR's own project id, so `storage.test.js` must use that same id and refuses to run
+  under any other. The Firestore test files keep their own project ids. If the Java emulators run out of memory, append
+  `-Xmx2g` to `JAVA_TOOL_OPTIONS`.
 
 ## Rule parts (`rules/`)
 `firestore.rules` is a built file: never edit it by hand. It is the parts joined in name order:
