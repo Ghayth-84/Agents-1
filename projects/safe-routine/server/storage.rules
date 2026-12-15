@@ -220,7 +220,8 @@ service firebase.storage {
         || st_isOcxTechAs(r, j)
         || (r in ['dispatcher', 'supervisor'] && st_teamScope(cid, j));
     }
-    // = jobs_contactReadAs(cid, r, j, true) (SR18 / SR25).
+    // = jobs_contactReadAs(cid, r, j, true) (SR18 / SR25). Its accountant branch is never reached for tag files:
+    // st_readOk refuses the accountant first (S7 (d)). Keep that refusal when you re-copy this function.
     function st_contactReadAs(cid, r, j) {
       return r == 'accountant'
         || (r in ['owner', 'dispatcher', 'supervisor'] && st_canReadAs(cid, r, j))
