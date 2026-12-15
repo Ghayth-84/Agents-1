@@ -219,6 +219,17 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   the batch is done; add an expiry if you advise one.
 - Lawyer's answer:
 
+**B17. Optional AI reading of instrument photos** (added Dec 2026)
+- Q: The app can read numbers from a photo of a test instrument. By default this happens on the phone, with no
+  internet, and the photo is not sent anywhere for it. As an OPTION the owner may turn on an AI mode that sends the
+  photo to an outside AI company to read it better. The photo may show a customer's address, name or home. What must
+  the business tell customers and workers before turning it on? Is consent needed? Does it matter where that company
+  stores data (outside Canada, see B9b), and whether it may keep or learn from the photos? What must the app's terms
+  say?
+- Claude's recommendation: off by default; only the owner turns it on; a clear notice in Settings; choose a provider
+  that does not keep or train on the photos; the technician always confirms every number.
+- Lawyer's answer:
+
 **B17. Google's data-processing terms: who is the controller and who is the processor?** (added Dec 2026)
 - Q: The app will run on Google Firebase under Google's own data-processing terms. Each business enters its customers'
   and workers' data; the app provider (the owner) runs the app; Google stores it. Who is responsible for the personal
@@ -532,6 +543,7 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-15: B17 added (optional AI reading of instrument photos).
 - 2026-12-12: D14 added (worker's TSSA number on safety records).
 - 2026-12-11: B9b note added (sign-in data location); B17, C5, C6, D12, D13 added (Architecture part 2: Google terms,
   office computer copy, Drive/OneDrive backup, departed worker accounts, worker email retention). The pledge click

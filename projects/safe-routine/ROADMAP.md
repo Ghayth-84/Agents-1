@@ -900,6 +900,33 @@ show in the office so the management will know."
   - can.advance and the greyed button share one check (advBase) so they cannot drift apart.
 - **DONE (Dec 2026):** four review rounds; last review clean (no bugs, no warnings).
 
+## Read readings from a photo (owner idea, Dec 2026) — build after the real server (Architecture part 2)
+Owner: "add it; the app reads without internet; the AI choice is optional; list the features when subscribing, numbered".
+What it does (numbered, as the owner asked):
+1. The technician takes a photo of an instrument (combustion analyzer printout or screen, manometer, multimeter,
+   thermometer) from the readings form.
+2. Default mode, NO internet: the phone itself reads the text in the photo (on-device text reading, OCR). The photo
+   never leaves the phone for this step.
+3. The app puts each number it found into the matching field as a SUGGESTION, marked (for example a coloured border and
+   "from photo"). Nothing is saved automatically.
+4. The technician checks every suggested number and confirms or corrects it. Only confirmed numbers are saved. The
+   record keeps "entered from photo, confirmed by <name>" and the photo is attached to the job.
+5. Numbers the app is not sure of stay empty, with a note "could not read". It never guesses a value.
+6. Optional AI mode (off by default): better reading of screens, odd angles and different instrument brands. It needs
+   internet, sends the photo to an outside AI service, and may cost money per photo. Only the OWNER can turn it on for
+   the company in Settings; each use still shows the same suggestion-and-confirm step (items 3-5).
+7. Safety limits (CO, gas pressure etc.) are NOT checked by this feature. The normal readings checks run on the
+   confirmed numbers, and those limits come only from CODE-RULES.md rules the owner approved. No limit is guessed.
+When subscribing (owner): the plan / sign-up page and the Settings switch list these features with numbers, and say
+clearly which ones work without internet (1-5) and which one sends photos outside (6, optional, owner turns it on).
+Claude's notes (honest):
+- Offline reading works well on printed analyzer tickets; it is weaker on 7-segment digital screens, glare and tilted
+  photos. Expect the technician to correct some numbers; that is why item 4 is required.
+- The offline reader adds size to the app (a few MB, downloaded once and kept for offline use).
+- Mapping text to the right field differs per instrument brand; start with the printouts the owner's technicians use
+  most (owner to give sample photos, with customer details covered).
+- Privacy of the AI mode (photo may show an address or customer name): lawyer question B17.
+
 ## Later list (small UI items found during reviews)
 - Light mode: the small coloured pills across the whole app are below 4.5:1 contrast (older, app-wide). The hero
   "Canceled" pill was fixed alone, so it now looks different from the others until this is done.
