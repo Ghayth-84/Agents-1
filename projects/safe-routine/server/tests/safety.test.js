@@ -420,6 +420,10 @@ describe("COST GUARD: heaviest safety writes stay under the 1000-expression limi
     b.set(PV(db, "hzLM", "uG8"), { removerTssaCert: "000111222" });
     await assertSucceeds(b.commit());
   });
+  test("COST GUARD red tag EDIT on a no_tag record before its reopen: appliance change (reopen + equipment read) + lock keys", async () => {
+    await assertSucceeds(setDoc(HU(as("supA"), "hzNoTag", "uG9"), upd("supA", { equipmentId: "e2", hazardLevel: "not_immediate",
+      tagOutcome: "none_needed", noTagNote: "n", description: "d", leftSite: { at: iso(0), reason: "other", note: "n", by: "S", byId: "supA" } }, { reason: "r" })));
+  });
   test("COST GUARD red tag EDIT: reopen a no_tag record with a new appliance (equipment read) + leftSite", async () => {
     await assertSucceeds(setDoc(HU(as("supA"), "hzNoTag", "reopen"), upd("supA", { status: "open", tagOutcome: "attached", equipmentId: "e2",
       hazardLevel: "immediate", writtenNoticeDueAt: iso(0), ratingMark: { equipmentId: "e2", n: 0 },
@@ -620,9 +624,7 @@ describe("P6 / P7 the appliance of a red tag", () => {
     await deny(setDoc(HU(as("techA"), "hz1", "uQ2"), upd("techA", { equipmentId: null })));
     await deny(setDoc(HU(as("techA"), "hz1", "uQ3"), upd("techA", { equipmentId: "e1", description: "same appliance" })));
   });
-  test("Q2: on a no_tag record the appliance changes ONLY inside the reopen (none or the customer's appliance)", async () => {
-    await deny(setDoc(HU(as("techA"), "hzNoTag", "uQ4"), upd("techA", { equipmentId: "e2" })));
-    await deny(setDoc(HU(as("techA"), "hzNoTag", "uQ5"), upd("techA", { equipmentId: null, description: "x" })));
+  test("Q2: the reopen may set the appliance (none or the customer's appliance; not another customer's / no record)", async () => {
     const ro = (eq) => upd("techA", { status: "open", tagOutcome: "attached", equipmentId: eq });
     await deny(setDoc(HU(as("techA"), "hzNoTag", "reopen"), ro("e9")));
     await deny(setDoc(HU(as("techA"), "hzNoTag", "reopen"), ro("eGhost")));
@@ -779,6 +781,33 @@ describe("P6 / P8 removal limits", () => {
     const db = as("techA"); const b = writeBatch(db);
     b.set(HU(db, "hz1", "uM4"), upd("techA", rmChange("techA", { removedByType: "tssa_inspector", removerUserId: null, resolvedBy: "TSSA inspector X" })));
     b.set(PV(db, "hz1", "uM4"), { removerTssaCert: "000111222" });
+    await deny(b.commit());
+  });
+});
+
+describe("Q4 / Q5 a no_tag record before its reopen (lockCore off, 06-redtag-page.js:159, :768, :776-778)", () => {
+  test("Q5 allowed: a normal edit changes the appliance to the customer's appliance or none", async () => {
+    await assertSucceeds(setDoc(HU(as("techA"), "hzNoTag", "uV1"), upd("techA", { equipmentId: "e2" })));
+    await assertSucceeds(setDoc(HU(as("techA"), "hzNoTag", "uV2"), upd("techA", { equipmentId: null, description: "x" })));
+  });
+  test("Q5 refused: another customer's appliance / no record; any appliance change once reopened or on an open tag", async () => {
+    await deny(setDoc(HU(as("techA"), "hzNoTag", "uV3"), upd("techA", { equipmentId: "e9" })));
+    await deny(setDoc(HU(as("techA"), "hzNoTag", "uV4"), upd("techA", { equipmentId: "eGhost" })));
+    await deny(setDoc(HU(as("ownerA"), "hz1", "uV5"), upd("ownerA", { equipmentId: "e2" })));
+    await assertSucceeds(setDoc(HU(as("techA"), "hzNoTag", "reopen"), REOPEN("techA")));
+    await deny(setDoc(HU(as("techA"), "hzNoTag", "uV6"), upd("techA", { equipmentId: "e2" })));
+  });
+  test("Q4 refused: a real tag outcome by a normal edit before the reopen; allowed: none_needed, or after the reopen", async () => {
+    await deny(setDoc(HU(as("techA"), "hzNoTag", "uV7"), upd("techA", { tagOutcome: "attached" })));
+    await deny(setDoc(HU(as("ownerA"), "hzNoTag", "uV8"), upd("ownerA", { tagOutcome: "attached", hazardLevel: "immediate" })));
+    await assertSucceeds(setDoc(HU(as("techA"), "hzNoTag", "uV9"), upd("techA", { tagOutcome: "none_needed", noTagNote: "x" })));
+    await assertSucceeds(setDoc(HU(as("techA"), "hzNoTag", "reopen"), REOPEN("techA")));
+    await assertSucceeds(setDoc(HU(as("techA"), "hzNoTag", "uV10"), upd("techA", { tagOutcome: "attached" })));
+  });
+  test("refused: the reopen and a removal in ONE batch (the removal needs a stored reopen)", async () => {
+    const db = as("techA"); const b = writeBatch(db);
+    b.set(HU(db, "hzNoTag", "reopen"), REOPEN("techA"));
+    b.set(HU(db, "hzNoTag", "uV11"), upd("techA", rmChange("techA")));
     await deny(b.commit());
   });
 });

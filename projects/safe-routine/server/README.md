@@ -156,6 +156,18 @@ Open points for these parts:
   In particular the import must check `roles`: the self-switch rule trusts the stored `roles`, so a bad stored
   `roles: ["owner"]` would let that person switch himself to owner.
 
+## Known gaps accepted (wave 2, Dec 2026)
+- S7 P2b: a red tag first saved as no_tag with no appliance and later reopened onto an appliance cannot be read through
+  that appliance's equipment pass (rules see only the first record's equipmentId); the office and the tag's own job can
+  still read it.
+- S7: the equipment pass does not compare an old tag's customer with the new job's customer; if an appliance moves to a
+  new customer, the new customer's technician sees its old red tags (fits owner decision S7 (a), "same appliance").
+- S5: the office may point its own in-scope job at any real appliance of any customer and then write an
+  equipment/readings line on another team's job for that appliance (traceable: viaJobId + writer). See 40-notes.rules.
+- S9: download-token links skip the Storage rules until the server token-strip step exists (ROADMAP launch gate 7).
+- Doc-read and cost limits are tight on job create (0 spare document reads in a project, small expression spare). A
+  lighter jobs create rule is needed before more checks are added there.
+
 ## App changes needed when the app moves to the server (from step S3, Dec 2026)
 The rules are ahead of the app. Until these are done, the real app's writes on these paths are refused.
 - Every status change (`04-job-detail/01-job-page-status-flow.js:257`, `:298` Undo, `:374`, `:419`;

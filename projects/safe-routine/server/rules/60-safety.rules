@@ -387,9 +387,10 @@
     //     not reopened (05-safety-notices-hazard-cards-removal.js:526 !noTag); who = the step scope or (a) pass.
     //   step / restore (only step keys, no status): who = the hazard scope on the tag's job, or (a) the technician back
     //     on a NEW job on the same appliance through his checked equipment pass (P2).
-    //   edit (any edit key, steps allowed too): rtCanEdit; no status, no appliance (lockCore, 06-redtag-page.js:159); once
-    //     the tag is open (stored "open", or reopened) hazardLevel only to "immediate" and tagOutcome never "none_needed"
-    //     (R38 / lockCore, :160-162, :766). These are the app's own lock values, not a code-rule check.
+    //   edit (any edit key, steps allowed too): rtCanEdit; no status; the lock in safety_lockOk (lockCore,
+    //     06-redtag-page.js:159-162, :766-768): once the tag is open (stored "open", or reopened) no appliance change,
+    //     hazardLevel only to "immediate", tagOutcome never "none_needed"; on a "no_tag" record not reopened the appliance
+    //     may change and tagOutcome stays "none_needed". These are the app's own lock values, not a code-rule check.
     // Any other status ("no_tag", "closed", "", null, "open" outside the reopen...) is refused.
     function safety_hzUpdKindOk(cid, hzId, upId, r, p, c) {
       return upId == 'reopen'
@@ -401,7 +402,7 @@
             : (c.keys().hasOnly(safety_hzStepKeys())
                 ? (safety_restoredOk(c) && safety_stepWhoAs(cid, r, p))
                 : (c.keys().hasOnly(safety_hzStepKeys().concat(safety_hzEditKeys()))
-                     && !c.keys().hasAny(['status', 'equipmentId'])
+                     && !('status' in c)
                      && safety_restoredOk(c)
                      && (!('leftSite' in c) || safety_leftOk(c.leftSite))
                      && safety_lockOk(cid, hzId, p, c)
@@ -417,12 +418,26 @@
         && (!('equipmentId' in c) || safety_editEqOk(cid, p, c.equipmentId))
         && safety_onJobAs(cid, r, p, true);
     }
-    // Q3: the lock reads updates/reopen only when an edit lowers / clears what the lock protects.
+    // The lock of a normal edit (not the reopen). updates/reopen is read only for a stored "no_tag" record and only when
+    // the edit touches hazardLevel, tagOutcome or equipmentId.
+    //   open (stored "open", or reopened): hazardLevel only to "immediate", tagOutcome never "none_needed", no appliance
+    //     change (lockCore, 06-redtag-page.js:159-162, :766-767).
+    //   "no_tag", not reopened (lockCore off): hazardLevel free; the appliance may change (safety_editEqOk, :164, :768);
+    //     tagOutcome only "none_needed" here: a real tag outcome is the reopen itself (Q4, :776-778).
     function safety_lockOk(cid, hzId, p, c) {
-      return ((!('hazardLevel' in c) || c.hazardLevel == 'immediate')
-              && (!('tagOutcome' in c) || c.tagOutcome != 'none_needed'))
-        ? true
-        : (p.get('status', null) == 'no_tag' && !exists(safety_reopenPath(cid, hzId)));
+      return p.get('status', null) != 'no_tag'
+        ? safety_openLockOk(c)
+        : (!c.keys().hasAny(['hazardLevel', 'tagOutcome', 'equipmentId'])
+            ? true
+            : (exists(safety_reopenPath(cid, hzId))
+                ? safety_openLockOk(c)
+                : ((!('tagOutcome' in c) || c.tagOutcome == 'none_needed')
+                     && (!('equipmentId' in c) || safety_editEqOk(cid, p, c.equipmentId)))));
+    }
+    function safety_openLockOk(c) {
+      return !('equipmentId' in c)
+        && (!('hazardLevel' in c) || c.hazardLevel == 'immediate')
+        && (!('tagOutcome' in c) || c.tagOutcome != 'none_needed');
     }
     function safety_stepWhoAs(cid, r, p) {
       return safety_onJobAs(cid, r, p, false) ? true : safety_passStepAs(cid, r, p);
@@ -484,8 +499,8 @@
     function safety_managerMayReadTssa(cid) {
       return false;
     }
-    // P7 / Q2: the appliance changes only in the reopen (the record is "no_tag" there): to none, the same one, or a real
-    // equipment record of the record's customer (06-redtag-page.js:164).
+    // P7 / Q2 / Q5: the appliance changes only while the record is "no_tag" and not yet reopened, or in the reopen itself:
+    // to none, the same one, or a real equipment record of the record's customer (06-redtag-page.js:164).
     function safety_editEqOk(cid, p, eq) {
       return (eq == null || eq == p.get('equipmentId', null)) ? true : safety_eqOfCust(cid, eq, p.get('customerId', null));
     }
