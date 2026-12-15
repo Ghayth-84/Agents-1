@@ -171,8 +171,12 @@ Open points for these parts:
 - S4: a person keeps reading a project card (project name, coworkers' internal ids, lastJobId) until an editor
   removes him; the rules cannot force the removal. Closing a project is refused until a server step can prove it has no
   open jobs. The job reassign and move routes have only ~2 pad units of expressions spare.
+- Jobs (S4 cost cut): a job update re-checks customerId / siteShort / tz only when one of them changes, and scheduledAt
+  only when it changes. Values written through the rules are always valid, so this only matters for data written
+  around the rules: the import (A4) must check these fields itself. The full job edit by a Team Leader / dispatcher has
+  ~2 pad units of expressions and ~2 document reads spare.
 - S9: download-token links skip the Storage rules until the server token-strip step exists (ROADMAP launch gate 7).
-- Doc-read and cost limits are tight on job create (0 spare document reads in a project, small expression spare). A
+- Doc-read and cost limits are tight on job create (about 4 spare document reads in a project, small expression spare). A
   lighter jobs create rule is needed before more checks are added there.
 
 ## App changes needed when the app moves to the server (from step S3, Dec 2026)

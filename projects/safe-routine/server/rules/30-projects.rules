@@ -353,13 +353,16 @@
     // COST and DOCUMENT READS (measured in S4): the heaviest job create (Team Leader, technician + named supervisor + tasks)
     // is at the edge of two Firestore limits on the JOB write: 1000 expressions, and 10 document reads (get / exists /
     // getAfter) per write. With two reads here (project + card) it failed at random ("Service call error").
-    // Spare on the JOB write after the S4 fix round (pad unit = a function of ten "1 == 1" joined by &&; spare reads =
+    // Spare on the JOB write after the S4 cost-cut round (pad unit = a function of ten "1 == 1" joined by &&; spare reads =
     // extra exists() of missing docs; one run each, the read count varies a little from run to run):
-    //   create in a project (COST GUARD job create): 4 units pass, 5 fail; 4 reads pass, 5 fail.
-    //   reassign of a project job (+ supervisor + cancel request + card): 2 units pass, 3 fail; 5 reads pass, 6 fail
-    //     (the same write on a job in no project: 3 units pass, 4 fail).
-    //   move between projects (app patch + customer switch + card): 2 units pass, 3 fail; 4 reads pass, 5 fail.
-    //   Forward of a project job to another team + card: 4 units pass, 6 fail; 3 reads pass, 4 fail.
+    //   create in a project (COST GUARD job create): 4 units pass, 5 fail; 4 reads pass (5 at random), 6 fail.
+    //   reassign of a project job by the owner (+ supervisor + cancel request + card): 2 units pass, 3 fail; 4 reads pass.
+    //   move between projects (app patch + customer switch + card): 2 units pass, 3 fail; 4 reads pass.
+    //   Forward of a project job to another team + card: 4 units pass, 5 fail; 3 reads pass.
+    //   full job-form edit of a project job by a dispatcher / Team Leader (other team + supervisor + time + all form
+    //     fields + card): 2 units pass, 3 fail (before the cost-cut round: 0 units); 2 reads pass.
+    //   A reassign AND a move in one write (review probe P-D6) is over the limit: refused (fail closed; the app never
+    //   sends it, the move is its own write, 12c-project-actions.js:360-361).
     // So:
     //   - A NEW job in a project reads ONLY the card (1 read): the card is written in the same batch and names THIS job as
     //     lastJobId, so the card rule ran the SR8 "into" checks for this job (projects_cardJobOk -> projects_intoBaseOk),

@@ -205,8 +205,9 @@
     // Narrower than the app (open question): a technician in a team I manage whose job carries ANOTHER teamId, and an
     // unassigned job with no teamId (app: any dispatcher who manages a team), are refused.
     function jobs_teamScope(cid, j) {
-      return jobs_tech(j) != null
-        ? jobs_teamManagedHas(cid, j.get('teamId', null), jobs_tech(j))
+      let t = jobs_tech(j);
+      return t != null
+        ? jobs_teamManagedHas(cid, j.get('teamId', null), t)
         : (jobs_unassignedOffice(cid) || jobs_teamManagedHas(cid, j.get('teamId', null), null));
     }
     // can.editJob for office roles (04-lookups-permissions-pause.js:445): owner any job, dispatcher / Team Leader in team scope.
@@ -403,9 +404,12 @@
     function jobs_updShapeOk(d, ch) {
       // (technicianId, teamId, supervisorId, lastTechId: their own checks prove them: an existing member / team doc, or
       // the old technician.)
-      return (!ch.hasAny(['customerId', 'siteShort', 'tz', 'scheduledAt'])
-               || (optStrOrNull(d, 'customerId', 128) && optStrOrNull(d, 'siteShort', 300) && optStr(d, 'tz', 64)
-                     && (!('scheduledAt' in d) || d.scheduledAt == null || jobs_isoOk(d.scheduledAt))));
+      // COST (S4 cost-cut round): two groups, each checked only when one of ITS fields changes (a new time no longer
+      // re-checks the unchanged customerId / siteShort / tz; they were checked when they were written).
+      return !ch.hasAny(['customerId', 'siteShort', 'tz', 'scheduledAt'])
+        || ((!ch.hasAny(['customerId', 'siteShort', 'tz'])
+               || (optStrOrNull(d, 'customerId', 128) && optStrOrNull(d, 'siteShort', 300) && optStr(d, 'tz', 64)))
+             && (!ch.hasAny(['scheduledAt']) || !('scheduledAt' in d) || d.scheduledAt == null || jobs_isoOk(d.scheduledAt)));
       // (A new status is always one of STATUSES: every branch of jobs_stepOk names the statuses it allows.)
     }
     function jobs_shapeOk(d) {
@@ -477,7 +481,8 @@
     }
     function jobs_supMemberOk(p) {
       // (No exists() first: a missing member doc makes get() fail = refused; COST, S4 fix round.)
-      return get(p).data.active == true && !(get(p).data.role in ['solo', 'accountant']);
+      let m = get(p).data;
+      return m.active == true && !(m.role in ['solo', 'accountant']);
     }
     // SR6, the counter side: +1 only, server time, bound to a NEW job in the same batch with the matching number.
     function jobs_counterOk(cid) {
@@ -510,15 +515,17 @@
     function jobs_projectHookOk(cid, jobId, d) {
       return d.get('projectId', null) == null ? true : projects_jobCreateOk(cid, jobId, d);
     }
+    // Called only when projectId, pjMoveOp, customerId, technicianId or supervisorId changes (jobs_openChainRestOk). So a
+    // job that stays in its project and passes "!pjMoveOp, !customerId" changed its technician or named supervisor: the
+    // card check needs no second key test (COST, S4 cost-cut round).
     function jobs_projectChOk(cid, o, d, ch) {
       return ch.hasAny(['projectId'])
         ? (!ch.hasAny(['pjMoveOp']) || (d.get('pjMoveOp', null) is string && d.pjMoveOp.size() <= 100))
             && projects_jobMoveOk(cid, o, d)
-        : !ch.hasAny(['pjMoveOp'])
-            && (o.get('projectId', null) == null
-                  || (!ch.hasAny(['customerId'])
-                        && (!ch.hasAny(['technicianId', 'supervisorId'])
-                              || projects_cardHasOk(jobs_tech(d), jobs_sup(d), cid, o.projectId))));
+        : (o.get('projectId', null) == null
+            ? !ch.hasAny(['pjMoveOp'])
+            : !ch.hasAny(['pjMoveOp', 'customerId'])
+                && projects_cardHasOk(jobs_tech(d), jobs_sup(d), cid, o.projectId));
     }
 
     // ---- update ----
@@ -797,7 +804,8 @@
     }
     function jobs_techMemberOk(p) {
       // (No exists() first: a missing member doc makes get() fail = refused; COST, S4 fix round.)
-      return get(p).data.active == true && get(p).data.role == 'technician';
+      let m = get(p).data;
+      return m.active == true && m.role == 'technician';
     }
 
     // Fields the OFFICE writes (dispatcher / Team Leader in scope, owner): the job form (02-job-form-readings.js:267-270,
@@ -847,9 +855,11 @@
       // A new technician / team: owner -> jobs_teamFitOk; dispatcher / Team Leader -> his team scope after the write
       // (for an assigned job that already means "the technician is in the job's team"), and for an unassigned job also
       // jobs_teamFitOk (with company rule "office" his scope does not prove the team exists, review round 2 P8b).
+      // (os = jobs_officeScopeAs(cid, r, o): when os is true and r is not the owner, r is a dispatcher / Team Leader, so
+      // the scope after the write is jobs_teamScope directly; COST, S4 cost-cut round.)
       return (os && (!ch.hasAny(['technicianId', 'teamId'])
                        || ((r == 'owner' || jobs_tech(d) == null ? jobs_teamFitOk(cid, d) : true)
-                             && (r == 'owner' || jobs_officeScopeAs(cid, r, d))))
+                             && (r == 'owner' || jobs_teamScope(cid, d))))
               && ch.hasOnly((r == 'owner' || r == 'supervisor') ? jobs_allKeys() : jobs_officeKeys()))
         || ((jobs_isTechOnJobAs(r, o) || jobs_isNamedSupAs(r, o))
               // (A Forward has its own short key list, a subset of jobs_fieldKeys(): COST, review round 4.)

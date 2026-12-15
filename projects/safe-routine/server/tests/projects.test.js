@@ -473,12 +473,40 @@ describe("S4 fix round: W1 customer, W2 pjMoveOp, W3 new person on the card, W4 
   });
 });
 
+// S4 cost-cut round: the cheaper forms of shared job checks (jobs_updShapeOk in two groups, jobs_teamScope after the
+// write, jobs_projectChOk) still refuse what they refused before. Each test failed when its check was replaced by true.
+describe("S4 cost-cut round: the cheaper checks still refuse", () => {
+  test("refused: a bad customerId / siteShort / tz, also together with a new time; allowed: the valid values", async () => {
+    await deny(updateDoc(J(as("ownerA"), "jFree"), { siteShort: "x".repeat(301) }));
+    await deny(updateDoc(J(as("ownerA"), "jFree"), { tz: 5 }));
+    await deny(updateDoc(J(as("ownerA"), "jFree"), { customerId: 7, scheduledAt: iso(20 * H) }));
+    await assertSucceeds(updateDoc(J(as("ownerA"), "jFree"), { siteShort: "Oak St", scheduledAt: iso(20 * H) }));
+  });
+  test("refused: a time that is not an ISO time, also together with a customer change; allowed: an ISO time / none", async () => {
+    await deny(updateDoc(J(as("ownerA"), "jFree"), { scheduledAt: "tomorrow" }));
+    await deny(updateDoc(J(as("ownerA"), "jFree"), { scheduledAt: 5, siteShort: "Oak St" }));
+    await assertSucceeds(updateDoc(J(as("ownerA"), "jFree"), { scheduledAt: iso(20 * H) }));
+    await assertSucceeds(updateDoc(J(as("ownerA"), "jFree"), { scheduledAt: null }));
+  });
+  test("refused: a dispatcher moves a job to a team he does not manage, or to a technician not in the job's team", async () => {
+    await deny(updateDoc(J(as("dispA"), "jFree"), { technicianId: "techB", lastTechId: "techA", teamId: "t2" }));
+    await deny(updateDoc(J(as("dispA"), "jFree"), { technicianId: "techB", lastTechId: "techA" }));
+    await assertSucceeds(updateDoc(J(as("dispA"), "jFree"), { technicianId: "tech2A", lastTechId: "techA" }));
+  });
+  test("refused: pjMoveOp on a job in no project without a move", async () => {
+    await deny(updateDoc(J(as("ownerA"), "jFree"), { pjMoveOp: "op_x1" }));
+    await deny(updateDoc(J(as("ownerA"), "jFree"), { pjMoveOp: "op_x1", priority: "high" }));
+  });
+});
+
 // COST GUARD: the heaviest real app writes that run the project rules, one test each. Firestore stops a write after
 // 1000 expressions AND after 10 document reads (get / exists / getAfter; a batch: 20 in all). Over the read limit the
 // emulator says "Service call error" (it hit the job create at random when the hook read project + card).
 // Spare measured in the S4 fix round (pad unit = a function of ten "1 == 1" joined by &&; extra reads = exists() of
 // docs that do not exist), on the job write: see the S4 report; the numbers are also in 30-projects.rules
 // "COST and DOCUMENT READS".
+// Not covered on purpose: a reassign AND a move in ONE write (review probe P-D6) is refused by the 1000-expression
+// limit. The app never sends that (the move is its own write, 12c-project-actions.js:360-361), and the limit fails closed.
 describe("COST GUARD: heaviest project writes stay under the 1000-expression limit", () => {
   test("COST GUARD job create: a Team Leader adds a unit with technician + named supervisor + card (job form / add units)", async () => {
     // A big project: 297 people already on the card (the card allows 300).
@@ -498,6 +526,22 @@ describe("COST GUARD: heaviest project writes stay under the 1000-expression lim
     await assertSucceeds(jobAndCard("ownerA", "jA", { technicianId: "tech2A", lastTechId: "techA", supervisorId: "supTechA",
       cancelReq: { op: "qq", byId: "ownerA", status: "open" }, cancelReqHist: [] }, "pOpen",
       { name: "Maple Condos", techIds: ["techA", "tech2A", "supTechA"], lastJobId: "jA" }));
+  });
+  // The job form's full office edit of a project job (02-job-form-readings.js:267-270, :369-371): new technician of
+  // another team + team + named supervisor + supervision type + time + priority + duration + trade + type + equipment +
+  // licence + first activation, with the card in the same batch. Before the S4 cost-cut round it had 0 pad units spare.
+  const fullEdit = () => ({ technicianId: "techB", teamId: "t2", lastTechId: "techA", supervisorId: "supTechA",
+    supervisionType: "direct", scheduledAt: iso(30 * H), priority: "high", durationMin: 120, requiredTrade: "gas",
+    jobType: "install", equipmentId: "e1", requiredLicence: "G2", firstActivation: true, g3Task: null });
+  test("COST GUARD full edit: the dispatcher edits every job-form field of a project job (other team) + card", async () => {
+    await seed(`${A}/teams/t2`, { name: "South", managerIds: ["dispOther", "dispA"], memberIds: ["techB"], active: true });
+    await assertSucceeds(jobAndCard("dispA", "jA", fullEdit(), "pOpen",
+      { name: "Maple Condos", techIds: ["techA", "techB", "supTechA"], lastJobId: "jA" }));
+  });
+  test("COST GUARD full edit: the Team Leader edits every job-form field of a project job (other team) + card", async () => {
+    await seed(`${A}/teams/t2`, { name: "South", managerIds: ["dispOther", "supA"], memberIds: ["techB"], active: true });
+    await assertSucceeds(jobAndCard("supA", "jA", fullEdit(), "pOpen",
+      { name: "Maple Condos", techIds: ["techA", "techB", "supTechA"], lastJobId: "jA" }));
   });
   test("COST GUARD Forward: the technician forwards a paused project job to a technician of another team + card", async () => {
     await seed(`${A}/jobs/jP`, job({ refNumber: "JOB-1009", status: "working", projectId: "pOpen",
