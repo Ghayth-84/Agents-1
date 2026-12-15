@@ -1044,6 +1044,11 @@ ALL must be done before launch. One item alone is never enough.
 5. Independent final review by a different model (owner idea: Fable). Give it the code only, not Claude's opinions,
    so it is not anchored. Its findings go through the normal fix → re-review loop.
 6. Pilot with real technicians in one company for a short period before opening to everyone.
+7. Photo links (Claude, technical, Dec 2026): a Firebase download link ("token" URL) opens a file for anyone who has
+   it, without sign-in and without the rules. So before launch: (a) the app shows files only with getBlob/getBytes and
+   never makes download links; (b) a server step (Cloud Function on upload, together with the orphan-file cleanup)
+   removes the download token from every uploaded file. Until (b) exists, the photo read limits (job access, the
+   red-tag photo window) can be bypassed by anyone who once could read a file.
 Note: model choice matters less than the process (tests + independent reviews + owner approvals).
 
 ## App icon (owner, Dec 2026)
