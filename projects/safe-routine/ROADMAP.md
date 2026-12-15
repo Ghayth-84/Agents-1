@@ -1054,6 +1054,15 @@ Claude's notes (honest):
     put in the tag record. His TSSA number is kept in a private record that only the owner (and the general manager,
     when that role exists) can read; it appears in official output only if needed (lawyer question D14).
   - The accountant does NOT read safety records (red tags, hazard reports, safety updates).
+  Server rules, step S4 projects (Claude's technical decisions, Dec 2026; the owner can change any of them):
+  - Closing a project is refused by the rules until a server step checks that all its jobs are closed (the rules
+    alone cannot count the jobs safely).
+  - The project card (name, technician list, last job) holds internal ids only, no names or contact details.
+    A person removed from a project can still read the card until an editor removes him (accepted, written in the
+    server README known gaps).
+  - The paying customer of a project can change only while the project has no jobs (follows the app). Not built in
+    the rules yet: today every such change is refused.
+  - A job inside a project cannot change its customer unless it is moved out of the project.
 - Architecture part 1 — DONE (Dec 2026): A1 tests in repo + GitHub CI (50 tests, 4 shards); B1 index.html built
   from src/ by a dependency-free build.js (byte-identical, CI checks it); B2 big files split into topic parts.
   Claude's decision: the move to real ES modules / Vite and the single storage layer is moved into Architecture

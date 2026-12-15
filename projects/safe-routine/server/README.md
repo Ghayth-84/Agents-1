@@ -24,7 +24,10 @@ Needs Java 21 and Node. The first `npm test` downloads the Firestore and Storage
 | `05-helpers.rules` | shared functions: `signedIn`, `isMember`, `hasActiveRole`, `hasActiveRoleIn`, `isOwner`, `isCompanyOwnerUid`, `holdsRole`, `onlyChanged`, ... |
 | `10-company.rules` | SR1 company separation, `userCompanies`, company doc, `config/main` (SR22), members (public card) and `private/main` (personal details), roles and `roleLog` (SR15, SR16 owner never locked out, main-owner-only `owner` role) |
 | `11-*.rules` ... `89-*.rules` | bodies: `match` blocks for one area each (e.g. `20-jobs.rules`) |
-| `20-jobs.rules` | SR6, SR7, SR18, SR20, SR21, SR23, SR26 (and the SR8 project hook, closed until step S4): jobs, job contact data, the job counter (step S3) |
+| `20-jobs.rules` | SR6, SR7, SR18, SR20, SR21, SR23, SR26, and the SR8 project checks (step S4): jobs, job contact data, the job counter (step S3) |
+| `30-projects.rules` | SR2, SR3, SR8 (new / moved job only; close refused), SR9, SR10 who part (step S4): projects, project notes, `projectCards` |
+| `40-notes.rules` | SR4, SR5, SR19 lost reason, SR12 timeline part (step S5): notes, `noteHistory`, `events`, `officeEvents` |
+| `60-safety.rules` | SR12, SR25 (step S7): red tags, hazard reports, `updates`, `contact/main`, TSSA number in `private/main` |
 | `50-accesslog.rules` | SR11 access log (approved text), SR24 `byId` = the signed-in user (step S6) |
 | `70-pledge.rules` | SR14 pledge acceptance, `pledge_configWriteOk()` (called by `10-company.rules` on `config/main` writes), helper `pledge_accepted(cid)` (step S8) |
 | `90-deny-all.rules` | `match /{document=**}` refuses everything (the default; a path no part allows stays refused) |
@@ -194,3 +197,13 @@ The rules are ahead of the app. Until these are done, the real app's writes on t
   `tagfiles` for red-tag photos); no upload without a job; never set `customMetadata`. `fileProblem`
   (`03-offline-drafts.js:390-396`) uses the same image list as the server (jpeg, png, webp, gif, heic, heif, bmp) and
   refuses types with `;`, `,` or spaces. Server step still to build: remove download tokens (ROADMAP launch gate 7).
+- Notes and timeline (step S5): `serverTimestamp()` for times; every note change writes the old version to
+  `noteHistory` in the same batch; office-only lines go to `officeEvents`; "Mark as lost" writes the `unsentlost` line
+  (no reason) and the reason in `officeEvents` in one batch; Solo's history query filters on his own job; a note from
+  another job of the same appliance carries `viaJobId`; import moves old versions out of `versions[]` into `noteHistory`.
+- Safety (step S7): the job writes `safetyEqPass` for its appliance; no `removerAddress` anywhere; the worker's TSSA
+  number goes to `private/main`; a removal is its own full `updates` doc; a reopen is written once at `updates/reopen`;
+  the restore patch carries no history.
+- Projects (step S4): job create / move / reassign / Forward also write the project card (`projectCards`) in the same
+  batch, with the new technician and supervisor in `techIds`; unit / resident clears go to `contact/main`; a project
+  close stays refused until the server step exists; the paying customer is changed only while the project has no jobs.
