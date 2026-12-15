@@ -171,3 +171,10 @@ The rules are ahead of the app. Until these are done, the real app's writes on t
   Timestamp; no own mark on a closed job (own delete only); "Mark as lost" deletes the doc and writes `unsentLostLast`.
 - Access log: `serverTimestamp()` for `at`, only the signed-in person's own queued lines, never `byId: null` (SR24).
 - Team screen (A5): role / active changes saved as their own write (see the notes above).
+- Files (step S9, `storage.rules`): records keep the storage PATH, not a URL (today `up.url`,
+  `04-job-detail/03-addbar-notes-media-leak-materials.js:153`, `:370`); show files with `getBlob` / `getBytes`, never
+  `getDownloadURL`; use `getMetadata` instead of a HEAD fetch; remove the `data:` fallback. The upload adapter
+  (`01-core-data/03-offline-drafts.js:434-438`) takes the job the uploader works on NOW and the kind (`files` or
+  `tagfiles` for red-tag photos); no upload without a job; never set `customMetadata`. `fileProblem`
+  (`03-offline-drafts.js:390-396`) uses the same image list as the server (jpeg, png, webp, gif, heic, heif, bmp) and
+  refuses types with `;`, `,` or spaces. Server step still to build: remove download tokens (ROADMAP launch gate 7).

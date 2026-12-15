@@ -186,6 +186,26 @@ describe("SR13 upload: who may upload a job file", () => {
     await deny(put("techA", FILE("jA", "tech2A")));
     await deny(put("ownerA", FILE("jNone", "ownerA")));
   });
+  test("custom metadata on upload: none allowed; any custom key refused", async () => {
+    await assertSucceeds(put("techA", FILE("jA", "techA", "f_meta_ok1"), 64, { contentType: "image/jpeg" }));
+    await assertSucceeds(put("techA", TAG("jA", "techA", "f_meta_ok2"), 64, { contentType: "image/jpeg", customMetadata: {} }));
+    await deny(put("techA", FILE("jA", "techA", "f_meta_oth"), 64, { contentType: "image/jpeg", customMetadata: { note: "x" } }));
+    await deny(put("techA", TAG("jA", "techA", "f_meta_ot2"), 64, { contentType: "image/jpeg", customMetadata: { firebaseStorageDownloadTokens: "abc", note: "x" } }));
+    await deny(put("ownerA", FILE("jA", "ownerA", "f_meta_own"), 64, { contentType: "application/pdf", customMetadata: { a: "" } }));
+  });
+  // KNOWN LIMIT (cannot be fixed in rules): Storage takes the key firebaseStorageDownloadTokens OUT of the custom
+  // metadata before the rules run (request.resource.metadata is then {}), so st_noCustomMeta cannot see it. The upload
+  // is allowed and the chosen token opens the file with no sign-in. Only the planned server token-strip step closes
+  // this (see storage.rules header). This test records today's behaviour: if it starts failing, Storage changed and
+  // this note and the header must be updated.
+  test("KNOWN LIMIT: an uploader-chosen download token (firebaseStorageDownloadTokens alone) is not visible to the rules", async () => {
+    await assertSucceeds(put("techA", FILE("jA", "techA", "f_meta_tok"), 64,
+      { contentType: "image/jpeg", customMetadata: { firebaseStorageDownloadTokens: "abc" } }));
+    const [h, p] = ST;
+    const url = `http://${h}:${p}/v0/b/${PROJECT}/o/${encodeURIComponent(FILE("jA", "techA", "f_meta_tok"))}?alt=media`;
+    assert.strictEqual((await fetch(url + "&token=abc")).status, 200);
+    assert.strictEqual((await fetch(url)).status, 403);
+  });
   test("file id length: 64 characters allowed, 65 refused", async () => {
     await assertSucceeds(put("techA", FILE("jA", "techA", "a".repeat(64))));
     await deny(put("techA", FILE("jA", "techA", "b".repeat(65))));
@@ -291,9 +311,14 @@ describe("SR13 no overwrite, no metadata change, no delete, no list", () => {
     await deny(updateMetadata(R("techA", FILE("jA", "techA")), { contentType: "image/png" }));
     await deny(deleteObject(R("techA", FILE("jA", "techA"))));
   });
-  test("refused: the owner overwrites a technician's file; a customMetadata change; the owner deletes it", async () => {
+  test("refused: the owner uploads into a technician's folder (wrong uid); the owner overwrites his own file (no overwrite)", async () => {
     await seedFile(FILE("jA", "techA"));
     await deny(put("ownerA", FILE("jA", "techA")));
+    await seedFile(FILE("jA", "ownerA"));
+    await deny(put("ownerA", FILE("jA", "ownerA")));
+  });
+  test("refused: a customMetadata change; the owner deletes a technician's file", async () => {
+    await seedFile(FILE("jA", "techA"));
     await deny(updateMetadata(R("ownerA", FILE("jA", "techA")), { customMetadata: { note: "x" } }));
     await deny(updateMetadata(R("techA", FILE("jA", "techA")), { customMetadata: { note: "x" } }));
     await deny(deleteObject(R("ownerA", FILE("jA", "techA"))));
