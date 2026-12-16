@@ -1,0 +1,187 @@
+    // ---------------------------------------------------------------------------------------------
+    // Pause / 3-day / Forward notices (step S8b): companies/{cid}/notifications/{nid}, ONLY the notices whose kind is
+    // "pause", "pause3d" or "forward". SR19 second part: their team scope is enforced by the server, not only on screen
+    // (ROADMAP line 329; the scope: ROADMAP "Claude's choices after fix round PZ3" and "after review PZ3", lines 319-334).
+    // Owner decision (ROADMAP "App to server, steps A2-A5"; A2-A5-PLAN.md answer 11): ONE NOTICE PER RECIPIENT. Each
+    // notice names the one person who reads it (toUser); the team scope is checked when it is WRITTEN. The app's
+    // shared office notice (toRole "office" + teamIds + notTo, 08-pause-resume.js:283-287) is not accepted: the app
+    // must write one notice per person (README "App changes needed").
+    // Every other notice kind stays refused here (90-deny-all.rules): general notification rules are a later step.
+    //
+    // One notice: id <base>__<recipient uid> (the app's own "<event>__<userId>" pattern, DATA-MODEL section 3),
+    //   {message, at, readBy: [], fromId, byId, toUser, jobId, kind, level: "none", teamId?}
+    //   <base> = pause_<jobId>_<tsId(paused.at)>    (pzNoticeId, 08-pause-resume.js:273)
+    //            pause3d_<jobId>_<tsId(paused.at)>  (:546)
+    //            fwd_<jobId>_<tsId(forwarded.at)>   (:481)
+    //   tsId = the time in milliseconds written in base 36 (05-safety-notices-hazard-cards-removal.js:124), so there is
+    //   one notice per pause / Forward and person.
+    //   byId = the writer (NEW; lets the writer's "is it there?" retry read his own notice).
+    //   teamId = the team that puts a dispatcher / Team Leader in scope (NEW; rules cannot loop over a person's teams).
+    //
+    // Who writes (j = the job now; the notice is written after the pause / Forward write):
+    //   pause:   the person who paused (j.paused.byId), fromId = him (:291);
+    //   forward: the person who forwarded (j.forwarded.byId), fromId = him (:484);
+    //   pause3d: an owner / dispatcher / Team Leader who sees the job (pausedJobs = visibleJobs: office scope or named
+    //            supervisor), once the pause is older than 3 days (pauseLate, PZ_LATE_DAYS = 3, :13, :17; 5 minutes
+    //            allowed for the phone clock); fromId = null (:549).
+    // Who may receive (myNotifs, src/js/01-core-data/05-redtag-hazard-records-notifications.js:256-296; the person who
+    // caused it is left out, except for the 3-day notice, which nobody caused):
+    //   - the job's named supervisor, whatever his role (his own copy, pzSupOf, 08-pause-resume.js:280);
+    //   - an owner (holds the role "owner");
+    //   - a dispatcher / Team Leader (holds the role) who manages the live team teamId, and that team holds:
+    //       pause / 3-day on an assigned job: the job's technician ("every team of the technician", PZ4);
+    //       forward: the old or the new technician (ROADMAP line 331: both teams' office);
+    //       unassigned job: teamId is the job's own team (pzJobTeams, :278); with the company rule "Who sees unassigned
+    //       jobs" = "office", any dispatcher / Team Leader (no teamId needed).
+    //   "Holds" = main or extra role (Claude, technical: a notice is for the person; the app checks the role on screen).
+    //   Narrower than the app: a technician in NO live team - the app shows the notice to "the whole office" filtered
+    //   by job scope, which for a dispatcher means a team he manages; so here: owner + named supervisor only.
+    // Read: the recipient (toUser == me) and the writer (byId == me). A missing id: any active member (the app's
+    //   "is it there?" step, noteCreateTx, 03-offline-drafts.js:537-546; shows only that no such notice exists).
+    // List: where("toUser", "==", me) + where("kind", "in", [...]).
+    // Mark as read: the recipient adds his own id to readBy and changes nothing else (noticeReadSend,
+    //   02-navigation.js:614-619). Delete: nobody.
+    // COST: get() of a missing doc returns null (no exists() first). Document guards are "A ? B : false".
+    // ---------------------------------------------------------------------------------------------
+
+    match /companies/{cid}/notifications/{nid} {
+      allow get: if notices_getOk(cid);
+      allow list: if notices_listOk(cid);
+      allow create: if notices_createOk(cid, nid);
+      allow update: if notices_updateOk(cid);
+    }
+
+    function notices_kinds() {
+      return ['pause', 'pause3d', 'forward'];
+    }
+    function notices_teamPath(cid, teamId) {
+      return /databases/$(database)/documents/companies/$(cid)/teams/$(teamId);
+    }
+
+    // ---- read ----
+    function notices_getOk(cid) {
+      return jobs_role(cid) != ''
+        && (resource == null
+              || (resource.data.get('kind', '') in notices_kinds()
+                    && (resource.data.get('toUser', null) == request.auth.uid
+                          || resource.data.get('byId', null) == request.auth.uid)));
+    }
+    // The query must prove it: where("toUser", "==", me) and where("kind", "in", [...]).
+    function notices_listOk(cid) {
+      return jobs_role(cid) != ''
+        && resource.data.kind in notices_kinds()
+        && resource.data.toUser == request.auth.uid;
+    }
+    // Mark as read: only the recipient, only his own id added to readBy.
+    function notices_updateOk(cid) {
+      let o = resource.data;
+      let a = o.get('readBy', []);
+      let b = request.resource.data.get('readBy', null);
+      return jobs_role(cid) != ''
+        && o.get('kind', '') in notices_kinds()
+        && o.get('toUser', null) == request.auth.uid
+        && request.resource.data.diff(o).affectedKeys().hasOnly(['readBy'])
+        && a is list && b is list
+        && b.hasAny([request.auth.uid]) && b.size() <= a.size() + 1
+        && b.removeAll([request.auth.uid]) == a.removeAll([request.auth.uid]);
+    }
+
+    // ---- create ----
+    // COST: values are handed on as function arguments (worked out once), not as "let" names.
+    function notices_createOk(cid, nid) {
+      return notices_createAs(cid, nid, jobs_role(cid), request.resource.data);
+    }
+    function notices_createAs(cid, nid, r, n) {
+      return (r != '' && n.get('kind', '') in notices_kinds() && notices_shapeOk(n))
+        ? notices_writeJobOk(cid, r, nid, n, get(jobs_path(cid, n.jobId)).data)
+        : false;
+    }
+    // Field names and types (notifyOnce adds message, at, readBy, fromId and level "none", 03-offline-drafts.js:605-608,
+    // :521). The text holds job ref, names and reason only (no customer data): not checkable here.
+    // COST: hasAll first, then plain field reads (cheaper than one get() per field).
+    function notices_shapeOk(n) {
+      return n.keys().hasOnly(['message', 'at', 'readBy', 'fromId', 'byId', 'toUser', 'jobId', 'kind', 'level', 'teamId'])
+        && n.keys().hasAll(['message', 'at', 'readBy', 'fromId', 'byId', 'toUser', 'jobId', 'level'])
+        && n.message is string && n.message.size() > 0 && n.message.size() <= 600
+        && jobs_isoOk(n.at)
+        && n.readBy == []
+        && n.level == 'none'
+        && n.byId == request.auth.uid
+        && n.jobId is string
+        && n.toUser is string && n.toUser != ''
+        && (n.kind == 'pause3d' ? n.fromId == null : (n.fromId == request.auth.uid && n.toUser != request.auth.uid));
+    }
+    // j = the job now. The id must be <base>__<recipient>; the writer and the recipient must fit.
+    // e = the event (paused / forwarded), s = its time text, t = that time (each worked out ONCE, COST).
+    function notices_writeJobOk(cid, r, nid, n, j) {
+      return notices_eventOk(cid, r, nid, n, j, j.get(n.kind == 'forward' ? 'forwarded' : 'paused', null));
+    }
+    function notices_eventOk(cid, r, nid, n, j, e) {
+      return e is map ? notices_atOk(cid, r, nid, n, j, e.get('at', null)) : false;
+    }
+    function notices_atOk(cid, r, nid, n, j, s) {
+      return (s is string && s.size() == 24 && jobs_isoOk(s)) ? notices_timeOk(cid, r, nid, n, j, s, jobs_isoTime(s)) : false;
+    }
+    function notices_timeOk(cid, r, nid, n, j, s, t) {
+      return notices_whoOk(cid, r, n.kind, j, t)
+        && nid == (n.kind == 'forward' ? 'fwd_' : (n.kind == 'pause' ? 'pause_' : 'pause3d_')) + n.jobId + '_'
+                    + notices_b36(t.toMillis() + int(s[20:23]), '0123456789abcdefghijklmnopqrstuvwxyz') + '__' + n.toUser
+        && notices_toOk(cid, n, j);
+    }
+    // t = the event time (paused.at for pause / 3-day, forwarded.at for forward).
+    function notices_whoOk(cid, r, k, j, t) {
+      return k == 'forward'
+        ? j.forwarded.get('byId', null) == request.auth.uid
+        : (jobs_isPaused(j)
+             && (k == 'pause'
+                   ? j.paused.get('byId', null) == request.auth.uid
+                   : (r in ['owner', 'dispatcher', 'supervisor']
+                        && request.time + duration.value(5, 'm') > t + duration.value(3, 'd')
+                        && (jobs_isNamedSupAs(r, j) || jobs_officeScopeAs(cid, r, j)))));
+    }
+    // The recipient: the named supervisor, an owner, or a dispatcher / Team Leader in team scope (see the head).
+    function notices_toOk(cid, n, j) {
+      return n.toUser == j.get('supervisorId', null)
+        ? notices_activeDoc(get(memberPath(cid, n.toUser)))
+        : notices_officeTo(cid, n, j, get(memberPath(cid, n.toUser)));
+    }
+    function notices_activeDoc(m) {
+      return m != null && m.data.get('active', false) == true;
+    }
+    function notices_officeTo(cid, n, j, m) {
+      return notices_activeDoc(m)
+        && (holdsRole(m.data, 'owner')
+              || ((holdsRole(m.data, 'dispatcher') || holdsRole(m.data, 'supervisor'))
+                    && notices_teamTo(cid, n, j)));
+    }
+    function notices_teamTo(cid, n, j) {
+      let tech = j.get('technicianId', null);
+      let t = n.get('teamId', null);
+      return (tech == null && notices_unassignedOffice(get(jobs_configPath(cid))))
+        ? true
+        : ((t is string && t != '')
+             ? notices_teamFits(get(notices_teamPath(cid, t)), n.toUser,
+                 n.kind == 'forward' ? [j.forwarded.get('fromId', null), j.forwarded.get('toId', null)]
+                   : (tech != null ? [tech] : null),
+                 t == j.get('teamId', null))
+             : false);
+    }
+    // d = team doc: live, the recipient manages it, and it holds one of the people in u - or, for an unassigned job
+    // (u == null), it is the job's own team (own).
+    function notices_teamFits(d, to, u, own) {
+      return d != null
+        && d.data.get('active', true) != false
+        && d.data.get('managerIds', []).hasAny([to])
+        && (u == null ? own : d.data.get('memberIds', []).hasAny(u));
+    }
+    function notices_unassignedOffice(c) {
+      return c != null && c.data.get('companyRules', {}).get('unassigned', 'team') == 'office';
+    }
+
+    // tsId (05-safety-notices-hazard-cards-removal.js:124): milliseconds since 1970 in base 36. The event time must be
+    // the app's now() text (toISOString: 24 characters, 3 millisecond digits); jobs_isoTime drops the milliseconds, so
+    // they are added from s[20:23]. 8 digits: right for every date 1972-2059.
+    function notices_b36(m, a) {
+      return a[int(m / 78364164096) % 36] + a[int(m / 2176782336) % 36] + a[int(m / 60466176) % 36]
+        + a[int(m / 1679616) % 36] + a[int(m / 46656) % 36] + a[int(m / 1296) % 36] + a[int(m / 36) % 36] + a[m % 36];
+    }

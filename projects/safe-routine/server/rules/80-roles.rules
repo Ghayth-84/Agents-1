@@ -1,0 +1,23 @@
+    // ---------------------------------------------------------------------------------------------
+    // Roles: owner-only items (step S8b, SR16 part). ROADMAP lines 519-521: "Owner-only, never given away: removing/
+    // adding the manager, company ownership/billing of the app subscription, deleting the company, reading the full
+    // audit log. The owner can ALWAYS take control back."
+    // Where each item stands in the rules (tests/roles-records.test.js):
+    //   - company ownership (companies/{cid}.ownerUid) and deleting the company: refused for every app user
+    //     (10-company.rules; README open question 3 - no flow is designed);
+    //   - adding / removing the manager: the role "manager" does not exist in the app (ROLE_LABELS,
+    //     src/js/01-core-data/01-icons-constants-util.js:175), so allRoles() (05-helpers.rules) refuses it for everyone;
+    //   - billing of the app subscription: no path exists;
+    //   - reading the full audit log: below.
+    // NOT built: the manager role and the owner's on/off switches for manager powers (ROADMAP line 517). The app has
+    // neither yet (no "manager" role, no switch list, no storage); see the S8b report / README open questions.
+    // ---------------------------------------------------------------------------------------------
+
+    match /companies/{cid}/auditlog/{logId} {
+      // "Reading the full audit log" is owner-only (ROADMAP line 519). The app shows the Audit log screen to the owner
+      // only (navFor, src/js/02-navigation.js:4: "audit" is in the owner's list only) and exports it from Settings
+      // (owner only, src/js/05-equipment.js:768, :815). Active role owner (SR15: an owner working in another role has no
+      // owner power). Writes (auditAdd, src/js/11-calendar-teams/01-scheduling-rules-save.js:290-293, and the
+      // fixed-id project-units entry, src/js/12b-project-units.js:400-410) are not built yet (SR12 area): refused.
+      allow get, list: if isOwner(cid);
+    }
