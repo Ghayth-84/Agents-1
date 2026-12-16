@@ -205,8 +205,7 @@ Paths at 1 unit spare today: the 3-day notice and the job Forward. Do not add ch
 - S4 (narrower than the app): a dispatcher who manages every team gets no extra project power; a project seen only
   through one of its jobs (Q11 a) cannot be read; "No team" projects under company rule "team" are not seen by other
   dispatchers. Changing a project's paying customer is refused in every case for now.
-- SR12 statements: no rule yet for `jobs/{jobId}/statements/{id}` (refused). Today's statements are `readings` fields of
-  the job, which the field side can still overwrite.
+- SR12 statements: built in S13 (`jobs/{jobId}/statements`, add-only); the old job fields stay writable until the app moves (see S13 below).
 - Storage rules read up to 4 Firestore docs per dispatcher file request (each with `exists()` then `get()`). Check the
   official Cloud Storage limit on Firestore calls before launch; cut `exists()` if needed.
 - Storage tests: Storage returns only `storage/unauthorized`, so a Storage refusal test cannot tell a rule refusal from

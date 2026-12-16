@@ -1097,6 +1097,12 @@ Claude's notes (honest):
     match. The office links another appliance to the job if needed.
   - Clearing a red tag may also clear the "left safe" mark on other jobs of the same appliance; each such clear carries
     the tag's id and the server checks the tag was really cleared.
+  - (after the S11/S13 review) A technician may change an appliance's input rating, or its QR / consent, only on an
+    open job of his for that appliance, inside the visit time; the log keeps who and the real old value.
+  - A statement ("left safe", "did not work on it", "left it off") is cleared only in the app's cases: trade changed to
+    gas with a writer below G2, the writer unticking it on an open job, or the red-tag clear above. The office cannot
+    clear it at will.
+  - The accountant sees only that QR consent exists (result and date), never the homeowner's signed name or signature.
   - Claude's technical choices: customers and equipment are not limited by team for dispatcher / Team Leader, and Solo
     reads all of the company's (as the app does); the "someone with field work recorded" cancel statement stays
     refused; old statement fields on the job doc are refused once the app writes statements.
