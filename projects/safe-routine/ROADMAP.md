@@ -524,6 +524,11 @@ show in the office so the management will know."
   - Owner instructions to the manager: use the planned Team messages / tasks (an instruction = a task with a due
     date and "done" status), not a separate system.
   - Every action shows who did it (owner or manager), so there is no confusion.
+- Owner answers (Dec 16 2026, server step S8b): (a) build the Manager role and its switch list in the app first, then
+  the server rules; until then the server refuses a "manager" role. (b) With a second owner: ownership, billing,
+  deleting the company and adding/removing the manager are for the MAIN owner only; any active owner may read the audit
+  log. (c) "Reading the full audit log" = the Audit log screen; the access log is a manager power the owner can switch
+  off.
 
 ## Punch in / punch out + timesheets (owner, Dec 2026) — build right AFTER the real server (Firebase) and BEFORE the pilot (owner approved)
 - Today: only per-job times (en route, arrived, done). No work-day start/end, breaks or payroll hours.

@@ -205,6 +205,12 @@ Open points for these parts:
 - Functions (Dec 2026 review): the three daily jobs are not yet resumable on a very large bucket (540 s limit); fix
   round 3 adds a time budget + stored cursor. Must be done before any real deploy. The collection-group read in the
   orphan cleanup must be checked on real Firestore (index).
+- S8b: audit log writes are refused for everyone (SR12 step later). Notice text is not checked for customer data (rules
+  cannot). Any active member can get a notice id that does not exist yet (shows only that it does not exist).
+  Narrower than the app: a technician in no live team gets pause / 3-day / Forward notices sent only to the owner and
+  the named supervisor. A recipient counts if he holds the role as main or extra role. The 3-day check uses server
+  time with 5 minutes for the phone clock. The 3-day notice path has only ~2 pad units and ~2 document reads spare.
+  SR15 "a record keeps the role it was made under" is not built here.
 - Doc-read and cost limits are tight on job create (about 4 spare document reads in a project, small expression spare). A
   lighter jobs create rule is needed before more checks are added there.
 
@@ -244,6 +250,16 @@ The rules are ahead of the app. Until these are done, the real app's writes on t
   batch, with the new technician and supervisor in `techIds`; unit / resident clears go to `contact/main`; a project
   close stays refused until the server step exists; the app must not offer a change of a project's paying customer
   for now (the rules refuse it; later: only while the project has no jobs).
+- Notices (step S8b): write one notice per recipient, id `<base>__<uid>` (`<base>` = `pause_` / `pause3d_` / `fwd_` +
+  jobId + base-36 ms of `paused.at` / `forwarded.at`), fields {message, at, readBy: [], fromId, byId (the writer),
+  toUser, jobId, kind, level: "none", teamId (dispatcher / Team Leader)}; no toRole, teamIds or notTo; the shared office
+  notice and the `_sup` copy in `pzSendPair` (`08-pause-resume.js:283-287`) are refused. List with
+  `where("toUser","==",me)` + `where("kind","in",["pause","pause3d","forward"])` (composite index with order by `at`).
+  `paused.at` / `forwarded.at` must be the 24-character `toISOString()` text. A refused "is it there?" read on a 3-day
+  notice retry means another office phone already sent it: treat as sent. Other notice kinds stay refused until the
+  notifications step (S12).
+- Audit log (step S8b): `loadAll` (`02-data-layer.js:117`) and the full sync (`10-modern-layer.js:316`) read the audit
+  log only for an owner in the owner role.
 
 ## Server build (step A2)
 `node build.js --server` (from projects/safe-routine) builds dist/saferoutine-server.html: the normal app plus the
