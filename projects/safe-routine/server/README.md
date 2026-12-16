@@ -14,6 +14,9 @@ Needs Java 21 and Node. The first `npm test` downloads the Firestore and Storage
   `firestore.get()`, which uses the EMULATOR's own project id, so `storage.test.js` must use that same id and refuses to run
   under any other. The Firestore test files keep their own project ids. If the Java emulators run out of memory, append
   `-Xmx2g` to `JAVA_TOOL_OPTIONS`.
+- `npm run functions:install` - install the Cloud Functions packages (`functions/`, Node 22).
+- `npm run test:functions` - start the functions, Firestore and Storage emulators (`--project demo-saferoutine-fns`,
+  ports pinned in `firebase.json`) and run `functions/test/**/*.test.js` one file at a time.
 
 ## Rule parts (`rules/`)
 `firestore.rules` is a built file: never edit it by hand. It is the parts joined in name order:
@@ -169,8 +172,8 @@ Open points for these parts:
 - S5: the office may point its own in-scope job at any real appliance of any customer and then write an
   equipment/readings line on another team's job for that appliance (traceable: viaJobId + writer). See 40-notes.rules.
 - S4: a person keeps reading a project card (project name, coworkers' internal ids, lastJobId) until an editor
-  removes him; the rules cannot force the removal. Closing a project is refused until a server step can prove it has no
-  open jobs. The job reassign and move routes have only ~2 pad units of expressions spare.
+  removes him; the rules cannot force the removal. Clients cannot close a project directly; the `closeProject` callable
+  (functions) closes it only when every job is completed. The job reassign and move routes have only ~2 pad units of expressions spare.
 - Jobs (S4 cost cut): a job update re-checks customerId / siteShort / tz only when one of them changes, and scheduledAt
   only when it changes. Values written through the rules are always valid, so this only matters for data written
   around the rules: the import (A4) must check these fields itself. The full job edit by a Team Leader / dispatcher has
@@ -182,8 +185,9 @@ Open points for these parts:
 - S7 / S9 tag photos: files are stored under the uploader's CURRENT job, not under the tag record. A removal photo
   taken by a returning technician on a job of another team is not readable by the office of the tag's own job (it can
   read the removal record). A technician who reads an old tag through his equipment pass does not see its original
-  photos (fits SR25: tag photos follow the address window). Planned fix: a server step copies tag photos to the
-  record's own folder.
+  photos (fits SR25: tag photos follow the address window). Changed: the `copyTagFiles` functions copy each tag photo
+  (only the record writer's own report photos) to `companies/{cid}/{hazards|hzreports}/{recId}/tagfiles/...`, readable
+  like the record address; a daily catch-up redoes missed copies.
 - S4 (narrower than the app): a dispatcher who manages every team gets no extra project power; a project seen only
   through one of its jobs (Q11 a) cannot be read; "No team" projects under company rule "team" are not seen by other
   dispatchers. Changing a project's paying customer is refused in every case for now.
@@ -195,7 +199,12 @@ Open points for these parts:
   a cost-limit stop. Each Storage refusal needs a matching allowed case that differs in one field.
 - The last technician may upload (never read) red-tag photos under the job he was moved off, with no time limit and also
   on a closed job (same as the Firestore side, owner decision S7 (b)).
-- S9: download-token links skip the Storage rules until the server token-strip step exists (ROADMAP launch gate 7).
+- S9: download-token links are removed by `stripTokensOnUpload` / `stripTokensOnMetadata` and the daily
+  `sweepDownloadTokens`. The emulator cannot prove the token is really gone: check it on a real Firebase test project
+  (ROADMAP launch gate 7). The app must not call `getDownloadURL` / rely on tokens; use `getBlob` / `getBytes`.
+- Functions (Dec 2026 review): the three daily jobs are not yet resumable on a very large bucket (540 s limit); fix
+  round 3 adds a time budget + stored cursor. Must be done before any real deploy. The collection-group read in the
+  orphan cleanup must be checked on real Firestore (index).
 - Doc-read and cost limits are tight on job create (about 4 spare document reads in a project, small expression spare). A
   lighter jobs create rule is needed before more checks are added there.
 

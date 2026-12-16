@@ -1106,6 +1106,9 @@ ALL must be done before launch. One item alone is never enough.
    never makes download links; (b) a server step (Cloud Function on upload, together with the orphan-file cleanup)
    removes the download token from every uploaded file. Until (b) exists, the photo read limits (job access, the
    red-tag photo window) can be bypassed by anyone who once could read a file.
+   Status (Dec 2026): (b) is built and emulator-tested (`stripTokensOnUpload`, `stripTokensOnMetadata`, daily
+   `sweepDownloadTokens` in server/functions). Before launch it must be checked on a real Firebase test project that
+   the token is really gone, with the copy precondition, the daily schedules and the orphan collection-group read.
 Note: model choice matters less than the process (tests + independent reviews + owner approvals).
 
 ## App icon (owner, Dec 2026)
