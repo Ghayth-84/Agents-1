@@ -235,3 +235,19 @@ The rules are ahead of the app. Until these are done, the real app's writes on t
   batch, with the new technician and supervisor in `techIds`; unit / resident clears go to `contact/main`; a project
   close stays refused until the server step exists; the app must not offer a change of a project's paying customer
   for now (the rules refuse it; later: only while the project has no jobs).
+
+## Server build (step A2)
+`node build.js --server` (from projects/safe-routine) builds dist/saferoutine-server.html: the normal app plus the
+Firebase compat SDK 13.5.0 (inlined from server/node_modules/firebase, version + SHA-256 checked against
+src/server/vendor.json, so run `npm ci` in server/ first) and the adapter in src/server/js/. index.html is not changed.
+Targets: --target emu (default; src/server/config/emu.json, demo project, emulator hosts) | staging | prod (need
+src/server/config/<target>.json; emulator hosts, localhost and demo- ids are refused). No staging/prod config exists yet.
+App tests against the emulators (ports: firestore 8180, auth 9299, storage 9399, hub 4410, logging 4510, ws 9250):
+
+    cd server && JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Xmx2g" npx firebase emulators:exec --config firebase.apptest.json \
+      --only auth,firestore,storage --project demo-saferoutine-app "node ../tests/server/run.js"
+
+Unit tests only (no emulators): `node tests/server/run.js --unit`.
+Interim limits until later steps (Claude's choices, Dec 2026): photos stay inline until A5w-files; an account in more
+than one company stops on a screen (picker later); the person picker stays until A3 (login); collections with no rules
+yet (customers, equipment, teams, notifications, ...) show the "Some data couldn't be loaded" banner until S11-S13.

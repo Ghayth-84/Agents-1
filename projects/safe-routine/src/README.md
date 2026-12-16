@@ -103,3 +103,25 @@ Check that `index.html` did not change (`git diff --stat -- index.html` shows no
 - Every `.js` / `.css` file under `js/` and `styles/` (folders too) must have a placeholder line in `template.html`, or the build stops.
 - All parts of one folder must be listed together, in ONE block, in name order (`01-`, `02-`, …), or the build stops.
 - Line endings are LF (Unix). Do not let an editor change them to CRLF — `--check` would fail.
+
+## Server build (`server/`, step A2)
+
+`template.html` has two **server slot** lines: `<!-- @server-slot head -->` (before the first app script) and
+`<!-- @server-slot late -->` (before `13-preview-seed.js`). The default build (`node build.js`) replaces both with
+nothing, so `index.html` stays byte-for-byte the same. Keep each slot line on its own line, outside any `<script>` /
+`<style>` block, and only once.
+
+`node build.js --server [--target emu|staging|prod] [--out file]` (default target `emu`, default out
+`dist/saferoutine-server.html`, git-ignored) fills the slots from `src/server/` (the paths below are inside `src/`):
+
+- `server/vendor.json` — the Firebase compat SDK files (version + SHA-256 each). They are read from
+  `../server/node_modules/firebase/` (run `npm ci` in `server/`); a different version or hash stops the build.
+- `server/config/<target>.json` — the Firebase web config. Only `emu` may hold emulator hosts and a `demo-` project;
+  `staging` / `prod` refuse both (and any localhost address). There is no staging / prod file yet (no Firebase account).
+- `server/js/head/NN-name.js` — the adapter (`window.SRS`), loaded before the app.
+- `server/js/late/NN-name.js` — loaded after the app; it replaces app functions. Each such file starts with
+  `// @overrides: name1, name2` and every name must be a `function name(` in the app, or the build stops.
+
+The same file rules as above apply to these files (not empty, newline at the end, LF, no `</script`).
+Server tests: `tests/server/` (`node run.js --unit` without emulators; the full run inside the app-test emulators,
+see `server/README.md`).

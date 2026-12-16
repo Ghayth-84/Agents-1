@@ -1,0 +1,11 @@
+{
+  "apiKey": "demo-api-key",
+  "authDomain": "demo-saferoutine-app.firebaseapp.com",
+  "projectId": "demo-saferoutine-app",
+  "storageBucket": "demo-saferoutine-app.appspot.com",
+  "emu": {
+    "firestore": "127.0.0.1:8180",
+    "auth": "127.0.0.1:9299",
+    "storage": "127.0.0.1:9399"
+  }
+}

@@ -1,0 +1,115 @@
+// The emulators of server/firebase.apptest.json (project demo-saferoutine-app): seeding with the rules turned off
+// (@firebase/rules-unit-testing), sign-in accounts through the auth emulator's REST API, and admin reads for checks.
+// One company id per test (no test clears another test's data).
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { ROOT, serverRequire } = require('./req');
+
+const CFG = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'server', 'config', 'emu.json'), 'utf8'));
+const PROJECT = CFG.projectId;
+const HOSTS = { firestore: CFG.emu.firestore, auth: CFG.emu.auth, storage: CFG.emu.storage };
+
+/* The emulators must be the ones of firebase.apptest.json (emulators:exec sets these variables). */
+function checkEnv() {
+  const want = { FIRESTORE_EMULATOR_HOST: HOSTS.firestore, FIREBASE_AUTH_EMULATOR_HOST: HOSTS.auth, FIREBASE_STORAGE_EMULATOR_HOST: HOSTS.storage };
+  const bad = Object.entries(want).filter(([k, v]) => process.env[k] !== v && process.env[k] !== v.replace('127.0.0.1', 'localhost'));
+  if (bad.length) {
+    throw new Error('Run inside the app-test emulators (from server/):\n  npx firebase emulators:exec --config firebase.apptest.json --only auth,firestore,storage --project ' + PROJECT +
+      ' "node ../tests/server/run.js"\nMissing or different: ' + bad.map(([k, v]) => k + '=' + v + ' (now ' + process.env[k] + ')').join(', '));
+  }
+}
+
+let envP = null;
+function env() {
+  if (!envP) {
+    const { initializeTestEnvironment } = serverRequire('@firebase/rules-unit-testing');
+    const [fh, fp] = HOSTS.firestore.split(':'), [sh, sp] = HOSTS.storage.split(':');
+    // No rules given: the emulator keeps the rules of firebase.apptest.json (server/firestore.rules, storage.rules).
+    envP = initializeTestEnvironment({ projectId: PROJECT, firestore: { host: fh, port: +fp }, storage: { host: sh, port: +sp } });
+  }
+  return envP;
+}
+const fsMod = () => serverRequire('firebase/firestore');
+
+/* Write docs {path: data} with the rules off. A value {$ts: iso} becomes a Firestore Timestamp. */
+async function seed(docs) {
+  const e = await env();
+  const F = fsMod();
+  const conv = (v) => v && typeof v === 'object' && !Array.isArray(v)
+    ? ('$ts' in v ? F.Timestamp.fromDate(new Date(v.$ts)) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, conv(x)])))
+    : Array.isArray(v) ? v.map(conv) : v;
+  await e.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    for (const [p, d] of Object.entries(docs)) await F.setDoc(F.doc(db, p), conv(d));
+  });
+}
+/* Read docs with the rules off: path -> data (null when missing). Timestamps -> {$ts: iso}. */
+async function read(p) {
+  const e = await env();
+  const F = fsMod();
+  let out;
+  await e.withSecurityRulesDisabled(async (ctx) => {
+    const s = await F.getDoc(F.doc(ctx.firestore(), p));
+    out = s.exists() ? s.data() : null;
+  });
+  return plainTs(out, F);
+}
+async function list(colPath) {
+  const e = await env();
+  const F = fsMod();
+  let out;
+  await e.withSecurityRulesDisabled(async (ctx) => {
+    const s = await F.getDocs(F.collection(ctx.firestore(), colPath));
+    out = s.docs.map((d) => ({ id: d.id, data: plainTs(d.data(), F) }));
+  });
+  return out;
+}
+function plainTs(v, F) {
+  if (v instanceof F.Timestamp) return { $ts: v.toDate().toISOString() };
+  if (Array.isArray(v)) return v.map((x) => plainTs(x, F));
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plainTs(x, F)]));
+  return v;
+}
+
+/* A sign-in account on the auth emulator. Returns {uid, email, password}. */
+async function account(name) {
+  const email = name.toLowerCase().replace(/[^a-z0-9]/g, '') + '.' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) + '@example.test';
+  const password = 'pw-' + Math.random().toString(36).slice(2) + '-X9';
+  const r = await fetch('http://' + HOSTS.auth + '/identitytoolkit.googleapis.com/v1/accounts:signUp?key=' + CFG.apiKey, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }),
+  });
+  const j = await r.json();
+  if (!r.ok || !j.localId) throw new Error('auth emulator signUp failed: ' + JSON.stringify(j));
+  return { uid: j.localId, email, password, name };
+}
+
+const iso = (dayOffset = 0, hour = 9) => { const d = new Date(); d.setUTCHours(hour, 0, 0, 0); d.setUTCDate(d.getUTCDate() + dayOffset); return d.toISOString(); };
+
+/* A company with an owner and a technician (both with a sign-in account), settings and one job.
+   Returns {cid, owner, tech, jobId, docs}. Field shapes follow server/rules/10-company.rules (memberShapeOk). */
+async function company(tag, opts = {}) {
+  const cid = 'c_' + tag + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const owner = await account('Olga Owner ' + tag), tech = await account('Tariq Tech ' + tag);
+  owner.name = 'Olga Owner'; tech.name = 'Tariq Tech';
+  const jobId = 'job_' + tag + '1';
+  const docs = {
+    ['companies/' + cid]: { name: 'Test Co ' + tag, ownerUid: owner.uid, createdAt: iso(-30), region: 'northamerica-northeast2', status: 'active' },
+    ['companies/' + cid + '/config/main']: Object.assign({ companyName: 'Test Co ' + tag, activeTheme: 'hvac', trades: ['hvac'], paths: ['gas'], theme: 'system',
+      pledgeVersion: 1, pledgeTextHash: 'seed-hash', closeReminders: [] }, opts.config || {}),
+    ['companies/' + cid + '/members/' + owner.uid]: { name: owner.name, role: 'owner', active: true, trade: 'hvac', gasLicence: 'G2', tssaOnFile: true, createdAt: iso(-30), roleLogId: 'seed' },
+    ['companies/' + cid + '/members/' + owner.uid + '/private/main']: { email: owner.email, address: '1 Owner Street', tssaCertNumber: 'T-OWN-1', credentials: [] },
+    ['companies/' + cid + '/members/' + tech.uid]: { name: tech.name, role: 'technician', active: true, trade: 'hvac', gasLicence: 'G2', tssaOnFile: true, createdAt: iso(-20), roleLogId: 'seed' },
+    ['companies/' + cid + '/members/' + tech.uid + '/private/main']: { email: tech.email, address: '2 Tech Street', tssaCertNumber: 'T-TECH-1', credentials: [] },
+    ['userCompanies/' + owner.uid]: { companies: { [cid]: { role: 'owner', active: true } } },
+    ['userCompanies/' + tech.uid]: { companies: { [cid]: { role: 'technician', active: true } } },
+    ['companies/' + cid + '/jobs/' + jobId]: { refNumber: 'JOB-77' + tag.length, status: 'assigned', customerId: 'cust1', siteShort: '5 Seed Road, Testville',
+      scheduledAt: iso(0, 15), durationMin: 60, tz: 'America/Toronto', createdAt: iso(-1), createdBy: owner.name, technicianId: tech.uid,
+      priority: 'normal', requiredTrade: 'hvac', jobType: 'maintenance', leakTest: { status: 'not_set' } },
+  };
+  Object.assign(docs, opts.extra ? opts.extra({ cid, owner, tech }) : {});
+  await seed(docs);
+  return { cid, owner, tech, jobId, docs };
+}
+
+module.exports = { CFG, PROJECT, HOSTS, checkEnv, env, seed, read, list, account, company, iso };
