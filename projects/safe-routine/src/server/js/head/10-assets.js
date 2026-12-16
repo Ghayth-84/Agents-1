@@ -32,10 +32,15 @@ var SRS = window.SRS = window.SRS || {};
     await sess.storage.ref(path).put(file, {contentType:String(file.type || "application/octet-stream").toLowerCase()});
     return {path, id:path};
   }
-  /* Size and type of a stored file (its rules apply). */
+  /* Size and type of a stored file (its rules apply). Only a path of THIS company's job files (the shape upload()
+     gives): anything else is refused before it is sent. */
   async function info(path){
     const sess = SRS.session;
     if (!sess) throw mk("unauthenticated", "not signed in");
+    const s = typeof path === "string" ? path.split("/") : [];
+    if (s.length !== 7 || s[0] !== "companies" || s[1] !== sess.cid || s[2] !== "jobs" || (s[4] !== "files" && s[4] !== "tagfiles") ||
+        ![s[3], s[5], s[6]].every((x)=> ID.test(x)))
+      throw mk("invalid-argument", "not a file path of this company: " + String(path));
     const md = await sess.storage.ref(path).getMetadata();
     return {size:md.size, contentType:md.contentType, customMetadata:md.customMetadata || null};
   }

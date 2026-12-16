@@ -34,6 +34,17 @@ test('default build: slot lines removed, byte-identical to index.html; --server 
   okRun(d, []);
   assert.ok(fs.readFileSync(path.join(d, 'index.html')).equals(fs.readFileSync(path.join(ROOT, 'index.html'))));
   badRun(d, ['--server', '--out', path.join(d, 'index.html')], /never overwrite index\.html/);
+  // also not through another letter case, a symlink, a hard link, or into src/
+  badRun(d, ['--server', '--out', path.join(d, 'INDEX.html')], /never overwrite index\.html/);
+  fs.mkdirSync(path.join(d, 'dist'), { recursive: true });
+  fs.symlinkSync(path.join(d, 'index.html'), path.join(d, 'dist', 'link.html'));
+  badRun(d, ['--server', '--out', path.join(d, 'dist', 'link.html')], /never overwrite index\.html/);
+  fs.symlinkSync(d, path.join(d, 'dist', 'up'));
+  badRun(d, ['--server', '--out', path.join(d, 'dist', 'up', 'src', 'x.html')], /inside src/);
+  fs.linkSync(path.join(d, 'index.html'), path.join(d, 'dist', 'hard.html'));
+  badRun(d, ['--server', '--out', path.join(d, 'dist', 'hard.html')], /same file/);
+  badRun(d, ['--server', '--out', path.join(d, 'src', 'server', 'x.html')], /inside src/);
+  assert.ok(fs.readFileSync(path.join(d, 'index.html')).equals(fs.readFileSync(path.join(ROOT, 'index.html'))), 'index.html untouched');
   badRun(d, ['--server', '--check'], /only for the default build/);
   badRun(d, ['--target', 'emu'], /only for --server/);
   badRun(d, ['--server', '--target', 'dev'], /unknown --target/);

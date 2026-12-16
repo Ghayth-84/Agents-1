@@ -7,8 +7,9 @@ const { SRS } = load(['02-paths.js']);
 const map = (p, cid = 'c1') => JSON.parse(JSON.stringify(SRS.paths.map(p, cid)));
 const code = (fn) => { try { fn(); } catch (e) { return e.code; } return 'no error'; };
 
-test('app/config -> config/main', () => {
+test('app/config -> config/main; the "app" collection = the list of that one doc (read only, e.g. the export)', () => {
   assert.deepStrictEqual(map('app/config'), { kind: 'config', isDoc: true, appPath: 'app/config', fsPath: 'companies/c1/config/main', id: 'config', privPath: null });
+  assert.deepStrictEqual(map('app'), { kind: 'appcol', isDoc: false, appPath: 'app', fsPath: 'companies/c1/config/main', id: 'app', privPath: null });
 });
 test('users -> members (+ private/main)', () => {
   assert.deepStrictEqual(map('users'), { kind: 'members', isDoc: false, appPath: 'users', fsPath: 'companies/c1/members', id: 'users', privPath: null });
@@ -21,7 +22,7 @@ test('every other path gets companies/{cid}/ in front', () => {
   assert.strictEqual(map('jobs/j1/events').isDoc, false);
 });
 test('server names and unknown app/ or users/ paths are refused (invalid-argument)', () => {
-  for (const p of ['config/main', 'config', 'members/u1', 'members', 'app', 'app/other', 'app/config/x', 'users/u1/private', 'users/u1/private/main'])
+  for (const p of ['config/main', 'config', 'members/u1', 'members', 'app/other', 'app/config/x', 'users/u1/private', 'users/u1/private/main'])
     assert.strictEqual(code(() => SRS.paths.map(p, 'c1')), 'invalid-argument', p);
 });
 test('bad paths and company ids are refused (invalid-argument)', () => {

@@ -88,8 +88,33 @@ function parseArgs(argv) {
   if (a.server && a.target === null) a.target = "emu";
   if (a.server && !SERVER_TARGETS.includes(a.target)) fail("unknown --target " + a.target + " (use " + SERVER_TARGETS.join(", ") + ")");
   if (!a.out) a.out = a.server ? SERVER_OUT : TARGET;
-  if (a.server && path.resolve(a.out) === TARGET) fail("the server build must never overwrite index.html");
+  if (a.server) serverOutOk(a.out);
   return a;
+}
+/* The real path of p (symlinks followed), also when p or some of its folders do not exist yet. */
+function realish(p) {
+  const rest = [];
+  let cur = path.resolve(p);
+  for (;;) {
+    try { return path.join(fs.realpathSync(cur), ...rest); } catch (e) { /* not there yet */ }
+    const up = path.dirname(cur);
+    if (up === cur) return path.resolve(p);
+    rest.unshift(path.basename(cur));
+    cur = up;
+  }
+}
+/* The server build may never land on index.html (also through a symlink, a hard link or another letter case) nor
+   anywhere inside src/. */
+function serverOutOk(out) {
+  const real = realish(out), low = real.toLowerCase();
+  const target = realish(TARGET), src = realish(SRC);
+  if (low === target.toLowerCase() || path.basename(low) === "index.html")
+    fail("the server build must never overwrite index.html (or any file named index.html)");
+  if (low === src.toLowerCase() || low.startsWith(src.toLowerCase() + path.sep)) fail("the server build must not be written inside src/");
+  try {
+    const a = fs.statSync(real), b = fs.statSync(TARGET);
+    if (a.ino === b.ino && a.dev === b.dev) fail("the server build must never overwrite index.html (same file)");
+  } catch (e) { /* the out file does not exist yet */ }
 }
 
 /* All .js / .css files under src/js and src/styles, as paths relative to src/ with "/". */

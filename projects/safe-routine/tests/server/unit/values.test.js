@@ -31,6 +31,22 @@ test('write: an unchanged ISO value read from a Timestamp is written back as the
   assert.deepStrictEqual(Object.keys(up), ['name']);
   assert.strictEqual(V.toServer(p, { at: app.at }, 'update').at, t1);
 });
+test('a list that moved keeps its Timestamps (matched by value in the same field shape, not by position)', () => {
+  const t1 = Timestamp.fromIso('2026-12-01T10:00:00.000Z'), t2 = Timestamp.fromIso('2026-12-02T10:00:00.000Z');
+  const p = 'companies/c/jobs/shift';
+  const app = J(V.readDoc(p, { log: [{ at: t1, s: 'a' }, { at: t2, s: 'b' }] }));
+  app.log.unshift({ at: '2026-12-03T10:00:00.000Z', s: 'new' }); // a new line in front: the old ones move down
+  let back = V.toServer(p, app, 'set');
+  assert.strictEqual(back.log[0].at, '2026-12-03T10:00:00.000Z');
+  assert.strictEqual(back.log[1].at, t1);
+  assert.strictEqual(back.log[2].at, t2);
+  app.log.splice(1, 1); // the first old line removed
+  back = V.toServer(p, app, 'set');
+  assert.strictEqual(back.log[1].at, t2);
+  // the same ISO text in another field shape is not turned into a Timestamp
+  assert.strictEqual(V.toServer(p, { note: '2026-12-01T10:00:00.000Z', log: [{ s: '2026-12-01T10:00:00.000Z' }] }, 'set').note, '2026-12-01T10:00:00.000Z');
+  assert.strictEqual(V.toServer(p, { log: [{ s: '2026-12-01T10:00:00.000Z' }] }, 'set').log[0].s, '2026-12-01T10:00:00.000Z');
+});
 test('a doc read again without Timestamps forgets the old ones', () => {
   const p = 'companies/c/jobs/c';
   const t1 = Timestamp.fromIso('2026-12-11T14:03:00.000Z');

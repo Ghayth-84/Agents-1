@@ -94,6 +94,12 @@ var SRS = window.SRS = window.SRS || {};
           const m = mapOf(r);
           if (m.isDoc) throw badArg(appPath + " is a record, not a collection");
           if (m.kind === "members") return view().list(sess, m, q);
+          if (m.kind === "appcol"){ /* the "app" collection: only app/config (= config/main); no filters on it */
+            if (q.where.length || q.order.length) throw badArg("the app collection has one record (app/config); no filters");
+            const c = await fs.doc(m.fsPath).get();
+            const docs = c.exists && q.lim !== 0 ? [fromFs("config", m.fsPath, c)] : [];
+            return {docs, size:docs.length, empty:!docs.length, metadata:{fromCache:!!c.metadata.fromCache, hasPendingWrites:!!c.metadata.hasPendingWrites}};
+          }
           const s = await fsQuery(fs.collection(m.fsPath), q).get();
           const docs = s.docs.map(d=> fromFs(d.id, d.ref.path, d));
           return {docs, size:docs.length, empty:!docs.length, metadata:{fromCache:!!s.metadata.fromCache, hasPendingWrites:!!s.metadata.hasPendingWrites}};
@@ -101,6 +107,7 @@ var SRS = window.SRS = window.SRS || {};
         async add(data){
           const m = mapOf(r);
           if (m.isDoc) throw badArg(appPath + " is a record, not a collection");
+          if (m.kind === "appcol") throw badArg("no new records in the app collection (only app/config)");
           const id = fs.collection(m.fsPath).doc().id;
           await docRef(P().join(appPath, id)).set(data);
           return {id};

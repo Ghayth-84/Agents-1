@@ -68,17 +68,11 @@ test('main role change: a NEW roleLog entry "main" with from = old role, and rol
   // the same role again: no log
   assert.strictEqual(plan('update', { role: 'technician' }, { exists: true, pub: { role: 'technician' } }).length, 1);
 });
-test('set on an existing person: whole record; server-kept fields stay; role change logged; no number = tssaOnFile false', () => {
+test('set on an existing person is refused (already-exists): private/main is never replaced by a part record', () => {
   const prev = { exists: true, pub: { name: 'A', role: 'technician', roleLogId: 'old', roles: ['accountant'], activeRole: 'technician', tssaOnFile: true } };
-  const ops = plan('set', { name: 'A2', role: 'technician', active: true }, prev);
-  assert.deepStrictEqual(J(ops), [
-    { type: 'set', path: MP, data: { name: 'A2', role: 'technician', active: true, roleLogId: 'old', roles: ['accountant'], activeRole: 'technician', tssaOnFile: false } },
-    { type: 'set', path: PP, data: {} },
-  ]);
-  const ops2 = plan('set', { name: 'A', role: 'supervisor', active: true, tssaCertNumber: 'T', roleLogId: 'old', roles: ['accountant'] }, prev);
-  assert.strictEqual(ops2[0].data.roleLogId, 'log1');
-  assert.strictEqual(ops2[0].data.tssaOnFile, true);
-  assert.deepStrictEqual(J(ops2[1].data), { at: { _serverTimestamp: true }, byId: 'boss', role: 'supervisor', change: 'main', from: 'technician' });
+  assert.strictEqual(code(() => plan('set', { name: 'A2', role: 'technician', active: true }, prev)), 'already-exists');
+  assert.strictEqual(code(() => plan('set', { name: 'A', role: 'supervisor', active: true, tssaCertNumber: 'T', roleLogId: 'old', roles: ['accountant'] }, prev)), 'already-exists');
+  assert.strictEqual(code(() => plan('set', { address: '' }, prev)), 'already-exists');
 });
 test('refused writes: unknown field, roleLogId changed, extra roles changed, delete, update of a missing person', () => {
   const prev = { exists: true, pub: { role: 'technician', roleLogId: 'old', roles: ['accountant'] } };

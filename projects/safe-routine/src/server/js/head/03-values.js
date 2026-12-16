@@ -1,7 +1,7 @@
 /* 03: values between the app and Firestore (DATA-MODEL.md section 1 and D2).
    - Read: a Firestore Timestamp becomes ISO text (the app only knows ISO text, like now()). Each Timestamp read is
      remembered (side table: doc path + field path -> {iso, ts}), so a later write of the SAME ISO text in the same place
-     writes the original Timestamp back (a "no-op" save must not turn a server time into text).
+     (list positions count as "any", so a list that moved keeps its Timestamps) writes the original Timestamp back (a "no-op" save must not turn a server time into text).
    - Write: the app's data is copied as plain JSON (the same as the in-memory MemDB: undefined left out, Date -> ISO text,
      NaN -> null), then remembered Timestamps are put back, then the server-time fields of that path (SERVER_TIME) are
      set to serverTimestamp(). A server-time field is only replaced when the app sends it (the app's data keeps its shape).
@@ -61,8 +61,6 @@ var SRS = window.SRS = window.SRS || {};
     else side.delete(fsDocPath);
     return out;
   }
-  const getAt = (o, keys)=> keys.reduce((x, k)=> x !== null && typeof x === "object" ? x[k] : undefined, o);
-  function setAt(o, keys, val){ let x = o; for (let i = 0; i < keys.length-1; i++) x = x[keys[i]]; x[keys[keys.length-1]] = val; }
 
   /* Plain JSON copy of what the app writes (a top-level object). */
   function plain(data){
@@ -74,12 +72,27 @@ var SRS = window.SRS = window.SRS || {};
 
   /* What is sent to Firestore for a write of `data` to fsDocPath. op: "set" (whole record) or "update" (these top-level
      fields). Keys of an update are top-level names (the app never uses "a.b" paths; 04-refs sends them as FieldPaths). */
+  /* The place of a value with every list position made "any": a remembered Timestamp is put back where the SAME ISO
+     text is in the same field shape, also when the list moved (an item added or removed before it). */
+  const shapeKey = keys=> keys.map(k=> typeof k === "number" ? "[]" : JSON.stringify(k)).join("/");
   function toServer(fsDocPath, data, op){
     const out = plain(data);
     const list = side.get(fsDocPath) || [];
+    const byShape = new Map(); /* shape -> Map(iso -> Timestamp) */
     for (const e of list){
       if (op === "update" && !(e.keys[0] in out)) continue;
-      if (getAt(out, e.keys) === e.iso) setAt(out, e.keys, e.ts);
+      const k = shapeKey(e.keys);
+      if (!byShape.has(k)) byShape.set(k, new Map());
+      byShape.get(k).set(e.iso, e.ts);
+    }
+    if (byShape.size){
+      const back = (v, keys)=>{
+        if (typeof v === "string"){ const m = byShape.get(shapeKey(keys)); return m && m.has(v) ? m.get(v) : v; }
+        if (Array.isArray(v)){ v.forEach((x, i)=>{ v[i] = back(x, keys.concat(i)); }); return v; }
+        if (v && typeof v === "object"){ for (const k of Object.keys(v)) v[k] = back(v[k], keys.concat(k)); return v; }
+        return v;
+      };
+      back(out, []);
     }
     for (const f of serverTimeFields(fsDocPath)) if (f in out) out[f] = FS().FieldValue.serverTimestamp();
     return out;

@@ -4,7 +4,8 @@
    - "users" / "users/{id}" -> "members" / "members/{id}" (+ "members/{id}/private/main", joined by 06-view-members);
    - "config", "members" are SERVER names: the app may not use them directly (one server path = one app path).
    map(appPath, cid) gives {kind, isDoc, appPath, fsPath, id, privPath}:
-     kind "config" (app/config), "member" (users/{id}), "members" (users), "plain" (everything else).
+     kind "config" (app/config), "appcol" (the "app" collection = a list of the one doc app/config, read only, e.g. the
+     export), "member" (users/{id}), "members" (users), "plain" (everything else).
    A bad path throws an error with code "invalid-argument" (the app counts it as "refused", never "network"). */
 var SRS = window.SRS = window.SRS || {};
 (function(){
@@ -34,6 +35,7 @@ var SRS = window.SRS = window.SRS || {};
     const top = s[0];
     if (RESERVED.has(top)) throw err("'" + top + "' is a server name; the app uses " + (top === "config" ? "app/config" : "users"));
     if (top === "app"){
+      if (s.length === 1) return {kind:"appcol", isDoc:false, appPath, fsPath:pre+"config/main", id:"app", privPath:null};
       if (s.length === 2 && s[1] === "config") return {kind:"config", isDoc:true, appPath, fsPath:pre+"config/main", id:"config", privPath:null};
       throw err("only app/config is known under app/: " + appPath);
     }

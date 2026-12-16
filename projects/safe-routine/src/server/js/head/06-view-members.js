@@ -4,8 +4,9 @@
      companies/{cid}/members/{id}/private/main personal fields (only PRIVATE names; the owner(s) and the person himself)
    Read: the member doc joined with private/main when this person may read it (himself, or an active owner); otherwise
    the public card only (never an error for that).
-   Write (in ONE transaction / batch): the fields are split by name; tssaOnFile (public yes/no) follows tssaCertNumber
-   whenever the number is written (DATA-MODEL: "a TSSA number is recorded"); a new person or a change of the main role
+   Write (in ONE transaction): the fields are split by name. set() only adds a NEW person (an existing one is refused,
+   code "already-exists", so private/main is never replaced by a part record); update() changes one. tssaOnFile
+   (public yes/no) follows tssaCertNumber whenever the number is written (DATA-MODEL: "a TSSA number is recorded"); a new person or a change of the main role
    also writes a NEW roleLog entry (at = server time, byId = the signed-in user, role, change "create" / "main" + from)
    and points roleLogId at it (server/rules/10-company.rules roleLogOk / createLogged / roleChangeLogged).
    A field with no place on the server (neither list) is refused (code "invalid-argument"), never dropped silently.
@@ -75,14 +76,10 @@ var SRS = window.SRS = window.SRS || {};
         if (Object.keys(priv).length) ops.push({type:"set", path:m.privPath, data:V().toServer(m.privPath, priv, "set")});
         return ops;
       }
-      /* Whole record again: fields the app does not manage are kept. */
-      const out = V().toServer(m.fsPath, pub, "set");
-      for (const k of ["roleLogId", "roles", "activeRole"]) if (!(k in out) && k in old) out[k] = old[k];
-      if (!("tssaCertNumber" in priv)) out.tssaOnFile = false; /* the whole private record is replaced: no number = none on file */
-      if (out.role !== old.role) out.roleLogId = logEntry(out.role, old.role);
-      ops.unshift({type:"set", path:m.fsPath, data:out});
-      ops.push({type:"set", path:m.privPath, data:V().toServer(m.privPath, priv, "set")});
-      return ops;
+      /* A whole-record set on a person who is already there is refused: it would replace private/main with only the
+         fields sent (address, TSSA number, credentials could be lost). The app adds a person with a new id and changes
+         one with update(); a late duplicate of an add is refused here instead of overwriting. */
+      throw mk("already-exists", "this person is already on the server; change them with update(): " + m.appPath);
     }
     if (type === "update"){
       if (!old) throw mk("not-found", "No document to update: " + m.appPath);
@@ -149,10 +146,6 @@ var SRS = window.SRS = window.SRS || {};
     const ps = ms.exists && await mayReadPrivate(sess, m.id) ? await readPriv(sess, m, (ref)=> t.get(ref)) : null;
     return {snap:joined(sess, m, ms, ps), prev:{exists:!!ms.exists, pub:ms.exists ? ms.data() : null}};
   }
-  async function readPrev(sess, m){
-    const ms = await sess.fs.doc(m.fsPath).get();
-    return {exists:!!ms.exists, pub:ms.exists ? ms.data() : null};
-  }
   /* A direct users/{id} set / update: one transaction (read the member doc, then every write together). */
   function write(sess, m, type, data){
     return sess.fs.runTransaction(async (t)=>{
@@ -163,5 +156,5 @@ var SRS = window.SRS = window.SRS || {};
   }
 
   SRS.views = SRS.views || {};
-  SRS.views.member = {PUBLIC, PRIVATE, split, plan, ownerNow, get, list, txRead, readPrev, write};
+  SRS.views.member = {PUBLIC, PRIVATE, split, plan, ownerNow, get, list, txRead, write};
 })();
