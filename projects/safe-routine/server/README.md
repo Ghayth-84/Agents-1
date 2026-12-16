@@ -304,3 +304,7 @@ Unit tests only (no emulators): `node tests/server/run.js --unit`.
 Interim limits until later steps (Claude's choices, Dec 2026): photos stay inline until A5w-files; an account in more
 than one company stops on a screen (picker later); the person picker stays until A3 (login); collections with no rules
 yet (customers, equipment, teams, notifications, ...) show the "Some data couldn't be loaded" banner until S11-S13.
+
+### Server-build tests (A2 / A3)
+From `server/`: `npx firebase emulators:exec --config firebase.apptest.json --only auth,firestore,storage --project demo-saferoutine-app "node ../tests/server/run.js"` (use a private `TMPDIR`; the Storage emulator shares `/tmp/firebase`). Suites s2a-s2f cover the A2 adapter; s3a-s3e cover sign-in, verify email, forgot password, the app lock (passcode, idle / hidden lock, 30 s grace, clock changes, passcode once a day / 8 h, 5 wrong = sign out, several tabs, WebAuthn with Chromium's virtual authenticator, the company Face ID switch) and invite codes. s3d answers the `redeemInvite` / `createInvite` callables itself until they exist in `functions/`. The emu build alone holds `src/server/js/emu/` (test hooks such as a short idle time); staging and prod builds never do (unit test).
+- Still to do on the server side for A3: `redeemInvite` / `createInvite` (never the owner role) callables; rules check `email_verified` and the sign-out time; Firebase Auth password policy minimum 10 characters.

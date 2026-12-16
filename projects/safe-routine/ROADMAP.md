@@ -1088,6 +1088,10 @@ Claude's notes (honest):
     only "someone who can unlock this phone" (any enrolled face or finger, or the phone's own PIN). So the 6-digit app
     passcode is needed for the first unlock of each day and after 8 hours; in between Face ID may unlock. The owner can
     switch Face ID off for the whole company (config/main.allowBiometric).
+    Status (Dec 16 2026): built in A3 part 1, three review rounds, reviewer "Ready" (browser 279/279). Honest limits
+    left: tested only with the test browser's simulated Face ID (check on real iPhone / Android before launch); if a
+    phone sleeps and someone who knows the phone PIN sets the clock back to within seconds of when the app was hidden,
+    the 30 s grace can open once (to close later: raise maxSeenAt when hidden, and check server time when online).
     Claude's technical choices: after a fresh password sign-in the person sets a new passcode; repeating pairs and
     triples (121212, 123123) are refused as too easy.
   Server rules, steps S11 + S13 customers / equipment / statements (owner, Dec 16 2026):
