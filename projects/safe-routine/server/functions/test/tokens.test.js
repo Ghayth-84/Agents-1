@@ -13,7 +13,7 @@ const assert = require("assert");
 const { initializeTestEnvironment } = require("@firebase/rules-unit-testing");
 const { ref, uploadBytes, getMetadata } = require("firebase/storage");
 const { PROJECT, BUCKET, admin, waitFor, sleep, seedDocs, rulesText, hostPort } = require("./helpers");
-const { TOKEN_KEY, MARK_KEY, hasDownloadToken, tokenHash, stripDownloadTokens } = require("../lib/tokens");
+const { TOKEN_KEY, MARK_KEY, hasDownloadToken, tokenHash, stripDownloadTokens, sweepDownloadTokens } = require("../lib/tokens");
 
 const quiet = { error() {}, warn() {}, info() {} };
 
@@ -88,6 +88,53 @@ describe("A. strip logic (fake file, no emulator)", () => {
   test("a missing file is not an error", async () => {
     const f = { name: "x", async getMetadata() { const e = new Error("nf"); e.code = 404; throw e; } };
     assert.equal(await stripDownloadTokens(f, quiet), "gone");
+  });
+});
+
+describe("A2. backstop sweep (fake bucket with pages, no emulator)", () => {
+  // A fake bucket: getFiles returns one page at a time, like @google-cloud/storage with autoPaginate false.
+  function fakeBucket(files) {
+    const calls = [];
+    return {
+      calls,
+      async getFiles({ prefix, maxResults, pageToken }) {
+        calls.push({ prefix, maxResults, pageToken });
+        const start = pageToken ? Number(pageToken) : 0;
+        const page = files.slice(start, start + maxResults);
+        for (const f of page) f.metadata = { metadata: Object.assign({}, f.st.metadata), metageneration: String(f.st.metageneration) };
+        const next = start + maxResults < files.length ? { pageToken: String(start + maxResults) } : null;
+        return [page, next, {}];
+      },
+    };
+  }
+  test("every page is read; a token is removed; no token and an already-tried token are only counted", async () => {
+    const none = fakeFile({ a: "1" });
+    const tok1 = fakeFile({ [TOKEN_KEY]: "t1" });
+    const tok2 = fakeFile({ [TOKEN_KEY]: "t2", keep: "y" });
+    const tried = fakeFile({ [TOKEN_KEY]: "t3" }, { keepTokens: true });
+    tried.st.metadata[MARK_KEY] = tokenHash({ metadata: { [TOKEN_KEY]: "t3" } });
+    const none2 = fakeFile({});
+    const b = fakeBucket([none, tok1, tok2, tried, none2]);
+    const lines = [];
+    const log = { info: (l) => lines.push(["info", l]), error: (l) => lines.push(["error", l]), warn() {} };
+    const n = await sweepDownloadTokens({ bucket: b, prefix: "companies/", pageSize: 2, log });
+    assert.deepEqual(n, { checked: 5, withToken: 3, removed: 2, keptByStorage: 1 });
+    assert.equal(b.calls.length, 3); // 3 pages of at most 2
+    assert.ok(b.calls.every((c) => c.prefix === "companies/" && c.maxResults === 2));
+    assert.equal(hasDownloadToken({ metadata: tok1.st.metadata }), false);
+    assert.equal(tok2.st.metadata.keep, "y");
+    assert.equal(tried.st.patches, 0); // not patched again
+    assert.equal(none.st.patches, 0);
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0][0], "error"); // a kept token is reported as an error line
+    assert.match(lines[0][1], /token sweep summary: 5 file\(s\) checked, 3 with a token, 2 delete\(s\) sent, 1 kept/);
+  });
+  test("nothing to do: one info line, no patch", async () => {
+    const b = fakeBucket([fakeFile({}), fakeFile({ x: "1" })]);
+    const lines = [];
+    const n = await sweepDownloadTokens({ bucket: b, pageSize: 10, log: { info: (l) => lines.push(l), error: () => assert.fail("no error") } });
+    assert.deepEqual(n, { checked: 2, withToken: 0, removed: 0, keptByStorage: 0 });
+    assert.equal(lines.length, 1);
   });
 });
 
@@ -175,6 +222,27 @@ describe("B. the real functions on the emulators", () => {
       return m.metadata && m.metadata[MARK_KEY] !== (first.metadata || {})[MARK_KEY] ? m : null;
     }, { what: "the read-made token to be handled" });
     await settled(name);
+  });
+
+  test("backstop sweep on the emulator (paged, one prefix): every file with a token ends up handled; a 2nd run sends nothing", async () => {
+    const P = `${C}/jobs/jT/files/techT/sweep_`;
+    for (let i = 0; i < 3; i++) {
+      await bucket.file(P + i).save(Buffer.from("s"), { contentType: "image/jpeg", metadata: { metadata: { [TOKEN_KEY]: "sw" + i } } });
+    }
+    await bucket.file(P + "none").save(Buffer.from("s"), { contentType: "image/jpeg" });
+    for (let i = 0; i < 3; i++) await handled(P + i);
+    for (let i = 0; i < 3; i++) await settled(P + i);
+    const n1 = await sweepDownloadTokens({ bucket, prefix: P, pageSize: 2, log: quiet });
+    assert.equal(n1.checked, 4);
+    assert.equal(n1.withToken, n1.removed + n1.keptByStorage);
+    for (const x of ["0", "1", "2", "none"]) {
+      const m = await md(P + x);
+      assert.ok(!hasDownloadToken(m) || m.metadata[MARK_KEY] === tokenHash(m), "handled " + x);
+    }
+    for (let i = 0; i < 3; i++) await settled(P + i);
+    const n2 = await sweepDownloadTokens({ bucket, prefix: P, pageSize: 2, log: quiet });
+    assert.equal(n2.removed, 0, "second sweep sends no delete");
+    assert.equal(n2.withToken, n2.keptByStorage);
   });
 
   test("the file content and other custom metadata are not changed", async () => {

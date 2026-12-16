@@ -5,7 +5,7 @@
 const { test, describe, before, beforeEach } = require("node:test");
 const assert = require("assert");
 const { admin, seedDocs, sleep } = require("./helpers");
-const { DAY_MS, planOrphanDeletes, cleanupOrphanTagFiles } = require("../lib/orphans");
+const { DAY_MS, planOrphanDeletes, cleanupOrphanTagFiles, referencedTagFiles } = require("../lib/orphans");
 const { findTagFileRefs, parseTagFileName } = require("../lib/paths");
 
 const quiet = { error() {}, warn() {}, info() {} };
@@ -111,9 +111,14 @@ describe("B. cleanupOrphanTagFiles on the emulators (fake clock)", () => {
   };
 
   before(async () => { ({ db, bucket } = admin()); });
+  const MINE = [C, D, `${C}X`];
+  const run = (o) => cleanupOrphanTagFiles(Object.assign({ db, bucket, log: quiet, onlyCompanies: MINE, pageSize: 2 }, o));
   beforeEach(async () => {
-    const [all] = await bucket.getFiles({ prefix: "companies/" });
-    await Promise.all(all.map((f) => f.delete({ ignoreNotFound: true })));
+    // Only this file's own companies (other test files' data stays).
+    for (const cid of MINE) {
+      const [own] = await bucket.getFiles({ prefix: `companies/${cid}/` });
+      await Promise.all(own.map((f) => f.delete({ ignoreNotFound: true })));
+    }
     for (const name of Object.values(files)) await bucket.file(name).save(Buffer.from("x"), { contentType: "image/jpeg" });
     await seedDocs(db, {
       // Records only for company C. (byId differs from the uploaders on purpose: the copy step skips those, the
@@ -124,6 +129,9 @@ describe("B. cleanupOrphanTagFiles on the emulators (fake clock)", () => {
       [`companies/${C}/hazards/hz1/updates/u2`]: { byId: "techO", change: { restored: { meter: { attachments: [{ path: files.byRestore }] } } } },
       [`companies/${C}/hzreports/r1`]: { jobId: "j1", byId: "techO", attachments: [{ path: files.byReport }] },
       [`companies/${C}/hzreports/r1/updates/u1`]: { byId: "techO", change: { attachments: [{ path: files.byRepUpdate }] } },
+      // Company "orphAX" (its id starts with "orphA"): its update names C's orphan file. It must NOT keep it (exact
+      // company separation of the collection-group read of the updates).
+      [`companies/${C}X/hazards/hq/updates/uq`]: { byId: "x", change: {}, removalAttachments: [{ path: files.orphan }] },
       [`companies/${C}/hzreports/r2`]: { jobId: "j1", byId: "techO",
         attachments: [{ url: "https://h/v0/b/bk/o/" + encodeURIComponent(files.byOldUrl) + "?alt=media" }] },
     });
@@ -133,13 +141,13 @@ describe("B. cleanupOrphanTagFiles on the emulators (fake clock)", () => {
   const exists = async (name) => (await bucket.file(name).exists())[0];
 
   test("now + 89 days: nothing is deleted (every file is younger than 90 days)", async () => {
-    const res = await cleanupOrphanTagFiles({ db, bucket, nowMs: Date.now() + 89 * DAY_MS, log: quiet });
+    const res = await run({ nowMs: Date.now() + 89 * DAY_MS });
     assert.deepEqual(res.deleted, []);
     for (const name of Object.values(files)) assert.equal(await exists(name), true, name);
   });
 
   test("now + 91 days: only the orphan job tag files are deleted", async () => {
-    const res = await cleanupOrphanTagFiles({ db, bucket, nowMs: Date.now() + 91 * DAY_MS, log: quiet });
+    const res = await run({ nowMs: Date.now() + 91 * DAY_MS });
     assert.deepEqual(res.deleted.sort(), [files.orphan, files.otherCoOrphan, files.otherCoPointedFromC].sort());
     for (const [k, name] of Object.entries(files)) {
       const gone = ["orphan", "otherCoOrphan", "otherCoPointedFromC"].includes(k);
@@ -147,20 +155,28 @@ describe("B. cleanupOrphanTagFiles on the emulators (fake clock)", () => {
     }
   });
 
+  test("the updates are read with one collection-group query per company, exactly that company", async () => {
+    const refs = await referencedTagFiles(db, C);
+    assert.equal(refs.has(files.byHzUpdate), true);
+    assert.equal(refs.has(files.byRepUpdate), true);
+    assert.equal(refs.has(files.byRestore), true);
+    assert.equal(refs.has(files.orphan), false); // named only by company orphAX
+  });
+
   test("dry run: decides but deletes nothing", async () => {
-    const res = await cleanupOrphanTagFiles({ db, bucket, nowMs: Date.now() + 91 * DAY_MS, dryRun: true, log: quiet });
+    const res = await run({ nowMs: Date.now() + 91 * DAY_MS, dryRun: true });
     assert.equal(res.planned.length, 3);
     assert.deepEqual(res.deleted, []);
     assert.equal(await exists(files.orphan), true);
   });
 
   test("when a company's records cannot be read, none of its files are deleted (other companies still are)", async () => {
+    const fail = async function* () { throw new Error("read failed"); };
     const broken = {
-      collection: (p) => (p.startsWith(`companies/${C}/`)
-        ? { get: async () => { throw new Error("read failed"); } }
-        : db.collection(p)),
+      collection: (p) => (p.startsWith(`companies/${C}/`) ? { stream: fail, get: fail } : db.collection(p)),
+      collectionGroup: (n) => db.collectionGroup(n),
     };
-    const res = await cleanupOrphanTagFiles({ db: broken, bucket, nowMs: Date.now() + 91 * DAY_MS, log: quiet });
+    const res = await run({ db: broken, nowMs: Date.now() + 91 * DAY_MS });
     assert.deepEqual(res.skippedCompanies, [C]);
     assert.equal(await exists(files.orphan), true);
     assert.deepEqual(res.deleted.sort(), [files.otherCoOrphan, files.otherCoPointedFromC].sort());

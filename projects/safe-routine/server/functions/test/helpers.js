@@ -10,6 +10,7 @@ const { getStorage } = require("firebase-admin/storage");
 
 const PROJECT = "demo-saferoutine-fns";
 const BUCKET = `${PROJECT}.appspot.com`; // the default bucket the functions watch
+const REGION = "northamerica-northeast2"; // = setGlobalOptions in index.js
 const SERVER = path.join(__dirname, "..", "..");
 
 function checkEnv() {
@@ -49,7 +50,7 @@ function fakeIdToken(uid) {
 async function callFn(name, data, uid) {
   const headers = { "Content-Type": "application/json" };
   if (uid) headers.Authorization = `Bearer ${fakeIdToken(uid)}`;
-  const res = await fetch(`${await functionsOrigin()}/${PROJECT}/us-central1/${name}`, {
+  const res = await fetch(`${await functionsOrigin()}/${PROJECT}/${REGION}/${name}`, {
     method: "POST", headers, body: JSON.stringify({ data }),
   });
   const body = await res.json();

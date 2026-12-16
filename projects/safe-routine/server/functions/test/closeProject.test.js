@@ -77,6 +77,14 @@ beforeEach(async () => { await seedDocs(db, SEED); });
 
 const close = (uid, projectId, op) => closeProject(db, { uid, companyId: CID, projectId, op, nowIso: NOW_ISO });
 const proj = async (pid) => (await db.doc(`${C}/projects/${pid}`).get()).data();
+// An allowed close: the call answers "closed" AND the project doc really is closed by this caller.
+async function closeOk(uid, pid, op) {
+  assert.deepEqual(await close(uid, pid, op), { closed: true });
+  const p = await proj(pid);
+  assert.equal(p.status, "closed");
+  assert.equal(p.closedById, uid);
+  assert.equal(p.active, true);
+}
 async function refused(p, code, re) {
   await assert.rejects(p, (e) => {
     assert.equal(e.code, code, e.message);
@@ -97,30 +105,29 @@ describe("who may close (= projects_editAs with projects_roleOf, 30-projects.rul
     assert.equal(p.lastOp, "op-a");
   });
   test("a project with no jobs closes (no op: no lastOp written)", async () => {
-    await close("ownerA", "pEmpty");
+    await closeOk("ownerA", "pEmpty");
     const p = await proj("pEmpty");
-    assert.equal(p.status, "closed");
     assert.equal("lastOp" in p, false);
   });
-  test("dispatcher of the project's team: allowed", async () => { await close("dispA", "pDone"); });
-  test("Team Leader (supervisor) of the project's team: allowed", async () => { await close("supA", "pDone"); });
+  test("dispatcher of the project's team: allowed", async () => { await closeOk("dispA", "pDone"); });
+  test("Team Leader (supervisor) of the project's team: allowed", async () => { await closeOk("supA", "pDone"); });
   test("a person working in an EXTRA role dispatcher (held, active) managing the team: allowed", async () => {
-    await close("techAsDisp", "pDone");
+    await closeOk("techAsDisp", "pDone");
   });
   test("dispatcher of another team: refused", async () => {
     await refused(close("dispOther", "pDone"), "permission-denied");
     assert.equal((await proj("pDone")).status, "open");
   });
   test("no-team project: its creator (dispatcher) allowed, another dispatcher refused", async () => {
-    await close("dispA", "pNoTeamDisp");
+    await closeOk("dispA", "pNoTeamDisp");
     await refused(close("dispA", "pNoTeamOther"), "permission-denied");
   });
   test("a project whose team doc is missing: only the owner", async () => {
     await refused(close("dispA", "pMissingTeam"), "permission-denied");
-    await close("ownerA", "pMissingTeam");
+    await closeOk("ownerA", "pMissingTeam");
   });
   test("Solo: own project allowed, another's refused", async () => {
-    await close("soloA", "pSolo");
+    await closeOk("soloA", "pSolo");
     await refused(close("soloA", "pNoTeamDisp"), "permission-denied");
   });
   test("technician, accountant: refused", async () => {
@@ -139,7 +146,8 @@ describe("who may close (= projects_editAs with projects_roleOf, 30-projects.rul
 describe("the job check (SR8)", () => {
   test("open jobs: refused, the open job numbers I may read are listed, others only counted; nothing saved", async () => {
     await refused(close("dispA", "pOpenJobs"), "failed-precondition", /4 job\(s\) of this project are not closed yet: JOB-202, JOB-203, o5 and 1 outside your teams/);
-    try { await close("dispA", "pOpenJobs"); } catch (e) {
+    try { await close("dispA", "pOpenJobs"); assert.fail("should refuse"); } catch (e) {
+      assert.equal(e.code, "failed-precondition");
       assert.deepEqual(e.details, { reason: "open-jobs", openCount: 4, jobNumbers: ["JOB-202", "JOB-203", "o5"], outsideCount: 1 });
     }
     assert.equal((await proj("pOpenJobs")).status, "open");
@@ -155,23 +163,23 @@ describe("the job check (SR8)", () => {
     await refused(close("ownerA", "pOcx"), "failed-precondition", /JOB-301/);
   });
   test("a closed cancel (status completed) does not block; a job of another company with the same project id does not count", async () => {
-    await close("ownerA", "pDone");
+    await closeOk("ownerA", "pDone");
   });
   test("a job that becomes closed lets the project close", async () => {
     for (const id of ["o2", "o3", "o4", "o5"]) await db.doc(`${C}/jobs/${id}`).update({ status: "completed" });
-    await close("ownerA", "pOpenJobs");
+    await closeOk("ownerA", "pOpenJobs");
   });
 });
 
 describe("project state", () => {
   test("an inactive project closes and becomes active (W6)", async () => {
-    await close("dispA", "pInactive");
+    await closeOk("dispA", "pInactive");
     const p = await proj("pInactive");
     assert.equal(p.status, "closed");
     assert.equal(p.active, true);
   });
   test("a project with no status counts as open (as the rules)", async () => {
-    await close("ownerA", "pNoStatus");
+    await closeOk("ownerA", "pNoStatus");
     assert.equal((await proj("pNoStatus")).status, "closed");
   });
   test("already closed: refused; a retry with the SAME op is answered as done and writes nothing", async () => {
@@ -179,8 +187,9 @@ describe("project state", () => {
     await refused(close("ownerA", "pClosed", "op-2"), "failed-precondition");
     assert.deepEqual(await close("ownerA", "pClosed", "op-1"), { closed: true, already: true });
   });
-  test("missing project: not-found (for a member); bad ids and ops: invalid-argument", async () => {
-    await refused(close("ownerA", "pNope"), "not-found");
+  test("missing project: the same permission-denied as a project I may not edit (ids are not leaked); bad ids and ops: invalid-argument", async () => {
+    await refused(close("ownerA", "pNope"), "permission-denied", /You can't close this project/);
+    await refused(close("dispOther", "pDone"), "permission-denied", /You can't close this project/);
     await refused(closeProject(db, { uid: "ownerA", companyId: "a/b", projectId: "pDone" }), "invalid-argument");
     await refused(closeProject(db, { uid: "ownerA", companyId: CID, projectId: "" }), "invalid-argument");
     await refused(close("ownerA", "pDone", "x".repeat(101)), "invalid-argument");

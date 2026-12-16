@@ -58,4 +58,31 @@ async function stripDownloadTokens(file, log = console) {
   return "removed";
 }
 
-module.exports = { TOKEN_KEY, MARK_KEY, hasDownloadToken, tokenHash, stripDownloadTokens };
+// Backstop sweep (daily): every file that still has a token (uploaded before the functions were deployed, or a strip
+// run that failed for good) gets the same strip. Paged: one page of files in memory at a time. A file whose token is
+// the one we already tried to delete (loop-guard mark) is only counted, not patched again.
+// Returns counts { checked, withToken, removed, keptByStorage }.
+async function sweepDownloadTokens({ bucket, prefix = "", pageSize = 1000, log = console }) {
+  const n = { checked: 0, withToken: 0, removed: 0, keptByStorage: 0 };
+  let pageToken;
+  do {
+    const [files, next] = await bucket.getFiles({ prefix, maxResults: pageSize, pageToken, autoPaginate: false });
+    for (const f of files) {
+      n.checked += 1;
+      if (!hasDownloadToken(f.metadata)) continue;
+      n.withToken += 1;
+      if (f.metadata.metadata[MARK_KEY] === tokenHash(f.metadata)) { n.keptByStorage += 1; continue; }
+      const res = await stripDownloadTokens(f, log);
+      if (res === "removed") n.removed += 1;
+      else if (res === "kept-by-storage") n.keptByStorage += 1;
+    }
+    pageToken = next && next.pageToken;
+  } while (pageToken);
+  const line = `token sweep summary: ${n.checked} file(s) checked, ${n.withToken} with a token, ${n.removed} delete(s) sent, `
+    + `${n.keptByStorage} kept by the storage after a delete`;
+  if (n.keptByStorage) log.error(line + " (expected only on the emulator; on real Firebase this is a launch-gate-7 failure)");
+  else log.info(line);
+  return n;
+}
+
+module.exports = { TOKEN_KEY, MARK_KEY, hasDownloadToken, tokenHash, stripDownloadTokens, sweepDownloadTokens };

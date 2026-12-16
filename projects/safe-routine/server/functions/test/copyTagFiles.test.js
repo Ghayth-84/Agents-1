@@ -7,7 +7,7 @@ const assert = require("assert");
 const { initializeTestEnvironment } = require("@firebase/rules-unit-testing");
 const { ref, getMetadata, getBytes, uploadBytes, deleteObject, listAll } = require("firebase/storage");
 const { PROJECT, BUCKET, admin, waitFor, sleep, seedDocs, rulesText, hostPort } = require("./helpers");
-const { copyRecordTagFiles } = require("../lib/copyTagFiles");
+const { copyRecordTagFiles, catchUpCompanyCopies, catchUpAllCopies } = require("../lib/copyTagFiles");
 
 const CID = "copyA";
 const C = `companies/${CID}`;
@@ -56,6 +56,7 @@ before(async () => {
     TAG("jB", "techB", "remove01"), TAG("jA", "techB", "notmine1"), TAG("jA", "techR", "report01"),
     TAG("jFar", "techA", "farrep01"), TAG("jFar", "techA", "farphot1"), TAG("jSolo", "soloA", "solo0001"),
     TAG("jA", "techA", "otherco1", "otherCo"), `${C}/jobs/jA/files/techA/normal01`,
+    TAG("jA", "techB", "notmine2"), TAG("jA", "techB", "notmine3"), TAG("jA", "techR", "rep2own1"), TAG("jA", "techA", "late0002"),
   ]) await bucket.file(p).save(Buffer.from("img:" + p), { contentType: "image/jpeg" });
   // One original WITH a download token (the copy step runs the token strip on the copy; tokens.test.js shows what the
   // emulator can and cannot prove about tokens).
@@ -66,6 +67,10 @@ before(async () => {
   // Records (written with rules off; the triggers do the copying).
   await seedDocs(db, {
     [`${C}/hzreports/rep1`]: { jobId: "jA", byId: "techR", attachments: [{ path: TAG("jA", "techR", "report01") }] },
+    // rep2 (techR) names a file uploaded by ANOTHER person (techB), in the report and in its update. A red tag made
+    // from rep2 must not copy it (CRITICAL 1: only the report writer's own uploads count).
+    [`${C}/hzreports/rep2`]: { jobId: "jA", byId: "techR",
+      attachments: [{ path: TAG("jA", "techR", "rep2own1") }, { path: TAG("jA", "techB", "notmine2") }] },
     [`${C}/hzreports/repFar`]: { jobId: "jFar", byId: "techA", attachments: [{ path: TAG("jFar", "techA", "farrep01") }] },
   });
   await seedDocs(db, {
@@ -85,6 +90,12 @@ before(async () => {
     // A red tag on jA made "from" a report on ANOTHER job: the report's file is not copied.
     [`${C}/hazards/hzFarRep`]: { jobId: "jA", byId: "techB", fromReportId: "repFar",
       attachments: [{ path: TAG("jFar", "techA", "farrep01") }] },
+    [`${C}/hazards/hzFromRep2`]: { jobId: "jA", byId: "techA", fromReportId: "rep2",
+      attachments: [{ path: TAG("jA", "techR", "rep2own1") }, { path: TAG("jA", "techB", "notmine2") },
+        { path: TAG("jA", "techB", "notmine3") }] },
+    // Saved BEFORE its photo late0001 is uploaded (late0002 is there): the trigger can only copy late0002.
+    [`${C}/hazards/hzLate`]: { jobId: "jA", byId: "techA",
+      attachments: [{ path: TAG("jA", "techA", "late0002") }, { path: TAG("jA", "techA", "late0001") }] },
     [`${C}/hazards/hzSolo`]: { jobId: "jSolo", byId: "soloA", attachments: [{ path: TAG("jSolo", "soloA", "solo0001") }] },
     [`${C}/hazards/hzFar`]: { jobId: "jFar", byId: "techA", attachments: [{ path: TAG("jFar", "techA", "farphot1") }] },
   });
@@ -92,6 +103,7 @@ before(async () => {
   await seedDocs(db, {
     [`${C}/hazards/hz1/updates/up1`]: { byId: "techB", change: { status: "removed" },
       removalAttachments: [{ path: TAG("jB", "techB", "remove01") }] },
+    [`${C}/hzreports/rep2/updates/up1`]: { byId: "techR", change: { attachments: [{ path: TAG("jA", "techB", "notmine3") }] } },
     [`${C}/hzreports/rep1/updates/up1`]: { byId: "techA", change: { attachments: [{ path: TAG("jA", "techA", "photo003") }] } },
   });
 });
@@ -139,6 +151,78 @@ describe("the copy (real triggers)", () => {
     const res = await copyRecordTagFiles({ db, bucket, cid: CID, kind: "hazards", recId: "hz1", record: rec, doc: rec, log: quiet });
     assert.deepEqual(res.copied, []);
     assert.ok(res.skipped.some((s) => s.why === "copy already there"));
+  });
+  test("CRITICAL 1: a report that names ANOTHER person's file: the red tag made from it does not copy it", async () => {
+    await waitCopy(COPY("hazards", "hzFromRep2", "jA", "techR", "rep2own1")); // the report writer's own file: copied
+    await waitCopy(COPY("hzreports", "rep2", "jA", "techR", "rep2own1"));
+    await sleep(1500);
+    for (const f of ["notmine2", "notmine3"]) {
+      assert.equal(await there(COPY("hazards", "hzFromRep2", "jA", "techB", f)), false, "red tag " + f);
+      assert.equal(await there(COPY("hzreports", "rep2", "jA", "techB", f)), false, "report " + f);
+    }
+    // The same answer when the step is called directly.
+    const rec = (await db.doc(`${C}/hazards/hzFromRep2`).get()).data();
+    const res = await copyRecordTagFiles({ db, bucket, cid: CID, kind: "hazards", recId: "hzFromRep2", record: rec, doc: rec, log: quiet });
+    assert.equal(res.copied.some((c) => c.includes("notmine")), false);
+    for (const f of ["notmine2", "notmine3"]) {
+      assert.ok(res.skipped.some((s) => s.path === TAG("jA", "techB", f) && s.why === "not uploaded by the writer"), f);
+    }
+  });
+  test("atomic copy (fake files): a 412 from Storage = copy already there; another error is thrown (the trigger retries)", async () => {
+    // The Storage EMULATOR ignores ifGenerationMatch on a copy (it overwrites), so the 412 answer of real Cloud Storage
+    // is shown with fake files. What is checked: the precondition is sent, 412 is "already there", other errors throw.
+    const rec = { jobId: "jA", byId: "techA", attachments: [{ path: TAG("jA", "techA", "photo001") }] };
+    const mk = (copyErr) => {
+      const sent = [];
+      const fb = {
+        file: (name) => ({
+          name,
+          async exists() { return [name.includes("/jobs/")]; }, // source there, copy "not there" at the check
+          async copy(dest, opts) { sent.push(opts); if (copyErr) throw copyErr; return [dest]; },
+          async getMetadata() { return [{ metadata: {}, metageneration: "1" }]; },
+          async setMetadata() { return [{}]; },
+        }),
+      };
+      return { fb, sent };
+    };
+    const e412 = Object.assign(new Error("Precondition Failed"), { code: 412 });
+    const a = mk(e412);
+    const r = await copyRecordTagFiles({ db, bucket: a.fb, cid: CID, kind: "hazards", recId: "hzX", record: rec, doc: rec, log: quiet });
+    assert.deepEqual(r.copied, []);
+    assert.deepEqual(r.skipped.map((s) => s.why), ["copy already there"]);
+    assert.deepEqual(a.sent, [{ preconditionOpts: { ifGenerationMatch: 0 } }]);
+    const b = mk(Object.assign(new Error("backend error"), { code: 503 }));
+    await assert.rejects(copyRecordTagFiles({ db, bucket: b.fb, cid: CID, kind: "hazards", recId: "hzX", record: rec, doc: rec, log: quiet }), /backend error/);
+    const c = mk(null);
+    const r3 = await copyRecordTagFiles({ db, bucket: c.fb, cid: CID, kind: "hazards", recId: "hzX", record: rec, doc: rec, log: quiet });
+    assert.deepEqual(r3.copied, [COPY("hazards", "hzX", "jA", "techA", "photo001")]);
+  });
+  test("emulator note: a second copy onto an existing copy with ifGenerationMatch 0", async (t) => {
+    const dest = COPY("hazards", "hz1", "jA", "techA", "photo001");
+    await waitCopy(dest);
+    let refused = false;
+    try {
+      await bucket.file(TAG("jA", "techA", "photo001")).copy(bucket.file(dest), { preconditionOpts: { ifGenerationMatch: 0 } });
+    } catch (e) { refused = e.code === 412; }
+    t.diagnostic(refused ? "emulator refused the copy (412), like real Cloud Storage"
+      : "emulator IGNORED ifGenerationMatch on the copy and overwrote it (emulator limit; same content, so harmless here)");
+    const [buf] = await bucket.file(dest).download();
+    assert.equal(buf.toString(), "img:" + TAG("jA", "techA", "photo001")); // same source: content unchanged either way
+  });
+  test("catch-up: a photo uploaded AFTER its record was saved is copied by the daily catch-up, once", async () => {
+    const late = COPY("hazards", "hzLate", "jA", "techA", "late0001");
+    await waitCopy(COPY("hazards", "hzLate", "jA", "techA", "late0002")); // the trigger ran
+    await sleep(1000);
+    assert.equal(await there(late), false); // the file was not there at record time
+    await bucket.file(TAG("jA", "techA", "late0001")).save(Buffer.from("late"), { contentType: "image/jpeg" });
+    const r1 = await catchUpAllCopies({ db, bucket, log: quiet, pageSize: 2 });
+    assert.ok(r1.copied.includes(late), "copied by the catch-up");
+    assert.equal(r1.failed.includes(CID), false);
+    assert.equal(r1.copied.some((c) => c.includes("notmine")), false); // the CRITICAL 1 rule holds in the catch-up too
+    const [buf] = await bucket.file(late).download();
+    assert.equal(buf.toString(), "late");
+    const r2 = await catchUpCompanyCopies({ db, bucket, cid: CID, log: quiet, pageSize: 2 });
+    assert.deepEqual(r2.copied, []); // second run: nothing new
   });
   test("a bad record kind is refused", async () => {
     await assert.rejects(copyRecordTagFiles({ db, bucket, cid: CID, kind: "jobs", recId: "x", record: {}, doc: {} }));

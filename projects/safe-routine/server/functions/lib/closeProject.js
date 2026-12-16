@@ -56,11 +56,12 @@ async function closeProject(db, { uid, companyId, projectId, op, nowIso }) {
     });
     const [memberSnap, projectSnap] = await Promise.all([tx.get(memberRef), tx.get(projectRef)]);
     const r = memberSnap.exists ? roleOf(memberSnap.data()) : "";
-    // Not an active member: the same answer as a missing project, so the call tells an outsider nothing.
-    if (r === "") throw new HttpsError("permission-denied", "You can't close this project.");
-    if (!projectSnap.exists) throw new HttpsError("not-found", "This project does not exist.");
+    // Not an active member, a missing project, or a project I may not edit: ONE answer, so the call never tells which
+    // project ids exist (review S7).
+    const denied = () => new HttpsError("permission-denied", "You can't close this project.");
+    if (r === "" || !projectSnap.exists) throw denied();
     const p = projectSnap.data();
-    if (!(await projectEditAs(uid, r, p, getTeam))) throw new HttpsError("permission-denied", "You can't close this project.");
+    if (!(await projectEditAs(uid, r, p, getTeam))) throw denied();
 
     const status = getF(p, "status", "open");
     if (status === "closed") {

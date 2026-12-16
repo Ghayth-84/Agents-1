@@ -15,7 +15,8 @@
   "emulators": {
     "firestore": {
       "host": "127.0.0.1",
-      "port": 8080
+      "port": 8080,
+      "websocketPort": 9150
     },
     "storage": {
       "host": "127.0.0.1",
@@ -24,6 +25,22 @@
     "functions": {
       "host": "127.0.0.1",
       "port": 5001
+    },
+    "eventarc": {
+      "host": "127.0.0.1",
+      "port": 9290
+    },
+    "tasks": {
+      "host": "127.0.0.1",
+      "port": 9490
+    },
+    "hub": {
+      "host": "127.0.0.1",
+      "port": 4400
+    },
+    "logging": {
+      "host": "127.0.0.1",
+      "port": 4500
     },
     "ui": {
       "enabled": false

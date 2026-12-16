@@ -9,9 +9,11 @@
     // src/js/12-projects.js (who: :24-62; create :297-301; edit :312-330), src/js/12c-project-actions.js (close :86-125,
     // billing :128-153, reopen / Seen :156-212, inactive :215-238, move a job :241-370), job form
     // src/js/04-job-detail/02-job-form-readings.js:458-466, add units src/js/12b-project-units.js:466-472.
-    // NOT BUILT (fail closed, see the report / server README):
+    // NOT BUILT IN THESE RULES (fail closed, see the report / server README):
     //   - SR8 close part: rules cannot look at the project's jobs, so "no close while a job is not closed" cannot be proven.
-    //     projects_noOpenJobsProven is false: every close is refused until a design is chosen.
+    //     projects_noOpenJobsProven is false: every close from the app is refused. The close is done by the server
+    //     function closeProject (server/functions/lib/closeProject.js, Admin SDK): same editor roles as projects_editAs,
+    //     and only when no job of the project is open.
     //   - SR10 lock part: Deferred (DATA-MODEL D7, waits for the "invoiced" mark of Payments step 1).
     //   - Changing a project's paying customer (allowed by the app only while the project has no jobs): not provable, refused.
     // NARROWER THAN THE APP (refused here, app allows): a dispatcher / Team Leader who manages EVERY team (projManagesAll)
@@ -219,9 +221,10 @@
         && projects_editAs(cid, r, o)
         && projects_noOpenJobsProven(cid, pid);
     }
-    // SR8 close part: NOT BUILT. A rule cannot list or count the project's jobs, so it cannot prove "every job is closed".
-    // Until a design is chosen (e.g. an open-jobs counter on the project kept by the job rules in the same batch as every
-    // create / move / close of a project job, or the close done by server code), every close is REFUSED (fail closed).
+    // SR8 close part: a rule cannot list or count the project's jobs, so it cannot prove "every job is closed". So every
+    // close from the app stays REFUSED here (fail closed). The close is done by server code: the callable function
+    // closeProject (server/functions/lib/closeProject.js) checks the same editor roles and that no job is open, then
+    // writes the close with the Admin SDK (which these rules do not apply to).
     function projects_noOpenJobsProven(cid, pid) {
       return false;
     }
