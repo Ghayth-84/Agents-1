@@ -1,0 +1,370 @@
+// Step S13 tests: job sub-collections media, materials (expenses), help and statements (rules/45-jobsubs.rules).
+// SR1, SR12 (statements are add-only, D1), SR21 (no field records on a closed / office-canceled job), owner decision S7 (d)
+// (the accountant reads no safety records), D2 (server time), D3 (*Id fields), and the write rules derived from the app
+// (src/js/04-job-detail/03-addbar-notes-media-leak-materials.js, 07-checklist-reminders-timeline-help.js, 05-equipment.js,
+// 03-dashboards.js, 07-tasks-work-done/01-tasks-work-done.js). Every rule has an "allowed" and a "refused" case.
+// Run with: npm test (local emulator, no Firebase account). Own emulator project id, so other files cannot wipe this data.
+"use strict";
+const { test, describe, before, after, beforeEach } = require("node:test");
+const fs = require("fs");
+const path = require("path");
+const { initializeTestEnvironment, assertSucceeds } = require("@firebase/rules-unit-testing");
+const {
+  doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, serverTimestamp,
+} = require("firebase/firestore");
+
+const PROJECT = "demo-saferoutine-jobsubs";
+const EMU = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8080").split(":");
+let env;
+
+const H = 3600000;
+const iso = (ms) => new Date(Date.now() + (ms || 0)).toISOString();
+const A = "companies/A";
+
+const job = (extra) => Object.assign({
+  refNumber: "JOB-1001", status: "working", customerId: "c1", siteShort: "Elm St, London", scheduledAt: iso(-H),
+  tz: "America/Toronto", createdAt: iso(-24 * H), createdBy: "Olga", createdById: "ownerA", technicianId: "techA",
+  teamId: "t1", supervisorId: "supTechA", priority: "normal", requiredTrade: "hvac", jobType: "repair",
+  leakTest: { status: "not_set" },
+}, extra || {});
+
+const SEED = {
+  "companies/A": { name: "Company A", ownerUid: "ownerA" },
+  "companies/B": { name: "Company B", ownerUid: "ownerB" },
+  "companies/A/config/main": { companyName: "Company A", companyRules: { unassigned: "team" } },
+  "companies/A/members/ownerA": { name: "Olga", role: "owner", active: true },
+  "companies/A/members/dispA": { name: "Dina", role: "dispatcher", active: true },
+  "companies/A/members/supA": { name: "Sami", role: "supervisor", active: true },
+  "companies/A/members/supOther": { name: "Sue", role: "supervisor", active: true },
+  "companies/A/members/techA": { name: "Tariq", role: "technician", active: true },
+  "companies/A/members/tech2A": { name: "Tom", role: "technician", active: true },
+  "companies/A/members/supTechA": { name: "Gus", role: "technician", active: true },
+  "companies/A/members/techB": { name: "Ben", role: "technician", active: true },
+  "companies/A/members/acctA": { name: "Ann", role: "accountant", active: true },
+  "companies/A/members/soloA": { name: "Sol", role: "solo", active: true },
+  "companies/A/members/offTechA": { name: "Off", role: "technician", active: false },
+  "companies/A/teams/t1": { name: "North", managerIds: ["dispA", "supA"], memberIds: ["techA", "tech2A", "supTechA", "offTechA"], active: true },
+  "companies/A/teams/t2": { name: "South", managerIds: ["supOther"], memberIds: ["techB"], active: true },
+  "companies/A/jobs/jA": job(),
+  "companies/A/jobs/jRev": job({ refNumber: "JOB-1002", status: "completion_review" }),
+  "companies/A/jobs/jClosed": job({ refNumber: "JOB-1003", status: "completed", closedAt: iso(-H) }),
+  // Office cancel waiting for the technician's answer (SR21: no field records).
+  "companies/A/jobs/jOcx": job({ refNumber: "JOB-1004", canceled: { office: true, state: "awaiting_tech", at: iso(-H), byId: "dispA", techId: "techA" } }),
+  // Canceled on site by the technician (statements noWork / leftOff).
+  "companies/A/jobs/jCx": job({ refNumber: "JOB-1005", canceled: { at: iso(-H), by: "Tariq", byId: "techA", reason: "no access", leave: { state: "off" } } }),
+  // Canceled "as reported by the technician (by phone)" by the dispatcher.
+  "companies/A/jobs/jCxRep": job({ refNumber: "JOB-1006", canceled: { at: iso(-H), by: "Dina", byId: "dispA",
+    asReported: { techId: "techA", tech: "Tariq", byId: "dispA" }, leave: { state: "off" } } }),
+  "companies/A/jobs/jT2": job({ refNumber: "JOB-1007", technicianId: "techB", teamId: "t2", supervisorId: null }),
+  "companies/A/jobs/jSolo": job({ refNumber: "JOB-1008", technicianId: "soloA", teamId: null, supervisorId: null }),
+  "companies/B/members/ownerB": { name: "Bob", role: "owner", active: true },
+};
+
+before(async () => {
+  env = await initializeTestEnvironment({
+    projectId: PROJECT,
+    firestore: { rules: fs.readFileSync(path.join(__dirname, "..", "firestore.rules"), "utf8"), host: EMU[0], port: Number(EMU[1]) },
+  });
+});
+after(async () => { if (env) await env.cleanup(); });
+beforeEach(async () => {
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    for (const [p, data] of Object.entries(SEED)) await setDoc(doc(db, p), data);
+  });
+});
+
+const as = (uid) => env.authenticatedContext(uid).firestore();
+// Every "refused" test must be refused by a RULE, never by Firestore's 1000-expression limit or the document-read limit.
+async function deny(p) {
+  try { await p; } catch (e) {
+    const m = String((e && e.message) || e);
+    if (/maximum of 1000/.test(m)) throw new Error("refused by the 1000-expression limit, not by a rule: " + m.slice(0, 300));
+    if (/Service call error/.test(m)) throw new Error("refused by the document-read limit (10 per write, 20 per batch), not by a rule: " + m.slice(0, 300));
+    if ((e && e.code) === "permission-denied" || /PERMISSION_DENIED|permission-denied/i.test(m)) return;
+    throw e;
+  }
+  throw new Error("Expected request to fail, but it succeeded.");
+}
+const seed = (p, data) => env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), p), data));
+const SUB = (db, jobId, kind, id) => doc(db, `${A}/jobs/${jobId}/${kind}/${id}`);
+const filePath = (jobId, uid, id) => `companies/A/jobs/${jobId}/files/${uid}/${id || "f_abcdef12"}`;
+
+// ---------------------------------------------------------------- media
+const media = (jobId, uid, extra) => Object.assign({ url: filePath(jobId, uid), assetId: "as_1", category: "Before",
+  caption: "Nameplate", contentType: "image/jpeg", at: serverTimestamp(), by: "X", byId: uid }, extra || {});
+describe("media (photos and video)", () => {
+  test("allowed: the technician on the job, the named supervisor, the owner and the Team Leader in scope add a photo record", async () => {
+    await assertSucceeds(setDoc(SUB(as("techA"), "jA", "media", "m1"), media("jA", "techA")));
+    await assertSucceeds(setDoc(SUB(as("supTechA"), "jA", "media", "m2"), media("jA", "supTechA")));
+    await assertSucceeds(setDoc(SUB(as("ownerA"), "jA", "media", "m3"), media("jA", "ownerA")));
+    await assertSucceeds(setDoc(SUB(as("supA"), "jA", "media", "m4"), media("jA", "supA")));
+  });
+  test("refused: dispatcher (no field work), accountant, a technician not on the job, the Team Leader out of scope", async () => {
+    await deny(setDoc(SUB(as("dispA"), "jA", "media", "m5"), media("jA", "dispA")));
+    await deny(setDoc(SUB(as("acctA"), "jA", "media", "m6"), media("jA", "acctA")));
+    await deny(setDoc(SUB(as("tech2A"), "jA", "media", "m7"), media("jA", "tech2A")));
+    await deny(setDoc(SUB(as("supOther"), "jA", "media", "m8"), media("jA", "supOther")));
+  });
+  test("refused (SR21): a closed job, a job the office canceled", async () => {
+    await deny(setDoc(SUB(as("techA"), "jClosed", "media", "m9"), media("jClosed", "techA")));
+    await deny(setDoc(SUB(as("techA"), "jOcx", "media", "m10"), media("jOcx", "techA")));
+  });
+  test("refused: a URL / data: picture / another job's or another person's storage path, byId of someone else, a phone time", async () => {
+    await deny(setDoc(SUB(as("techA"), "jA", "media", "m11"), media("jA", "techA", { url: "https://example.com/a.jpg" })));
+    await deny(setDoc(SUB(as("techA"), "jA", "media", "m12"), media("jA", "techA", { url: "data:image/png;base64,AAAA" })));
+    await deny(setDoc(SUB(as("techA"), "jA", "media", "m13"), media("jA", "techA", { url: filePath("jT2", "techA") })));
+    await deny(setDoc(SUB(as("techA"), "jA", "media", "m14"), media("jA", "techA", { url: filePath("jA", "tech2A") })));
+    await deny(setDoc(SUB(as("techA"), "jA", "media", "m15"), media("jA", "techA", { byId: "tech2A" })));
+    await deny(setDoc(SUB(as("techA"), "jA", "media", "m16"), media("jA", "techA", { at: iso() })));
+    await deny(setDoc(SUB(as("techA"), "jA", "media", "m17"), media("jA", "techA", { gps: "43.1,-81.2" })));
+  });
+  test("allowed read: whoever may read the job, the accountant too; refused: a technician not on the job, another company", async () => {
+    await seed(`${A}/jobs/jA/media/m1`, media("jA", "techA", { at: iso() }));
+    await assertSucceeds(getDoc(SUB(as("acctA"), "jA", "media", "m1")));
+    await assertSucceeds(getDocs(collection(as("techA"), `${A}/jobs/jA/media`)));
+    await deny(getDoc(SUB(as("techB"), "jA", "media", "m1")));
+    await deny(getDocs(collection(as("ownerB"), `${A}/jobs/jA/media`)));
+  });
+  test("refused: nobody changes or deletes a photo record", async () => {
+    await seed(`${A}/jobs/jA/media/m1`, media("jA", "techA", { at: iso() }));
+    await deny(updateDoc(SUB(as("techA"), "jA", "media", "m1"), { caption: "x" }));
+    await deny(deleteDoc(SUB(as("ownerA"), "jA", "media", "m1")));
+  });
+});
+
+// ---------------------------------------------------------------- materials
+const mat = (jobId, uid, extra) => Object.assign({ description: "Flame sensor", qty: 1, unitCost: 24.5, source: "Van stock",
+  receiptUrl: filePath(jobId, uid, "r_abcdef12"), receiptAssetId: "as_2", receiptType: "image/jpeg", status: "pending",
+  by: "X", byId: uid, at: serverTimestamp() }, extra || {});
+const matSeed = (uid, extra) => mat("jA", uid, Object.assign({ at: iso(-H) }, extra || {}));
+const decide = (uid, status, extra) => Object.assign({ status, decidedBy: "Ann", decidedById: uid, decidedAt: serverTimestamp() }, extra || {});
+describe("materials (expenses): create", () => {
+  test("allowed: the technician on the job (receipt path of his own), the owner, without a receipt", async () => {
+    await assertSucceeds(setDoc(SUB(as("techA"), "jA", "materials", "x1"), mat("jA", "techA")));
+    await assertSucceeds(setDoc(SUB(as("ownerA"), "jA", "materials", "x2"), mat("jA", "ownerA", { receiptUrl: null, receiptAssetId: null, receiptType: null })));
+  });
+  test("refused: accountant, dispatcher, a closed job, a decided status at create, a data: receipt, a negative cost", async () => {
+    await deny(setDoc(SUB(as("acctA"), "jA", "materials", "x3"), mat("jA", "acctA")));
+    await deny(setDoc(SUB(as("dispA"), "jA", "materials", "x4"), mat("jA", "dispA")));
+    await deny(setDoc(SUB(as("techA"), "jClosed", "materials", "x5"), mat("jClosed", "techA")));
+    await deny(setDoc(SUB(as("techA"), "jA", "materials", "x6"), mat("jA", "techA", { status: "approved" })));
+    await deny(setDoc(SUB(as("techA"), "jA", "materials", "x7"), mat("jA", "techA", { receiptUrl: "data:application/pdf;base64,AAAA" })));
+    await deny(setDoc(SUB(as("techA"), "jA", "materials", "x8"), mat("jA", "techA", { unitCost: -1 })));
+    await deny(setDoc(SUB(as("techA"), "jA", "materials", "x9"), mat("jA", "techA", { qty: "1" })));
+  });
+  test("allowed read: accountant, the technician on the job; refused: a technician not on it", async () => {
+    await seed(`${A}/jobs/jA/materials/x1`, matSeed("techA"));
+    await assertSucceeds(getDocs(collection(as("acctA"), `${A}/jobs/jA/materials`)));
+    await assertSucceeds(getDoc(SUB(as("techA"), "jA", "materials", "x1")));
+    await deny(getDoc(SUB(as("tech2A"), "jA", "materials", "x1")));
+  });
+});
+
+describe("materials: decide (can.expenses)", () => {
+  test("allowed: the accountant approves, the owner asks a question, also on a closed job", async () => {
+    await seed(`${A}/jobs/jA/materials/x1`, matSeed("techA"));
+    await seed(`${A}/jobs/jClosed/materials/x2`, mat("jClosed", "techA", { at: iso(-H) }));
+    await assertSucceeds(updateDoc(SUB(as("acctA"), "jA", "materials", "x1"), decide("acctA", "approved")));
+    await assertSucceeds(updateDoc(SUB(as("ownerA"), "jClosed", "materials", "x2"), decide("ownerA", "clarify", { clarifyMsg: "Receipt?" })));
+  });
+  test("allowed: Solo decides on his own job; refused on another job", async () => {
+    await seed(`${A}/jobs/jSolo/materials/x1`, mat("jSolo", "soloA", { at: iso(-H) }));
+    await seed(`${A}/jobs/jA/materials/x1`, matSeed("techA"));
+    await assertSucceeds(updateDoc(SUB(as("soloA"), "jSolo", "materials", "x1"), decide("soloA", "approved")));
+    await deny(updateDoc(SUB(as("soloA"), "jA", "materials", "x1"), decide("soloA", "approved")));
+  });
+  test("refused: technician / dispatcher / Team Leader decide; a question with no text; an already decided expense; phone time; another decidedById", async () => {
+    await seed(`${A}/jobs/jA/materials/x1`, matSeed("techA"));
+    await deny(updateDoc(SUB(as("techA"), "jA", "materials", "x1"), decide("techA", "approved")));
+    await deny(updateDoc(SUB(as("dispA"), "jA", "materials", "x1"), decide("dispA", "approved")));
+    await deny(updateDoc(SUB(as("supA"), "jA", "materials", "x1"), decide("supA", "rejected")));
+    await deny(updateDoc(SUB(as("acctA"), "jA", "materials", "x1"), decide("acctA", "clarify")));
+    await deny(updateDoc(SUB(as("acctA"), "jA", "materials", "x1"), decide("acctA", "approved", { decidedAt: iso() })));
+    await deny(updateDoc(SUB(as("acctA"), "jA", "materials", "x1"), decide("ownerA", "approved")));
+    await deny(updateDoc(SUB(as("acctA"), "jA", "materials", "x1"), decide("acctA", "approved", { unitCost: 1 })));
+    await seed(`${A}/jobs/jA/materials/x2`, matSeed("techA", { status: "approved" }));
+    await deny(updateDoc(SUB(as("acctA"), "jA", "materials", "x2"), decide("acctA", "rejected")));
+  });
+});
+
+describe("materials: reply to the accountant's question", () => {
+  const reply = (uid) => ({ status: "pending", reply: "Receipt added", repliedAt: serverTimestamp(), repliedById: uid });
+  test("allowed: the technician on the job and the owner answer a question (also on a closed job)", async () => {
+    await seed(`${A}/jobs/jA/materials/x1`, matSeed("techA", { status: "clarify", clarifyMsg: "Receipt?" }));
+    await seed(`${A}/jobs/jClosed/materials/x2`, mat("jClosed", "techA", { at: iso(-H), status: "clarify", clarifyMsg: "?" }));
+    await assertSucceeds(updateDoc(SUB(as("techA"), "jA", "materials", "x1"), reply("techA")));
+    await assertSucceeds(updateDoc(SUB(as("ownerA"), "jClosed", "materials", "x2"), reply("ownerA")));
+  });
+  test("refused: accountant, the named supervisor, another technician; a reply on a pending expense; a reply that also changes the cost", async () => {
+    await seed(`${A}/jobs/jA/materials/x1`, matSeed("techA", { status: "clarify", clarifyMsg: "Receipt?" }));
+    await deny(updateDoc(SUB(as("acctA"), "jA", "materials", "x1"), reply("acctA")));
+    await deny(updateDoc(SUB(as("supTechA"), "jA", "materials", "x1"), reply("supTechA")));
+    await deny(updateDoc(SUB(as("tech2A"), "jA", "materials", "x1"), reply("tech2A")));
+    await deny(updateDoc(SUB(as("techA"), "jA", "materials", "x1"), Object.assign(reply("techA"), { unitCost: 99 })));
+    await seed(`${A}/jobs/jA/materials/x2`, matSeed("techA"));
+    await deny(updateDoc(SUB(as("techA"), "jA", "materials", "x2"), reply("techA")));
+  });
+});
+
+describe("materials: replace an earlier try (W6)", () => {
+  const old = () => matSeed("techA");
+  const replaced = (o) => ({ description: o.description, qty: o.qty, unitCost: o.unitCost, source: o.source, receiptUrl: o.receiptUrl,
+    receiptAssetId: o.receiptAssetId, receiptType: o.receiptType, attachments: null });
+  const patch = (uid, o, extra) => Object.assign({ description: "Flame sensor x2", qty: 2, unitCost: 24.5, source: "Van stock",
+    receiptUrl: o.receiptUrl, receiptAssetId: o.receiptAssetId, receiptType: o.receiptType, attachments: null,
+    history: [{ at: iso(), by: "Tariq", byId: uid, replaced: replaced(o) }], updatedAt: serverTimestamp(), updatedBy: "Tariq",
+    updatedById: uid }, extra || {});
+  test("allowed: the writer replaces his own pending expense; the old values go to history exactly", async () => {
+    await seed(`${A}/jobs/jA/materials/x1`, old());
+    await assertSucceeds(updateDoc(SUB(as("techA"), "jA", "materials", "x1"), patch("techA", old())));
+  });
+  test("refused: history that does not hold the old values; someone else's expense; a decided expense; a closed job; status change", async () => {
+    await seed(`${A}/jobs/jA/materials/x1`, old());
+    const bad = patch("techA", old()); bad.history[0].replaced.unitCost = 1;
+    await deny(updateDoc(SUB(as("techA"), "jA", "materials", "x1"), bad));
+    await deny(updateDoc(SUB(as("ownerA"), "jA", "materials", "x1"), patch("ownerA", old())));
+    await deny(updateDoc(SUB(as("techA"), "jA", "materials", "x1"), patch("techA", old(), { history: [] })));
+    await seed(`${A}/jobs/jA/materials/x2`, matSeed("techA", { status: "approved" }));
+    await deny(updateDoc(SUB(as("techA"), "jA", "materials", "x2"), patch("techA", old(), { status: "pending" })));
+    await seed(`${A}/jobs/jClosed/materials/x3`, mat("jClosed", "techA", { at: iso(-H) }));
+    await deny(updateDoc(SUB(as("techA"), "jClosed", "materials", "x3"), patch("techA", mat("jClosed", "techA"))));
+  });
+  test("refused: nobody deletes an expense", async () => {
+    await seed(`${A}/jobs/jA/materials/x1`, old());
+    await deny(deleteDoc(SUB(as("ownerA"), "jA", "materials", "x1")));
+    await deny(deleteDoc(SUB(as("acctA"), "jA", "materials", "x1")));
+  });
+});
+
+// ---------------------------------------------------------------- help
+const help = (uid, extra) => Object.assign({ message: "Pilot will not light", by: "X", byId: uid, at: serverTimestamp(), status: "open" }, extra || {});
+const answer = (uid, extra) => Object.assign({ status: "resolved", response: "Check the thermocouple", resolvedBy: "Sami",
+  resolvedAt: serverTimestamp(), resolvedById: uid }, extra || {});
+describe("help requests", () => {
+  test("allowed: the technician / Solo on his own job asks for help (also in review)", async () => {
+    await assertSucceeds(setDoc(SUB(as("techA"), "jA", "help", "h1"), help("techA", { attachments: [] })));
+    await assertSucceeds(setDoc(SUB(as("soloA"), "jSolo", "help", "h2"), help("soloA")));
+    await assertSucceeds(setDoc(SUB(as("techA"), "jRev", "help", "h3"), help("techA")));
+  });
+  test("refused: owner / Team Leader / named supervisor ask; a closed job; another person's byId; status resolved at create", async () => {
+    await deny(setDoc(SUB(as("ownerA"), "jA", "help", "h4"), help("ownerA")));
+    await deny(setDoc(SUB(as("supA"), "jA", "help", "h5"), help("supA")));
+    await deny(setDoc(SUB(as("supTechA"), "jA", "help", "h6"), help("supTechA")));
+    await deny(setDoc(SUB(as("techA"), "jClosed", "help", "h7"), help("techA")));
+    await deny(setDoc(SUB(as("techA"), "jA", "help", "h8"), help("tech2A")));
+    await deny(setDoc(SUB(as("techA"), "jA", "help", "h9"), help("techA", { status: "resolved" })));
+  });
+  test("allowed: the Team Leader in scope and the owner answer an open request", async () => {
+    await seed(`${A}/jobs/jA/help/h1`, help("techA", { at: iso(-H) }));
+    await seed(`${A}/jobs/jT2/help/h2`, help("techB", { at: iso(-H) }));
+    await assertSucceeds(updateDoc(SUB(as("supA"), "jA", "help", "h1"), answer("supA")));
+    await assertSucceeds(updateDoc(SUB(as("ownerA"), "jT2", "help", "h2"), answer("ownerA")));
+  });
+  test("refused: dispatcher, technician, a Team Leader out of scope answer; a second answer; an answer that changes the question", async () => {
+    await seed(`${A}/jobs/jA/help/h1`, help("techA", { at: iso(-H) }));
+    await deny(updateDoc(SUB(as("dispA"), "jA", "help", "h1"), answer("dispA")));
+    await deny(updateDoc(SUB(as("techA"), "jA", "help", "h1"), answer("techA")));
+    await deny(updateDoc(SUB(as("supOther"), "jA", "help", "h1"), answer("supOther")));
+    await deny(updateDoc(SUB(as("supA"), "jA", "help", "h1"), answer("supA", { message: "changed" })));
+    await deny(updateDoc(SUB(as("supA"), "jA", "help", "h1"), answer("supA", { resolvedAt: iso() })));
+    await seed(`${A}/jobs/jA/help/h2`, help("techA", { at: iso(-H), status: "resolved", response: "x" }));
+    await deny(updateDoc(SUB(as("supA"), "jA", "help", "h2"), answer("supA")));
+  });
+  test("allowed read: who may read the job; refused: a technician not on it; delete refused", async () => {
+    await seed(`${A}/jobs/jA/help/h1`, help("techA", { at: iso(-H) }));
+    await assertSucceeds(getDocs(collection(as("supA"), `${A}/jobs/jA/help`)));
+    await assertSucceeds(getDoc(SUB(as("techA"), "jA", "help", "h1")));
+    await deny(getDoc(SUB(as("techB"), "jA", "help", "h1")));
+    await deny(deleteDoc(SUB(as("ownerA"), "jA", "help", "h1")));
+  });
+});
+
+// ---------------------------------------------------------------- statements (SR12)
+const st = (uid, kind, value, extra) => Object.assign({ kind, value, at: serverTimestamp(), by: "X", byId: uid, lic: "G2" }, extra || {});
+describe("SR12 statements: add-only", () => {
+  test("allowed: 'left in safe operating condition' by the technician, the named supervisor, the Team Leader in scope", async () => {
+    await assertSucceeds(setDoc(SUB(as("techA"), "jA", "statements", "s1"), st("techA", "leftSafe", true)));
+    await assertSucceeds(setDoc(SUB(as("supTechA"), "jA", "statements", "s2"), st("supTechA", "leftSafe", true)));
+    await assertSucceeds(setDoc(SUB(as("supA"), "jA", "statements", "s3"), st("supA", "leftSafe", true)));
+  });
+  test("refused: leftSafe by dispatcher / accountant / another technician; on a job in review, closed, office-canceled", async () => {
+    await deny(setDoc(SUB(as("dispA"), "jA", "statements", "s4"), st("dispA", "leftSafe", true)));
+    await deny(setDoc(SUB(as("acctA"), "jA", "statements", "s5"), st("acctA", "leftSafe", true)));
+    await deny(setDoc(SUB(as("tech2A"), "jA", "statements", "s6"), st("tech2A", "leftSafe", true)));
+    await deny(setDoc(SUB(as("techA"), "jRev", "statements", "s7"), st("techA", "leftSafe", true)));
+    await deny(setDoc(SUB(as("techA"), "jClosed", "statements", "s8"), st("techA", "leftSafe", true)));
+    await deny(setDoc(SUB(as("techA"), "jOcx", "statements", "s9"), st("techA", "leftSafe", true)));
+  });
+  test("allowed: a clear (value false) by the dispatcher in scope (job form trade change) or the technician (readings)", async () => {
+    await assertSucceeds(setDoc(SUB(as("dispA"), "jA", "statements", "s10"), st("dispA", "leftSafe", false)));
+    await assertSucceeds(setDoc(SUB(as("techA"), "jA", "statements", "s11"), st("techA", "leftSafe", false)));
+    await assertSucceeds(setDoc(SUB(as("dispA"), "jCx", "statements", "s12"), st("dispA", "noWork", false)));
+  });
+  test("refused: a clear on a closed job, by the accountant, by a dispatcher out of scope (another team's job)", async () => {
+    await deny(setDoc(SUB(as("ownerA"), "jClosed", "statements", "s13"), st("ownerA", "leftSafe", false)));
+    await deny(setDoc(SUB(as("acctA"), "jA", "statements", "s14"), st("acctA", "leftSafe", false)));
+    await deny(setDoc(SUB(as("dispA"), "jT2", "statements", "s15"), st("dispA", "leftSafe", false)));
+  });
+  test("allowed: 'did not work on it' / 'left OFF' by the person who recorded the on-site cancel, the named supervisor, the technician it was reported for", async () => {
+    await assertSucceeds(setDoc(SUB(as("techA"), "jCx", "statements", "s16"), st("techA", "noWork", true)));
+    await assertSucceeds(setDoc(SUB(as("supTechA"), "jCx", "statements", "s17"), st("supTechA", "leftOff", true)));
+    await assertSucceeds(setDoc(SUB(as("techA"), "jCxRep", "statements", "s18"), st("techA", "leftOff", true)));
+  });
+  test("refused: cancel statements by the office person who recorded it 'as reported', another technician, on a job not canceled, an office cancel, closed", async () => {
+    await deny(setDoc(SUB(as("dispA"), "jCxRep", "statements", "s19"), st("dispA", "noWork", true)));
+    await deny(setDoc(SUB(as("tech2A"), "jCx", "statements", "s20"), st("tech2A", "noWork", true)));
+    await deny(setDoc(SUB(as("techA"), "jA", "statements", "s21"), st("techA", "noWork", true)));
+    await deny(setDoc(SUB(as("techA"), "jOcx", "statements", "s22"), st("techA", "leftOff", true)));
+    await seed(`${A}/jobs/jCxC`, job({ status: "completed", canceled: { at: iso(-H), byId: "techA" } }));
+    await deny(setDoc(SUB(as("techA"), "jCxC", "statements", "s23"), st("techA", "noWork", true)));
+  });
+  test("refused: unknown kind, value not true/false, phone time, another person's byId, extra field", async () => {
+    await deny(setDoc(SUB(as("techA"), "jA", "statements", "s24"), st("techA", "allGood", true)));
+    await deny(setDoc(SUB(as("techA"), "jA", "statements", "s25"), st("techA", "leftSafe", "yes")));
+    await deny(setDoc(SUB(as("techA"), "jA", "statements", "s26"), st("techA", "leftSafe", true, { at: iso() })));
+    await deny(setDoc(SUB(as("techA"), "jA", "statements", "s27"), st("supTechA", "leftSafe", true)));
+    await deny(setDoc(SUB(as("techA"), "jA", "statements", "s28"), st("techA", "leftSafe", true, { note: "x" })));
+  });
+  test("SR12 refused: nobody changes or deletes a statement, not even the owner or the writer", async () => {
+    await seed(`${A}/jobs/jA/statements/s1`, st("techA", "leftSafe", true, { at: iso(-H) }));
+    await deny(updateDoc(SUB(as("techA"), "jA", "statements", "s1"), { value: false }));
+    await deny(updateDoc(SUB(as("ownerA"), "jA", "statements", "s1"), { value: false }));
+    await deny(deleteDoc(SUB(as("ownerA"), "jA", "statements", "s1")));
+    await deny(deleteDoc(SUB(as("techA"), "jA", "statements", "s1")));
+    // overwrite with set() = an update: refused
+    await deny(setDoc(SUB(as("techA"), "jA", "statements", "s1"), st("techA", "leftSafe", false)));
+  });
+  test("read: the technician on the job and the office in scope; refused: the accountant (no safety records), another technician", async () => {
+    await seed(`${A}/jobs/jA/statements/s1`, st("techA", "leftSafe", true, { at: iso(-H) }));
+    await assertSucceeds(getDoc(SUB(as("techA"), "jA", "statements", "s1")));
+    await assertSucceeds(getDocs(collection(as("dispA"), `${A}/jobs/jA/statements`)));
+    await deny(getDoc(SUB(as("acctA"), "jA", "statements", "s1")));
+    await deny(getDocs(collection(as("acctA"), `${A}/jobs/jA/statements`)));
+    await deny(getDoc(SUB(as("techB"), "jA", "statements", "s1")));
+  });
+});
+
+// COST GUARD: the heaviest writes of 45-jobsubs.rules. Spare measured with pad units (a function of ten "1 == 1" joined by
+// &&) added to the rule in a scratch copy: the numbers are in the COST note at the top of 45-jobsubs.rules.
+describe("COST GUARD: heaviest job sub-collection writes stay under the limits", () => {
+  test("COST GUARD materials replace: the Team Leader (team scope) replaces his own expense with a 49-entry history", async () => {
+    const hist = Array.from({ length: 49 }, (_, i) => ({ at: iso(-H), by: "Sami", byId: "supA", replaced: { description: "d" + i } }));
+    const o = mat("jA", "supA", { at: iso(-H), history: hist, attachments: [{ kind: "text", text: "a" }] });
+    await seed(`${A}/jobs/jA/materials/x1`, o);
+    await assertSucceeds(updateDoc(SUB(as("supA"), "jA", "materials", "x1"), {
+      description: "New", qty: 3, unitCost: 10, source: "Supplier purchase", receiptUrl: filePath("jA", "supA", "r_zzzzzz99"),
+      receiptAssetId: "as_9", receiptType: "application/pdf", attachments: [],
+      history: hist.concat([{ at: iso(), by: "Sami", byId: "supA", replaced: { description: o.description, qty: o.qty,
+        unitCost: o.unitCost, source: o.source, receiptUrl: o.receiptUrl, receiptAssetId: o.receiptAssetId,
+        receiptType: o.receiptType, attachments: o.attachments } }]),
+      updatedAt: serverTimestamp(), updatedBy: "Sami", updatedById: "supA" }));
+  });
+  test("COST GUARD statement clear: the Team Leader in team scope clears 'left OFF'", async () => {
+    await assertSucceeds(setDoc(SUB(as("supA"), "jCx", "statements", "s1"), st("supA", "leftOff", false)));
+  });
+  test("COST GUARD media: the Team Leader in team scope adds a photo record", async () => {
+    await assertSucceeds(setDoc(SUB(as("supA"), "jA", "media", "m1"), media("jA", "supA")));
+  });
+});

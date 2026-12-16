@@ -1,0 +1,278 @@
+    // ---------------------------------------------------------------------------------------------
+    // Customers, equipment and teams (step S11): companies/{cid}/customers/{custId}, equipment/{eqId}, teams/{teamId}.
+    // Sources: DATA-MODEL.md section 2 (fields), SERVER-RULES SR1 / SR25, owner decision "Server rules, step S3 jobs"
+    // (the accountant sees the customer's name and address only, never the phone), and the app's permission code
+    // (src/js/..., cited per function). Anything not allowed here stays refused (90-deny-all.rules).
+    // Uses the jobs_* helpers of 20-jobs.rules (jobs_role, jobs_isTechOnJobAs, jobs_windowOpen, jobs_isoOk, jobs_path) and
+    // safety_eqPassPath of 60-safety.rules (the technician's "equipment pass", owner decision S7 (a)).
+    // COST: my role is worked out once (jobs_role) and passed on; document reads go through "A ? B : false" (A && B does not
+    // stop early when A reads a document); a doc that must exist is read with get() only (a missing doc = refused).
+    // An equipment UPDATE re-checks only the groups of fields that change (cust_eqUpdShapeOk): values written through the
+    // rules are always valid, so this only matters for data written around the rules (the import, A4, must check them).
+    // COST measured in S11 (pad unit = a function of ten "1 == 1" joined by &&; spare reads = extra exists() of missing
+    // docs; one run each): technician form save through his pass (every field + rating, 500-entry log, signed QR on the
+    // record): 3 units, 6 reads spare; technician QR approval with a 60 KB signature: 8 units; dispatcher form save that
+    // moves the appliance to another customer: 5 units; technician get of a signed record in the window: 11 units; team
+    // edit by the owner: 16 units. COST GUARD tests in tests/customers.test.js. The form save and the QR are separate
+    // writes in the app (05-equipment.js:128, :224 / :227); both in ONE write (not an app write) had only 1 unit spare.
+    //
+    // WHO (r = my active role, SR15):
+    //   customers  read  : owner, dispatcher, Team Leader ("supervisor"), Solo - every customer of the company (the app
+    //                      loads all of them for these roles: Customers screen 05-equipment.js:266-292, job form customer
+    //                      list 04-job-detail/02-job-form-readings.js:102; canSeeCustomers / custFullRole,
+    //                      01-core-data/04-lookups-permissions-pause.js:233-234, :486). NEVER a technician (SR25: he gets
+    //                      the per-job copy in jobs/{jobId}/contact/*) and NEVER the accountant (owner decision S3: the
+    //                      accountant sees name + address only; the customer record holds phone, email and notes; he
+    //                      reads jobs/{jobId}/contact/main instead).
+    //              create: owner, dispatcher, Solo (can.customers, 04-lookups-permissions-pause.js:481; Add customer
+    //                      05-equipment.js:314) and the Team Leader through the job form's "+ New customer"
+    //                      (02-job-form-readings.js:253-257: the option is offered to every role that may create a job).
+    //              update: owner, dispatcher, Solo (can.customers; Edit 05-equipment.js:312). Not the Team Leader
+    //                      (read-only Customers screen, owner decision round 14, 04-lookups-permissions-pause.js:485-486).
+    //              delete: nobody (no delete in the app).
+    //   equipment  read  : owner, dispatcher, Team Leader, accountant, Solo - every record (myEquipment returns all of
+    //                      S.equipment for custFullRole, 05-equipment.js:32-35; the accountant sees the appliance on the job
+    //                      page, 04-job-detail/01-job-page-status-flow.js:17). Technician: get ONE record by id, only the
+    //                      appliance of a job that is his NOW, proved by his equipment pass (60-safety.rules (a): the pass
+    //                      names the job; the job must be his, carry this equipmentId, and its customerId must be the
+    //                      record's siteCustomerId). SR25: a record that holds the homeowner's signed name or signature
+    //                      (qrConsent.signedName / signatureImage) is read by the technician only inside that job's visit
+    //                      window (jobs_windowOpen, SR18). No list for a technician (rules cannot prove a list).
+    //              create: owner, dispatcher, Team Leader, Solo (can.equipment = not accountant,
+    //                      04-lookups-permissions-pause.js:482; Add equipment 05-equipment.js:140-141). NOT the technician
+    //                      (see "owner question" in the S11 report: the record has no job link the rules could check).
+    //              update: the same roles (Edit 05-equipment.js:128, QR 05-equipment.js:224, :227); a technician only on
+    //                      the appliance of his own job (equipment pass), without moving it to another customer.
+    //                      A change of the input rating adds exactly one ratingChanges entry (05-equipment.js:119-127:
+    //                      the rating decides who may remove a red tag); old entries never change.
+    //              delete: nobody.
+    //   teams      read  : every active member (the app loads the list for every role, 01-core-data/02-data-layer.js:117;
+    //                      a technician's hazard report reads it to find who is told, 04-job-detail/04-redtag-drafts-hazard-
+    //                      reports.js:187-193, :254). A team holds only a name and internal user ids.
+    //              create / update: owner only (can.manage, 11-calendar-teams/03-move-form-supervision-settings.js:194,
+    //                      writes :200, :220). delete: nobody ("In use" off keeps the history, :188).
+    // Field sizes are Claude, technical (the forms have few maxlength values; cited where they do).
+    // ---------------------------------------------------------------------------------------------
+
+    match /companies/{cid} {
+
+      match /customers/{custId} {
+        allow get, list: if cust_readOk(jobs_role(cid));
+        allow create: if cust_custCreateOk(cid);
+        allow update: if cust_custUpdateOk(cid);
+      }
+
+      match /equipment/{eqId} {
+        allow get: if cust_eqGetOk(cid, eqId);
+        allow list: if cust_eqListOk(jobs_role(cid));
+        allow create: if cust_eqCreateOk(cid);
+        allow update: if cust_eqUpdateOk(cid, eqId);
+      }
+
+      match /teams/{teamId} {
+        allow get, list: if jobs_role(cid) != '';
+        allow create: if cust_teamCreateOk(cid);
+        allow update: if cust_teamUpdateOk(cid);
+      }
+    }
+
+    // ---- customers ----
+    function cust_readOk(r) {
+      return r in ['owner', 'dispatcher', 'supervisor', 'solo'];
+    }
+    function cust_custPath(cid, custId) {
+      return /databases/$(database)/documents/companies/$(cid)/customers/$(custId);
+    }
+    // Field names: customerForm (05-equipment.js:309, :314) and the job form's new customer (02-job-form-readings.js:256).
+    function cust_custKeys() {
+      return ['name', 'address', 'phone', 'email', 'notes', 'accessNotes', 'createdAt'];
+    }
+    // name required (05-equipment.js:310); address maxlength 300 (05-equipment.js:297); the other sizes match the job
+    // contact copy (20-jobs.rules jobs_contactWriteOk: customerName 200, customerPhone 40, accessNotes 2000).
+    function cust_custShapeOk(d) {
+      return d.keys().hasOnly(cust_custKeys())
+        && d.get('name', null) is string && d.name.size() > 0 && d.name.size() <= 200
+        && optStr(d, 'address', 300)
+        && optStr(d, 'phone', 40)
+        && optStr(d, 'email', 254)
+        && optStr(d, 'notes', 5000)
+        && optStr(d, 'accessNotes', 2000);
+    }
+    function cust_custCreateOk(cid) {
+      let d = request.resource.data;
+      return cust_readOk(jobs_role(cid))
+        && cust_custShapeOk(d)
+        && jobs_isoOk(d.get('createdAt', null));
+    }
+    function cust_custUpdateOk(cid) {
+      return jobs_role(cid) in ['owner', 'dispatcher', 'solo']
+        && cust_custShapeOk(request.resource.data)
+        && !changedKeys().hasAny(['createdAt']);
+    }
+
+    // ---- equipment ----
+    function cust_eqWriterRoles() {
+      return ['owner', 'dispatcher', 'supervisor', 'solo'];
+    }
+    function cust_eqListOk(r) {
+      return r in ['owner', 'dispatcher', 'supervisor', 'accountant', 'solo'];
+    }
+    // A get of a missing id (the app's createCheck / freshEquipment): the roles that may list. A technician: an existing
+    // record through his pass only.
+    function cust_eqGetOk(cid, eqId) {
+      let r = jobs_role(cid);
+      return cust_eqListOk(r)
+        || (r == 'technician' && resource != null && cust_eqTechOk(cid, r, eqId, resource.data, true));
+    }
+    // e = the record (before the write). The pass names a job; get() of a missing pass / job = refused.
+    // read == true: also the SR25 window check when the record holds the homeowner's name or signature.
+    function cust_eqTechOk(cid, r, eqId, e, read) {
+      return cust_eqTechJobOk(r, eqId, e, read, get(jobs_path(cid, get(safety_eqPassPath(cid, eqId)).data.jobId)).data);
+    }
+    function cust_eqTechJobOk(r, eqId, e, read, j) {
+      return j.get('equipmentId', null) == eqId
+        && jobs_isTechOnJobAs(r, j)
+        && j.get('customerId', null) is string
+        && e.get('siteCustomerId', null) == j.customerId
+        && (!read || !cust_eqHasConsentName(e) || jobs_windowOpen(j));
+    }
+    function cust_eqHasConsentName(e) {
+      return e.get('qrConsent', null) is map
+        && (e.qrConsent.get('signedName', null) != null || e.qrConsent.get('signatureImage', null) != null);
+    }
+    // Field names: equipmentForm (05-equipment.js:100-101, :110-112, :126, :140), the QR writes (:207, :251, :260) and
+    // the old text field "input" (rawRating, 04-job-detail/05-safety-notices-hazard-cards-removal.js:601), which the app
+    // never writes (it may stay on old records, unchanged).
+    function cust_eqKeys() {
+      return ['manufacturer', 'model', 'serial', 'type', 'fuel', 'refrigerant', 'filterSize', 'installDate',
+              'warrantyUntil', 'notes', 'siteCustomerId', 'inputBtuh', 'qrStatus', 'qrToken', 'qrConsent',
+              'ratingChanges', 'createdAt', 'input'];
+    }
+    // manufacturer / model / serial required (05-equipment.js:113); dates are the form's date inputs ("" or YYYY-MM-DD);
+    // inputBtuh a whole number of at least BTU_MIN = 1000, or null (05-equipment.js:103-112; BTU_MIN
+    // 04-job-detail/05-safety-notices-hazard-cards-removal.js:578).
+    function cust_eqShapeOk(d) {
+      return d.keys().hasOnly(cust_eqKeys())
+        && cust_reqStr(d, 'manufacturer', 200) && cust_reqStr(d, 'model', 200) && cust_reqStr(d, 'serial', 200)
+        && optStr(d, 'type', 100) && optStr(d, 'fuel', 100) && optStr(d, 'refrigerant', 100) && optStr(d, 'filterSize', 100)
+        && cust_dateOk(d, 'installDate') && cust_dateOk(d, 'warrantyUntil')
+        && optStr(d, 'notes', 5000)
+        && optStrOrNull(d, 'siteCustomerId', 128)
+        && (d.get('inputBtuh', null) == null || (d.inputBtuh is int && d.inputBtuh >= 1000))
+        && cust_qrShapeOk(d);
+    }
+    function cust_reqStr(d, k, n) {
+      return d.get(k, null) is string && d[k].size() > 0 && d[k].size() <= n;
+    }
+    function cust_dateOk(d, k) {
+      return !(k in d) || d[k] == '' || (d[k] is string && d[k].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'));
+    }
+    // QR (qrCard / saveQr / qrConsentForm, 05-equipment.js:189-263): status one of the app's four; an active QR has a token
+    // (newToken: 32 lower-case hex, :214); any other status has no token. qrConsent: only the keys the app writes.
+    function cust_qrShapeOk(d) {
+      let st = d.get('qrStatus', 'not_active');
+      let tk = d.get('qrToken', null);
+      return st in ['not_active', 'active', 'declined', 'withdrawn']
+        && (st == 'active' ? (tk is string && tk.matches('^[0-9a-f]{32}$')) : tk == null)
+        && (!('qrConsent' in d) || d.qrConsent == null || cust_consentOk(d.qrConsent));
+    }
+    function cust_consentOk(c) {
+      return c is map
+        && c.keys().hasOnly(['result', 'method', 'policyVersion', 'signedName', 'signatureImage', 'at', 'requestedBy',
+                             'recordedBy'])
+        && optStr(c, 'result', 20) && optStr(c, 'method', 60) && optStr(c, 'policyVersion', 60)
+        && optStr(c, 'signedName', 200) && optStr(c, 'at', 40) && optStr(c, 'requestedBy', 200) && optStr(c, 'recordedBy', 200)
+        // the signature is a PNG picture of the canvas (cv.toDataURL("image/png"), 05-equipment.js:260); size: Claude, technical
+        && (!('signatureImage' in c) || (c.signatureImage is string && c.signatureImage.size() <= 300000
+              && c.signatureImage.matches('^data:image/png;base64,[A-Za-z0-9+/=]*$')));
+    }
+    // siteCustomerId: none, or a real customer of this company (the form lists S.customers, 05-equipment.js:66-73).
+    // exists() only (no get() after it).
+    function cust_eqCustOk(cid, d) {
+      return d.get('siteCustomerId', null) == null ? true : exists(cust_custPath(cid, d.siteCustomerId));
+    }
+    function cust_eqCreateOk(cid) {
+      let d = request.resource.data;
+      return jobs_role(cid) in cust_eqWriterRoles()
+        && cust_eqShapeOk(d)
+        && d.get('qrStatus', null) == 'not_active'
+        && !('qrConsent' in d) && !('ratingChanges' in d) && !('input' in d)
+        && jobs_isoOk(d.get('createdAt', null))
+        && cust_eqCustOk(cid, d);
+    }
+    // Office / Solo: any record (the app has no scope on equipment). Technician: his pass, and siteCustomerId unchanged.
+    function cust_eqUpdateOk(cid, eqId) {
+      let r = jobs_role(cid);
+      let d = request.resource.data;
+      let ch = changedKeys();
+      return cust_eqUpdShapeOk(d, ch)
+        && !ch.hasAny(['createdAt', 'input'])
+        && cust_ratingOk(resource.data, d, ch)
+        && (r in cust_eqWriterRoles()
+              ? (!ch.hasAny(['siteCustomerId']) || cust_eqCustOk(cid, d))
+              : (r == 'technician' && !ch.hasAny(['siteCustomerId'])
+                   ? cust_eqTechOk(cid, r, eqId, resource.data, false) : false));
+    }
+    // COST: an update checks only the groups of fields that change (a full check of every field, the QR consent and the
+    // rating log in one write came close to the 1000-expression limit). A field that is added or removed is a changed
+    // key too, so a required field cannot be removed. Old records keep any unchanged old value.
+    function cust_eqUpdShapeOk(d, ch) {
+      return ch.hasOnly(cust_eqKeys())
+        && (!ch.hasAny(['manufacturer', 'model', 'serial'])
+              || (cust_reqStr(d, 'manufacturer', 200) && cust_reqStr(d, 'model', 200) && cust_reqStr(d, 'serial', 200)))
+        && (!ch.hasAny(['type', 'fuel', 'refrigerant', 'filterSize', 'notes', 'siteCustomerId'])
+              || (optStr(d, 'type', 100) && optStr(d, 'fuel', 100) && optStr(d, 'refrigerant', 100)
+                    && optStr(d, 'filterSize', 100) && optStr(d, 'notes', 5000) && optStrOrNull(d, 'siteCustomerId', 128)))
+        && (!ch.hasAny(['installDate', 'warrantyUntil']) || (cust_dateOk(d, 'installDate') && cust_dateOk(d, 'warrantyUntil')))
+        && (!ch.hasAny(['inputBtuh']) || d.get('inputBtuh', null) == null || (d.inputBtuh is int && d.inputBtuh >= 1000))
+        && (!ch.hasAny(['qrStatus', 'qrToken', 'qrConsent']) || cust_qrShapeOk(d));
+    }
+    // 05-equipment.js:119-127: a change of the rating is logged in ratingChanges {from, to, fromRaw, toRaw, by, byId, at}.
+    // Rule: ratingChanges changes only by ONE new entry at the end (old entries stay as they were), and only together
+    // with a change of inputBtuh; a change of inputBtuh always brings that entry. The entry: byId = me, toRaw = the new
+    // inputBtuh, at = ISO text (phone time, a list item cannot hold a server time).
+    function cust_ratingOk(o, d, ch) {
+      return ch.hasAny(['inputBtuh']) || ch.hasAny(['ratingChanges'])
+        ? (ch.hasAny(['inputBtuh']) && ch.hasAny(['ratingChanges']) && cust_ratingAppendOk(o.get('ratingChanges', []), d, d.ratingChanges))
+        : true;
+    }
+    function cust_ratingAppendOk(a, d, b) {
+      return a is list && b is list
+        && b.size() == a.size() + 1 && b.size() <= 500
+        && (a.size() == 0 || b[0:a.size()] == a)
+        && cust_ratingItemOk(b[a.size()], d.get('inputBtuh', null));
+    }
+    function cust_ratingItemOk(x, n) {
+      return x is map
+        && x.keys().hasOnly(['from', 'to', 'fromRaw', 'toRaw', 'by', 'byId', 'at'])
+        && x.get('byId', null) == request.auth.uid
+        && x.get('toRaw', null) == n
+        && jobs_isoOk(x.get('at', null))
+        && optStr(x, 'by', 200) && optStr(x, 'from', 200) && optStr(x, 'to', 200);
+    }
+
+    // ---- teams ----
+    // Team form (11-calendar-teams/03-move-form-supervision-settings.js:184 name maxlength 60, :199 create record, :216-220
+    // patch). createdBy is a NAME; createdById is its id (DATA-MODEL D3, new field, app change). Lists: up to 300 ids
+    // (Claude, technical, the same as projectCards.techIds). The items are not checked (rules have no loops).
+    function cust_teamShapeOk(d) {
+      return d.keys().hasOnly(['name', 'memberIds', 'managerIds', 'active', 'createdAt', 'createdBy', 'createdById'])
+        && d.get('name', null) is string && d.name.size() > 0 && d.name.size() <= 60
+        && d.get('memberIds', null) is list && d.memberIds.size() <= 300
+        && d.get('managerIds', null) is list && d.managerIds.size() <= 300
+        && d.get('active', true) is bool;
+    }
+    function cust_teamCreateOk(cid) {
+      let d = request.resource.data;
+      return jobs_role(cid) == 'owner'
+        && cust_teamShapeOk(d)
+        && d.get('active', null) == true
+        && jobs_isoOk(d.get('createdAt', null))
+        && optStr(d, 'createdBy', 200)
+        && d.get('createdById', null) == request.auth.uid;
+    }
+    function cust_teamUpdateOk(cid) {
+      return jobs_role(cid) == 'owner'
+        && onlyChanged(['name', 'memberIds', 'managerIds', 'active'])
+        && cust_teamShapeOk(request.resource.data);
+    }

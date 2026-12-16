@@ -1,0 +1,355 @@
+// Step S11 tests: customers, equipment and teams (rules/25-customers.rules).
+// SR1 (company separation), SR25 (technicians never read customers/*; the homeowner's signed name on an equipment record
+// only inside the visit window), owner decision S3 (the accountant never reads the customer's phone), and the write rules
+// derived from the app (src/js/05-equipment.js, 04-job-detail/02-job-form-readings.js,
+// 11-calendar-teams/03-move-form-supervision-settings.js). Every rule has at least one "allowed" and one "refused" case.
+// Run with: npm test (local emulator, no Firebase account). Own emulator project id, so other files cannot wipe this data.
+"use strict";
+const { test, describe, before, after, beforeEach } = require("node:test");
+const fs = require("fs");
+const path = require("path");
+const { initializeTestEnvironment, assertSucceeds } = require("@firebase/rules-unit-testing");
+const {
+  doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, query, where,
+} = require("firebase/firestore");
+
+const PROJECT = "demo-saferoutine-customers";
+const EMU = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8080").split(":");
+let env;
+
+const H = 3600000;
+const iso = (ms) => new Date(Date.now() + (ms || 0)).toISOString();
+const A = "companies/A";
+
+const job = (extra) => Object.assign({
+  refNumber: "JOB-1001", status: "assigned", customerId: "c1", siteShort: "Elm St, London", scheduledAt: iso(10 * H),
+  tz: "America/Toronto", createdAt: iso(-24 * H), createdBy: "Olga", createdById: "ownerA", technicianId: "techA",
+  teamId: "t1", priority: "normal", requiredTrade: "hvac", jobType: "repair", leakTest: { status: "not_set" },
+}, extra || {});
+// One fixed creation time, so a full-record update (the form writes every field) does not change createdAt.
+const CREATED = iso(-48 * H);
+// equipmentForm record (05-equipment.js:100-112, :140).
+const eq = (extra) => Object.assign({
+  manufacturer: "Lennox", model: "EL296", serial: "SN-1", type: "Furnace", fuel: "Natural gas", refrigerant: "",
+  filterSize: "16x25x1", installDate: "2015-05-01", warrantyUntil: "", notes: "Basement", siteCustomerId: "c1",
+  inputBtuh: 60000, qrStatus: "not_active", createdAt: CREATED,
+}, extra || {});
+const cust = (extra) => Object.assign({
+  name: "Jane Doe", address: "12 Elm St, London", phone: "555-0101", email: "jane@example.com", notes: "pays cash",
+  accessNotes: "dog", createdAt: CREATED,
+}, extra || {});
+const SIG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const consent = () => ({ result: "approved", method: "Signature", policyVersion: "qr-v1", signedName: "Jane Doe",
+  signatureImage: SIG, at: iso(-H), requestedBy: "Tariq" });
+
+const SEED = {
+  "companies/A": { name: "Company A", ownerUid: "ownerA" },
+  "companies/B": { name: "Company B", ownerUid: "ownerB" },
+  "companies/A/config/main": { companyName: "Company A", companyRules: { unassigned: "team" } },
+  "companies/A/members/ownerA": { name: "Olga", role: "owner", active: true },
+  "companies/A/members/dispA": { name: "Dina", role: "dispatcher", active: true },
+  "companies/A/members/supA": { name: "Sami", role: "supervisor", active: true },
+  "companies/A/members/techA": { name: "Tariq", role: "technician", active: true },
+  "companies/A/members/tech2A": { name: "Tom", role: "technician", active: true },
+  "companies/A/members/acctA": { name: "Ann", role: "accountant", active: true },
+  "companies/A/members/soloA": { name: "Sol", role: "solo", active: true },
+  "companies/A/members/offDispA": { name: "Off", role: "dispatcher", active: false },
+  // Owner working in his extra role "technician" (SR15): no owner powers now.
+  "companies/A/members/ownerTechA": { name: "Otto", role: "owner", roles: ["technician"], activeRole: "technician", active: true },
+  "companies/A/teams/t1": { name: "North", managerIds: ["dispA", "supA"], memberIds: ["techA", "tech2A"], active: true },
+  "companies/A/customers/c1": cust(),
+  "companies/A/customers/c2": cust({ name: "John Roe", address: "9 Oak Ave" }),
+  "companies/A/equipment/e1": eq(),
+  "companies/A/equipment/e2": eq({ serial: "SN-2", siteCustomerId: "c2" }),
+  // A record with the homeowner's signature (QR approved): its appliance is on jFar (visit in 5 days: window closed).
+  "companies/A/equipment/eCons": eq({ serial: "SN-3", qrStatus: "active", qrToken: "0123456789abcdef0123456789abcdef",
+    qrConsent: consent() }),
+  "companies/A/jobs/jA": job({ equipmentId: "e1" }),
+  "companies/A/jobs/jFar": job({ refNumber: "JOB-1002", equipmentId: "eCons", scheduledAt: iso(5 * 24 * H) }),
+  "companies/A/jobs/jOther": job({ refNumber: "JOB-1003", technicianId: "tech2A", equipmentId: "e2", customerId: "c2" }),
+  // Equipment passes (60-safety.rules (a)): written by the technician himself.
+  "companies/A/safetyEqPass/techA/equipment/e1": { jobId: "jA" },
+  "companies/A/safetyEqPass/techA/equipment/eCons": { jobId: "jFar" },
+  "companies/A/safetyEqPass/techA/equipment/e2": { jobId: "jOther" },
+  "companies/B/members/ownerB": { name: "Bob", role: "owner", active: true },
+  "companies/B/customers/cB": cust({ name: "Other Co customer" }),
+};
+
+before(async () => {
+  env = await initializeTestEnvironment({
+    projectId: PROJECT,
+    firestore: { rules: fs.readFileSync(path.join(__dirname, "..", "firestore.rules"), "utf8"), host: EMU[0], port: Number(EMU[1]) },
+  });
+});
+after(async () => { if (env) await env.cleanup(); });
+beforeEach(async () => {
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    for (const [p, data] of Object.entries(SEED)) await setDoc(doc(db, p), data);
+  });
+});
+
+const as = (uid) => env.authenticatedContext(uid).firestore();
+// Every "refused" test must be refused by a RULE, never by Firestore's 1000-expression limit or the document-read limit.
+async function deny(p) {
+  try { await p; } catch (e) {
+    const m = String((e && e.message) || e);
+    if (/maximum of 1000/.test(m)) throw new Error("refused by the 1000-expression limit, not by a rule: " + m.slice(0, 300));
+    if (/Service call error/.test(m)) throw new Error("refused by the document-read limit (10 per write, 20 per batch), not by a rule: " + m.slice(0, 300));
+    if ((e && e.code) === "permission-denied" || /PERMISSION_DENIED|permission-denied/i.test(m)) return;
+    throw e;
+  }
+  throw new Error("Expected request to fail, but it succeeded.");
+}
+const seed = (p, data) => env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), p), data));
+const C = (db, id) => doc(db, `${A}/customers/${id}`);
+const E = (db, id) => doc(db, `${A}/equipment/${id}`);
+const T = (db, id) => doc(db, `${A}/teams/${id}`);
+const rating = (by, toRaw, extra) => Object.assign({ from: "60,000 BTU/h", to: "80,000 BTU/h", fromRaw: "60000", toRaw, by: "X",
+  byId: by, at: iso() }, extra || {});
+
+// ---------------------------------------------------------------- customers
+describe("customers: who reads (SR1, SR25, owner decision S3)", () => {
+  test("allowed: owner, dispatcher, Team Leader and Solo read one customer and the list", async () => {
+    for (const u of ["ownerA", "dispA", "supA", "soloA"]) {
+      await assertSucceeds(getDoc(C(as(u), "c1")));
+      await assertSucceeds(getDocs(collection(as(u), `${A}/customers`)));
+    }
+  });
+  test("allowed: a get of a missing id (createCheck before a create) for those roles", async () => {
+    await assertSucceeds(getDoc(C(as("dispA"), "cust_new1")));
+  });
+  test("refused: a technician never reads customers/* (SR25), not even an owner working as technician", async () => {
+    await deny(getDoc(C(as("techA"), "c1")));
+    await deny(getDocs(collection(as("techA"), `${A}/customers`)));
+    await deny(getDoc(C(as("ownerTechA"), "c1")));
+  });
+  test("refused: the accountant (the record holds the phone; he reads jobs/{jobId}/contact/main)", async () => {
+    await deny(getDoc(C(as("acctA"), "c1")));
+    await deny(getDocs(collection(as("acctA"), `${A}/customers`)));
+  });
+  test("refused: another company's owner, a turned-off member, a signed-out user (SR1)", async () => {
+    await deny(getDoc(C(as("ownerB"), "c1")));
+    await deny(getDoc(C(as("offDispA"), "c1")));
+    await deny(getDoc(C(env.unauthenticatedContext().firestore(), "c1")));
+    await deny(getDoc(doc(as("ownerA"), "companies/B/customers/cB")));
+  });
+});
+
+describe("customers: create / update / delete (can.customers, job form new customer)", () => {
+  test("allowed: owner, dispatcher and Solo add a customer (customerForm)", async () => {
+    await assertSucceeds(setDoc(C(as("ownerA"), "cN1"), cust({ createdAt: iso() })));
+    await assertSucceeds(setDoc(C(as("dispA"), "cN2"), cust({ createdAt: iso() })));
+    await assertSucceeds(setDoc(C(as("soloA"), "cN3"), cust({ createdAt: iso() })));
+  });
+  test("allowed: the Team Leader adds one through the job form (name, phone, email, address, createdAt)", async () => {
+    await assertSucceeds(setDoc(C(as("supA"), "cN4"), { name: "New Person", phone: "555", email: "", address: "1 Main St", createdAt: iso() }));
+  });
+  test("refused: technician and accountant cannot add a customer", async () => {
+    await deny(setDoc(C(as("techA"), "cN5"), cust({ createdAt: iso() })));
+    await deny(setDoc(C(as("acctA"), "cN6"), cust({ createdAt: iso() })));
+  });
+  test("refused: bad shapes (no name, unknown field, address over 300, createdAt not ISO text)", async () => {
+    await deny(setDoc(C(as("ownerA"), "cN7"), cust({ name: "" })));
+    await deny(setDoc(C(as("ownerA"), "cN8"), cust({ ssn: "123" })));
+    await deny(setDoc(C(as("ownerA"), "cN9"), cust({ address: "x".repeat(301) })));
+    await deny(setDoc(C(as("ownerA"), "cN10"), cust({ createdAt: 12345 })));
+  });
+  test("allowed: owner, dispatcher, Solo edit a customer (customerForm patch)", async () => {
+    for (const u of ["ownerA", "dispA", "soloA"]) {
+      await assertSucceeds(updateDoc(C(as(u), "c1"), { name: "Jane D.", address: "12 Elm St", phone: "555", email: "", notes: "", accessNotes: "gate 12" }));
+    }
+  });
+  test("refused: the Team Leader (read-only Customers screen), technician, accountant edit a customer", async () => {
+    await deny(updateDoc(C(as("supA"), "c1"), { accessNotes: "x" }));
+    await deny(updateDoc(C(as("techA"), "c1"), { accessNotes: "x" }));
+    await deny(updateDoc(C(as("acctA"), "c1"), { accessNotes: "x" }));
+  });
+  test("refused: changing createdAt, adding an unknown field, emptying the name", async () => {
+    await deny(updateDoc(C(as("ownerA"), "c1"), { createdAt: iso() }));
+    await deny(updateDoc(C(as("ownerA"), "c1"), { vip: true }));
+    await deny(updateDoc(C(as("ownerA"), "c1"), { name: "" }));
+  });
+  test("refused: nobody deletes a customer (no delete in the app)", async () => {
+    await deny(deleteDoc(C(as("ownerA"), "c1")));
+  });
+});
+
+// ---------------------------------------------------------------- equipment
+describe("equipment: who reads", () => {
+  test("allowed: owner, dispatcher, Team Leader, accountant, Solo read any record and the list", async () => {
+    for (const u of ["ownerA", "dispA", "supA", "acctA", "soloA"]) {
+      await assertSucceeds(getDoc(E(as(u), "e2")));
+      await assertSucceeds(getDocs(collection(as(u), `${A}/equipment`)));
+    }
+  });
+  test("allowed: a technician gets the appliance of his own job through his equipment pass", async () => {
+    await assertSucceeds(getDoc(E(as("techA"), "e1")));
+  });
+  test("refused: a technician lists equipment, or gets a record with no pass / a pass naming a job that is not his", async () => {
+    await deny(getDocs(collection(as("techA"), `${A}/equipment`)));
+    await deny(getDoc(E(as("tech2A"), "e1")));      // no pass
+    await deny(getDoc(E(as("techA"), "e2")));       // pass names jOther (tech2A's job)
+    await deny(getDoc(E(as("techA"), "eMissing"))); // missing record
+  });
+  test("refused: a pass whose job carries another appliance, or whose customer is not the record's site customer", async () => {
+    await seed(`${A}/safetyEqPass/techA/equipment/e2`, { jobId: "jA" });   // jA has e1
+    await deny(getDoc(E(as("techA"), "e2")));
+    await seed(`${A}/jobs/jA`, job({ equipmentId: "e1", customerId: "c2" })); // record e1 is at c1
+    await deny(getDoc(E(as("techA"), "e1")));
+  });
+  test("SR25 refused: a record with the homeowner's signed name, outside the visit window of the pass job", async () => {
+    await deny(getDoc(E(as("techA"), "eCons")));
+  });
+  test("SR25 allowed: the same record inside the window (visit in 10 h)", async () => {
+    await seed(`${A}/jobs/jFar`, job({ refNumber: "JOB-1002", equipmentId: "eCons", scheduledAt: iso(10 * H) }));
+    await assertSucceeds(getDoc(E(as("techA"), "eCons")));
+  });
+  test("refused: another company, a turned-off member", async () => {
+    await deny(getDoc(E(as("ownerB"), "e1")));
+    await deny(getDoc(E(as("offDispA"), "e1")));
+  });
+});
+
+describe("equipment: create (can.equipment, not the technician)", () => {
+  test("allowed: owner, dispatcher, Team Leader, Solo add a record (with or without a customer)", async () => {
+    await assertSucceeds(setDoc(E(as("ownerA"), "eN1"), eq({ createdAt: iso() })));
+    await assertSucceeds(setDoc(E(as("dispA"), "eN2"), eq({ createdAt: iso(), siteCustomerId: null, inputBtuh: null })));
+    await assertSucceeds(setDoc(E(as("supA"), "eN3"), eq({ createdAt: iso() })));
+    await assertSucceeds(setDoc(E(as("soloA"), "eN4"), eq({ createdAt: iso() })));
+  });
+  test("refused: technician (open owner question) and accountant", async () => {
+    await deny(setDoc(E(as("techA"), "eN5"), eq({ createdAt: iso() })));
+    await deny(setDoc(E(as("acctA"), "eN6"), eq({ createdAt: iso() })));
+  });
+  test("refused: unknown customer, active QR at create, rating log at create, rating under 1000, decimal rating, no serial, unknown field", async () => {
+    await deny(setDoc(E(as("ownerA"), "eN7"), eq({ siteCustomerId: "cNope" })));
+    await deny(setDoc(E(as("ownerA"), "eN8"), eq({ qrStatus: "active", qrToken: "0123456789abcdef0123456789abcdef" })));
+    await deny(setDoc(E(as("ownerA"), "eN9"), eq({ ratingChanges: [] })));
+    await deny(setDoc(E(as("ownerA"), "eN10"), eq({ inputBtuh: 500 })));
+    await deny(setDoc(E(as("ownerA"), "eN11"), eq({ inputBtuh: 60000.5 })));
+    await deny(setDoc(E(as("ownerA"), "eN12"), eq({ serial: "" })));
+    await deny(setDoc(E(as("ownerA"), "eN13"), eq({ ownerPhone: "555" })));
+    await deny(setDoc(E(as("ownerA"), "eN14"), eq({ installDate: "May 2015" })));
+  });
+});
+
+describe("equipment: update", () => {
+  test("allowed: office edit of the form fields (no rating change)", async () => {
+    await assertSucceeds(updateDoc(E(as("dispA"), "e1"), { notes: "Attic", filterSize: "20x25x1", siteCustomerId: "c2" }));
+  });
+  test("allowed: a rating change with exactly one new ratingChanges entry (05-equipment.js:119-127)", async () => {
+    const first = rating("ownerA", 80000);
+    await assertSucceeds(updateDoc(E(as("ownerA"), "e1"), { inputBtuh: 80000, ratingChanges: [first] }));
+    await assertSucceeds(updateDoc(E(as("supA"), "e1"), { inputBtuh: 90000, ratingChanges: [first, rating("supA", 90000)] }));
+  });
+  test("refused: a rating change with no entry, a wrong entry, or a rewritten history", async () => {
+    await deny(updateDoc(E(as("ownerA"), "e1"), { inputBtuh: 80000 }));
+    await deny(updateDoc(E(as("ownerA"), "e1"), { inputBtuh: 80000, ratingChanges: [rating("dispA", 80000)] }));
+    await deny(updateDoc(E(as("ownerA"), "e1"), { inputBtuh: 80000, ratingChanges: [rating("ownerA", 70000)] }));
+    await seed(`${A}/equipment/e1`, eq({ ratingChanges: [rating("dispA", 60000)] }));
+    await deny(updateDoc(E(as("ownerA"), "e1"), { inputBtuh: 80000, ratingChanges: [rating("ownerA", 60000), rating("ownerA", 80000)] }));
+    await deny(updateDoc(E(as("ownerA"), "e1"), { ratingChanges: [] }));
+  });
+  test("allowed: QR approval (token + consent with signature) and a withdrawal (saveQr)", async () => {
+    await assertSucceeds(updateDoc(E(as("supA"), "e1"), { qrStatus: "active", qrToken: "abcdefabcdefabcdefabcdefabcdef12", qrConsent: consent() }));
+    await assertSucceeds(updateDoc(E(as("supA"), "e1"), { qrStatus: "withdrawn", qrToken: null,
+      qrConsent: { result: "withdrawn", method: "Signature", policyVersion: "qr-v1", at: iso(), recordedBy: "Sami" } }));
+  });
+  test("refused: an active QR with no token, a token on a declined QR, a signature that is not a PNG data picture", async () => {
+    await deny(updateDoc(E(as("supA"), "e1"), { qrStatus: "active", qrToken: null }));
+    await deny(updateDoc(E(as("supA"), "e1"), { qrStatus: "declined", qrToken: "abcdefabcdefabcdefabcdefabcdef12" }));
+    await deny(updateDoc(E(as("supA"), "e1"), { qrStatus: "active", qrToken: "abcdefabcdefabcdefabcdefabcdef12",
+      qrConsent: Object.assign(consent(), { signatureImage: "https://evil.example/x.png" }) }));
+  });
+  test("allowed: the technician edits / gets the signature on the appliance of his own job (equipment pass)", async () => {
+    await assertSucceeds(updateDoc(E(as("techA"), "e1"), { notes: "Behind the stairs" }));
+    await assertSucceeds(updateDoc(E(as("techA"), "e1"), { qrStatus: "active", qrToken: "abcdefabcdefabcdefabcdefabcdef12", qrConsent: consent() }));
+    await assertSucceeds(updateDoc(E(as("techA"), "e1"), { inputBtuh: 70000, ratingChanges: [rating("techA", 70000)] }));
+  });
+  test("refused: the technician moves the appliance to another customer, or edits one with no valid pass", async () => {
+    await deny(updateDoc(E(as("techA"), "e1"), { siteCustomerId: "c2" }));
+    await deny(updateDoc(E(as("techA"), "e2"), { notes: "x" }));
+    await deny(updateDoc(E(as("tech2A"), "e1"), { notes: "x" }));
+  });
+  test("refused: accountant edits; office moves it to an unknown customer; createdAt change; legacy input change; delete", async () => {
+    await deny(updateDoc(E(as("acctA"), "e1"), { notes: "x" }));
+    await deny(updateDoc(E(as("ownerA"), "e1"), { siteCustomerId: "cNope" }));
+    await deny(updateDoc(E(as("ownerA"), "e1"), { createdAt: iso() }));
+    await seed(`${A}/equipment/eOld`, eq({ input: "60 MBH", inputBtuh: null }));
+    await assertSucceeds(updateDoc(E(as("ownerA"), "eOld"), { notes: "old record still editable" }));
+    await deny(updateDoc(E(as("ownerA"), "eOld"), { input: "80 MBH" }));
+    await deny(deleteDoc(E(as("ownerA"), "e1")));
+  });
+});
+
+// ---------------------------------------------------------------- teams
+const team = (by, extra) => Object.assign({ name: "East", memberIds: ["techA"], managerIds: ["dispA"], active: true,
+  createdAt: iso(), createdBy: "Olga", createdById: by }, extra || {});
+describe("teams", () => {
+  test("allowed: every active member reads teams (one and the list), the technician too (hazard report targets)", async () => {
+    for (const u of ["ownerA", "techA", "acctA", "soloA"]) {
+      await assertSucceeds(getDoc(T(as(u), "t1")));
+      await assertSucceeds(getDocs(collection(as(u), `${A}/teams`)));
+    }
+  });
+  test("refused: another company, a turned-off member, signed out", async () => {
+    await deny(getDoc(T(as("ownerB"), "t1")));
+    await deny(getDoc(T(as("offDispA"), "t1")));
+    await deny(getDocs(collection(env.unauthenticatedContext().firestore(), `${A}/teams`)));
+  });
+  test("allowed: the owner creates a team (createdById = him) and edits name, lists, active", async () => {
+    await assertSucceeds(setDoc(T(as("ownerA"), "t9"), team("ownerA")));
+    await assertSucceeds(updateDoc(T(as("ownerA"), "t1"), { name: "North 2", memberIds: ["techA"], managerIds: ["supA"], active: false }));
+  });
+  test("refused: dispatcher / Team Leader / owner-as-technician create or edit a team", async () => {
+    await deny(setDoc(T(as("dispA"), "t8"), team("dispA")));
+    await deny(updateDoc(T(as("supA"), "t1"), { memberIds: ["techA", "tech2A", "supA"] }));
+    await deny(updateDoc(T(as("ownerTechA"), "t1"), { name: "x" }));
+  });
+  test("refused: create without createdById / with another id, inactive at create, name over 60, unknown field", async () => {
+    await deny(setDoc(T(as("ownerA"), "t7"), team("ownerA", { createdById: null })));
+    await deny(setDoc(T(as("ownerA"), "t7"), team("dispA")));
+    await deny(setDoc(T(as("ownerA"), "t7"), team("ownerA", { active: false })));
+    await deny(setDoc(T(as("ownerA"), "t7"), team("ownerA", { name: "x".repeat(61) })));
+    await deny(setDoc(T(as("ownerA"), "t7"), team("ownerA", { color: "red" })));
+  });
+  test("refused: changing createdAt / createdBy, a list that is not a list, delete", async () => {
+    await deny(updateDoc(T(as("ownerA"), "t1"), { createdBy: "Someone" }));
+    await deny(updateDoc(T(as("ownerA"), "t1"), { memberIds: "techA" }));
+    await deny(deleteDoc(T(as("ownerA"), "t1")));
+  });
+});
+
+// COST GUARD: the heaviest writes of 25-customers.rules. Spare measured with pad units (a function of ten "1 == 1" joined
+// by &&) added to the rule in a scratch copy: the numbers are in the COST note at the top of 25-customers.rules.
+describe("COST GUARD: heaviest customer / equipment / team writes stay under the limits", () => {
+  // The app writes the equipment form (05-equipment.js:128) and the QR (saveQr, :224 / :227) as SEPARATE writes.
+  const allForm = (extra) => Object.assign({ manufacturer: "Carrier", model: "59TP6", serial: "SN-9", type: "Boiler",
+    fuel: "Propane", refrigerant: "R-410A", filterSize: "20x25x1", installDate: "2016-06-02", warrantyUntil: "2030-01-01",
+    notes: "Moved to the attic" }, extra || {});
+  const bigSig = "data:image/png;base64," + "A".repeat(60000);
+  test("COST GUARD equipment: the technician (pass) saves the form: every field changed + a rating change on a 500-entry log, the record has a signed QR", async () => {
+    const many = Array.from({ length: 499 }, (_, i) => rating("dispA", 60000 + i));
+    await seed(`${A}/equipment/e1`, eq({ ratingChanges: many, qrStatus: "active", qrToken: "abcdefabcdefabcdefabcdefabcdef12",
+      qrConsent: Object.assign(consent(), { signatureImage: bigSig }) }));
+    await assertSucceeds(updateDoc(E(as("techA"), "e1"), allForm({ siteCustomerId: "c1", inputBtuh: 75000,
+      ratingChanges: many.concat([rating("techA", 75000)]) })));
+  });
+  test("COST GUARD equipment: the technician (pass) approves the QR with a large signature (saveQr)", async () => {
+    const many = Array.from({ length: 499 }, (_, i) => rating("dispA", 60000 + i));
+    await seed(`${A}/equipment/e1`, eq({ ratingChanges: many }));
+    await assertSucceeds(updateDoc(E(as("techA"), "e1"), { qrStatus: "active", qrToken: "abcdefabcdefabcdefabcdefabcdef12",
+      qrConsent: Object.assign(consent(), { signatureImage: bigSig, recordedBy: "Tariq" }) }));
+  });
+  test("COST GUARD equipment: the dispatcher moves an appliance to another customer + every form field + rating", async () => {
+    await assertSucceeds(updateDoc(E(as("dispA"), "e1"), allForm({ siteCustomerId: "c2", inputBtuh: 75000,
+      ratingChanges: [rating("dispA", 75000)] })));
+  });
+  test("COST GUARD technician get of a signed record inside the window", async () => {
+    await seed(`${A}/jobs/jFar`, job({ refNumber: "JOB-1002", equipmentId: "eCons", status: "assigned", scheduledAt: iso(10 * H),
+      paused: null }));
+    await assertSucceeds(getDoc(E(as("techA"), "eCons")));
+  });
+});

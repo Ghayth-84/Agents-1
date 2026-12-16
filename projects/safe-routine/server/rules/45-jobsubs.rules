@@ -1,0 +1,279 @@
+    // ---------------------------------------------------------------------------------------------
+    // Job sub-collections (step S13): companies/{cid}/jobs/{jobId}/media, /materials (expenses), /help, /statements.
+    // Sources: DATA-MODEL.md section 2 and 2.4 (statements), D1 (add-only), D2 (server time), D3 (*Id fields);
+    // SERVER-RULES SR1, SR12 (statements part), SR21; owner decision S7 (d) (the accountant reads no safety records);
+    // the app's permission code (src/js/..., cited per function). Anything not allowed here stays refused (90-deny-all).
+    // Uses the jobs_* helpers of 20-jobs.rules. COST: my role once (jobs_role), the job read once with get() (a missing job
+    // = refused), "A ? B : false" around reads.
+    // COST measured in S13 (pad unit = a function of ten "1 == 1" joined by &&; spare reads = extra exists() of missing
+    // docs; one run each): expense replace by a Team Leader in team scope with a 49-entry history: 4 units, 5 reads spare;
+    // statement clear by a Team Leader: 12 units; photo record by a Team Leader: 11 units; help answer by a Team Leader:
+    // 12 units. COST GUARD tests in tests/jobsubs.test.js.
+    // Server time (D2, as notes / timeline in 40-notes.rules): new-record "at" and the decision / answer / reply times
+    // equal request.time (the adapter sends serverTimestamp()). A time inside a list stays ISO text.
+    // LICENCE / GAS-CODE CHECKS ARE NOT HERE (owner decision S3: only after CODE-RULES.md is approved): R27 (Solo gas),
+    // R29 (G3 field work), R32 (G2+ statements), R39 (TSSA number) stay app-only.
+    //
+    // media      read  : whoever may read the job (jobs_canReadAs; the Photos tab of the job page, also for the accountant,
+    //                    whose Storage read of job "files" is allowed too, storage.rules).
+    //            create: can.fieldWork (04-lookups-permissions-pause.js:470-475 without the licence parts): owner, Team
+    //                    Leader in scope, technician / Solo on his own job, the named supervisor; job not closed and not
+    //                    office-canceled (SR21; jobGate + freshJob OPEN_STATUSES, 03-addbar-notes-media-leak-materials.js:
+    //                    363-366). Writer byId = me; url = a storage PATH under this job's "files" folder of the writer
+    //                    (storage.rules: companies/{cid}/jobs/{jobId}/files/{uid}/{fileId}; S9: records keep the path).
+    //            update / delete: nobody (the app never changes or deletes a photo record).
+    // materials  read  : whoever may read the job (Materials tab; Expenses screen for owner / accountant / Solo,
+    //                    05-equipment.js:401).
+    //            create: can.fieldWork as for media (materialForm 03-addbar-...:604-621), status "pending", byId = me.
+    //            update, three routes only (one per write):
+    //              decide : owner or accountant (any job), Solo on his own job (can.expenses 04-lookups-...:484;
+    //                       allExpenses 05-equipment.js:401; decideExpense :434-441): only a PENDING expense, to approved /
+    //                       rejected / clarify (a question needs its text); decidedById = me (D3).
+    //              reply  : the technician / Solo on the job, or the owner (03-addbar-...:556-576): only a "clarify"
+    //                       expense, back to pending with the reply; repliedById = me (NEW, D3 style).
+    //              replace: the person who wrote the expense (his own late form, W6, 03-addbar-...:625-676) while he
+    //                       still has field work on an open job (jobGate), only while it is pending: new values + ONE new
+    //                       history entry holding the old values exactly; updatedById = me (D3).
+    //            delete: nobody. Billing lock (SR10 lock part) is Deferred (D7).
+    // help       read  : whoever may read the job (Help tab, job page; Help requests screen, 03-dashboards.js:337).
+    //            create: the technician / Solo on his own job, job not closed (openHelpForm 07-checklist-...:468-469).
+    //            update (answer): owner or Team Leader who may read the job (answerHelp 03-dashboards.js:349, the
+    //                    Help requests list = visibleJobs, :337), only an open request, to "resolved" (resolvedById, D3).
+    //            delete: nobody.
+    // statements (NEW, DATA-MODEL 2.4, D1; SR12): add-only. create only, never update / delete. A later "cleared" or
+    //                    "removed" is a NEW statement with value false.
+    //            read  : whoever may read the job, never the accountant (owner decision S7 (d): no safety records).
+    //            create: kind leftSafe / noWork / leftOff (the three statements today: readings.leftSafe*,
+    //                    canceled.noWork, canceled.leftOff; DATA-MODEL 2.4), value true / false, at = server time,
+    //                    byId = me, by (name), lic (label only, not checked).
+    //              leftSafe true : can.fieldWork on a job in an editable status (readings form, 02-job-form-readings.js:
+    //                              615-645; EDITABLE_READING_STATUSES, 01-job-page-status-flow.js:227).
+    //              noWork / leftOff true: on a job canceled on site (not an office cancel, not closed), status open or in
+    //                              review (STMT_STATUSES, 01-tasks-work-done.js:241); by the person who recorded the cancel
+    //                              (not "as reported"), the technician it was reported for (asReported.techId, also still
+    //                              on the job), or the named supervisor (canStateCancel :231, stmt pred :285). NARROWER than
+    //                              the app: "someone with field work recorded on the job" (onSiteOnJob) is not checked
+    //                              (rules cannot search the job's records) and is refused.
+    //              value false (cleared): anyone with field work or office scope on a job that is not closed: the job
+    //                              form clears them on a trade change (02-job-form-readings.js:345-352, office / Solo), the
+    //                              readings form when unticked (field work). NOT allowed: the red tag's clear on OTHER jobs
+    //                              of the same appliance (06-redtag-page.js:937-939) - no via-job proof here (open point).
+    // ---------------------------------------------------------------------------------------------
+
+    match /companies/{cid}/jobs/{jobId} {
+
+      match /media/{mediaId} {
+        allow get, list: if jobs_canRead(cid, jobId);
+        allow create: if subs_mediaCreateOk(cid, jobId);
+      }
+
+      match /materials/{matId} {
+        allow get, list: if jobs_canRead(cid, jobId);
+        allow create: if subs_matCreateOk(cid, jobId);
+        allow update: if subs_matUpdateOk(cid, jobId);
+      }
+
+      match /help/{helpId} {
+        allow get, list: if jobs_canRead(cid, jobId);
+        allow create: if subs_helpCreateOk(cid, jobId);
+        allow update: if subs_helpAnswerOk(cid, jobId);
+      }
+
+      match /statements/{stId} {
+        allow get, list: if subs_stmtReadOk(cid, jobId);
+        allow create: if subs_stmtCreateOk(cid, jobId);
+        // update, delete: nobody (SR12, D1).
+      }
+    }
+
+    // ---- shared ----
+    // The job as it is now (get() of a missing job = refused).
+    function subs_job(cid, jobId) {
+      return get(jobs_path(cid, jobId)).data;
+    }
+    // can.fieldWork without the licence parts, and SR21 (not closed, not office-canceled).
+    function subs_fieldOkAs(cid, r, j) {
+      return jobs_writable(j) && jobs_fieldWhoAs(cid, r, j);
+    }
+    // A storage path under this job's "files" folder, uploaded by me (storage.rules path; fileId 8-64 letters / digits /
+    // "_" / "-", st_fileIdOk).
+    function subs_myFilePath(cid, jobId, p) {
+      return p is string
+        && p.matches('^companies/' + cid + '/jobs/' + jobId + '/files/' + request.auth.uid + '/[A-Za-z0-9_-]{8,64}$');
+    }
+    function subs_writerOk(d) {
+      return d.get('byId', null) == request.auth.uid
+        && d.get('at', null) == request.time
+        && d.get('by', null) is string && d.by.size() <= 200;
+    }
+
+    // ---- media ----
+    // Record: jobMedia (03-addbar-notes-media-leak-materials.js:370): url, assetId, category, caption, contentType, at, by,
+    // byId. Sizes: Claude, technical.
+    function subs_mediaCreateOk(cid, jobId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['url', 'assetId', 'category', 'caption', 'contentType', 'at', 'by', 'byId'])
+        && subs_writerOk(d)
+        && subs_myFilePath(cid, jobId, d.get('url', null))
+        && optStrOrNull(d, 'assetId', 200)
+        && optStr(d, 'category', 60) && optStr(d, 'caption', 500) && optStr(d, 'contentType', 100)
+        && subs_fieldOkAs(cid, jobs_role(cid), subs_job(cid, jobId));
+    }
+
+    // ---- materials (expenses) ----
+    // The fields an expense holds: materialForm record (03-addbar-...:617-618) + the decision (05-equipment.js:440), the reply
+    // (:571), the replace (:631-633) and the *Id fields (D3; repliedById NEW).
+    function subs_matKeys() {
+      return ['description', 'qty', 'unitCost', 'source', 'receiptUrl', 'receiptAssetId', 'receiptType', 'attachments',
+              'status', 'by', 'byId', 'at', 'decidedBy', 'decidedById', 'decidedAt', 'clarifyMsg', 'reply', 'repliedAt',
+              'repliedById', 'history', 'updatedAt', 'updatedBy', 'updatedById'];
+    }
+    // The values the writer types (create and replace). qty / unitCost: numbers, 0 or more (03-addbar-...:597-603); the
+    // upper limits are Claude, technical. receiptUrl: none, or a storage path of mine under this job (S9: no data: link).
+    function subs_matValuesOk(cid, jobId, d) {
+      return d.get('description', null) is string && d.description.size() > 0 && d.description.size() <= 500
+        && d.get('qty', null) is number && d.qty >= 0 && d.qty <= 1000000
+        && d.get('unitCost', null) is number && d.unitCost >= 0 && d.unitCost <= 10000000
+        && optStrOrNull(d, 'source', 60)
+        && (d.get('receiptUrl', null) == null || subs_myFilePath(cid, jobId, d.receiptUrl))
+        && optStrOrNull(d, 'receiptAssetId', 200) && optStrOrNull(d, 'receiptType', 100)
+        // the replace writes `rec[k] ?? null` for every EXP_KEYS_REPL key (03-addbar-...:653): null is allowed
+        && (d.get('attachments', null) == null || optList(d, 'attachments', 50));
+    }
+    function subs_matCreateOk(cid, jobId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['description', 'qty', 'unitCost', 'source', 'receiptUrl', 'receiptAssetId', 'receiptType',
+                               'attachments', 'status', 'by', 'byId', 'at'])
+        && d.get('status', null) == 'pending'
+        && subs_writerOk(d)
+        && subs_matValuesOk(cid, jobId, d)
+        && subs_fieldOkAs(cid, jobs_role(cid), subs_job(cid, jobId));
+    }
+    // One route per write, chosen by the status change (cheap facts first). A missing status counts as pending (the app's
+    // `item.status||"pending"`, 05-equipment.js:417).
+    function subs_matUpdateOk(cid, jobId) {
+      let o = resource.data;
+      let d = request.resource.data;
+      let os = o.get('status', 'pending');
+      return d.keys().hasOnly(subs_matKeys())
+        && (os == 'pending' && d.get('status', null) in ['approved', 'rejected', 'clarify']
+              ? subs_matDecideOk(cid, jobId, d)
+              : (os == 'clarify' && d.get('status', null) == 'pending'
+                   ? subs_matReplyOk(cid, jobId, d)
+                   : (os == 'pending' && d.get('status', null) == 'pending'
+                        ? subs_matReplaceOk(cid, jobId, o, d) : false)));
+    }
+    function subs_matDecideOk(cid, jobId, d) {
+      let r = jobs_role(cid);
+      return onlyChanged(['status', 'decidedBy', 'decidedById', 'decidedAt', 'clarifyMsg'])
+        && d.get('decidedAt', null) == request.time
+        && d.get('decidedById', null) == request.auth.uid
+        && d.get('decidedBy', null) is string && d.decidedBy.size() <= 200
+        && (d.status == 'clarify'
+              ? (d.get('clarifyMsg', null) is string && d.clarifyMsg.size() > 0 && d.clarifyMsg.size() <= 2000)
+              : !changedKeys().hasAny(['clarifyMsg']))
+        && (r in ['owner', 'accountant'] || (r == 'solo' ? jobs_isTechOnJobAs(r, subs_job(cid, jobId)) : false));
+    }
+    function subs_matReplyOk(cid, jobId, d) {
+      let r = jobs_role(cid);
+      return onlyChanged(['status', 'reply', 'repliedAt', 'repliedById'])
+        && d.get('reply', null) is string && d.reply.size() > 0 && d.reply.size() <= 2000
+        && d.get('repliedAt', null) == request.time
+        && d.get('repliedById', null) == request.auth.uid
+        && (r == 'owner' || ((r == 'technician' || r == 'solo') ? jobs_isTechOnJobAs(r, subs_job(cid, jobId)) : false));
+    }
+    // W6 replace: the new values + one history entry {at, by, byId, replaced} whose "replaced" holds the OLD values of
+    // EXP_KEYS_REPL exactly (03-addbar-...:631-633, :690).
+    function subs_matReplaceOk(cid, jobId, o, d) {
+      let h0 = o.get('history', []);
+      let h1 = d.get('history', null);
+      return o.get('byId', null) == request.auth.uid
+        && onlyChanged(['description', 'qty', 'unitCost', 'source', 'receiptUrl', 'receiptAssetId', 'receiptType',
+                        'attachments', 'history', 'updatedAt', 'updatedBy', 'updatedById'])
+        && subs_matValuesOk(cid, jobId, d)
+        && d.get('updatedAt', null) == request.time
+        && d.get('updatedById', null) == request.auth.uid
+        && d.get('updatedBy', null) is string && d.updatedBy.size() <= 200
+        && h0 is list && h1 is list && h1.size() == h0.size() + 1 && h1.size() <= 50
+        && (h0.size() == 0 || h1[0:h0.size()] == h0)
+        && subs_matHistItemOk(o, h1[h0.size()])
+        && subs_fieldOkAs(cid, jobs_role(cid), subs_job(cid, jobId));
+    }
+    function subs_matHistItemOk(o, x) {
+      return x is map
+        && x.keys().hasOnly(['at', 'by', 'byId', 'replaced'])
+        && x.get('byId', null) == request.auth.uid
+        && jobs_isoOk(x.get('at', null))
+        && x.get('replaced', null) == {
+             'description': o.get('description', null), 'qty': o.get('qty', null), 'unitCost': o.get('unitCost', null),
+             'source': o.get('source', null), 'receiptUrl': o.get('receiptUrl', null),
+             'receiptAssetId': o.get('receiptAssetId', null), 'receiptType': o.get('receiptType', null),
+             'attachments': o.get('attachments', null)};
+    }
+
+    // ---- help ----
+    // Record: openHelpForm (07-checklist-reminders-timeline-help.js:472-473): message, by, byId, at, status, attachments.
+    function subs_helpCreateOk(cid, jobId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['message', 'by', 'byId', 'at', 'status', 'attachments'])
+        && d.get('message', null) is string && d.message.size() > 0 && d.message.size() <= 20000
+        && d.get('status', null) == 'open'
+        && subs_writerOk(d)
+        && optList(d, 'attachments', 50)
+        && subs_helpAskAs(jobs_role(cid), subs_job(cid, jobId));
+    }
+    function subs_helpAskAs(r, j) {
+      return !jobs_isClosed(j) && jobs_isTechOnJobAs(r, j);
+    }
+    // answerHelp (03-dashboards.js:349-351): {status: resolved, response, resolvedBy, resolvedAt} + resolvedById (D3).
+    function subs_helpAnswerOk(cid, jobId) {
+      let d = request.resource.data;
+      let r = jobs_role(cid);
+      return resource.data.get('status', 'open') != 'resolved'
+        && onlyChanged(['status', 'response', 'resolvedBy', 'resolvedAt', 'resolvedById'])
+        && d.get('status', null) == 'resolved'
+        && d.get('response', null) is string && d.response.size() > 0 && d.response.size() <= 20000
+        && d.get('resolvedBy', null) is string && d.resolvedBy.size() <= 200
+        && d.get('resolvedAt', null) == request.time
+        && d.get('resolvedById', null) == request.auth.uid
+        && (r in ['owner', 'supervisor'] ? jobs_canReadAs(cid, r, subs_job(cid, jobId)) : false);
+    }
+
+    // ---- statements (SR12, D1) ----
+    function subs_stmtReadOk(cid, jobId) {
+      let r = jobs_role(cid);
+      return jobs_nonAcct(r) ? jobs_canReadAs(cid, r, subs_job(cid, jobId)) : false;
+    }
+    function subs_stmtCreateOk(cid, jobId) {
+      let d = request.resource.data;
+      let r = jobs_role(cid);
+      return d.keys().hasOnly(['kind', 'value', 'at', 'by', 'byId', 'lic'])
+        && d.get('kind', null) in ['leftSafe', 'noWork', 'leftOff']
+        && d.get('value', null) is bool
+        && subs_writerOk(d)
+        && optStr(d, 'lic', 10)
+        && (jobs_nonAcct(r) ? subs_stmtWhoAs(cid, r, d, subs_job(cid, jobId)) : false);
+    }
+    function subs_stmtWhoAs(cid, r, d, j) {
+      return d.value == false
+        ? (!jobs_isClosed(j) && subs_fieldOrOfficeAs(cid, r, j))
+        : (d.kind == 'leftSafe'
+             ? (jobs_isEdit(j.get('status', '')) && subs_fieldOkAs(cid, r, j))
+             : subs_cancelStmtAs(r, j));
+    }
+    // jobs_fieldWhoAs or jobs_officeScopeAs, with the team scope worked out once.
+    function subs_fieldOrOfficeAs(cid, r, j) {
+      return r == 'owner'
+        || jobs_isTechOnJobAs(r, j)
+        || jobs_isNamedSupAs(r, j)
+        || ((r == 'dispatcher' || r == 'supervisor') && jobs_teamScope(cid, j));
+    }
+    // A cancel made on site (canceled map, not office), job not closed (STMT_STATUSES = every status but completed).
+    function subs_cancelStmtAs(r, j) {
+      return jobs_hasCancel(j) && !jobs_isOfficeCanceled(j) && !jobs_isClosed(j)
+        && ((j.canceled.get('byId', null) == request.auth.uid && j.canceled.get('asReported', null) == null)
+              || (j.canceled.get('asReported', null) is map
+                    && j.canceled.asReported.get('techId', null) == request.auth.uid
+                    && jobs_tech(j) == request.auth.uid)
+              || jobs_isNamedSupAs(r, j));
+    }
