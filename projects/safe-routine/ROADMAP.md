@@ -1077,6 +1077,8 @@ Claude's notes (honest):
     their own name when joining and the owner confirms it (the invite name is shown next to it); the pledge text is
     written by the lawyer, then approved by the owner (LAWYER-QUESTIONS D15). Claude's choice: "solo" is not given by
     invite (Solo companies are made by the operator tool).
+  - Stuck invite (owner, Dec 16 2026): if a join stops half-way, the invite list shows "Joining…"; after 10 minutes
+    the owner may cancel it (the half-made account is cleaned up safely, as the daily job does) and send a new invite.
   - App lock (owner, Dec 16 2026): required for everyone, nobody can turn it off. Locks when the app opens, after 5
     minutes without use, and when the person leaves the app. Unlock with Face ID / fingerprint when the phone has it
     and the person turned it on (WebAuthn, platform authenticator, user verification required), and always a
