@@ -133,6 +133,10 @@ overridden function still exists); polling cost (listeners); emulator target in 
 11. Notifications: one notice per recipient.
 12. A customer edit also updates that customer's open jobs (closed jobs keep what was recorded).
 13. Minimum password length: 10.
+14. App lock (added by the owner): required for all; locks on open, after 5 minutes idle and when the app is left;
+    Face ID / fingerprint (WebAuthn platform authenticator) when available, always a 6-digit passcode backup
+    (stored only as a salted hash on the device); 5 wrong passcodes = sign out, unsent safety work kept for the
+    same person. Part of A3 (src/server/js/late/02-auth-ui.js area); server build only.
 
 ## Owner questions (as asked)
 1. Byte-identical default build only in A2, then small no-op hooks (recommended), or always?

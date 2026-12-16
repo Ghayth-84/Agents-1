@@ -1066,6 +1066,13 @@ Claude's notes (honest):
   - Notifications: one notice per person. A customer edit also updates that customer's open jobs.
   - Actions the server refuses for now are shown disabled with a short reason.
   - The live claude.ai copy holds only test data: nothing to migrate.
+  - App lock (owner, Dec 16 2026): required for everyone, nobody can turn it off. Locks when the app opens, after 5
+    minutes without use, and when the person leaves the app. Unlock with Face ID / fingerprint when the phone has it
+    and the person turned it on (WebAuthn, platform authenticator, user verification required), and always a
+    6-digit passcode as the backup. After 5 wrong passcodes: sign out (email + password needed again); unsent
+    safety work stays and is sent only if the same person signs in again. Built with the login step (A3).
+    Honest limit: the lock protects the screen on the phone. It does not encrypt the offline copy; the real
+    protection of the data is the server rules and the sign-out.
   Server rules, step S4 projects (Claude's technical decisions, Dec 2026; the owner can change any of them):
   - Closing a project is refused by the rules until a server step checks that all its jobs are closed (the rules
     alone cannot count the jobs safely).
