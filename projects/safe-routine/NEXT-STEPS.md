@@ -68,3 +68,16 @@ Tests by the reviewer: test:functions 168/168 twice, s3d 45/45 (scratch copy, po
    name must be specified" = Storage emulator event with an empty name, then a timeout kill). Not reproduced on a quiet
    machine. Possible cheap guard: `if (!event.data.name) return` in the strip trigger (`functions/index.js:55`); not
    proven. s3e lock-screen Tab / Shift+Tab checks failed once each in two full runs and passed alone: look at them.
+
+## Rules (commit 5363019): S11/S13 round 2 + S-auth + server-only member fields
+Tests: rules 781/781, app-on-emulator browser 296/296, unit 29/29.
+- FIRST TASK next week: owner decision (Dec 16) — expense attachments max 7 (create AND replace), help requests stay 20.
+  Change 45-jobsubs.rules (the shared attachment pattern), tests, re-measure the expense replace cost; app addBar /
+  saveAttachments must stop at 7 (expense) / 20 (help).
+- App changes the rules now need: write `siteCustomerId` on consent records; the red-tag clear of other jobs must happen
+  in the same session as recording the danger (tag/update must be < 10 min old).
+- Not checked against signOutAt (no read budget): a person's own private/main and userCompanies reads, and storage.rules.
+- Paste into server/README (replaces the line about tight paths, ~line 177): "Paths at less than 1 pad unit spare (after
+  S-auth, measured with the writer's member doc holding signOutAt): the 3-day notice and the job Forward. At 1 unit: the
+  technician form save with a whole-number inputBtuh. The same save on an old record with no inputBtuh and the old text
+  field `input` (legacy branch cust_rawOld) has 0 units spare. Do not add checks on these paths without trimming first."
