@@ -731,12 +731,15 @@
     // Review round 5 (S11, S14): on EVERY side the new forwarded record names me as the sender, the old technician as
     // "from" and the new one as "to", and the technician really changes (08-pause-resume.js:466). Before, the office side
     // could write a record naming someone else, or a record with no reassign.
+    // S8b fix round 1: forwarded.at = now (within 5 minutes; the app writes now(), the same value as paused.handAt,
+    // 08-pause-resume.js:466); the Forward notice id is built from it (85-notices.rules).
     function jobs_openChainOk(cid, r, o, d, ch, os) {
       return ch.hasAny(['forwarded'])
         ? (ch.hasOnly(['technicianId', 'lastTechId', 'teamId', 'forwarded', 'paused'])
              && ch.hasAny(['technicianId'])
              && d.get('forwarded', null) is map
              && d.forwarded.get('byId', null) == request.auth.uid
+             && jobs_isoOk(d.forwarded.get('at', null)) && jobs_nearNow(jobs_isoTime(d.forwarded.at))
              && d.forwarded.get('fromId', null) == o.get('technicianId', null)
              && d.forwarded.get('toId', null) == d.get('technicianId', null)
              && jobs_whoMayChange(cid, r, o, d, ch, os)
@@ -881,7 +884,8 @@
               || (!jobs_isOfficeCanceled(d) && (!ch.hasAny(['paused']) || jobs_pausedValueOk(o, d, ch, os))));
     }
     // paused without a status change (review round 3 Critical 1: rewriting the map moved the pause window with no log):
-    //  - none -> map (Pause, logged "pause", 08-pause-resume.js:367): paused.at = now (within 5 minutes);
+    //  - none -> map (Pause, logged "pause", 08-pause-resume.js:367): paused.at = now (within 5 minutes), paused.byId = me
+    //    (the app writes byId: me().id, :367; the pause notice trusts it, 85-notices.rules);
     //  - map -> none (Resume, logged "resume", :414, or cleared with a Solo's on-site cancel): null only;
     //  - map -> map: ONLY handAt changes, set to now (within 5 minutes), by the office in scope (hand-over, :221) or with a
     //    Forward (:466). A technician never edits a pause otherwise.
@@ -892,7 +896,8 @@
         || (b is map && (a is map
               ? (b.diff(a).affectedKeys().hasOnly(['handAt']) && (os || ch.hasAny(['forwarded']))
                    && jobs_isoOk(b.get('handAt', null)) && jobs_nearNow(jobs_isoTime(b.handAt)))
-              : (jobs_isoOk(b.get('at', null)) && jobs_nearNow(jobs_isoTime(b.at)))));
+              : (jobs_isoOk(b.get('at', null)) && jobs_nearNow(jobs_isoTime(b.at))
+                   && b.get('byId', null) == request.auth.uid)));
     }
     // A history list only grows by one entry at the end. cut == true only for ocxHist and cancelReqHist, where the app
     // keeps the last 20 (.slice(-20), 02-office-cancel.js:234, :363-365, :445): with exactly 20 entries the oldest one

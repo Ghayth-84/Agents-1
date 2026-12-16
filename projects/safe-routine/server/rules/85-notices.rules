@@ -10,6 +10,7 @@
     //
     // One notice: id <base>__<recipient uid> (the app's own "<event>__<userId>" pattern, DATA-MODEL section 3),
     //   {message, at, readBy: [], fromId, byId, toUser, jobId, kind, level: "none", teamId?}
+    //   at = server time (5 minutes allowed for the phone clock); teamId, when present, is a text.
     //   <base> = pause_<jobId>_<tsId(paused.at)>    (pzNoticeId, 08-pause-resume.js:273)
     //            pause3d_<jobId>_<tsId(paused.at)>  (:546)
     //            fwd_<jobId>_<tsId(forwarded.at)>   (:481)
@@ -98,17 +99,20 @@
     }
     // Field names and types (notifyOnce adds message, at, readBy, fromId and level "none", 03-offline-drafts.js:605-608,
     // :521). The text holds job ref, names and reason only (no customer data): not checkable here.
-    // COST: hasAll first, then plain field reads (cheaper than one get() per field).
+    // COST: no hasAll: every required field (message, at, readBy, fromId, byId, toUser, jobId, level) is read below as
+    // n.<field>, and reading a missing field is an error, so the write is refused (fix round 1: this paid for the at check).
+    // at = server time, 5 minutes allowed for the phone clock (notifyOnce writes now() on every try, 03-offline-drafts.js:
+    // 611). teamId: a text when present (also when the recipient branch does not use it).
     function notices_shapeOk(n) {
       return n.keys().hasOnly(['message', 'at', 'readBy', 'fromId', 'byId', 'toUser', 'jobId', 'kind', 'level', 'teamId'])
-        && n.keys().hasAll(['message', 'at', 'readBy', 'fromId', 'byId', 'toUser', 'jobId', 'level'])
         && n.message is string && n.message.size() > 0 && n.message.size() <= 600
-        && jobs_isoOk(n.at)
+        && jobs_isoOk(n.at) && jobs_nearNow(jobs_isoTime(n.at))
         && n.readBy == []
         && n.level == 'none'
         && n.byId == request.auth.uid
         && n.jobId is string
         && n.toUser is string && n.toUser != ''
+        && n.get('teamId', '') is string
         && (n.kind == 'pause3d' ? n.fromId == null : (n.fromId == request.auth.uid && n.toUser != request.auth.uid));
     }
     // j = the job now. The id must be <base>__<recipient>; the writer and the recipient must fit.

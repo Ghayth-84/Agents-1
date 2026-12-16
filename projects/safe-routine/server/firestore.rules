@@ -1240,12 +1240,15 @@ service cloud.firestore {
     // Review round 5 (S11, S14): on EVERY side the new forwarded record names me as the sender, the old technician as
     // "from" and the new one as "to", and the technician really changes (08-pause-resume.js:466). Before, the office side
     // could write a record naming someone else, or a record with no reassign.
+    // S8b fix round 1: forwarded.at = now (within 5 minutes; the app writes now(), the same value as paused.handAt,
+    // 08-pause-resume.js:466); the Forward notice id is built from it (85-notices.rules).
     function jobs_openChainOk(cid, r, o, d, ch, os) {
       return ch.hasAny(['forwarded'])
         ? (ch.hasOnly(['technicianId', 'lastTechId', 'teamId', 'forwarded', 'paused'])
              && ch.hasAny(['technicianId'])
              && d.get('forwarded', null) is map
              && d.forwarded.get('byId', null) == request.auth.uid
+             && jobs_isoOk(d.forwarded.get('at', null)) && jobs_nearNow(jobs_isoTime(d.forwarded.at))
              && d.forwarded.get('fromId', null) == o.get('technicianId', null)
              && d.forwarded.get('toId', null) == d.get('technicianId', null)
              && jobs_whoMayChange(cid, r, o, d, ch, os)
@@ -1390,7 +1393,8 @@ service cloud.firestore {
               || (!jobs_isOfficeCanceled(d) && (!ch.hasAny(['paused']) || jobs_pausedValueOk(o, d, ch, os))));
     }
     // paused without a status change (review round 3 Critical 1: rewriting the map moved the pause window with no log):
-    //  - none -> map (Pause, logged "pause", 08-pause-resume.js:367): paused.at = now (within 5 minutes);
+    //  - none -> map (Pause, logged "pause", 08-pause-resume.js:367): paused.at = now (within 5 minutes), paused.byId = me
+    //    (the app writes byId: me().id, :367; the pause notice trusts it, 85-notices.rules);
     //  - map -> none (Resume, logged "resume", :414, or cleared with a Solo's on-site cancel): null only;
     //  - map -> map: ONLY handAt changes, set to now (within 5 minutes), by the office in scope (hand-over, :221) or with a
     //    Forward (:466). A technician never edits a pause otherwise.
@@ -1401,7 +1405,8 @@ service cloud.firestore {
         || (b is map && (a is map
               ? (b.diff(a).affectedKeys().hasOnly(['handAt']) && (os || ch.hasAny(['forwarded']))
                    && jobs_isoOk(b.get('handAt', null)) && jobs_nearNow(jobs_isoTime(b.handAt)))
-              : (jobs_isoOk(b.get('at', null)) && jobs_nearNow(jobs_isoTime(b.at)))));
+              : (jobs_isoOk(b.get('at', null)) && jobs_nearNow(jobs_isoTime(b.at))
+                   && b.get('byId', null) == request.auth.uid)));
     }
     // A history list only grows by one entry at the end. cut == true only for ocxHist and cancelReqHist, where the app
     // keeps the last 20 (.slice(-20), 02-office-cancel.js:234, :363-365, :445): with exactly 20 entries the oldest one
@@ -3300,6 +3305,7 @@ service cloud.firestore {
     //
     // One notice: id <base>__<recipient uid> (the app's own "<event>__<userId>" pattern, DATA-MODEL section 3),
     //   {message, at, readBy: [], fromId, byId, toUser, jobId, kind, level: "none", teamId?}
+    //   at = server time (5 minutes allowed for the phone clock); teamId, when present, is a text.
     //   <base> = pause_<jobId>_<tsId(paused.at)>    (pzNoticeId, 08-pause-resume.js:273)
     //            pause3d_<jobId>_<tsId(paused.at)>  (:546)
     //            fwd_<jobId>_<tsId(forwarded.at)>   (:481)
@@ -3388,17 +3394,20 @@ service cloud.firestore {
     }
     // Field names and types (notifyOnce adds message, at, readBy, fromId and level "none", 03-offline-drafts.js:605-608,
     // :521). The text holds job ref, names and reason only (no customer data): not checkable here.
-    // COST: hasAll first, then plain field reads (cheaper than one get() per field).
+    // COST: no hasAll: every required field (message, at, readBy, fromId, byId, toUser, jobId, level) is read below as
+    // n.<field>, and reading a missing field is an error, so the write is refused (fix round 1: this paid for the at check).
+    // at = server time, 5 minutes allowed for the phone clock (notifyOnce writes now() on every try, 03-offline-drafts.js:
+    // 611). teamId: a text when present (also when the recipient branch does not use it).
     function notices_shapeOk(n) {
       return n.keys().hasOnly(['message', 'at', 'readBy', 'fromId', 'byId', 'toUser', 'jobId', 'kind', 'level', 'teamId'])
-        && n.keys().hasAll(['message', 'at', 'readBy', 'fromId', 'byId', 'toUser', 'jobId', 'level'])
         && n.message is string && n.message.size() > 0 && n.message.size() <= 600
-        && jobs_isoOk(n.at)
+        && jobs_isoOk(n.at) && jobs_nearNow(jobs_isoTime(n.at))
         && n.readBy == []
         && n.level == 'none'
         && n.byId == request.auth.uid
         && n.jobId is string
         && n.toUser is string && n.toUser != ''
+        && n.get('teamId', '') is string
         && (n.kind == 'pause3d' ? n.fromId == null : (n.fromId == request.auth.uid && n.toUser != request.auth.uid));
     }
     // j = the job now. The id must be <base>__<recipient>; the writer and the recipient must fit.

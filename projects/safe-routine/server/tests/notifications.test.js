@@ -54,6 +54,8 @@ const SEED = {
   "companies/A/members/ownerA": { name: "Olga", role: "owner", active: true },
   "companies/A/members/ownerTechA": { name: "Otto", role: "owner", roles: ["technician"], activeRole: "technician", active: true },
   "companies/A/members/dispA": { name: "Dina", role: "dispatcher", active: true },
+  // Owner working in the extra role dispatcher (SR15: no owner power while in it).
+  "companies/A/members/ownerDispA": { name: "Oren", role: "owner", roles: ["dispatcher"], activeRole: "dispatcher", active: true },
   "companies/A/members/supA": { name: "Sami", role: "supervisor", active: true },
   "companies/A/members/dispB": { name: "Dora", role: "dispatcher", active: true },
   "companies/A/members/dispC": { name: "Cleo", role: "dispatcher", active: true },
@@ -138,9 +140,10 @@ describe("SR19 notices: read (one notice per person)", () => {
     await deny(read("ownerA", `${BP}__dispA`));
     await deny(read("techB", `${BP}__supTech`));
     await deny(read("ownerB", `${BP}__ownerA`));
+    // Other kinds: refused even for the notice's own (active) recipient (the kind guard itself).
+    await deny(read("dispA", "other__dispA"));
     await seed(`${A}/members/dispA`, { name: "Dina", role: "dispatcher", active: false });
     await deny(read("dispA", `${BP}__dispA`));
-    await deny(read("ownerA", "other__dispA"));
   });
   test("a missing id may be checked by an active member (the 'is it there?' step), not by an outsider", async () => {
     await assertSucceeds(read("techB", "pause_jX_zzz__dispA"));
@@ -216,6 +219,26 @@ describe("SR19 notices: pause (written by the person who paused, to people in te
     await deny(b({ readBy: ["ownerA"] }));
     await deny(b({ message: "x".repeat(601) }));
     await deny(b({ at: "yesterday" }));
+    // Every required field must be there (the rule reads each one; a missing field is refused).
+    for (const k of ["message", "at", "readBy", "fromId", "byId", "toUser", "jobId", "level"]) {
+      const x = note("pause", "jP", "ownerA", "techA"); delete x[k];
+      await deny(setDoc(N(as("techA"), `${BP}__ownerA`), x));
+    }
+    const x3 = note("pause3d", "jP3", "ownerA", "ownerA"); delete x3.fromId;
+    await deny(send("ownerA", BP3, x3));
+    // W2: the notice time must be server time (5 minutes allowed for the phone clock).
+    await deny(b({ at: "2099-01-01T00:00:00.000Z" }));
+    await deny(b({ at: iso(6 * 60000) }));
+    await deny(b({ at: iso(-6 * 60000) }));
+    await assertSucceeds(b({ at: iso(4 * 60000) }));
+    await unseed(`${BP}__ownerA`);
+    await assertSucceeds(b({ at: iso(-4 * 60000) }));
+    await unseed(`${BP}__ownerA`);
+    // S1: teamId is a text, also when the recipient (here the owner) does not need it.
+    await deny(b({ teamId: { a: 1 } }));
+    await deny(b({ teamId: 7 }));
+    await assertSucceeds(b({ teamId: "t1" }));
+    await unseed(`${BP}__ownerA`);
     await deny(send("techA", BP, note("pause3d", "jP", "ownerA", "techA")));
     await deny(send("techA", BP, note("other", "jP", "ownerA", "techA")));
     await assertSucceeds(b({}));   // the same notice without the bad field is accepted
@@ -227,6 +250,28 @@ describe("SR19 notices: pause (written by the person who paused, to people in te
     const bs = `pause_jPs_${tsId(AT_P)}`;
     await deny(send("supTech", bs, note("pause", "jPs", "supTech", "supTech")));
     await assertSucceeds(send("supTech", bs, note("pause", "jPs", "dispA", "supTech", { teamId: "t1" })));
+  });
+  test("refused: a pause notice after the Resume (the job is no longer paused)", async () => {
+    await unseed(`${BP}__ownerA`);
+    await seed(`${A}/jobs/jP`, job({ supervisorId: "supTech", paused: null, lastPause: Object.assign(paused(AT_P, "techA"), { resumedAt: iso(0), resumedById: "techA" }) }));
+    await deny(send("techA", BP, note("pause", "jP", "ownerA", "techA")));
+    await deny(send("techA", BP, note("pause", "jP", "dispA", "techA", { teamId: "t1" })));
+    // A waiting office cancel keeps the pause map (20-jobs.rules), but the job no longer counts as paused (isPaused).
+    await seed(`${A}/jobs/jP`, job({ supervisorId: "supTech", status: "en_route", paused: paused(AT_P, "techA"),
+      canceled: { office: true, op: "zz", byId: "dispA", at: iso(0), status: "en_route", techId: "techA", state: "awaiting_tech", ack: null } }));
+    await deny(send("techA", BP, note("pause", "jP", "ownerA", "techA")));
+  });
+  test("leading-zero milliseconds in the event time: the id is still the app's tsId", async () => {
+    const base = new Date(Date.now() - H);
+    for (const ms of [0, 7, 90, 999]) {
+      base.setUTCMilliseconds(ms);
+      const at = base.toISOString();
+      await seed(`${A}/jobs/jZ`, job({ refNumber: "JOB-1011", supervisorId: "supTech", paused: paused(at, "techA") }));
+      const t = Date.parse(at);
+      await deny(setDoc(N(as("techA"), `pause_jZ_${(t + 1).toString(36)}__ownerA`), note("pause", "jZ", "ownerA", "techA")));
+      await deny(setDoc(N(as("techA"), `pause_jZ_${(t - 1).toString(36)}__ownerA`), note("pause", "jZ", "ownerA", "techA")));
+      await assertSucceeds(send("techA", `pause_jZ_${tsId(at)}`, note("pause", "jZ", "ownerA", "techA")));
+    }
   });
   test("an existing notice cannot be overwritten", async () => {
     await deny(send("techA", BP, note("pause", "jP", "dispA", "techA", { teamId: "t1", message: "again" })));
@@ -253,6 +298,26 @@ describe("SR19 notices: 3-day notice (an office person who sees the job, pause o
     await deny(send("supTech", `pause3d_jT_${tsId(AT_P3)}`, note("pause3d", "jT", "supTech", "supTech")));
     await deny(send("supTech", `pause3d_jT_${tsId(AT_P3)}`, note("pause3d", "jT", "ownerA", "supTech")));
   });
+  test("the 5-minute clock edge: paused 3 days minus 4 minutes is allowed, minus 6 minutes is refused", async () => {
+    const at4 = iso(-(72 * H - 4 * 60000)), at6 = iso(-(72 * H - 6 * 60000));
+    await seed(`${A}/jobs/jE4`, job({ refNumber: "JOB-1012", paused: paused(at4, "techA") }));
+    await seed(`${A}/jobs/jE6`, job({ refNumber: "JOB-1013", paused: paused(at6, "techA") }));
+    await assertSucceeds(send("ownerA", `pause3d_jE4_${tsId(at4)}`, note("pause3d", "jE4", "ownerA", "ownerA")));
+    await deny(send("ownerA", `pause3d_jE6_${tsId(at6)}`, note("pause3d", "jE6", "ownerA", "ownerA")));
+  });
+  test("an owner working in another active role writes as that role (SR15)", async () => {
+    // Owner working as technician: no 3-day notice (the app sends them from office roles only, 08-pause-resume.js:541).
+    await deny(send("ownerTechA", BP3, note("pause3d", "jP3", "ownerA", "ownerTechA")));
+    // Owner working as dispatcher: only in his dispatcher team scope (not the owner's whole company).
+    await deny(send("ownerDispA", BP3, note("pause3d", "jP3", "ownerA", "ownerDispA")));
+    await seed(`${A}/teams/t1`, { name: "North", managerIds: ["dispA", "supA", "offDisp", "acctA", "techB", "ownerDispA"], memberIds: ["techA"], active: true });
+    await assertSucceeds(send("ownerDispA", BP3, note("pause3d", "jP3", "ownerA", "ownerDispA")));
+  });
+  test("W2 / S1: the 3-day notice time is server time; teamId is a text", async () => {
+    await deny(send("ownerA", BP3, note("pause3d", "jP3", "ownerA", "ownerA", { at: "2099-01-01T00:00:00.000Z" })));
+    await deny(send("ownerA", BP3, note("pause3d", "jP3", "ownerA", "ownerA", { teamId: ["t1"] })));
+    await assertSucceeds(send("ownerA", BP3, note("pause3d", "jP3", "ownerA", "ownerA", { teamId: "t1" })));
+  });
   test("unassigned job: only the job's own team; with the company rule 'office', every dispatcher / Team Leader", async () => {
     await assertSucceeds(send("dispA", BU, note("pause3d", "jU", "supA", "dispA", { teamId: "t1" })));
     await deny(send("dispA", BU, note("pause3d", "jU", "dispC", "dispA", { teamId: "t3" })));
@@ -277,6 +342,9 @@ describe("SR19 notices: Forward (written by the person who forwarded, old and ne
     await deny(send("dispB", BF, note("forward", "jF", "ownerA", "dispB")));
     await deny(send("techA", BF, note("forward", "jF", "dispNone", "techA", { teamId: "tX" })));
     await deny(send("techA", `fwd_jF_${tsId(AT_P)}`, note("forward", "jF", "dispB", "techA", { teamId: "t2" })));
+    // W2 / S1 on the Forward notice.
+    await deny(send("techA", BF, note("forward", "jF", "ownerA", "techA", { at: "2099-01-01T00:00:00.000Z" })));
+    await deny(send("techA", BF, note("forward", "jF", "ownerA", "techA", { teamId: { x: "t1" } })));
   });
   test("SR1: no notice in another company's space", async () => {
     await deny(setDoc(doc(as("techA"), `companies/B/notifications/${BP}__ownerB`), note("pause", "jP", "ownerB", "techA")));
@@ -285,7 +353,9 @@ describe("SR19 notices: Forward (written by the person who forwarded, old and ne
 
 // COST GUARD: Firestore stops a write after 1000 expressions and after 10 document reads (a batch: 20). Heaviest
 // notice writes: the 3-day notice on an unassigned job by a Team Leader (office scope + config + team + recipient) and a
-// Forward notice to an old-team manager. Margins (pad unit = a function of ten "1 == 1"): see the S8b report.
+// Forward notice to an old-team manager. Margins (pad unit = a function of ten "1 == 1"; spare reads = extra exists() of
+// missing docs), after S8b fix round 1 (notice time checked against server time): 3-day 1 unit / 2 reads spare
+// (before: 2 / 2); Forward notice 5 units / 5 reads (before: 6 / 5).
 describe("COST GUARD: heaviest notice writes stay under the limits", () => {
   test("COST GUARD 3-day notice, unassigned job, Team Leader writer, team recipient", async () => {
     await assertSucceeds(send("supA", BU, note("pause3d", "jU", "dispA", "supA", { teamId: "t1", message: "x".repeat(600) })));

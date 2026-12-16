@@ -120,6 +120,19 @@ describe("SR16 owner-only: adding / removing the manager (no manager role exists
     b.set(doc(db, "companies/A/members/newM/roleLog/l1"), LOG("ownerA", "manager", "create"));
     await deny(b.commit());
   });
+  test("allowed (control): the same 'main' / 'given' batches with a real role (dispatcher -> Team Leader)", async () => {
+    const db = as("ownerA");
+    const b1 = writeBatch(db);
+    b1.update(doc(db, "companies/A/members/dispA"), { role: "supervisor", roleLogId: "l2" });
+    b1.set(doc(db, "companies/A/members/dispA/roleLog/l2"), LOG("ownerA", "supervisor", "main", { from: "dispatcher" }));
+    await assertSucceeds(b1.commit());
+    // dispA back to the seed (a dispatcher), then the "given" batch on the same person.
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), "companies/A/members/dispA"), SEED["companies/A/members/dispA"]));
+    const b2 = writeBatch(db);
+    b2.update(doc(db, "companies/A/members/dispA"), { roles: ["supervisor"], roleLogId: "l3" });
+    b2.set(doc(db, "companies/A/members/dispA/roleLog/l3"), LOG("ownerA", "supervisor", "given"));
+    await assertSucceeds(b2.commit());
+  });
   test("refused: 'manager' as main role, extra role or active role", async () => {
     const db = as("ownerA");
     const b1 = writeBatch(db);

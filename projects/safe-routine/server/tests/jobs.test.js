@@ -438,7 +438,7 @@ describe("Role write rules (from the app)", () => {
       forwarded: { by: "Tariq", byId: "techA", toId: "tech2A", to: "Tom", at: iso(0), op: "f1", fromId: "techA" } }));
   });
   test("refused: forward to the accountant, to a turned-off person, or a job that is not paused", async () => {
-    const fw = (to) => ({ technicianId: to, lastTechId: "techA", forwarded: { byId: "techA", toId: to, fromId: "techA" } });
+    const fw = (to) => ({ technicianId: to, lastTechId: "techA", forwarded: { byId: "techA", toId: to, fromId: "techA", at: iso(0) } });
     await deny(updateDoc(J(as("techA"), "jPaused"), fw("acctA")));
     await deny(updateDoc(J(as("techA"), "jPaused"), fw("offTechA")));
     await deny(updateDoc(J(as("techA"), "jA"), fw("tech2A")));
@@ -926,6 +926,13 @@ describe("Owner decision round 2: pause and resume are logged with server time (
     await assertSucceeds(pzAs("techA", "jWork", "working", pause, "pause"));
     await assertSucceeds(pzAs("techA", "jPaused", "working", resume, "resume"));
   });
+  test("refused (S8b S4): a new pause that names someone else (or nobody) as the person who paused", async () => {
+    await deny(pzAs("techA", "jWork", "working", { paused: Object.assign({}, pause.paused, { byId: "tech2A" }) }, "pause"));
+    const noBy = Object.assign({}, pause.paused); delete noBy.byId;
+    await deny(pzAs("techA", "jWork", "working", { paused: noBy }, "pause"));
+    await deny(pzAs("techA", "jWork", "working", { paused: Object.assign({}, pause.paused, { byId: null }) }, "pause"));
+    await assertSucceeds(pzAs("techA", "jWork", "working", pause, "pause"));
+  });
   test("refused: pause or resume without an entry, with the wrong kind, or with from != to", async () => {
     await deny(pzAs("techA", "jWork", "working", pause, "pause", { noLog: true }));
     await deny(pzAs("techA", "jPaused", "working", resume, "resume", { noLog: true }));
@@ -1042,6 +1049,17 @@ describe("Round 4: a Forward write carries only the Forward's own fields", () =>
     await deny(updateDoc(J(as("tech2A"), "jSupP"), { technicianId: "supTechA", lastTechId: "tech2A", paused: pz(),
       forwarded: { byId: "tech2A", toId: "supTechA", fromId: "tech2A", at: iso(0), op: "f5" } }));
   });
+  test("refused (S8b S4): a Forward whose forwarded.at is not now (5 minutes for the phone clock) or names another sender", async () => {
+    const at = (v) => { const x = fw("supTechA"); x.forwarded = Object.assign({}, x.forwarded, { at: v }); return x; };
+    await deny(updateDoc(J(as("supTechA"), "jSupP"), at("2099-01-01T00:00:00.000Z")));
+    await deny(updateDoc(J(as("supTechA"), "jSupP"), at(iso(-6 * 60000))));
+    await deny(updateDoc(J(as("supTechA"), "jSupP"), at(iso(6 * 60000))));
+    await deny(updateDoc(J(as("supTechA"), "jSupP"), at("yesterday")));
+    await deny(updateDoc(J(as("supTechA"), "jSupP"), at(null)));
+    await deny(updateDoc(J(as("supTechA"), "jSupP"), fw("tech2A")));
+    await deny(updateDoc(J(as("ownerA"), "jSupP"), at("2099-01-01T00:00:00.000Z")));   // office side (owner's own Forward)
+    await assertSucceeds(updateDoc(J(as("supTechA"), "jSupP"), at(iso(-4 * 60000))));
+  });
   test("refused: a Forward with a wrong lastTechId (not the technician it is taken from) or without it", async () => {
     await deny(updateDoc(J(as("supTechA"), "jSupP"), fw("supTechA", { lastTechId: "techA" })));
     const noLast = fw("supTechA"); delete noLast.lastTechId;
@@ -1061,6 +1079,8 @@ describe("Round 4: a Forward write carries only the Forward's own fields", () =>
 // request after 1000 expressions; a later step (S4 ...) that makes one of these routes too costly fails HERE.
 // Measured margin (extra expressions added before the write fails), round 5: status ~120, accept ~300, open chain
 // ~200, Forward ~140 (with its unsent-work doc in the same batch; ~200 in round 4 without it), cancel flow ~175.
+// S8b fix round 1 (forwarded.at = now, paused.byId = me on a new pause), in pad units (a function of ten "1 == 1"):
+// Forward 1 unit spare (before: 2), Forward of a project job + card 3 (before: 4), new pause 5 (unchanged).
 describe("COST GUARD: heaviest real app write per route stays under the 1000-expression limit", () => {
   test("COST GUARD status route: the office closes a paused unassigned job at once (H7, 02-office-cancel.js:221-231)", async () => {
     await seed(`${A}/jobs/jUn`, job({ refNumber: "JOB-1004", technicianId: null, status: "en_route", paused: { at: iso(-H) } }));
@@ -1119,7 +1139,7 @@ describe("Round 5: unsent-work marks are their own docs (S8, S9, S9c, S10)", () 
     await seed(`${A}/jobs/jRv`, job({ refNumber: "JOB-1051", status: "completion_review", unsentOn: { "techA__d1": { byId: "techA" } } }));
     await deny(updateDoc(J(as("techA"), "jRv"), { unsentOn: null }));
     await deny(updateDoc(J(as("techA"), "jPaused"), { technicianId: "tech2A", lastTechId: "techA",
-      paused: Object.assign({}, SEED[`${A}/jobs/jPaused`].paused, { handAt: iso(0) }), forwarded: { byId: "techA", toId: "tech2A", fromId: "techA" }, unsentOn: { "x__y": { byId: "ownerA" } } }));
+      paused: Object.assign({}, SEED[`${A}/jobs/jPaused`].paused, { handAt: iso(0) }), forwarded: { byId: "techA", toId: "tech2A", fromId: "techA", at: iso(0) }, unsentOn: { "x__y": { byId: "ownerA" } } }));
   });
   test("refused (S8, S9): a doc for someone else; deleting or changing someone else's doc", async () => {
     await deny(setDoc(U(as("techA"), "jPaused", "tech2A__dev_b"), UREC("tech2A", "dev_b")));
@@ -1186,17 +1206,17 @@ describe("Round 5: unsent-work marks are their own docs (S8, S9, S9c, S10)", () 
 describe("Round 5: every Forward record names me, the old and the new technician (S11, S14); S4 reuse in review", () => {
   test("refused (S11): the owner writes a Forward record that names the technician as sender", async () => {
     await deny(updateDoc(J(as("ownerA"), "jPaused"), { technicianId: "tech2A", lastTechId: "techA",
-      forwarded: { byId: "techA", toId: "tech2A", fromId: "techA" } }));
+      forwarded: { byId: "techA", toId: "tech2A", fromId: "techA", at: iso(0) } }));
   });
   test("refused (S14): a Forward record with no reassign; wrong from / to on the office side", async () => {
-    await deny(updateDoc(J(as("ownerA"), "jPaused"), { forwarded: { byId: "techA", toId: "x" } }));
-    await deny(updateDoc(J(as("ownerA"), "jPaused"), { forwarded: { byId: "ownerA", toId: "techA", fromId: "techA" } }));
-    await deny(updateDoc(J(as("supA"), "jPaused"), { technicianId: "tech2A", lastTechId: "techA", forwarded: { byId: "supA", toId: "tech2A", fromId: "tech2A" } }));
-    await deny(updateDoc(J(as("supA"), "jPaused"), { technicianId: "tech2A", lastTechId: "techA", forwarded: { byId: "supA", toId: "techB", fromId: "techA" } }));
+    await deny(updateDoc(J(as("ownerA"), "jPaused"), { forwarded: { byId: "techA", toId: "x", at: iso(0) } }));
+    await deny(updateDoc(J(as("ownerA"), "jPaused"), { forwarded: { byId: "ownerA", toId: "techA", fromId: "techA", at: iso(0) } }));
+    await deny(updateDoc(J(as("supA"), "jPaused"), { technicianId: "tech2A", lastTechId: "techA", forwarded: { byId: "supA", toId: "tech2A", fromId: "tech2A", at: iso(0) } }));
+    await deny(updateDoc(J(as("supA"), "jPaused"), { technicianId: "tech2A", lastTechId: "techA", forwarded: { byId: "supA", toId: "techB", fromId: "techA", at: iso(0) } }));
   });
   test("allowed: the Team Leader's own correct Forward record", async () => {
     await assertSucceeds(updateDoc(J(as("supA"), "jPaused"), { technicianId: "tech2A", lastTechId: "techA",
-      paused: Object.assign({}, SEED[`${A}/jobs/jPaused`].paused, { handAt: iso(0) }), forwarded: { byId: "supA", toId: "tech2A", fromId: "techA" } }));
+      paused: Object.assign({}, SEED[`${A}/jobs/jPaused`].paused, { handAt: iso(0) }), forwarded: { byId: "supA", toId: "tech2A", fromId: "techA", at: iso(0) } }));
   });
   test("refused (S4): a reassign that reuses the old forwarded record on a job in review with a paused map", async () => {
     await seed(`${A}/jobs/jPaused`, Object.assign({}, SEED[`${A}/jobs/jPaused`], { status: "completion_review",
