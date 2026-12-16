@@ -97,7 +97,7 @@ beforeEach(async () => {
   await seed(probe);
 });
 
-const as = (uid) => env.authenticatedContext(uid).firestore();
+const as = (uid) => env.authenticatedContext(uid, { email_verified: true, auth_time: Math.floor(Date.now() / 1000) }).firestore();
 const anon = () => env.unauthenticatedContext().firestore();
 const P = (uid, version, textHash) => ({ uid, version, acceptedAt: serverTimestamp(), textHash });
 const pledge = (db, cid, id) => doc(db, `companies/${cid}/pledges/${id}`);
@@ -243,7 +243,7 @@ describe("SR14 pledge: read", () => {
 });
 
 describe("pledge_accepted(cid) helper for other parts (owner decision 10)", () => {
-  const pdb = (uid) => (uid ? probe.authenticatedContext(uid).firestore() : probe.unauthenticatedContext().firestore());
+  const pdb = (uid) => (uid ? probe.authenticatedContext(uid, { email_verified: true, auth_time: Math.floor(Date.now() / 1000) }).firestore() : probe.unauthenticatedContext().firestore());
   const ask = (uid, cid) => getDoc(doc(pdb(uid), `pledgeProbe/${cid}`));
   test("true: a member who accepted the current version", async () => {
     await assertSucceeds(ask("dispA", "A"));
@@ -288,7 +288,7 @@ test("cap: version above 1000000 refused, repair of non-int version allowed", as
     await db.doc("companies/c1/members/o1").set({ role: "owner", active: true, name: "O" });
     await db.doc("companies/c1/config/main").set({ pledgeVersion: "1", pledgeTextHash: "h1" });
   });
-  const o = env.authenticatedContext("o1").firestore();
+  const o = env.authenticatedContext("o1", { email_verified: true, auth_time: Math.floor(Date.now() / 1000) }).firestore();
   await assertFails(o.doc("companies/c1/config/main").update({ pledgeVersion: 2000000, pledgeTextHash: "h2" }));
   await assertSucceeds(o.doc("companies/c1/config/main").update({ pledgeVersion: 2, pledgeTextHash: "h2" }));
   await env.cleanup();

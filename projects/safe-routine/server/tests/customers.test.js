@@ -47,7 +47,9 @@ const pCons = (uid, extra) => Object.assign({ result: "approved", method: "Signa
   requestedBy: "X", qrConsentById: uid }, extra || {});
 const TOKEN = "abcdefabcdefabcdefabcdefabcdef12";
 // consent/{id} record (saveQr, 05-equipment.js:198) + byId, serverAt, signatureImage (D5).
-const signRec = (uid, eqId, extra) => Object.assign({ type: "qr_activation", equipmentId: eqId, policyVersion: "qr-v1",
+// siteCustomerId (S4): the appliance's customer (e2 is at c2, the others at c1).
+const signRec = (uid, eqId, extra) => Object.assign({ type: "qr_activation", equipmentId: eqId,
+  siteCustomerId: eqId === "e2" ? "c2" : "c1", policyVersion: "qr-v1",
   at: iso(), by: "X", byId: uid, serverAt: serverTimestamp(), method: "Signature", result: "approved", signedName: "Jane Doe",
   signatureImage: SIG }, extra || {});
 const storedSign = (uid, eqId, extra) => Object.assign(signRec(uid, eqId), { serverAt: Timestamp.fromMillis(Date.now() - 60000) }, extra || {});
@@ -109,7 +111,7 @@ beforeEach(async () => {
   });
 });
 
-const as = (uid) => env.authenticatedContext(uid).firestore();
+const as = (uid) => env.authenticatedContext(uid, { email_verified: true, auth_time: Math.floor(Date.now() / 1000) }).firestore();
 // Every "refused" test must be refused by a RULE, never by Firestore's 1000-expression limit or the document-read limit.
 async function deny(p) {
   try { await p; } catch (e) {
@@ -500,6 +502,40 @@ describe("teams", () => {
   });
 });
 
+describe("round 2: paused job (owner), consent customer (S4)", () => {
+  const paused = (extra) => job(Object.assign({ equipmentId: "e1", status: "working", scheduledAt: iso(2 * H),
+    paused: { at: iso(-30 * 60000), by: "Tariq", byId: "techA", schedAt: iso(2 * H) } }, extra || {}));
+  test("OWNER refused: no rating or QR change by the technician while the job is paused (inside its pause window)", async () => {
+    await seed(`${A}/jobs/jA`, paused());
+    await assertSucceeds(updateDoc(E(as("techA"), "e1"), { notes: "paused, notes are fine" }));
+    await deny(updateDoc(E(as("techA"), "e1"), { inputBtuh: 70000, ratingChanges: [rating("techA", 70000)] }));
+    await deny(setDoc(K(as("techA"), "kP1"), signRec("techA", "e1")));
+    await seed(`${A}/consent/kP2`, storedSign("techA", "e1"));
+    await deny(updateDoc(E(as("techA"), "e1"), activePatch("techA", "kP2")));
+    await deny(updateDoc(E(as("techA"), "e1"), withdrawPatch("techA", "declined")));
+    // the same job not paused: allowed (control)
+    await seed(`${A}/jobs/jA`, paused({ paused: null }));
+    await assertSucceeds(updateDoc(E(as("techA"), "e1"), { inputBtuh: 70000, ratingChanges: [rating("techA", 70000)] }));
+  });
+  test("S4 refused: a consent record without siteCustomerId, or with another customer than the appliance's", async () => {
+    const noC = signRec("dispA", "e1"); delete noC.siteCustomerId;
+    await deny(setDoc(K(as("dispA"), "s1"), noC));
+    await deny(setDoc(K(as("dispA"), "s2"), signRec("dispA", "e1", { siteCustomerId: "c2" })));
+    await deny(setDoc(K(as("dispA"), "s3"), signRec("dispA", "e1", { siteCustomerId: null })));
+    await deny(setDoc(K(as("techA"), "s4"), signRec("techA", "e1", { siteCustomerId: "c2" })));
+    await assertSucceeds(setDoc(K(as("dispA"), "s5"), signRec("dispA", "e1")));
+    await assertSucceeds(setDoc(K(as("techA"), "s6"), signRec("techA", "e1")));
+  });
+  test("S4 refused: the technician reads a consent record of the appliance's FORMER customer", async () => {
+    await seed(`${A}/consent/kOldCust`, Object.assign(storedSign("dispA", "e1"), { siteCustomerId: "c2" }));
+    await deny(getDoc(K(as("techA"), "kOldCust")));
+    await assertSucceeds(getDoc(K(as("dispA"), "kOldCust")));
+    await seed(`${A}/consent/kNoCust`, (() => { const x = storedSign("dispA", "e1"); delete x.siteCustomerId; return x; })());
+    await deny(getDoc(K(as("techA"), "kNoCust")));
+    await assertSucceeds(getDoc(K(as("techA"), "k1")));
+  });
+});
+
 // COST GUARD: the heaviest writes of 25-customers.rules. Spare measured with pad units (a function of ten "1 == 1" joined
 // by &&) added to the rule in a scratch copy: the numbers are in the COST note at the top of 25-customers.rules.
 describe("COST GUARD: heaviest customer / equipment / team writes stay under the limits", () => {
@@ -513,6 +549,14 @@ describe("COST GUARD: heaviest customer / equipment / team writes stay under the
   test("COST GUARD equipment: the technician (pass, window) saves the form: every field changed + a rating change on a 500-entry log, the record has an active QR", async () => {
     await seed(`${A}/equipment/e1`, eq({ ratingChanges: many, qrStatus: "active", qrToken: TOKEN,
       qrConsent: pCons("dispA", { consentId: "k1" }) }));
+    await assertSucceeds(updateDoc(E(as("techA"), "e1"), allForm({ siteCustomerId: "c1", inputBtuh: 75000,
+      ratingChanges: many.concat([rating("techA", 75000)]) })));
+  });
+  // S5: an old record with no inputBtuh and the old text field "input" takes the legacy branch (cust_rawOld).
+  test("COST GUARD equipment (legacy record): the technician saves the form + rating on a 500-entry log, no inputBtuh, old text 'input'", async () => {
+    const o = eq({ ratingChanges: many, qrStatus: "active", qrToken: TOKEN, qrConsent: pCons("dispA", { consentId: "k1" }), input: " 60000 " });
+    delete o.inputBtuh;
+    await seed(`${A}/equipment/e1`, o);
     await assertSucceeds(updateDoc(E(as("techA"), "e1"), allForm({ siteCustomerId: "c1", inputBtuh: 75000,
       ratingChanges: many.concat([rating("techA", 75000)]) })));
   });

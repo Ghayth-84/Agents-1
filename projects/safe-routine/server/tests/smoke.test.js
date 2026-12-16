@@ -38,7 +38,7 @@ test("unauthenticated read is refused", async () => {
 });
 
 test("authenticated write is refused", async () => {
-  const db = env.authenticatedContext("alice").firestore();
+  const db = env.authenticatedContext("alice", { email_verified: true, auth_time: Math.floor(Date.now() / 1000) }).firestore();
   await assertFails(setDoc(doc(db, "smoke/one"), { a: 1 }));
 });
 

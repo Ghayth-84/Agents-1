@@ -89,7 +89,7 @@ beforeEach(async () => {
   });
 });
 
-const as = (uid) => env.authenticatedContext(uid).firestore();
+const as = (uid) => env.authenticatedContext(uid, { email_verified: true, auth_time: Math.floor(Date.now() / 1000) }).firestore();
 
 // What the app writes (axRec / axDropEntry), with at = serverTimestamp() (the adapter, DATA-MODEL D2).
 function custRec(uid, name, role, customerId, extra) {

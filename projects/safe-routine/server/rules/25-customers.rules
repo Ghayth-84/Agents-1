@@ -362,7 +362,8 @@
 
     // ---- consent records (D5) ----
     // Record (saveQr, 05-equipment.js:198): type, equipmentId, policyVersion, at, by, method, result, signedName + NEW:
-    // byId (= me, D3), serverAt (= server time, D2), signatureImage (moved here from the equipment record, D5).
+    // byId (= me, D3), serverAt (= server time, D2), signatureImage (moved here from the equipment record, D5),
+    // siteCustomerId (S4, round 2: the appliance's customer when the record was written; never changes).
     function cust_conPath(cid, conId) {
       return /databases/$(database)/documents/companies/$(cid)/consent/$(conId);
     }
@@ -371,26 +372,30 @@
       return cust_readOk(r)
         || (r == 'technician' && resource != null
               && notes_seg(resource.data.get('equipmentId', null))
-              ? cust_conTechOk(cid, r, resource.data.equipmentId, false) : false);
+              ? cust_conTechOk(cid, r, resource.data.equipmentId, false, resource.data.get('siteCustomerId', null))
+              : false);
     }
     // The technician: his pass for that appliance names a job he is on; a read inside its visit window (SR25,
     // jobs_windowOpen); a write as his QR change on the equipment record (cust_visitNow); the appliance is a real record
-    // of the job's customer (safety_eqOfCust, one get()).
-    function cust_conTechOk(cid, r, eqId, write) {
-      return cust_conTechJobOk(cid, r, eqId, write, get(jobs_path(cid, get(safety_eqPassPath(cid, eqId)).data.jobId)).data);
+    // of the job's customer (safety_eqOfCust, one get()); the consent record's siteCustomerId (c) is the job's customer
+    // too (S4: an old record of a former customer of a moved appliance is not his).
+    function cust_conTechOk(cid, r, eqId, write, c) {
+      return cust_conTechJobOk(cid, r, eqId, write, c, get(jobs_path(cid, get(safety_eqPassPath(cid, eqId)).data.jobId)).data);
     }
-    function cust_conTechJobOk(cid, r, eqId, write, j) {
+    function cust_conTechJobOk(cid, r, eqId, write, c, j) {
       return (j.get('equipmentId', null) == eqId && jobs_isTechOnJobAs(r, j)
+                && j.get('customerId', null) is string && c == j.customerId
                 && (write ? cust_visitNow(j) : jobs_windowOpen(j)))
-        ? safety_eqOfCust(cid, eqId, j.get('customerId', null)) : false;
+        ? safety_eqOfCust(cid, eqId, j.customerId) : false;
     }
     // An approval holds the signed name (required, 05-equipment.js:251) and the signature PNG (cv.toDataURL, :260; size:
     // Claude, technical); a decline / withdrawal holds neither. Writer: who may write the equipment record's QR.
     function cust_conCreateOk(cid) {
       let d = request.resource.data;
       let r = jobs_role(cid);
-      return d.keys().hasOnly(['type', 'equipmentId', 'policyVersion', 'at', 'by', 'byId', 'serverAt', 'method', 'result',
-                               'signedName', 'signatureImage'])
+      return d.keys().hasOnly(['type', 'equipmentId', 'siteCustomerId', 'policyVersion', 'at', 'by', 'byId', 'serverAt',
+                               'method', 'result', 'signedName', 'signatureImage'])
+        && 'siteCustomerId' in d
         && d.get('type', null) == 'qr_activation'
         && d.get('byId', null) == request.auth.uid
         && d.get('serverAt', null) == request.time
@@ -404,8 +409,8 @@
               : (d.get('result', null) in ['declined', 'withdrawn'] && !('signedName' in d) && !('signatureImage' in d)))
         && notes_seg(d.get('equipmentId', null))
         && (r in cust_eqWriterRoles()
-              ? exists(safety_eqPath(cid, d.equipmentId))
-              : (r == 'technician' ? cust_conTechOk(cid, r, d.equipmentId, true) : false));
+              ? get(safety_eqPath(cid, d.equipmentId)).data.get('siteCustomerId', null) == d.siteCustomerId
+              : (r == 'technician' ? cust_conTechOk(cid, r, d.equipmentId, true, d.siteCustomerId) : false));
     }
 
     // ---- teams ----

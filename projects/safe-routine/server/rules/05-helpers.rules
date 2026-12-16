@@ -20,8 +20,23 @@
       return ['dispatcher', 'supervisor', 'technician', 'accountant', 'solo'];
     }
 
+    // S-auth (Dec 2026): only a VERIFIED e-mail counts as signed in (token claim email_verified). Every rule reaches the
+    // company through signedIn() (directly, or via isMember / company_isOwner / jobs_role / projects_role), so an unverified
+    // account reads and writes nothing. get(..., false): a token without the claim is refused, never an error.
     function signedIn() {
-      return request.auth != null && request.auth.uid is string;
+      return request.auth != null && request.auth.uid is string
+        && request.auth.token.get('email_verified', false) == true;
+    }
+    // S-auth: m = my member doc. members/{uid}.signOutAt (written ONLY by server code, functions/lib/signOutMember.js:
+    // whole seconds since 1970 as decimal text) is the time the owner signed this person out. A token signed in before it
+    // (auth_time < signOutAt) gets no power. Missing or null = never signed out. Fail safe: a value that is not text, or
+    // text that int() cannot read ("x", ISO dates), is an evaluation error = refused (tested). No digits-only regex on
+    // purpose: the 3-day notice and the job Forward have less than 1 pad unit spare (COST). A client can never write the
+    // field (memberShapeOk / memberUpdateShapeOk). No extra document read: every caller already holds m.
+    function authFresh(m) {
+      let s = m.get('signOutAt', null);
+      return s == null
+        || (s is string && request.auth.token.get('auth_time', 0) >= int(s));
     }
     function companyPath(cid) {
       return /databases/$(database)/documents/companies/$(cid);
@@ -49,7 +64,8 @@
     function isMember(cid) {
       return signedIn()
         && exists(myMemberPath(cid))
-        && get(myMemberPath(cid)).data.active == true;
+        && get(myMemberPath(cid)).data.active == true
+        && authFresh(get(myMemberPath(cid)).data);
     }
     // My member data in company cid. Call only after isMember(cid) (it reads a doc that must exist).
     function myMember(cid) {
@@ -98,7 +114,7 @@
     function publicMemberFields() {
       return ['name', 'role', 'roles', 'activeRole', 'active', 'roleLogId', 'phone', 'teamId', 'teamIds',
               'trade', 'gasLicence', 'skillsSignOffs', 'supervisorId', 'tssaOnFile',
-              'createdAt', 'setupOwner', 'setupDuplicateOf', 'signOutAt'];
+              'createdAt', 'setupOwner', 'setupDuplicateOf', 'signOutAt', 'inviteName', 'nameConfirmed'];
     }
     // The ONLY field names private/main may hold (whitelist; DATA-MODEL.md "members/{uid}/private/main").
     function privateMemberFields() {

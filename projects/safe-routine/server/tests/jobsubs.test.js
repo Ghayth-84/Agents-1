@@ -6,6 +6,7 @@
 // Run with: npm test (local emulator, no Firebase account). Own emulator project id, so other files cannot wipe this data.
 "use strict";
 const { test, describe, before, after, beforeEach } = require("node:test");
+const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
 const { initializeTestEnvironment, assertSucceeds } = require("@firebase/rules-unit-testing");
@@ -28,6 +29,8 @@ const job = (extra) => Object.assign({
   leakTest: { status: "not_set" },
 }, extra || {});
 
+// A server time 1 minute ago (red tag serverAt / update at, D2): "recorded just now" for W1 (round 2).
+const FRESH = Timestamp.fromMillis(Date.now() - 60000);
 const SEED = {
   "companies/A": { name: "Company A", ownerUid: "ownerA" },
   "companies/B": { name: "Company B", ownerUid: "ownerB" },
@@ -66,15 +69,15 @@ const SEED = {
   "companies/A/jobs/jOcx/statements/sO": { kind: "leftSafe", value: true, at: iso(-2 * H), by: "Tariq", byId: "techA", lic: "G2" },
   "companies/A/jobs/jClosed/statements/sC": { kind: "leftSafe", value: true, at: iso(-2 * H), by: "Tariq", byId: "techA", lic: "G2" },
   // Red tags (D3), as stored (only the fields the statement rule reads matter here).
-  "companies/A/hazards/hzI": { jobId: "jA", equipmentId: "e1", customerId: "c1", status: "open", hazardLevel: "immediate", byId: "techA", by: "Tariq", at: iso(-H) },
-  "companies/A/hazards/hzN": { jobId: "jA", equipmentId: "e1", customerId: "c1", status: "open", hazardLevel: "unsafe", byId: "techA", by: "Tariq", at: iso(-H) },
-  "companies/A/hazards/hzO": { jobId: "jA", equipmentId: "e1", customerId: "c1", status: "open", hazardLevel: "immediate", byId: "tech2A", by: "Tom", at: iso(-H) },
-  "companies/A/hazards/hzNoTag": { jobId: "jA", equipmentId: "e1", customerId: "c1", status: "no_tag", hazardLevel: "", byId: "techA", by: "Tariq", at: iso(-H) },
-  "companies/A/hazards/hzNoTag/updates/reopen": { at: iso(-H), by: "Tariq", byId: "techA", change: { status: "open", tagOutcome: "attached", hazardLevel: "immediate" } },
-  "companies/A/hazards/hzUp": { jobId: "jSame", equipmentId: "e1", customerId: "c1", status: "open", hazardLevel: "unsafe", byId: "tech2A", by: "Tom", at: iso(-H) },
-  "companies/A/hazards/hzUp/updates/u1": { at: iso(-H), by: "Tariq", byId: "techA", change: { hazardLevel: "immediate" } },
-  "companies/A/hazards/hzUp/updates/u2": { at: iso(-H), by: "Tom", byId: "tech2A", change: { hazardLevel: "immediate" } },
-  "companies/A/hazards/hzUp/updates/u3": { at: iso(-H), by: "Tariq", byId: "techA", change: { description: "x" } },
+  "companies/A/hazards/hzI": { jobId: "jA", equipmentId: "e1", customerId: "c1", status: "open", hazardLevel: "immediate", byId: "techA", by: "Tariq", at: iso(-H), serverAt: FRESH },
+  "companies/A/hazards/hzN": { jobId: "jA", equipmentId: "e1", customerId: "c1", status: "open", hazardLevel: "unsafe", byId: "techA", by: "Tariq", at: iso(-H), serverAt: FRESH },
+  "companies/A/hazards/hzO": { jobId: "jA", equipmentId: "e1", customerId: "c1", status: "open", hazardLevel: "immediate", byId: "tech2A", by: "Tom", at: iso(-H), serverAt: FRESH },
+  "companies/A/hazards/hzNoTag": { jobId: "jA", equipmentId: "e1", customerId: "c1", status: "no_tag", hazardLevel: "", byId: "techA", by: "Tariq", at: iso(-H), serverAt: FRESH },
+  "companies/A/hazards/hzNoTag/updates/reopen": { at: FRESH, by: "Tariq", byId: "techA", change: { status: "open", tagOutcome: "attached", hazardLevel: "immediate" } },
+  "companies/A/hazards/hzUp": { jobId: "jSame", equipmentId: "e1", customerId: "c1", status: "open", hazardLevel: "unsafe", byId: "tech2A", by: "Tom", at: iso(-H), serverAt: FRESH },
+  "companies/A/hazards/hzUp/updates/u1": { at: FRESH, by: "Tariq", byId: "techA", change: { hazardLevel: "immediate" } },
+  "companies/A/hazards/hzUp/updates/u2": { at: FRESH, by: "Tom", byId: "tech2A", change: { hazardLevel: "immediate" } },
+  "companies/A/hazards/hzUp/updates/u3": { at: FRESH, by: "Tariq", byId: "techA", change: { description: "x" } },
   "companies/A/jobs/jRev": job({ refNumber: "JOB-1002", status: "completion_review" }),
   "companies/A/jobs/jClosed": job({ refNumber: "JOB-1003", status: "completed", closedAt: iso(-H) }),
   // Office cancel waiting for the technician's answer (SR21: no field records).
@@ -104,7 +107,7 @@ beforeEach(async () => {
   });
 });
 
-const as = (uid) => env.authenticatedContext(uid).firestore();
+const as = (uid) => env.authenticatedContext(uid, { email_verified: true, auth_time: Math.floor(Date.now() / 1000) }).firestore();
 // Every "refused" test must be refused by a RULE, never by Firestore's 1000-expression limit or the document-read limit.
 async function deny(p) {
   try { await p; } catch (e) {
@@ -491,18 +494,94 @@ describe("S8 / S9: ids in the file pattern, history names", () => {
   });
 });
 
+describe("round 2: W1 red tag clear only right after the tag / update is recorded, S3, W4 attachments", () => {
+  const viaTag = (uid, jobId, stId, extra) => setDoc(SUB(as(uid), jobId, "statements", stId), st(uid, "leftSafe", false, extra));
+  const oldTag = (ms) => Object.assign({ jobId: "jT2", equipmentId: "e1", customerId: "c1", status: "open", hazardLevel: "immediate",
+    byId: "techB", by: "Ben", at: iso(-H) }, ms === null ? {} : { serverAt: Timestamp.fromMillis(Date.now() - ms) });
+  test("W1 refused (probe): an immediate tag written a year ago clears 'left safe' on another team's job", async () => {
+    await seed(`${A}/hazards/hzOld`, oldTag(365 * 24 * H));
+    await deny(viaTag("techB", "jSame", "w1", { viaTagId: "hzOld" }));
+    await seed(`${A}/hazards/hzOld`, oldTag(null));             // no server time (old data)
+    await deny(viaTag("techB", "jSame", "w2", { viaTagId: "hzOld" }));
+    await seed(`${A}/hazards/hzOld`, oldTag(11 * 60000));       // 11 minutes old
+    await deny(viaTag("techB", "jSame", "w3", { viaTagId: "hzOld" }));
+    await seed(`${A}/hazards/hzOld`, oldTag(60000));            // 1 minute old: the app's case (same appliance)
+    await assertSucceeds(viaTag("techB", "jSame", "w4", { viaTagId: "hzOld" }));
+  });
+  test("W1 refused: an old upgrade / reopen update", async () => {
+    await seed(`${A}/hazards/hzUp/updates/u1`, { at: Timestamp.fromMillis(Date.now() - 2 * H), by: "Tariq", byId: "techA", change: { hazardLevel: "immediate" } });
+    await deny(viaTag("techA", "jSame", "w5", { viaTagId: "hzUp", viaUpdId: "u1" }));
+    await seed(`${A}/hazards/hzNoTag/updates/reopen`, { at: Timestamp.fromMillis(Date.now() - 2 * H), by: "Tariq", byId: "techA",
+      change: { status: "open", tagOutcome: "attached", hazardLevel: "immediate" } });
+    await deny(viaTag("techA", "jA", "w6", { viaTagId: "hzNoTag", viaUpdId: "reopen" }));
+  });
+  test("S3 refused (probe): I untick my own statement after the job was given to another technician", async () => {
+    await seed(`${A}/jobs/jA`, job({ technicianId: "tech2A", equipmentId: "e1" }));
+    await deny(setDoc(SUB(as("techA"), "jA", "statements", "w7"), st("techA", "leftSafe", false, { clearsId: "sT" })));
+  });
+  // W4 (owner): 20 attachments at most, each url my own path under this job.
+  const fileAtt = (jobId, uid, i) => ({ id: "att_" + i, kind: "photo", label: "", note: "", at: iso(), by: "X", byId: uid,
+    url: filePath(jobId, uid, "f_abcdef" + String(i).padStart(2, "0")), assetId: "as_" + i, contentType: "image/jpeg", name: "p.jpg" });
+  const textAtt = (uid, i) => ({ id: "att_t" + i, kind: "text", label: "", note: "", at: iso(), by: "X", byId: uid, text: "note " + i });
+  const atts = (jobId, uid, n) => Array.from({ length: n }, (_, i) => (i % 4 === 3 ? textAtt(uid, i) : fileAtt(jobId, uid, i)));
+  test("W4 allowed: 20 attachments (files of mine under this job + text items) on an expense and a help request", async () => {
+    await assertSucceeds(setDoc(SUB(as("techA"), "jA", "materials", "a1"), mat("jA", "techA", { attachments: atts("jA", "techA", 20) })));
+    await assertSucceeds(setDoc(SUB(as("techA"), "jA", "help", "a2"), help("techA", { attachments: atts("jA", "techA", 20) })));
+  });
+  test("W4 refused: 21 items; another person's path; another job's path; a data: picture; a web link; an item that is not a map", async () => {
+    const last = (v) => { const l = atts("jA", "techA", 20); l[19] = Object.assign({}, fileAtt("jA", "techA", 19), { url: v }); return l; };
+    for (const kind of ["materials", "help"]) {
+      const rec = (l) => kind === "materials" ? mat("jA", "techA", { attachments: l }) : help("techA", { attachments: l });
+      await deny(setDoc(SUB(as("techA"), "jA", kind, "b1"), rec(atts("jA", "techA", 21))));
+      await deny(setDoc(SUB(as("techA"), "jA", kind, "b2"), rec(last(filePath("jA", "tech2A", "f_zzzzzz99")))));
+      await deny(setDoc(SUB(as("techA"), "jA", kind, "b3"), rec(last(filePath("jT2", "techA", "f_zzzzzz99")))));
+      await deny(setDoc(SUB(as("techA"), "jA", kind, "b4"), rec(last("data:image/png;base64,AAAA"))));
+      await deny(setDoc(SUB(as("techA"), "jA", kind, "b5"), rec(last("https://example.com/a.jpg"))));
+      await deny(setDoc(SUB(as("techA"), "jA", kind, "b6"), rec(["data:image/png;base64,AAAA"])));
+      const first = atts("jA", "techA", 3); first[0].url = filePath("jA", "tech2A", "f_zzzzzz99");
+      await deny(setDoc(SUB(as("techA"), "jA", kind, "b7"), rec(first)));
+      await assertSucceeds(setDoc(SUB(as("techA"), "jA", kind, "b8"), rec(atts("jA", "techA", 3))));
+    }
+  });
+});
+
 describe("COST GUARD: heaviest job sub-collection writes stay under the limits", () => {
-  test("COST GUARD materials replace: the Team Leader (team scope) replaces his own expense with a 49-entry history", async () => {
+  const replaceN = async (n) => {
+    // Worst case (S-auth): the writer was signed out once before (signOutAt set, older than his sign-in).
+    await seed(`${A}/members/supA`, { name: "Sami", role: "supervisor", active: true, signOutAt: String(Math.floor(Date.now() / 1000) - 3600) });
     const hist = Array.from({ length: 49 }, (_, i) => ({ at: iso(-H), by: "Sami", byId: "supA", replaced: { description: "d" + i } }));
     const o = mat("jA", "supA", { at: iso(-H), history: hist, attachments: [{ kind: "text", text: "a" }] });
     await seed(`${A}/jobs/jA/materials/x1`, o);
-    await assertSucceeds(updateDoc(SUB(as("supA"), "jA", "materials", "x1"), {
+    return updateDoc(SUB(as("supA"), "jA", "materials", "x1"), {
       description: "New", qty: 3, unitCost: 10, source: "Supplier purchase", receiptUrl: filePath("jA", "supA", "r_zzzzzz99"),
-      receiptAssetId: "as_9", receiptType: "application/pdf", attachments: [],
+      receiptAssetId: "as_9", receiptType: "application/pdf",
+      attachments: Array.from({ length: n }, (_, i) => ({ id: "a" + i, kind: "photo", label: "", note: "", at: iso(), by: "Sami",
+        byId: "supA", url: filePath("jA", "supA", "f_abcdef" + String(i).padStart(2, "0")), assetId: "as" + i,
+        contentType: "image/jpeg", name: "p.jpg" })),
       history: hist.concat([{ at: iso(), by: "Sami", byId: "supA", replaced: { description: o.description, qty: o.qty,
         unitCost: o.unitCost, source: o.source, receiptUrl: o.receiptUrl, receiptAssetId: o.receiptAssetId,
         receiptType: o.receiptType, attachments: o.attachments } }]),
-      updatedAt: serverTimestamp(), updatedBy: "Sami", updatedById: "supA" }));
+      updatedAt: serverTimestamp(), updatedBy: "Sami", updatedById: "supA" });
+  };
+  // W4 COST (round 2): the Team Leader's expense replace has room for 7 attachments only (measured: 7 fits, 8 does not,
+  // with signOutAt set; 8 fits without it, 10 does not). The rules keep the owner's 20; a replace with more than 7 is refused by the
+  // 1000-expression limit (the earlier expense stays). OWNER DECISION needed (server/README.md). If the rules get cheaper,
+  // the "known limit" test fails: then raise the guard number.
+  test("COST GUARD materials replace: the Team Leader (team scope, signed out once) replaces his own expense with a 49-entry history and 7 attachments", async () => {
+    await assertSucceeds(replaceN(7));
+  });
+  test("known limit: the same replace with 20 attachments hits the 1000-expression limit", async () => {
+    let msg = "";
+    try { await replaceN(20); } catch (e) { msg = String(e.message); }
+    assert.match(msg, /maximum of 1000/);
+  });
+  test("COST GUARD materials create: the Team Leader adds an expense with 20 file attachments", async () => {
+    const l = Array.from({ length: 20 }, (_, i) => ({ id: "a" + i, kind: "photo", url: filePath("jA", "supA", "f_abcdef" + String(i).padStart(2, "0")) }));
+    await assertSucceeds(setDoc(SUB(as("supA"), "jA", "materials", "xc"), mat("jA", "supA", { attachments: l })));
+  });
+  test("COST GUARD help: the technician asks for help with 20 file attachments", async () => {
+    const l = Array.from({ length: 20 }, (_, i) => ({ id: "a" + i, kind: "photo", url: filePath("jA", "techA", "f_abcdef" + String(i).padStart(2, "0")) }));
+    await assertSucceeds(setDoc(SUB(as("techA"), "jA", "help", "hc"), help("techA", { attachments: l })));
   });
   test("COST GUARD statement clear (a): the Team Leader in team scope switches the trade to gas and clears in one batch", async () => {
     const db = as("supA"); const b = writeBatch(db);

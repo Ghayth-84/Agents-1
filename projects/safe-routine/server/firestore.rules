@@ -25,8 +25,23 @@ service cloud.firestore {
       return ['dispatcher', 'supervisor', 'technician', 'accountant', 'solo'];
     }
 
+    // S-auth (Dec 2026): only a VERIFIED e-mail counts as signed in (token claim email_verified). Every rule reaches the
+    // company through signedIn() (directly, or via isMember / company_isOwner / jobs_role / projects_role), so an unverified
+    // account reads and writes nothing. get(..., false): a token without the claim is refused, never an error.
     function signedIn() {
-      return request.auth != null && request.auth.uid is string;
+      return request.auth != null && request.auth.uid is string
+        && request.auth.token.get('email_verified', false) == true;
+    }
+    // S-auth: m = my member doc. members/{uid}.signOutAt (written ONLY by server code, functions/lib/signOutMember.js:
+    // whole seconds since 1970 as decimal text) is the time the owner signed this person out. A token signed in before it
+    // (auth_time < signOutAt) gets no power. Missing or null = never signed out. Fail safe: a value that is not text, or
+    // text that int() cannot read ("x", ISO dates), is an evaluation error = refused (tested). No digits-only regex on
+    // purpose: the 3-day notice and the job Forward have less than 1 pad unit spare (COST). A client can never write the
+    // field (memberShapeOk / memberUpdateShapeOk). No extra document read: every caller already holds m.
+    function authFresh(m) {
+      let s = m.get('signOutAt', null);
+      return s == null
+        || (s is string && request.auth.token.get('auth_time', 0) >= int(s));
     }
     function companyPath(cid) {
       return /databases/$(database)/documents/companies/$(cid);
@@ -54,7 +69,8 @@ service cloud.firestore {
     function isMember(cid) {
       return signedIn()
         && exists(myMemberPath(cid))
-        && get(myMemberPath(cid)).data.active == true;
+        && get(myMemberPath(cid)).data.active == true
+        && authFresh(get(myMemberPath(cid)).data);
     }
     // My member data in company cid. Call only after isMember(cid) (it reads a doc that must exist).
     function myMember(cid) {
@@ -103,7 +119,7 @@ service cloud.firestore {
     function publicMemberFields() {
       return ['name', 'role', 'roles', 'activeRole', 'active', 'roleLogId', 'phone', 'teamId', 'teamIds',
               'trade', 'gasLicence', 'skillsSignOffs', 'supervisorId', 'tssaOnFile',
-              'createdAt', 'setupOwner', 'setupDuplicateOf', 'signOutAt'];
+              'createdAt', 'setupOwner', 'setupDuplicateOf', 'signOutAt', 'inviteName', 'nameConfirmed'];
     }
     // The ONLY field names private/main may hold (whitelist; DATA-MODEL.md "members/{uid}/private/main").
     function privateMemberFields() {
@@ -174,7 +190,10 @@ service cloud.firestore {
         // role, 02-data-layer.js:117 and 10-modern-layer.js:316). A person may always read his OWN
         // member doc (also when turned off), as the app re-reads it to see if he is still active
         // (04-lookups-permissions-pause.js:24).
-        allow get: if signedIn() && (request.auth.uid == uid || isMember(cid));
+        // S-auth: my own doc also only with a token signed in after my last sign-out (authFresh on the doc itself, no
+        // extra read).
+        allow get: if signedIn()
+          && (request.auth.uid == uid ? (resource == null || authFresh(resource.data)) : isMember(cid));
         allow list: if isMember(cid);
 
         // Create: owner only (Team screen, 05-equipment.js:644 / :705). No extra roles at create:
@@ -242,7 +261,7 @@ service cloud.firestore {
     }
     function company_ownerData(m) {
       let a = m.get('activeRole', m.role);
-      return m.active == true && a == 'owner' && (a == m.role || m.get('roles', []).hasAny([a]));
+      return m.active == true && a == 'owner' && (a == m.role || m.get('roles', []).hasAny([a])) && authFresh(m);
     }
 
     // Optional text / text-or-null / list / true-false values (v = d.get(field, default)): same as optStr,
@@ -262,8 +281,15 @@ service cloud.firestore {
     // Types and sizes: from what the app writes (src/js/05-equipment.js:634-637 Team form, :693;
     // 01-core-data/02-data-layer.js:173-174 first setup, :196), DATA-MODEL.md "members/{uid}".
     // Member create: every field is checked.
+    // SERVER-ONLY fields (written only by server code with the Admin SDK): signOutAt (W2, S-auth,
+    // functions/lib/signOutMember.js), inviteName and nameConfirmed (PART 3, redeemInvite / confirmMemberName). Never in a
+    // client create, never changed by a client update (memberUpdateShapeOk); the self route changes only activeRole.
+    function memberServerFields() {
+      return ['signOutAt', 'inviteName', 'nameConfirmed'];
+    }
     function memberShapeOk(d) {
       return d.keys().hasOnly(publicMemberFields())
+        && !d.keys().hasAny(memberServerFields())
         && memberRolesShapeOk(d)
         && company_str(d.get('roleLogId', ''), 100)
         && memberFieldsOk(d)
@@ -276,10 +302,11 @@ service cloud.firestore {
     // (Only a doc written outside the rules - server code, console - could keep a bad unchanged value.)
     function memberUpdateShapeOk(d, ch) {
       return d.keys().hasOnly(publicMemberFields())
+        && !ch.hasAny(memberServerFields())
         && (!ch.hasAny(['role', 'roles', 'activeRole', 'active']) || memberRolesShapeOk(d))
         && company_str(d.get('roleLogId', ''), 100)
         && (!ch.hasAny(['name', 'phone', 'teamId', 'teamIds', 'trade', 'gasLicence', 'supervisorId',
-                        'tssaOnFile', 'createdAt', 'signOutAt', 'setupOwner', 'setupDuplicateOf'])
+                        'tssaOnFile', 'createdAt', 'setupOwner', 'setupDuplicateOf'])
               || memberFieldsOk(d))
         && (!ch.hasAny(['skillsSignOffs']) || skillsSignOffsOk(d.get('skillsSignOffs', [])));
     }
@@ -304,9 +331,10 @@ service cloud.firestore {
         && company_strNull(d.get('supervisorId', null), 100)
         && d.get('tssaOnFile', false) is bool
         && company_str(d.get('createdAt', ''), 40)
-        && company_strNull(d.get('signOutAt', null), 40)
         && d.get('setupOwner', false) is bool
-        && company_strNull(d.get('setupDuplicateOf', null), 100);
+        && company_strNull(d.get('setupDuplicateOf', null), 100)
+        && company_str(d.get('inviteName', ''), 100)
+        && d.get('nameConfirmed', false) is bool;
     }
 
     // gasLicence is a LEVEL ("none", "G3", "G2", "G1": GAS_LICENCES, src/js/01-core-data/01-icons-constants-util.js:198),
@@ -673,7 +701,7 @@ service cloud.firestore {
     }
     function jobs_roleOf(m) {
       let a = m.get('activeRole', m.role);
-      return m.active == true && (a == m.role || m.get('roles', []).hasAny([a])) ? a : '';
+      return m.active == true && (a == m.role || m.get('roles', []).hasAny([a])) && authFresh(m) ? a : '';
     }
     function jobs_officeRoles() {
       return ['owner', 'dispatcher', 'supervisor'];
@@ -2064,7 +2092,8 @@ service cloud.firestore {
 
     // ---- consent records (D5) ----
     // Record (saveQr, 05-equipment.js:198): type, equipmentId, policyVersion, at, by, method, result, signedName + NEW:
-    // byId (= me, D3), serverAt (= server time, D2), signatureImage (moved here from the equipment record, D5).
+    // byId (= me, D3), serverAt (= server time, D2), signatureImage (moved here from the equipment record, D5),
+    // siteCustomerId (S4, round 2: the appliance's customer when the record was written; never changes).
     function cust_conPath(cid, conId) {
       return /databases/$(database)/documents/companies/$(cid)/consent/$(conId);
     }
@@ -2073,26 +2102,30 @@ service cloud.firestore {
       return cust_readOk(r)
         || (r == 'technician' && resource != null
               && notes_seg(resource.data.get('equipmentId', null))
-              ? cust_conTechOk(cid, r, resource.data.equipmentId, false) : false);
+              ? cust_conTechOk(cid, r, resource.data.equipmentId, false, resource.data.get('siteCustomerId', null))
+              : false);
     }
     // The technician: his pass for that appliance names a job he is on; a read inside its visit window (SR25,
     // jobs_windowOpen); a write as his QR change on the equipment record (cust_visitNow); the appliance is a real record
-    // of the job's customer (safety_eqOfCust, one get()).
-    function cust_conTechOk(cid, r, eqId, write) {
-      return cust_conTechJobOk(cid, r, eqId, write, get(jobs_path(cid, get(safety_eqPassPath(cid, eqId)).data.jobId)).data);
+    // of the job's customer (safety_eqOfCust, one get()); the consent record's siteCustomerId (c) is the job's customer
+    // too (S4: an old record of a former customer of a moved appliance is not his).
+    function cust_conTechOk(cid, r, eqId, write, c) {
+      return cust_conTechJobOk(cid, r, eqId, write, c, get(jobs_path(cid, get(safety_eqPassPath(cid, eqId)).data.jobId)).data);
     }
-    function cust_conTechJobOk(cid, r, eqId, write, j) {
+    function cust_conTechJobOk(cid, r, eqId, write, c, j) {
       return (j.get('equipmentId', null) == eqId && jobs_isTechOnJobAs(r, j)
+                && j.get('customerId', null) is string && c == j.customerId
                 && (write ? cust_visitNow(j) : jobs_windowOpen(j)))
-        ? safety_eqOfCust(cid, eqId, j.get('customerId', null)) : false;
+        ? safety_eqOfCust(cid, eqId, j.customerId) : false;
     }
     // An approval holds the signed name (required, 05-equipment.js:251) and the signature PNG (cv.toDataURL, :260; size:
     // Claude, technical); a decline / withdrawal holds neither. Writer: who may write the equipment record's QR.
     function cust_conCreateOk(cid) {
       let d = request.resource.data;
       let r = jobs_role(cid);
-      return d.keys().hasOnly(['type', 'equipmentId', 'policyVersion', 'at', 'by', 'byId', 'serverAt', 'method', 'result',
-                               'signedName', 'signatureImage'])
+      return d.keys().hasOnly(['type', 'equipmentId', 'siteCustomerId', 'policyVersion', 'at', 'by', 'byId', 'serverAt',
+                               'method', 'result', 'signedName', 'signatureImage'])
+        && 'siteCustomerId' in d
         && d.get('type', null) == 'qr_activation'
         && d.get('byId', null) == request.auth.uid
         && d.get('serverAt', null) == request.time
@@ -2106,8 +2139,8 @@ service cloud.firestore {
               : (d.get('result', null) in ['declined', 'withdrawn'] && !('signedName' in d) && !('signatureImage' in d)))
         && notes_seg(d.get('equipmentId', null))
         && (r in cust_eqWriterRoles()
-              ? exists(safety_eqPath(cid, d.equipmentId))
-              : (r == 'technician' ? cust_conTechOk(cid, r, d.equipmentId, true) : false));
+              ? get(safety_eqPath(cid, d.equipmentId)).data.get('siteCustomerId', null) == d.siteCustomerId
+              : (r == 'technician' ? cust_conTechOk(cid, r, d.equipmentId, true, d.siteCustomerId) : false));
     }
 
     // ---- teams ----
@@ -2208,7 +2241,8 @@ service cloud.firestore {
     }
     function projects_roleOf(m) {
       let a = m.get('activeRole', m.get('role', ''));
-      return m.get('active', false) == true && (a == m.get('role', '') || m.get('roles', []).hasAny([a])) ? a : '';
+      return m.get('active', false) == true && (a == m.get('role', '') || m.get('roles', []).hasAny([a])) && authFresh(m)
+        ? a : '';
     }
     function projects_mine(p) {
       return p.get('createdById', null) == request.auth.uid;
@@ -2902,10 +2936,9 @@ service cloud.firestore {
     //                    363-366). Writer byId = me; url = a storage PATH under this job's "files" folder of the writer
     //                    (storage.rules: companies/{cid}/jobs/{jobId}/files/{uid}/{fileId}; S9: records keep the path).
     //            update / delete: nobody (the app never changes or deletes a photo record).
-    //            NOT CHECKED (review W4, open point): the items of materials / help "attachments" lists (only the list
-    //                    size, 50). The app puts no limit on the number of attachments (addBar / saveAttachments,
-    //                    03-addbar-notes-media-leak-materials.js:60-66, :131-156), and rules cannot loop, so each item's
-    //                    storage path cannot be checked without a fixed maximum count: owner decision needed.
+    //            attachments of materials / help (W4, owner Dec 16 2026): at most 20 items; each url = my storage path
+    //                    under this job (subs_attsOk). APP CHANGE: addBar / saveAttachments (03-addbar-notes-media-leak-
+    //                    materials.js:60-66, :131-156) must stop at 20 items.
     // materials  read  : whoever may read the job (Materials tab; Expenses screen for owner / accountant / Solo,
     //                    05-equipment.js:401).
     //            create: can.fieldWork as for media (materialForm 03-addbar-...:604-621), status "pending", byId = me.
@@ -2942,7 +2975,8 @@ service cloud.firestore {
     //                (a) clearsId = a statement by someone below G2 (member gasLicence), the job form switches the job
     //                    to a gas trade in the SAME batch (02-job-form-readings.js:342-352), by the office in scope or
     //                    Solo on his job;
-    //                (b) clearsId = my own statement, job writable (readings form untick);
+    //                (b) clearsId = my own statement, job writable and I still have field work on it (S3,
+    //                    subs_fieldOkAs; readings form untick);
     //                (c) viaTagId (+ viaUpdId) = an IMMEDIATE red tag I recorded / upgraded, on the tag's job or (tag
     //                    first recorded "open") another job of the same appliance (D3; 06-redtag-page.js:919-945).
     //                    Narrower than the app: a reopened "no red tag needed" record clears only on its own job.
@@ -2991,6 +3025,50 @@ service cloud.firestore {
       return p is string && notes_seg(cid) && notes_seg(jobId) && notes_seg(request.auth.uid)
         && p.matches('^companies/' + cid + '/jobs/' + jobId + '/files/' + request.auth.uid + '/[A-Za-z0-9_-]{8,64}$');
     }
+    // W4 (owner, Dec 16 2026): at most 20 attachments per expense / help request; each item's url is missing, "" or a
+    // storage path of mine under this job (the same path rule as media url / receiptUrl, subs_myFilePath). Text items have
+    // no url (saveAttachments, 03-addbar-notes-media-leak-materials.js:142, :153). Rules cannot loop: 20 fixed steps. The
+    // other item keys (id, kind, label, note, at, by, byId, text, assetId, contentType, name) are not checked. An item that is
+    // not a map, or a url that is not text (null too), is an evaluation error = refused.
+    // COST: kept small on purpose (one get + one matches per item, the size read once): the emulator evaluates a REFUSED
+    // write without short cuts, and a dearer step put every refused expense / help request over the 1000-expression limit.
+    function subs_attsOk(cid, jobId, l) {
+      return l == null || (subs_segsOk(cid, jobId) && subs_attList(l, subs_pathRe(cid, jobId)));
+    }
+    // cid, jobId and my uid are plain id segments (S8: they go INTO the pattern below).
+    function subs_segsOk(cid, jobId) {
+      return notes_seg(cid) && notes_seg(jobId) && notes_seg(request.auth.uid);
+    }
+    // "" or my storage path under this job (call only after subs_segsOk).
+    function subs_pathRe(cid, jobId) {
+      return '^(companies/' + cid + '/jobs/' + jobId + '/files/' + request.auth.uid + '/[A-Za-z0-9_-]{8,64})?$';
+    }
+    function subs_attList(l, p) {
+      return l == null || (l is list && l.size() <= 20 && subs_attsAt(l, l.size(), p));
+    }
+    // Item by item, stopping at the end of the list (n == i): an empty list costs one step.
+    function subs_attsAt(l, n, p) {
+      return n == 0 || (l[0].get('url', '').matches(p) && (
+        n == 1 || (l[1].get('url', '').matches(p) && (
+        n == 2 || (l[2].get('url', '').matches(p) && (
+        n == 3 || (l[3].get('url', '').matches(p) && (
+        n == 4 || (l[4].get('url', '').matches(p) && (
+        n == 5 || (l[5].get('url', '').matches(p) && (
+        n == 6 || (l[6].get('url', '').matches(p) && (
+        n == 7 || (l[7].get('url', '').matches(p) && (
+        n == 8 || (l[8].get('url', '').matches(p) && (
+        n == 9 || (l[9].get('url', '').matches(p) && (
+        n == 10 || (l[10].get('url', '').matches(p) && (
+        n == 11 || (l[11].get('url', '').matches(p) && (
+        n == 12 || (l[12].get('url', '').matches(p) && (
+        n == 13 || (l[13].get('url', '').matches(p) && (
+        n == 14 || (l[14].get('url', '').matches(p) && (
+        n == 15 || (l[15].get('url', '').matches(p) && (
+        n == 16 || (l[16].get('url', '').matches(p) && (
+        n == 17 || (l[17].get('url', '').matches(p) && (
+        n == 18 || (l[18].get('url', '').matches(p) && (
+        n == 19 || (l[19].get('url', '').matches(p))))))))))))))))))))))))))))))))))))))));
+    }
     function subs_writerOk(d) {
       return d.get('byId', null) == request.auth.uid
         && d.get('at', null) == request.time
@@ -3020,15 +3098,22 @@ service cloud.firestore {
     }
     // The values the writer types (create and replace). qty / unitCost: numbers, 0 or more (03-addbar-...:597-603); the
     // upper limits are Claude, technical. receiptUrl: none, or a storage path of mine under this job (S9: no data: link).
+    // COST: the receipt and the attachments share one id check and one pattern (subs_matFilesOk): the expense replace by
+    // a Team Leader had no room for 20 attachments otherwise.
     function subs_matValuesOk(cid, jobId, d) {
       return d.get('description', null) is string && d.description.size() > 0 && d.description.size() <= 500
         && d.get('qty', null) is number && d.qty >= 0 && d.qty <= 1000000
         && d.get('unitCost', null) is number && d.unitCost >= 0 && d.unitCost <= 10000000
         && optStrOrNull(d, 'source', 60)
-        && (d.get('receiptUrl', null) == null || subs_myFilePath(cid, jobId, d.receiptUrl))
         && optStrOrNull(d, 'receiptAssetId', 200) && optStrOrNull(d, 'receiptType', 100)
-        // the replace writes `rec[k] ?? null` for every EXP_KEYS_REPL key (03-addbar-...:653): null is allowed
-        && (d.get('attachments', null) == null || optList(d, 'attachments', 50));
+        && subs_segsOk(cid, jobId)
+        && subs_matFilesOk(d, subs_pathRe(cid, jobId));
+    }
+    // receiptUrl: none, or my path ("" refused); attachments: none (the replace writes `rec[k] ?? null` for every
+    // EXP_KEYS_REPL key, 03-addbar-...:653) or the W4 list.
+    function subs_matFilesOk(d, p) {
+      return (d.get('receiptUrl', null) == null || (d.receiptUrl != '' && d.receiptUrl.matches(p)))
+        && subs_attList(d.get('attachments', null), p);
     }
     function subs_matCreateOk(cid, jobId) {
       let d = request.resource.data;
@@ -3110,7 +3195,7 @@ service cloud.firestore {
         && d.get('message', null) is string && d.message.size() > 0 && d.message.size() <= 20000
         && d.get('status', null) == 'open'
         && subs_writerOk(d)
-        && optList(d, 'attachments', 50)
+        && subs_attsOk(cid, jobId, d.get('attachments', null))
         && subs_helpAskAs(jobs_role(cid), subs_job(cid, jobId));
     }
     function subs_helpAskAs(r, j) {
@@ -3160,7 +3245,8 @@ service cloud.firestore {
     // A clear (value false), owner decision W6 (Dec 16 2026): ONLY the app's three cases; nobody else, at any time.
     //   (c) red tag (viaTagId): see subs_tagClearOk.
     //   (b) clearsId names a statement of this job, same kind, value true, written by ME: I untick my own statement on a
-    //       writable job (SR21: not closed, not office-canceled; readings form 02-job-form-readings.js:615-645).
+    //       writable job (SR21: not closed, not office-canceled; readings form 02-job-form-readings.js:615-645) while I
+    //       still have field work on it (S3: jobs_fieldWhoAs; e.g. not after the job was given to someone else).
     //   (a) clearsId names a statement of someone else: the job form's switch to a gas trade (02-job-form-readings.js:
     //       342-352): see subs_gasClearOk.
     function subs_clearOk(cid, jobId, r, d, j) {
@@ -3173,7 +3259,7 @@ service cloud.firestore {
     function subs_clearsOk(cid, jobId, r, d, j, s) {
       return s.get('kind', null) == d.kind && s.get('value', null) == true
         && (s.get('byId', null) == request.auth.uid
-              ? jobs_writable(j)
+              ? subs_fieldOkAs(cid, r, j)
               : subs_gasClearOk(cid, jobId, r, j, s.get('byId', null)));
     }
     // (a) Who may save the job form: the office in scope (can.editJob) or Solo on his own job. The SAME batch changes the
@@ -3199,8 +3285,9 @@ service cloud.firestore {
     // :728, a "no red tag needed" record reopened as immediate :862, an upgrade to immediate :871). The tag record or
     // the update that made it immediate (same batch or earlier: getAfter) must be written by ME (so the S7 rules already
     // checked that I may record it):
-    //   no viaUpdId: the tag record itself: byId = me, status "open", hazardLevel "immediate".
-    //   viaUpdId: hazards/{viaTagId}/updates/{viaUpdId}: byId = me, change.hazardLevel = "immediate" (upgrade / reopen).
+    //   no viaUpdId: the tag record itself: byId = me, status "open", hazardLevel "immediate", serverAt <= 10 min ago.
+    //   viaUpdId: hazards/{viaTagId}/updates/{viaUpdId}: byId = me, change.hazardLevel = "immediate" (upgrade / reopen),
+    //   at <= 10 min ago (W1, subs_freshOk).
     // The job: the tag's own job, or (only for a tag first recorded "open", whose appliance can never change, S7 lock)
     // a job with the tag's equipmentId. A reopened "no red tag needed" record clears only on its own job (its appliance
     // may have changed in an earlier edit update; rules cannot follow the updates).
@@ -3213,11 +3300,20 @@ service cloud.firestore {
                    ? subs_tagUpdOk(getAfter(/databases/$(database)/documents/companies/$(cid)/hazards/$(d.viaTagId)/updates/$(d.viaUpdId)).data)
                    : false)
               : (t.get('byId', null) == request.auth.uid && t.get('status', null) == 'open'
-                   && t.get('hazardLevel', null) == 'immediate'));
+                   && t.get('hazardLevel', null) == 'immediate' && subs_freshOk(t.get('serverAt', null))));
     }
     function subs_tagUpdOk(u) {
       return u.get('byId', null) == request.auth.uid
-        && u.get('change', {}).get('hazardLevel', null) == 'immediate';
+        && u.get('change', {}).get('hazardLevel', null) == 'immediate'
+        && subs_freshOk(u.get('at', null));
+    }
+    // W1 (owner, Dec 16 2026: the clear happens when the immediate danger is RECORDED): the tag record (serverAt) or the
+    // update (at), both server times (D2, 60-safety.rules), at most 10 minutes old. The app clears right after saving the
+    // tag (clearLeftSafeImm, after the managers' notice; each job read has an 8 s limit). Cheaper than a "created in the
+    // same batch" proof (no exists() reads) and it also allows the app's separate writes. A record with no server time
+    // (old data) is refused.
+    function subs_freshOk(t) {
+      return t is timestamp && t > request.time - duration.value(10, 'm');
     }
     // A cancel made on site (canceled map, not office), job not closed (STMT_STATUSES = every status but completed).
     function subs_cancelStmtAs(r, j) {

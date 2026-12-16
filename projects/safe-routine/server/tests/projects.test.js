@@ -95,7 +95,7 @@ beforeEach(async () => {
   });
 });
 
-const as = (uid) => env.authenticatedContext(uid).firestore();
+const as = (uid) => env.authenticatedContext(uid, { email_verified: true, auth_time: Math.floor(Date.now() / 1000) }).firestore();
 // Every "refused" test must be refused by a RULE, never by Firestore's 1000-expression limit (see tests/jobs.test.js).
 async function deny(p) {
   try { await p; } catch (e) {
@@ -497,6 +497,20 @@ describe("S4 cost-cut round: the cheaper checks still refuse", () => {
   test("refused: pjMoveOp on a job in no project without a move", async () => {
     await deny(updateDoc(J(as("ownerA"), "jFree"), { pjMoveOp: "op_x1" }));
     await deny(updateDoc(J(as("ownerA"), "jFree"), { pjMoveOp: "op_x1", priority: "high" }));
+  });
+});
+
+describe("S-auth: a token signed in before the member's signOutAt gets no project power", () => {
+  test("refused before signOutAt, allowed after it (owner and dispatcher read; dispatcher create)", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    await seed(`${A}/members/dispA`, { name: "Dina", role: "dispatcher", active: true, signOutAt: String(now + 3600) });
+    await seed(`${A}/members/ownerA`, { name: "Olga", role: "owner", active: true, signOutAt: String(now + 3600) });
+    await deny(getDoc(PR(as("dispA"), "pOpen")));
+    await deny(getDoc(PR(as("ownerA"), "pT2")));
+    await seed(`${A}/members/dispA`, { name: "Dina", role: "dispatcher", active: true, signOutAt: String(now - 3600) });
+    await seed(`${A}/members/ownerA`, { name: "Olga", role: "owner", active: true, signOutAt: String(now - 3600) });
+    await assertSucceeds(getDoc(PR(as("dispA"), "pOpen")));
+    await assertSucceeds(getDoc(PR(as("ownerA"), "pT2")));
   });
 });
 

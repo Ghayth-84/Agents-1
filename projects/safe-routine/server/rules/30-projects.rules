@@ -71,7 +71,8 @@
     }
     function projects_roleOf(m) {
       let a = m.get('activeRole', m.get('role', ''));
-      return m.get('active', false) == true && (a == m.get('role', '') || m.get('roles', []).hasAny([a])) ? a : '';
+      return m.get('active', false) == true && (a == m.get('role', '') || m.get('roles', []).hasAny([a])) && authFresh(m)
+        ? a : '';
     }
     function projects_mine(p) {
       return p.get('createdById', null) == request.auth.uid;

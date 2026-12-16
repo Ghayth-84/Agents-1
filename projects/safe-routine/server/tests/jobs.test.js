@@ -135,7 +135,7 @@ beforeEach(async () => {
   });
 });
 
-const as = (uid) => env.authenticatedContext(uid).firestore();
+const as = (uid) => env.authenticatedContext(uid, { email_verified: true, auth_time: Math.floor(Date.now() / 1000) }).firestore();
 // Every "refused" test must be refused by a RULE: a refusal caused by Firestore's 1000-expression limit fails the test
 // (review S3 round 2), so a rule that is too costly can never look like a working "deny".
 async function deny(p) {

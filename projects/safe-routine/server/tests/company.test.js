@@ -18,7 +18,7 @@ const {
 } = require("@firebase/rules-unit-testing");
 const {
   doc, getDoc, setDoc, updateDoc, deleteDoc, collection, collectionGroup, getDocs, query, where, writeBatch,
-  serverTimestamp, Timestamp,
+  serverTimestamp, Timestamp, deleteField,
 } = require("firebase/firestore");
 
 const PROJECT = "demo-saferoutine-company";
@@ -92,7 +92,7 @@ async function deny(p) {
   return e;
 }
 
-const as = (uid) => env.authenticatedContext(uid).firestore();
+const as = (uid) => env.authenticatedContext(uid, { email_verified: true, auth_time: Math.floor(Date.now() / 1000) }).firestore();
 const anon = () => env.unauthenticatedContext().firestore();
 // roleLog.at must be server time (README open question 7, decided).
 const LOG = (byId, role, change) => ({ at: serverTimestamp(), byId, role, change });
@@ -600,6 +600,106 @@ describe("owner decision: only the main owner turns off or switches another owne
   });
 });
 
+// S-auth (Dec 2026): only a verified e-mail counts as signed in; a token signed in before the member's last sign-out
+// (members/{uid}.signOutAt, whole seconds as text, written only by server code) gets no power. W2: no client writes
+// signOutAt.
+describe("S-auth: verified e-mail, sign-out time (signOutAt) and W2 server-only signOutAt", () => {
+  const NOW = Math.floor(Date.now() / 1000);
+  const tok = (uid, claims) => env.authenticatedContext(uid, claims).firestore();
+  const setSignOut = (uid, v) => env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), `companies/A/members/${uid}`), { signOutAt: v }));
+  test("refused: an unverified e-mail (claim false or missing) reads and writes nothing; the same person verified is allowed", async () => {
+    for (const claims of [{ email_verified: false, auth_time: NOW }, { auth_time: NOW }]) {
+      await deny(getDoc(doc(tok("techA", claims), "companies/A")));
+      await deny(getDoc(doc(tok("techA", claims), "companies/A/members/techA")));
+      await deny(getDoc(doc(tok("techA", claims), "userCompanies/techA")));
+      await deny(getDocs(collection(tok("ownerA", claims), "companies/A/members")));
+      await deny(updateDoc(doc(tok("ownerA", claims), "companies/A/members/techA"), { name: "T2" }));
+      await deny(updateDoc(doc(tok("multiA", claims), "companies/A/members/multiA"), { activeRole: "accountant" }));
+      await deny(getDoc(doc(tok("techA", claims), "companies/A/jobs/j1")));
+    }
+    await assertSucceeds(getDoc(doc(as("techA"), "companies/A")));
+    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { name: "T2" }));
+  });
+  test("refused: a token signed in BEFORE signOutAt (read and write, own doc too); allowed: signed in at / after it, or null", async () => {
+    await setSignOut("techA", String(NOW + 3600));              // signed out an hour after this token's sign-in
+    await deny(getDoc(doc(as("techA"), "companies/A")));
+    await deny(getDoc(doc(as("techA"), "companies/A/members/techA")));
+    await deny(getDocs(collection(as("techA"), "companies/A/members")));
+    await deny(getDoc(doc(as("techA"), "companies/A/jobs/j1")));
+    await setSignOut("ownerA", String(NOW + 3600));
+    await deny(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { name: "T2" }));
+    await deny(getDoc(doc(as("ownerA"), "companies/A/members/techA/private/main")));
+    await assertSucceeds(updateDoc(doc(tok("ownerA", { email_verified: true, auth_time: NOW + 3600 }), "companies/A/members/techA"), { name: "T3" }));
+    await setSignOut("techA", String(NOW - 3600));              // signed out before this sign-in
+    await assertSucceeds(getDoc(doc(as("techA"), "companies/A")));
+    await assertSucceeds(getDoc(doc(as("techA"), "companies/A/members/techA")));
+    await setSignOut("techA", null);
+    await assertSucceeds(getDoc(doc(as("techA"), "companies/A")));
+    await assertSucceeds(getDoc(doc(as("techA"), "companies/A/jobs/j1")));
+  });
+  test("refused (fail safe): a signOutAt that is not 1-12 digits ('x', ISO text, a number)", async () => {
+    for (const v of ["x", "2026-02-01T10:00:00Z", 5]) {
+      await setSignOut("techA", v);
+      await deny(getDoc(doc(as("techA"), "companies/A")));
+      await deny(getDoc(doc(as("techA"), "companies/A/members/techA")));
+    }
+  });
+  test("W2 refused: the main owner and a second owner set, change or null signOutAt (others' and their own); no create with it", async () => {
+    await setSignOut("dispA", String(NOW - 3600));
+    for (const o of ["ownerA", "owner2A"]) {
+      await deny(updateDoc(doc(as(o), "companies/A/members/techA"), { signOutAt: "9999999999" }));
+      await deny(updateDoc(doc(as(o), "companies/A/members/techA"), { signOutAt: null }));
+      await deny(updateDoc(doc(as(o), "companies/A/members/dispA"), { signOutAt: String(NOW + 60) }));
+      await deny(updateDoc(doc(as(o), "companies/A/members/dispA"), { signOutAt: null }));
+      await deny(updateDoc(doc(as(o), "companies/A/members/ownerA"), { signOutAt: "x" }));
+      await deny(updateDoc(doc(as(o), `companies/A/members/${o}`), { signOutAt: null }));
+    }
+    for (const v of [null, String(NOW)]) {
+      await deny(createBatch(as("ownerA"), "companies/A/members/newA", { name: "N", role: "technician", active: true, signOutAt: v },
+        "c1", CLOG("ownerA", "technician")));
+    }
+    await assertSucceeds(createBatch(as("ownerA"), "companies/A/members/newA", { name: "N", role: "technician", active: true },
+      "c1", CLOG("ownerA", "technician")));
+  });
+  test("W2 allowed: owner edits of other fields on a doc that has signOutAt (unchanged); the person's own role switch", async () => {
+    await setSignOut("dispA", String(NOW - 3600));
+    await assertSucceeds(updateDoc(doc(as("owner2A"), "companies/A/members/dispA"), { name: "Dina 2" }));
+    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/dispA"), { name: "Dina 3", phone: "1" }));
+    await setSignOut("multiA", String(NOW - 3600));
+    await assertSucceeds(updateDoc(doc(as("multiA"), "companies/A/members/multiA"), { activeRole: "accountant" }));
+    await deny(updateDoc(doc(as("multiA"), "companies/A/members/multiA"), { activeRole: "dispatcher", signOutAt: null }));
+  });
+});
+
+// PART 3 (functions d413e62): redeemInvite writes inviteName (what the owner typed) and nameConfirmed (false until
+// confirmMemberName). Both are SERVER-ONLY, like signOutAt.
+describe("PART 3: inviteName / nameConfirmed are server-only member fields", () => {
+  const seedInv = () => env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), "companies/A/members/techA"),
+    { inviteName: "Tariq K", nameConfirmed: false }));
+  test("allowed: the owners edit the name, phone, extra role and turn off a member who has inviteName + nameConfirmed false", async () => {
+    await seedInv();
+    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { name: "Tariq Khan", phone: "1" }));
+    await assertSucceeds(roleBatch(as("owner2A"), "A", "techA", ["dispatcher"], "log1", LOG("owner2A", "dispatcher", "given")));
+    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { active: false }));
+  });
+  test("refused: an owner (main or second) or the person sets nameConfirmed true, changes or removes inviteName", async () => {
+    await seedInv();
+    for (const o of ["ownerA", "owner2A"]) {
+      await deny(updateDoc(doc(as(o), "companies/A/members/techA"), { nameConfirmed: true }));
+      await deny(updateDoc(doc(as(o), "companies/A/members/techA"), { inviteName: "Someone Else" }));
+      await deny(updateDoc(doc(as(o), "companies/A/members/techA"), { inviteName: deleteField() }));
+      await deny(updateDoc(doc(as(o), "companies/A/members/dispA"), { inviteName: "D", nameConfirmed: true }));
+    }
+    await deny(updateDoc(doc(as("techA"), "companies/A/members/techA"), { nameConfirmed: true }));
+  });
+  test("refused: a client create with inviteName or nameConfirmed", async () => {
+    for (const extra of [{ inviteName: "N" }, { nameConfirmed: false }, { nameConfirmed: true }]) {
+      await deny(createBatch(as("ownerA"), "companies/A/members/newA", Object.assign({ name: "N", role: "technician", active: true }, extra),
+        "c1", CLOG("ownerA", "technician")));
+    }
+  });
+});
+
 // COST: Firestore evaluates at most 1000 expressions per write. These are the heaviest ALLOWED member writes (every
 // public field filled, 4 skills sign-off rows, roleLog batch): they must pass (no refusal from the limit). Measured margin
 // is in the 10-company.rules COST note / the S2 report.
@@ -616,11 +716,15 @@ describe("cost: the heaviest allowed member writes stay under the 1000-expressio
     contractorProvince: "ON", contractorRegNumber: "R-1", inviteCode: "INV-1",
   };
   const seedFull = () => env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), "companies/A/members/fullA"),
-    Object.assign({ role: "technician", roles: ["dispatcher", "accountant"], activeRole: "technician", active: true, roleLogId: "old" }, FULL)));
+    Object.assign({ role: "technician", roles: ["dispatcher", "accountant"], activeRole: "technician", active: true, roleLogId: "old" }, FULL,
+      // server-only fields as server code writes them (S-auth signOutAt, PART 3 invite fields): the worst case for owner edits
+      { signOutAt: String(Math.floor(Date.now() / 1000) - 3600), inviteName: "Full P", nameConfirmed: false })));
 
   test("allowed: create a person with every public field, 4 sign-off rows, every private field and the roleLog entry", async () => {
+    // signOutAt is server-only (W2, S-auth): never in a client create.
+    const { signOutAt, ...noSignOut } = FULL;
     await assertSucceeds(createBatch(as("ownerA"), "companies/A/members/fullNew",
-      Object.assign({ role: "technician", active: true }, FULL), "c1", CLOG("ownerA", "technician"), PRIV));
+      Object.assign({ role: "technician", active: true }, noSignOut), "c1", CLOG("ownerA", "technician"), PRIV));
   });
   test("allowed: on a fully filled person, the owner gives an extra role (roleLog) and changes the name", async () => {
     await seedFull();
@@ -636,7 +740,7 @@ describe("cost: the heaviest allowed member writes stay under the 1000-expressio
     await seedFull();
     await assertSucceeds(updateDoc(doc(as("owner2A"), "companies/A/members/fullA"), {
       name: "N2", phone: "2", teamId: "t2", teamIds: ["t2"], trade: "gas", gasLicence: "G2", supervisorId: "owner2A", tssaOnFile: false,
-      createdAt: "2026-01-03T10:00:00Z", signOutAt: "2026-02-01T10:00:00Z", setupOwner: true, setupDuplicateOf: "x",
+      createdAt: "2026-01-03T10:00:00Z", setupOwner: true, setupDuplicateOf: "x",
       skillsSignOffs: ROWS("owner2A", "Omar", "2026-03-01") }));
   });
   test("allowed: a fully filled person with 2 extra roles switches his own active role", async () => {

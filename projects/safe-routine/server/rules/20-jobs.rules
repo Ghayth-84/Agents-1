@@ -164,7 +164,7 @@
     }
     function jobs_roleOf(m) {
       let a = m.get('activeRole', m.role);
-      return m.active == true && (a == m.role || m.get('roles', []).hasAny([a])) ? a : '';
+      return m.active == true && (a == m.role || m.get('roles', []).hasAny([a])) && authFresh(m) ? a : '';
     }
     function jobs_officeRoles() {
       return ['owner', 'dispatcher', 'supervisor'];

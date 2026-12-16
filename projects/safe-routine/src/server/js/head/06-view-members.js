@@ -16,7 +16,8 @@ var SRS = window.SRS = window.SRS || {};
 (function(){
   "use strict";
   const PUBLIC = ["name", "role", "roles", "activeRole", "active", "roleLogId", "phone", "teamId", "teamIds",
-    "trade", "gasLicence", "skillsSignOffs", "supervisorId", "tssaOnFile", "createdAt", "setupOwner", "setupDuplicateOf", "signOutAt"];
+    "trade", "gasLicence", "skillsSignOffs", "supervisorId", "tssaOnFile", "createdAt", "setupOwner", "setupDuplicateOf", "signOutAt",
+    "inviteName", "nameConfirmed"]; // signOutAt, inviteName, nameConfirmed: server-only (rules memberServerFields)
   const PRIVATE = ["email", "address", "tssaCertNumber", "credentials", "electricalLicence", "plumbingLicence",
     "contractorProvince", "contractorRegNumber", "inviteCode"];
   const R = ()=> SRS.refs, V = ()=> SRS.values;

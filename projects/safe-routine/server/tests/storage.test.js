@@ -123,7 +123,7 @@ async function clearAllFiles() {
     await walk(ref(ctx.storage()));
   });
 }
-const st = (uid) => (uid ? env.authenticatedContext(uid) : env.unauthenticatedContext()).storage();
+const st = (uid) => (uid ? env.authenticatedContext(uid, { email_verified: true, auth_time: Math.floor(Date.now() / 1000) }) : env.unauthenticatedContext()).storage();
 const R = (uid, p) => ref(st(uid), p);
 const put = (uid, p, n, meta) => uploadBytes(R(uid, p), bytes(n), meta || JPG);
 // A file already stored (written with the rules off), e.g. by its uploader.

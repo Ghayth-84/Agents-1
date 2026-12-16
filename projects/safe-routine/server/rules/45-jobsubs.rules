@@ -24,10 +24,9 @@
     //                    363-366). Writer byId = me; url = a storage PATH under this job's "files" folder of the writer
     //                    (storage.rules: companies/{cid}/jobs/{jobId}/files/{uid}/{fileId}; S9: records keep the path).
     //            update / delete: nobody (the app never changes or deletes a photo record).
-    //            NOT CHECKED (review W4, open point): the items of materials / help "attachments" lists (only the list
-    //                    size, 50). The app puts no limit on the number of attachments (addBar / saveAttachments,
-    //                    03-addbar-notes-media-leak-materials.js:60-66, :131-156), and rules cannot loop, so each item's
-    //                    storage path cannot be checked without a fixed maximum count: owner decision needed.
+    //            attachments of materials / help (W4, owner Dec 16 2026): at most 20 items; each url = my storage path
+    //                    under this job (subs_attsOk). APP CHANGE: addBar / saveAttachments (03-addbar-notes-media-leak-
+    //                    materials.js:60-66, :131-156) must stop at 20 items.
     // materials  read  : whoever may read the job (Materials tab; Expenses screen for owner / accountant / Solo,
     //                    05-equipment.js:401).
     //            create: can.fieldWork as for media (materialForm 03-addbar-...:604-621), status "pending", byId = me.
@@ -64,7 +63,8 @@
     //                (a) clearsId = a statement by someone below G2 (member gasLicence), the job form switches the job
     //                    to a gas trade in the SAME batch (02-job-form-readings.js:342-352), by the office in scope or
     //                    Solo on his job;
-    //                (b) clearsId = my own statement, job writable (readings form untick);
+    //                (b) clearsId = my own statement, job writable and I still have field work on it (S3,
+    //                    subs_fieldOkAs; readings form untick);
     //                (c) viaTagId (+ viaUpdId) = an IMMEDIATE red tag I recorded / upgraded, on the tag's job or (tag
     //                    first recorded "open") another job of the same appliance (D3; 06-redtag-page.js:919-945).
     //                    Narrower than the app: a reopened "no red tag needed" record clears only on its own job.
@@ -113,6 +113,50 @@
       return p is string && notes_seg(cid) && notes_seg(jobId) && notes_seg(request.auth.uid)
         && p.matches('^companies/' + cid + '/jobs/' + jobId + '/files/' + request.auth.uid + '/[A-Za-z0-9_-]{8,64}$');
     }
+    // W4 (owner, Dec 16 2026): at most 20 attachments per expense / help request; each item's url is missing, "" or a
+    // storage path of mine under this job (the same path rule as media url / receiptUrl, subs_myFilePath). Text items have
+    // no url (saveAttachments, 03-addbar-notes-media-leak-materials.js:142, :153). Rules cannot loop: 20 fixed steps. The
+    // other item keys (id, kind, label, note, at, by, byId, text, assetId, contentType, name) are not checked. An item that is
+    // not a map, or a url that is not text (null too), is an evaluation error = refused.
+    // COST: kept small on purpose (one get + one matches per item, the size read once): the emulator evaluates a REFUSED
+    // write without short cuts, and a dearer step put every refused expense / help request over the 1000-expression limit.
+    function subs_attsOk(cid, jobId, l) {
+      return l == null || (subs_segsOk(cid, jobId) && subs_attList(l, subs_pathRe(cid, jobId)));
+    }
+    // cid, jobId and my uid are plain id segments (S8: they go INTO the pattern below).
+    function subs_segsOk(cid, jobId) {
+      return notes_seg(cid) && notes_seg(jobId) && notes_seg(request.auth.uid);
+    }
+    // "" or my storage path under this job (call only after subs_segsOk).
+    function subs_pathRe(cid, jobId) {
+      return '^(companies/' + cid + '/jobs/' + jobId + '/files/' + request.auth.uid + '/[A-Za-z0-9_-]{8,64})?$';
+    }
+    function subs_attList(l, p) {
+      return l == null || (l is list && l.size() <= 20 && subs_attsAt(l, l.size(), p));
+    }
+    // Item by item, stopping at the end of the list (n == i): an empty list costs one step.
+    function subs_attsAt(l, n, p) {
+      return n == 0 || (l[0].get('url', '').matches(p) && (
+        n == 1 || (l[1].get('url', '').matches(p) && (
+        n == 2 || (l[2].get('url', '').matches(p) && (
+        n == 3 || (l[3].get('url', '').matches(p) && (
+        n == 4 || (l[4].get('url', '').matches(p) && (
+        n == 5 || (l[5].get('url', '').matches(p) && (
+        n == 6 || (l[6].get('url', '').matches(p) && (
+        n == 7 || (l[7].get('url', '').matches(p) && (
+        n == 8 || (l[8].get('url', '').matches(p) && (
+        n == 9 || (l[9].get('url', '').matches(p) && (
+        n == 10 || (l[10].get('url', '').matches(p) && (
+        n == 11 || (l[11].get('url', '').matches(p) && (
+        n == 12 || (l[12].get('url', '').matches(p) && (
+        n == 13 || (l[13].get('url', '').matches(p) && (
+        n == 14 || (l[14].get('url', '').matches(p) && (
+        n == 15 || (l[15].get('url', '').matches(p) && (
+        n == 16 || (l[16].get('url', '').matches(p) && (
+        n == 17 || (l[17].get('url', '').matches(p) && (
+        n == 18 || (l[18].get('url', '').matches(p) && (
+        n == 19 || (l[19].get('url', '').matches(p))))))))))))))))))))))))))))))))))))))));
+    }
     function subs_writerOk(d) {
       return d.get('byId', null) == request.auth.uid
         && d.get('at', null) == request.time
@@ -142,15 +186,22 @@
     }
     // The values the writer types (create and replace). qty / unitCost: numbers, 0 or more (03-addbar-...:597-603); the
     // upper limits are Claude, technical. receiptUrl: none, or a storage path of mine under this job (S9: no data: link).
+    // COST: the receipt and the attachments share one id check and one pattern (subs_matFilesOk): the expense replace by
+    // a Team Leader had no room for 20 attachments otherwise.
     function subs_matValuesOk(cid, jobId, d) {
       return d.get('description', null) is string && d.description.size() > 0 && d.description.size() <= 500
         && d.get('qty', null) is number && d.qty >= 0 && d.qty <= 1000000
         && d.get('unitCost', null) is number && d.unitCost >= 0 && d.unitCost <= 10000000
         && optStrOrNull(d, 'source', 60)
-        && (d.get('receiptUrl', null) == null || subs_myFilePath(cid, jobId, d.receiptUrl))
         && optStrOrNull(d, 'receiptAssetId', 200) && optStrOrNull(d, 'receiptType', 100)
-        // the replace writes `rec[k] ?? null` for every EXP_KEYS_REPL key (03-addbar-...:653): null is allowed
-        && (d.get('attachments', null) == null || optList(d, 'attachments', 50));
+        && subs_segsOk(cid, jobId)
+        && subs_matFilesOk(d, subs_pathRe(cid, jobId));
+    }
+    // receiptUrl: none, or my path ("" refused); attachments: none (the replace writes `rec[k] ?? null` for every
+    // EXP_KEYS_REPL key, 03-addbar-...:653) or the W4 list.
+    function subs_matFilesOk(d, p) {
+      return (d.get('receiptUrl', null) == null || (d.receiptUrl != '' && d.receiptUrl.matches(p)))
+        && subs_attList(d.get('attachments', null), p);
     }
     function subs_matCreateOk(cid, jobId) {
       let d = request.resource.data;
@@ -232,7 +283,7 @@
         && d.get('message', null) is string && d.message.size() > 0 && d.message.size() <= 20000
         && d.get('status', null) == 'open'
         && subs_writerOk(d)
-        && optList(d, 'attachments', 50)
+        && subs_attsOk(cid, jobId, d.get('attachments', null))
         && subs_helpAskAs(jobs_role(cid), subs_job(cid, jobId));
     }
     function subs_helpAskAs(r, j) {
@@ -282,7 +333,8 @@
     // A clear (value false), owner decision W6 (Dec 16 2026): ONLY the app's three cases; nobody else, at any time.
     //   (c) red tag (viaTagId): see subs_tagClearOk.
     //   (b) clearsId names a statement of this job, same kind, value true, written by ME: I untick my own statement on a
-    //       writable job (SR21: not closed, not office-canceled; readings form 02-job-form-readings.js:615-645).
+    //       writable job (SR21: not closed, not office-canceled; readings form 02-job-form-readings.js:615-645) while I
+    //       still have field work on it (S3: jobs_fieldWhoAs; e.g. not after the job was given to someone else).
     //   (a) clearsId names a statement of someone else: the job form's switch to a gas trade (02-job-form-readings.js:
     //       342-352): see subs_gasClearOk.
     function subs_clearOk(cid, jobId, r, d, j) {
@@ -295,7 +347,7 @@
     function subs_clearsOk(cid, jobId, r, d, j, s) {
       return s.get('kind', null) == d.kind && s.get('value', null) == true
         && (s.get('byId', null) == request.auth.uid
-              ? jobs_writable(j)
+              ? subs_fieldOkAs(cid, r, j)
               : subs_gasClearOk(cid, jobId, r, j, s.get('byId', null)));
     }
     // (a) Who may save the job form: the office in scope (can.editJob) or Solo on his own job. The SAME batch changes the
@@ -321,8 +373,9 @@
     // :728, a "no red tag needed" record reopened as immediate :862, an upgrade to immediate :871). The tag record or
     // the update that made it immediate (same batch or earlier: getAfter) must be written by ME (so the S7 rules already
     // checked that I may record it):
-    //   no viaUpdId: the tag record itself: byId = me, status "open", hazardLevel "immediate".
-    //   viaUpdId: hazards/{viaTagId}/updates/{viaUpdId}: byId = me, change.hazardLevel = "immediate" (upgrade / reopen).
+    //   no viaUpdId: the tag record itself: byId = me, status "open", hazardLevel "immediate", serverAt <= 10 min ago.
+    //   viaUpdId: hazards/{viaTagId}/updates/{viaUpdId}: byId = me, change.hazardLevel = "immediate" (upgrade / reopen),
+    //   at <= 10 min ago (W1, subs_freshOk).
     // The job: the tag's own job, or (only for a tag first recorded "open", whose appliance can never change, S7 lock)
     // a job with the tag's equipmentId. A reopened "no red tag needed" record clears only on its own job (its appliance
     // may have changed in an earlier edit update; rules cannot follow the updates).
@@ -335,11 +388,20 @@
                    ? subs_tagUpdOk(getAfter(/databases/$(database)/documents/companies/$(cid)/hazards/$(d.viaTagId)/updates/$(d.viaUpdId)).data)
                    : false)
               : (t.get('byId', null) == request.auth.uid && t.get('status', null) == 'open'
-                   && t.get('hazardLevel', null) == 'immediate'));
+                   && t.get('hazardLevel', null) == 'immediate' && subs_freshOk(t.get('serverAt', null))));
     }
     function subs_tagUpdOk(u) {
       return u.get('byId', null) == request.auth.uid
-        && u.get('change', {}).get('hazardLevel', null) == 'immediate';
+        && u.get('change', {}).get('hazardLevel', null) == 'immediate'
+        && subs_freshOk(u.get('at', null));
+    }
+    // W1 (owner, Dec 16 2026: the clear happens when the immediate danger is RECORDED): the tag record (serverAt) or the
+    // update (at), both server times (D2, 60-safety.rules), at most 10 minutes old. The app clears right after saving the
+    // tag (clearLeftSafeImm, after the managers' notice; each job read has an 8 s limit). Cheaper than a "created in the
+    // same batch" proof (no exists() reads) and it also allows the app's separate writes. A record with no server time
+    // (old data) is refused.
+    function subs_freshOk(t) {
+      return t is timestamp && t > request.time - duration.value(10, 'm');
     }
     // A cancel made on site (canceled map, not office), job not closed (STMT_STATUSES = every status but completed).
     function subs_cancelStmtAs(r, j) {

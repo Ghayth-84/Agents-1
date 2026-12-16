@@ -36,7 +36,10 @@
         // role, 02-data-layer.js:117 and 10-modern-layer.js:316). A person may always read his OWN
         // member doc (also when turned off), as the app re-reads it to see if he is still active
         // (04-lookups-permissions-pause.js:24).
-        allow get: if signedIn() && (request.auth.uid == uid || isMember(cid));
+        // S-auth: my own doc also only with a token signed in after my last sign-out (authFresh on the doc itself, no
+        // extra read).
+        allow get: if signedIn()
+          && (request.auth.uid == uid ? (resource == null || authFresh(resource.data)) : isMember(cid));
         allow list: if isMember(cid);
 
         // Create: owner only (Team screen, 05-equipment.js:644 / :705). No extra roles at create:
@@ -104,7 +107,7 @@
     }
     function company_ownerData(m) {
       let a = m.get('activeRole', m.role);
-      return m.active == true && a == 'owner' && (a == m.role || m.get('roles', []).hasAny([a]));
+      return m.active == true && a == 'owner' && (a == m.role || m.get('roles', []).hasAny([a])) && authFresh(m);
     }
 
     // Optional text / text-or-null / list / true-false values (v = d.get(field, default)): same as optStr,
@@ -124,8 +127,15 @@
     // Types and sizes: from what the app writes (src/js/05-equipment.js:634-637 Team form, :693;
     // 01-core-data/02-data-layer.js:173-174 first setup, :196), DATA-MODEL.md "members/{uid}".
     // Member create: every field is checked.
+    // SERVER-ONLY fields (written only by server code with the Admin SDK): signOutAt (W2, S-auth,
+    // functions/lib/signOutMember.js), inviteName and nameConfirmed (PART 3, redeemInvite / confirmMemberName). Never in a
+    // client create, never changed by a client update (memberUpdateShapeOk); the self route changes only activeRole.
+    function memberServerFields() {
+      return ['signOutAt', 'inviteName', 'nameConfirmed'];
+    }
     function memberShapeOk(d) {
       return d.keys().hasOnly(publicMemberFields())
+        && !d.keys().hasAny(memberServerFields())
         && memberRolesShapeOk(d)
         && company_str(d.get('roleLogId', ''), 100)
         && memberFieldsOk(d)
@@ -138,10 +148,11 @@
     // (Only a doc written outside the rules - server code, console - could keep a bad unchanged value.)
     function memberUpdateShapeOk(d, ch) {
       return d.keys().hasOnly(publicMemberFields())
+        && !ch.hasAny(memberServerFields())
         && (!ch.hasAny(['role', 'roles', 'activeRole', 'active']) || memberRolesShapeOk(d))
         && company_str(d.get('roleLogId', ''), 100)
         && (!ch.hasAny(['name', 'phone', 'teamId', 'teamIds', 'trade', 'gasLicence', 'supervisorId',
-                        'tssaOnFile', 'createdAt', 'signOutAt', 'setupOwner', 'setupDuplicateOf'])
+                        'tssaOnFile', 'createdAt', 'setupOwner', 'setupDuplicateOf'])
               || memberFieldsOk(d))
         && (!ch.hasAny(['skillsSignOffs']) || skillsSignOffsOk(d.get('skillsSignOffs', [])));
     }
@@ -166,9 +177,10 @@
         && company_strNull(d.get('supervisorId', null), 100)
         && d.get('tssaOnFile', false) is bool
         && company_str(d.get('createdAt', ''), 40)
-        && company_strNull(d.get('signOutAt', null), 40)
         && d.get('setupOwner', false) is bool
-        && company_strNull(d.get('setupDuplicateOf', null), 100);
+        && company_strNull(d.get('setupDuplicateOf', null), 100)
+        && company_str(d.get('inviteName', ''), 100)
+        && d.get('nameConfirmed', false) is bool;
     }
 
     // gasLicence is a LEVEL ("none", "G3", "G2", "G1": GAS_LICENCES, src/js/01-core-data/01-icons-constants-util.js:198),
