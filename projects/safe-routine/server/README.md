@@ -166,6 +166,16 @@ Open points for these parts:
   In particular the import must check `roles`: the self-switch rule trusts the stored `roles`, so a bad stored
   `roles: ["owner"]` would let that person switch himself to owner.
 
+## Measuring the cost margin (pad units)
+The COST GUARD tests only show that a write still fits, not how close it is. Before and after any edit to a heavy path
+(job create / reassign / move / Forward, notices, equipment update, expense replace), measure it in a scratch copy:
+1. Add a function `padN()` that is ten `1 == 1` joined by `&&` (one "pad unit").
+2. AND one, two, three... pad units into the rule function of that path (e.g. `notices_shapeOk`, the Forward branch of
+   `jobs_openChainOk`), rebuild, and run the COST GUARD tests for it.
+3. The spare margin is the largest number of pad units that still passes. For spare document reads, add `exists()` of
+   missing docs the same way.
+Paths at 1 unit spare today: the 3-day notice and the job Forward. Do not add checks there without trimming first.
+
 ## Known gaps accepted (wave 2, Dec 2026)
 - S7 P2b: a red tag first saved as no_tag (with no appliance, or later moved by the no_tag appliance edit) and then
   reopened onto an appliance cannot be read through
