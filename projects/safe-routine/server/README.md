@@ -28,11 +28,15 @@ Needs Java 21 and Node. The first `npm test` downloads the Firestore and Storage
 | `10-company.rules` | SR1 company separation, `userCompanies`, company doc, `config/main` (SR22), members (public card) and `private/main` (personal details), roles and `roleLog` (SR15, SR16 owner never locked out, main-owner-only `owner` role) |
 | `11-*.rules` ... `89-*.rules` | bodies: `match` blocks for one area each (e.g. `20-jobs.rules`) |
 | `20-jobs.rules` | SR6, SR7, SR18, SR20, SR21, SR23, SR26, and the SR8 project checks (step S4): jobs, job contact data, the job counter (step S3) |
+| `25-customers.rules` | SR1, SR25, SR27 (step S11): customers, equipment (equipment pass for the technician, rating log, QR consent), teams |
 | `30-projects.rules` | SR2, SR3, SR8 (new / moved job only; close refused), SR9, SR10 who part (step S4): projects, project notes, `projectCards` |
 | `40-notes.rules` | SR4, SR5, SR19 lost reason, SR12 timeline part (step S5): notes, `noteHistory`, `events`, `officeEvents` |
+| `45-jobsubs.rules` | SR12 statements part, SR21, SR28 (step S13): job media, materials (decide / reply / replace), help, statements (add-only) |
 | `60-safety.rules` | SR12, SR25 (step S7): red tags, hazard reports, `updates`, `contact/main`, TSSA number in `private/main` |
 | `50-accesslog.rules` | SR11 access log (approved text), SR24 `byId` = the signed-in user (step S6) |
 | `70-pledge.rules` | SR14 pledge acceptance, `pledge_configWriteOk()` (called by `10-company.rules` on `config/main` writes), helper `pledge_accepted(cid)` (step S8) |
+| `80-roles.rules` | SR16 owner-only items (step S8b): audit log read by the owner in the owner role, no client writes |
+| `85-notices.rules` | SR19 team scope (step S8b): pause / 3-day / Forward notices, one per person |
 | `90-deny-all.rules` | `match /{document=**}` refuses everything (the default; a path no part allows stays refused) |
 | `99-tail.rules` | the two closing `}` |
 
@@ -211,8 +215,15 @@ Open points for these parts:
   cannot). Any active member can get a notice id that does not exist yet (shows only that it does not exist).
   Narrower than the app: a technician in no live team gets pause / 3-day / Forward notices sent only to the owner and
   the named supervisor. A recipient counts if he holds the role as main or extra role. The 3-day check uses server
-  time with 5 minutes for the phone clock. The 3-day notice path has only ~2 pad units and ~2 document reads spare.
+  time with 5 minutes for the phone clock. After fix round 1 the 3-day notice path has only ~1 pad unit and ~2 document reads spare, and the job Forward ~1 pad unit and ~3 reads (notice `at` and `forwarded.at` now checked against server time).
   SR15 "a record keeps the role it was made under" is not built here.
+- S11: an equipment update re-checks only the fields that change, so the import (A4) must check old equipment data. It
+  must also turn the old text field `input` into `inputBtuh` (a rating change without a log entry is refused). The
+  technician cannot add or list equipment yet (owner decided Dec 16 2026: add only for an open job of his, see only
+  his job's appliance; to build).
+- S13: the red tag's leftSafe clear on other jobs and the cancel statements by "someone with field work recorded" are
+  refused; the old statement fields on the job doc are still writable through 20-jobs; the expense billing lock (SR10,
+  D7) is not built.
 - Doc-read and cost limits are tight on job create (about 4 spare document reads in a project, small expression spare). A
   lighter jobs create rule is needed before more checks are added there.
 
@@ -260,6 +271,12 @@ The rules are ahead of the app. Until these are done, the real app's writes on t
   `paused.at` / `forwarded.at` must be the 24-character `toISOString()` text. A refused "is it there?" read on a 3-day
   notice retry means another office phone already sent it: treat as sent. Other notice kinds stay refused until the
   notifications step (S12).
+- Customers / equipment / job sub-collections (steps S11 + S13): expenses `decidedAt`, `repliedAt`, `updatedAt` and
+  help `resolvedAt` are server time, with new `decidedById`, `repliedById`, `updatedById`, `resolvedById`; teams get
+  `createdById`; media and receipts keep the Storage path (`companies/{cid}/jobs/{jobId}/files/{uid}/{fileId}`), never
+  a URL or a data: picture, and new records' `at` is server time; statements are new docs in `jobs/{jobId}/statements`
+  (a clear is a new statement with value false), never job fields; the equipment form and the QR stay separate writes;
+  the technician's equipment list shows only his job's appliance.
 - Audit log (step S8b): `loadAll` (`02-data-layer.js:117`) and the full sync (`10-modern-layer.js:316`) read the audit
   log only for an owner in the owner role.
 
