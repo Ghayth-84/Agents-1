@@ -1,12 +1,15 @@
 {
   "name": "saferoutine-server",
   "private": true,
-  "description": "SafeRoutine Firestore and Storage security rules and their tests, run on the local Firebase emulators (no Firebase account).",
+  "description": "SafeRoutine Firestore and Storage security rules, the server steps (Cloud Functions in functions/), and their tests, run on the local Firebase emulators (no Firebase account).",
   "scripts": {
     "build-rules": "node build-rules.js",
     "check-rules": "node build-rules.js --check",
     "pretest": "node build-rules.js --check",
-    "test": "firebase emulators:exec --only firestore,storage --project demo-saferoutine-storage \"node --test 'tests/**/*.test.js'\""
+    "test": "firebase emulators:exec --only firestore,storage --project demo-saferoutine-storage \"node --test 'tests/**/*.test.js'\"",
+    "functions:install": "npm ci --prefix functions --no-audit --no-fund",
+    "pretest:functions": "node build-rules.js --check",
+    "test:functions": "firebase emulators:exec --only functions,firestore,storage --project demo-saferoutine-fns \"node --test --test-concurrency=1 'functions/test/**/*.test.js'\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "6.0.0",

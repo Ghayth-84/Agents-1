@@ -1,0 +1,13 @@
+{
+  "name": "saferoutine-functions",
+  "private": true,
+  "description": "SafeRoutine server steps (Cloud Functions), tested only on the local Firebase emulators (no Firebase account).",
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "dependencies": {
+    "firebase-admin": "14.5.1",
+    "firebase-functions": "7.4.0"
+  }
+}

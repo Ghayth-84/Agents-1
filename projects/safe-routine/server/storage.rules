@@ -9,15 +9,15 @@ rules_version = '2';
 //   must show the file with getBlob / getBytes, so the app's own reads go through these rules.
 // TOKEN LINKS ARE NOT STOPPED BY THESE RULES: a download link (getDownloadURL, "...?alt=media&token=...") carries a
 //   token (firebaseStorageDownloadTokens) and works for ANYONE who has the link, with no sign-in and no rule check, for
-//   as long as the token exists. Any person who may read a file can call getDownloadURL himself and keep the link after
-//   his access ends (job forwarded, visit window closed). Rules cannot prevent that. Needed (server step, not built
-//   yet): a Cloud Function on upload, together with the orphan cleanup, must remove firebaseStorageDownloadTokens from
-//   every file. UNTIL THAT STEP EXISTS, the read limits here (job access, SR25 visit window) are NOT enforced for
-//   anyone who makes a link. These rules refuse all custom metadata on upload (st_noCustomMeta), BUT Storage takes the
-//   key firebaseStorageDownloadTokens out of the custom metadata before the rules run, so an uploader CAN still set
-//   one or more tokens of his own at upload (a comma list; through REST any value type) (shown on the emulator,
-//   tests/storage.test.js "KNOWN LIMIT"; not tested on real Firebase). Only the server token-strip step above closes
-//   this, and it must DELETE the key completely, not check its value. Launch gate item 7 in ROADMAP.md.
+//   as long as the token exists. Rules cannot prevent that. These rules refuse all custom metadata on upload
+//   (st_noCustomMeta), BUT Storage takes the key firebaseStorageDownloadTokens out of the custom metadata before the
+//   rules run, so an uploader CAN still set one or more tokens of his own at upload (a comma list; through REST any
+//   value type) (shown on the emulator, tests/storage.test.js "KNOWN LIMIT"; not tested on real Firebase).
+//   SERVER STEP (built, emulator only): functions/index.js stripTokensOnUpload + stripTokensOnMetadata DELETE the key
+//   from every file after each upload and each metadata change (functions/lib/tokens.js; tests functions/test/).
+//   A token lives from the upload until that function has run (normally seconds); a link made in that time stops
+//   working when the key is deleted. Launch gate item 7 in ROADMAP.md (part (a), the app never making links, is app
+//   step A2). Not tested on real Firebase (see the functions tests for what the emulator showed).
 //
 // PATH (Claude, technical: DATA-MODEL only fixed "companies/{cid}/files/..."; every upload in the app today is made
 // from inside ONE job, so the job id is in the path and the rules can check job access):
@@ -30,6 +30,15 @@ rules_version = '2';
 //                                                          (hzreports): may show the customer's name (ROADMAP line 256)
 //   {uid} = the uploader (must be the signed-in user). {fileId} = an id the storage layer makes (8-64 letters,
 //   digits, "_" or "-"; no dots, no file name).
+//   RECORD COPIES (server step copyTagFiles, functions/lib/copyTagFiles.js; written only by server code):
+//   companies/{cid}/hazards/{hzId}/tagfiles/{jobId}/{uid}/{fileId}      copy of a tag photo a red tag points to
+//   companies/{cid}/hzreports/{repId}/tagfiles/{jobId}/{uid}/{fileId}   copy of a tag photo a hazard report points to
+//   ({jobId}/{uid}/{fileId} = the original upload path, so the app finds the copy from the path in the record.)
+//   read: the same people who may read the RECORD's address, hazards/{id}/contact/main or hzreports/{id}/contact/main
+//     (= safety_contactReadData, 60-safety.rules): owner always; never the accountant (S7 (d)); others = the job
+//     customer-address rule (st_contactReadAs, SR18 window, SR25) on the RECORD's job (record.jobId), not on the job in
+//     the path. SR25: "tag photos -> same as the address". Never through an equipment pass (S7 (a): tag only).
+//   create, update, delete, list: nobody (Admin SDK only).
 //
 // WHO
 //   upload (create only): an active member who is not an accountant and who may READ the job (copy of jobs_canReadAs,
@@ -62,7 +71,7 @@ rules_version = '2';
 //   rule functions). When jobs_canReadAs, jobs_contactReadAs, jobs_teamScope or jobs_windowOpen change, change the copy
 //   here too (tests/storage.test.js tests the same cases).
 // COST: every firestore.get / exists here is a billed Firestore read on each file request (member doc, job doc, and
-//   for a dispatcher / Team Leader the team doc and maybe config/main).
+//   for a dispatcher / Team Leader the team doc and maybe config/main; a record copy also reads the record doc).
 // ---------------------------------------------------------------------------------------------------
 service firebase.storage {
   match /b/{bucket}/o {
@@ -71,6 +80,14 @@ service firebase.storage {
       allow create: if st_kindOk(kind) && st_uploadOk(cid, jobId, kind, uid, fileId);
       // list, update, delete: no rule, so refused. An upload over an existing file is checked as "create" by Storage,
       // so st_uploadOk also needs resource == null (no overwrite).
+    }
+
+    // Record copies of tag photos (see RECORD COPIES at the top). Only get; everything else refused.
+    match /companies/{cid}/hazards/{recId}/tagfiles/{jobId}/{uid}/{fileId} {
+      allow get: if st_recordFileReadOk(cid, 'hazards', recId);
+    }
+    match /companies/{cid}/hzreports/{recId}/tagfiles/{jobId}/{uid}/{fileId} {
+      allow get: if st_recordFileReadOk(cid, 'hzreports', recId);
     }
 
     function st_kindOk(kind) {
@@ -153,6 +170,21 @@ service firebase.storage {
     }
     function st_readJobAs(cid, r, j, kind) {
       return kind == 'files' ? st_canReadAs(cid, r, j) : st_contactReadAs(cid, r, j);
+    }
+
+    // ---- read of a record copy (= safety_contactReadData, 60-safety.rules) ----
+    // No exists() before get(): a missing record or job is an evaluation error = refused (fewer Firestore calls).
+    function st_recordPath(cid, kind, recId) {
+      return /databases/(default)/documents/companies/$(cid)/$(kind)/$(recId);
+    }
+    function st_recordFileReadOk(cid, kind, recId) {
+      let r = st_role(cid);
+      return r == '' || r == 'accountant' ? false
+        : (r == 'owner' ? true : st_recordJobReadAs(cid, r, firestore.get(st_recordPath(cid, kind, recId)).data));
+    }
+    function st_recordJobReadAs(cid, r, rec) {
+      return rec.get('jobId', null) is string
+        ? st_contactReadAs(cid, r, firestore.get(st_jobPath(cid, rec.jobId)).data) : false;
     }
 
     // ---- copies of 20-jobs.rules (keep the same) ----
