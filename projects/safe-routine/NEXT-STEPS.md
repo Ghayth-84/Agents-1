@@ -52,3 +52,19 @@ Draft — finished at the end of the session.
 ## Rules change still needed (inviteName / nameConfirmed member fields)
 publicMemberFields + memberFieldsOk + memberUpdateShapeOk must accept the two fields (the app must not be able to set
 them). Until then, the owner cannot edit a member who joined by invite. Must deploy together with the functions.
+
+## Invite functions: review of round 2 (17b5f72) = Ready, open items for next week
+Tests by the reviewer: test:functions 168/168 twice, s3d 45/45 (scratch copy, ports +3000).
+1. Warning (low risk), `server/functions/lib/invites.js:215` and `:222`: a request paused > 2 min between
+   userByEmail and createUser can leave an unverified account that no invite names (the other try gets
+   uid/email-already-exists and clears redeemUid). Fix: on either error, look the email up again; if it now belongs to
+   this uid, keep the lock with redeemUid (like W-b). The comment at :214 is wrong for this race. Add a test.
+2. Suggestion: cancelInvite when deleteUser fails (:484) gives INTERNAL and the owner waits another 10 min; give a clear
+   message. Tests to add: that case, and the "deletedLost" result. Make the cleanup tests check exact counts, not `>= 1`.
+3. **Owner decision needed:** an account made by a request frozen > 10 min (after a cancel / cleanup) is unverified and
+   in no company, and no code ever removes it. The person can recover (sign in, verify, join signed in; or password
+   reset). Do we want a sweep that removes old unverified accounts that are in no company? (Not chosen yet.)
+4. Flaky tests: copyTagFiles / strip trigger fail 1–3 times per full run when two emulator sets run at once ("A file
+   name must be specified" = Storage emulator event with an empty name, then a timeout kill). Not reproduced on a quiet
+   machine. Possible cheap guard: `if (!event.data.name) return` in the strip trigger (`functions/index.js:55`); not
+   proven. s3e lock-screen Tab / Shift+Tab checks failed once each in two full runs and passed alone: look at them.
