@@ -18,7 +18,9 @@ function app() {
 let browserP = null;
 const browser = () => (browserP = browserP || playwright().chromium.launch({ args: ['--disable-features=BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults,LocalNetworkAccessChecks'] }));
 
-/* opts.block(url) -> true to abort an emulator request too (e.g. "server can't be reached"). */
+/* opts.block(url) -> true to abort an emulator request too (e.g. "server can't be reached").
+   opts.fulfil(url, request) -> a Playwright fulfil object to answer that request here (e.g. a stub of a callable
+   function, which is not built yet), or null. */
 async function open(vp = DESK, opts = {}) {
   const html = app();
   const b = await browser();
@@ -30,8 +32,9 @@ async function open(vp = DESK, opts = {}) {
   // Emulator requests are NOT routed (an intercepted request loses its CORS preflight in Chromium), unless opts.block
   // wants them aborted.
   const isEmu = (u) => u.protocol === 'http:' && EMU.has(u.host);
-  await page.route((u) => !isEmu(u) || !!(opts.block && opts.block(u)), (r) => {
+  await page.route((u) => !isEmu(u) || !!(opts.block && opts.block(u)), async (r) => {
     const u = new URL(r.request().url());
+    if (opts.fulfil) { const f = await opts.fulfil(u, r.request()); if (f) return r.fulfill(f); }
     if (u.origin === ORIGIN) return r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
     if (/qrcode\.min\.js/.test(u.href)) return r.fulfill({ status: 200, contentType: 'application/javascript', body: '' });
     return r.abort(isEmu(u) ? 'connectionrefused' : 'failed');
@@ -48,15 +51,37 @@ async function waitBoot(page, ms = 30000, allowSignedOut = false) {
 async function signIn(page, acc) {
   return page.evaluate(([e, p]) => SRS.auth().signInWithEmailAndPassword(e, p).then((c) => c.user.uid), [acc.email, acc.password]);
 }
-/* Open, sign in, and wait for the boot. */
+/* The app lock passcode the tests use. */
+const PIN = '246810';
+/* Fill a field by name inside the lock overlay and submit its form. */
+async function lockSubmit(page, values) {
+  await page.evaluate((v) => {
+    const o = document.getElementById('srlock'); const f = o.querySelector('form');
+    for (const [k, x] of Object.entries(v)) f.querySelector('[name=' + k + ']').value = x;
+    f.requestSubmit();
+  }, values);
+}
+/* After a sign-in: wait for the boot; set the lock up when asked (passcode, then "Not now" for biometrics). */
+async function afterSignIn(page, ms = 60000) {
+  let st = await waitBoot(page, ms);
+  if (st === 'lockSetup') {
+    await lockSubmit(page, { srPin1: PIN, srPin2: PIN });
+    await page.waitForFunction(() => SRS.bootState !== 'lockSetup', null, { timeout: ms });
+    st = await bootState(page);
+    if (st === 'lockBio') { await page.click('#srlock [data-skip]'); await page.waitForFunction(() => SRS.bootState !== 'lockBio', null, { timeout: ms }); }
+    st = await waitBoot(page, ms);
+  }
+  return st;
+}
+/* Open, sign in, set up the lock, and wait for the boot. */
 async function openAs(acc, vp = DESK, opts = {}) {
   const o = await open(vp, opts);
   await waitBoot(o.page, 30000, true);
   await signIn(o.page, acc);
-  o.state = await waitBoot(o.page, 45000);
+  o.state = await afterSignIn(o.page);
   return o;
 }
 const toasts = (page) => page.evaluate(() => [...document.querySelectorAll('#toasts > *')].map((t) => t.textContent.trim()).filter(Boolean));
 async function close() { if (browserP) { const b = await browserP; browserP = null; await b.close(); } }
 
-module.exports = { ORIGIN, PHONE, DESK, open, openAs, waitBoot, signIn, bootState, toasts, close };
+module.exports = { ORIGIN, PHONE, DESK, PIN, open, openAs, afterSignIn, lockSubmit, waitBoot, signIn, bootState, toasts, close };

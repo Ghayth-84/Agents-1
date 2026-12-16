@@ -1,52 +1,72 @@
-/* ------------------------- SERVER BOOT (step A2) -------------------------
+/* ------------------------- SERVER BOOT (steps A2, A3) -------------------------
    Only in the server build. This script runs after every app script except 13-preview-seed.js, whose last line calls
    boot(); so the boot() below replaces the app's boot (01-core-data/02-data-layer.js) for the server build only.
-   The server boot NEVER shows example data: no MemDB, no seedPreview, no first-start setup screen. Every stop is a
-   full-screen message (with Reload where it can help):
-     wait for sign-in -> "Not signed in" (the login screen comes in step A3; tests sign in by script, then boot goes on)
-     -> read userCompanies/{uid} -> exactly one active company (else a message)
-     -> open it, window.claude.use("db") = the adapter -> loadAll()
+   The server boot NEVER shows example data: no MemDB, no seedPreview, no first-start setup screen. Order:
+     signed out -> the sign-in screen (03-auth-ui.js: sign in, forgot password, redeem an invite)
+     -> email not verified -> the "verify your email" screen; nothing loads until it is verified
+     -> read userCompanies/{uid} -> exactly one active company (else a stop screen; the picker comes later)
+     -> the app lock (04-app-lock.js): first-time passcode setup after a sign-in on this page, else unlock
+     -> open the company, window.claude.use("db") = the adapter -> loadAll()
      -> a failed load (or the team list could not be read) -> "Can't reach the server" + Reload
-     -> the signed-in person is the user (setUser(uid)); not found or turned off -> a message, never someone else.
-   After the boot, a sign-out or another sign-in reloads the page (no data of one person stays for the next). */
+     -> the signed-in person is the user (setUser(uid)); not found or turned off -> a message, never someone else
+     -> the lock watches for 5 minutes idle and for leaving the app.
+   After the first signed-in user is known, a sign-out or another sign-in reloads the page (no data of one person stays
+   for the next). SRS.ui.screen() is the one full-screen card all server screens use. */
 // @overrides: boot, seedPreview
 (function(){
   "use strict";
   const MSG = {
     connecting: ["Connecting", "Opening SafeRoutine…", false, false],
-    signedOut: ["Not signed in", "Sign in to open SafeRoutine.", false, false],
     noCompany: ["No company for this account", "This account is not a member of any active company. Ask the company owner to add you.", false, true],
     manyCompanies: ["More than one company", "This account belongs to more than one company. Choosing a company is not built yet — ask for help.", false, true],
     offline: ["Can't reach the server", "SafeRoutine couldn't load your company's data. Check the connection, then reload.", true, true],
     notMember: ["Your account is not active", "Your account is turned off in this company, or was not found. Ask the company owner.", true, true],
     broken: ["Can't start", "SafeRoutine couldn't start. Reload the page to try again.", true, true],
   };
-  /* One full-screen card (the app's #setup layout). key = a MSG key. */
-  function screen(key){
-    const [title, text, reload, bad] = MSG[key];
+  /* One full-screen card (the app's #setup layout). key: the state name (SRS.bootState); title; body: HTML (already
+     escaped) placed under the title. Returns the card element. */
+  function card(key, title, body){
     const old = document.querySelector("#setup[data-srsboot]"); if (old) old.remove();
     const wrap = el(`<div id="setup" data-srsboot="${esc(key)}" role="dialog" aria-modal="true" aria-labelledby="srsH"><div class="card setupcard">
-      <div class="row">${brandMark(40)}<div><h2 id="srsH">${esc(title)}</h2></div></div>
-      <div class="callout ${bad ? "bad" : "warn"} mt" role="${bad ? "alert" : "status"}">${icon("alert","sm")}<div>${esc(text)}</div></div>
-      ${reload ? `<div class="mf"><button type="button" class="btn primary" data-reload>Reload</button></div>` : ""}</div></div>`);
+      <div class="row">${brandMark(40)}<div><h2 id="srsH">${esc(title)}</h2></div></div>${body}</div></div>`);
     document.body.appendChild(wrap);
-    const rb = wrap.querySelector("[data-reload]"); if (rb) rb.addEventListener("click", ()=> location.reload());
     SRS.bootState = key;
     return wrap;
   }
-  function clearScreen(){ const old = document.querySelector("#setup[data-srsboot]"); if (old) old.remove(); }
-
-  /* The first signed-in user (waits while signed out). After the boot: any change of user reloads the page. */
-  function signedInUser(){
-    return new Promise((resolve)=>{
-      let booted = null;
-      SRS.auth().onAuthStateChanged((u)=>{
-        if (booted){ if (!u || u.uid !== booted) location.reload(); return; }
-        if (!u){ screen("signedOut"); return; }
-        booted = u.uid; resolve(u);
-      }, (e)=>{ console.error("sign-in state", e); screen("broken"); });
-    });
+  /* A stop / wait message (a MSG key), with Reload where it can help. Every server stop has a Sign out button too. */
+  function screen(key){
+    const [title, text, reload, bad] = MSG[key];
+    const signedIn = !!(SRS.auth && SRS.auth().currentUser) && key !== "connecting";
+    const wrap = card(key, title, `<div class="callout ${bad ? "bad" : "warn"} mt" role="${bad ? "alert" : "status"}">${icon("alert","sm")}<div>${esc(text)}</div></div>
+      ${reload || signedIn ? `<div class="mf">${signedIn ? `<button type="button" class="btn" data-signout>Sign out</button>` : ""}${reload ? `<button type="button" class="btn primary" data-reload>Reload</button>` : ""}</div>` : ""}`);
+    const rb = wrap.querySelector("[data-reload]"); if (rb) rb.addEventListener("click", ()=> location.reload());
+    const so = wrap.querySelector("[data-signout]"); if (so) so.addEventListener("click", ()=> SRS.signOutNow());
+    return wrap;
   }
+  function clearScreen(){ const old = document.querySelector("#setup[data-srsboot]"); if (old) old.remove(); }
+  SRS.ui = {card, screen, clearScreen};
+
+  /* Sign-in state: one listener. Before the boot has a user, each change goes to whoever waits (nextAuth); after it
+     (SRS.bootUid set), any change of user reloads the page. */
+  const waiters = [];
+  let listening = false;
+  function listen(){
+    if (listening) return; listening = true;
+    SRS.auth().onAuthStateChanged((u)=>{
+      if (SRS.bootUid){ if (!u || u.uid !== SRS.bootUid) location.reload(); return; }
+      waiters.splice(0).forEach((w)=> w(u));
+    }, (e)=>{ console.error("sign-in state", e); screen("broken"); });
+  }
+  SRS.nextAuth = ()=> new Promise((res)=>{ waiters.push(res); listen(); });
+  /* Sign out (a button, or the lock after 5 wrong passcodes). The page reloads on the change of user. Unsent work on
+     this phone is never deleted here (owner answer 5): it is kept under this person's key. */
+  SRS.signOutNow = async function(note){
+    try{ if (note) sessionStorage.setItem("sr_signin_note", String(note)); }catch(e){ /* private mode */ }
+    /* The lock record of this person here goes too: the next sign-in (with the password) sets a new passcode. */
+    try{ if (SRS.lock) await SRS.lock.forgetCurrent(); }catch(e){ console.error("lock forget", e); }
+    await SRS.signOut();
+    if (!SRS.bootUid) location.reload();
+  };
 
   /* The load failed: true when the reason is this person's own membership (his member doc is missing or turned off;
      he may always read his own member doc, server/rules/10-company.rules), false for anything else (no answer ...). */
@@ -60,17 +80,28 @@
   async function serverBoot(){
     renderBanner();
     screen("connecting");
-    const user = await signedInUser();
+    /* 1. Who is signed in. fresh = signed in on this page (not a sign-in kept from an earlier visit). */
+    let user = await SRS.nextAuth(), fresh = false;
+    if (!user){ user = await SRS.authUi.signIn(); fresh = true; }
+    SRS.bootUid = user.uid;
+    SRS.freshSignIn = fresh;
+    /* 2. Nothing loads until the email is verified (owner answer 4; the rules will check it too). */
+    if (!user.emailVerified){ await SRS.authUi.verifyEmail(user); }
     screen("connecting");
-    /* Which company: userCompanies/{uid} (only this person can read it, server/rules/10-company.rules). */
+    /* 3. Which company: userCompanies/{uid} (only this person can read it, server/rules/10-company.rules). */
     let uc;
     try{ const s = await SRS.authDb().doc("userCompanies/" + user.uid).get(); uc = s.exists ? (s.data() || {}) : {}; }
     catch(e){ console.error("company list", e); screen("offline"); return; }
     const list = Object.entries((uc && typeof uc.companies === "object" && uc.companies) || {}).filter(([, v])=> v && v.active === true).map(([k])=> k);
     if (!list.length){ screen("noCompany"); return; }
     if (list.length > 1){ screen("manyCompanies"); return; }
+    const cid = list[0];
+    /* 4. The app lock (owner decision 14), before any company data is read. */
+    if (!(await SRS.lock.gate({uid:user.uid, cid, fresh, email:user.email || ""}))) return;
+    screen("connecting");
+    /* 5. Open the company and load. */
     let sess;
-    try{ sess = await SRS.openCompany(list[0]); SRS.makeDb(sess); SRS.session = sess; }
+    try{ sess = await SRS.openCompany(cid); SRS.makeDb(sess); SRS.session = sess; }
     catch(e){ console.error("open company", e); screen("offline"); return; }
     try{ db = await window.claude.use("db"); }catch(e){ console.error(e); screen("broken"); return; }
     assets = null; /* use("assets") is refused until A5w-files (10-assets.js) */
@@ -82,6 +113,7 @@
     if (!me || me.active === false || !setUser(user.uid, true)){ screen("notMember"); return; }
     clearScreen();
     SRS.bootState = "ready";
+    SRS.lock.watch();
   }
 
   /* Replaces the app's boot() (the call at the end of 13-preview-seed.js runs this one). */

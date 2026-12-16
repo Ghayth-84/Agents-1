@@ -298,7 +298,7 @@ async function pendLegacyMove(api){
     try{
       const d = await api.get("drafts", k);
       if (g!==PEND_GEN) return;
-      const ok = !!d && typeof d==="object" && draftModeOk(d) && d.ws==="legacy" && typeof d.user==="string" && !!d.user && d.user===user
+      const ok = !!d && typeof d==="object" && draftModeOk(d) && d.ws===draftWs() && typeof d.user==="string" && !!d.user && d.user===user
         && d.nid===nid && d.jid===jidK && SAFE_ID.test(String(d.jid||"")) && !!d.note;
       if (ok && !NOTE_LOGGED.has(nid) && !NOTE_RETRY.get(nid)?.refused){
         const nk = pendKey(d.jid, nid);

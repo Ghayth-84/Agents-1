@@ -367,6 +367,9 @@ function axDrop(e){
      no line is starved by others that keep failing (review W2; round 2, finding 2).
    - The pass stops early only when the phone goes offline, or when AX_WAIT_MAX lines in a row got no answer ("net": the
      rest would wait the same). A refusal does not stop it. */
+/* A3 hook (SR24): may this queued line be sent now? Always here; the server build sends only the signed-in person's own
+   lines (the others stay queued on this phone until that person signs in again). */
+function axLineMine(x){ return true; }
 async function axFlush(force){
   if (!AX_BOOTED || AX_RUN || !db || mode==="loading" || isOffline()) return;
   if (!force && Date.now() < AX_NEXT) return;
@@ -377,7 +380,7 @@ async function axFlush(force){
     for (let i = 0; i < AX_Q_MAX*2; i++){
       if (isOffline()){ failed = true; break; }
       const t0 = Date.now(), due = x=> !(x.nt > t0) || x.nt > t0+2*AX_RETRY_MS;
-      const e = axQ().find(x=>x.m===mode && !tried.has(x.id) && due(x)); if (!e) break;
+      const e = axQ().find(x=>x.m===mode && axLineMine(x) && !tried.has(x.id) && due(x)); if (!e) break;
       tried.add(e.id);
       if (!e.tr){ /* tried once: its lostNotes is never changed again (it may have arrived with it) */
         e.tr = 1; axQSave(); /* stored before the send, so it survives a page closed during the send (round 8 S1; round 8 C3: only when new) */

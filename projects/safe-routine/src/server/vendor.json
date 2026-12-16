@@ -5,6 +5,7 @@
     { "file": "firebase-app-compat.js", "sha256": "d3f95f3d5e90a664ae284c95b870a161fa871888a9ae9035b3219715eada24ae" },
     { "file": "firebase-auth-compat.js", "sha256": "4b0ee018cb23229ef5c687c50f35a5dd9a509fd6eefa335bcdc864c704cf7e58" },
     { "file": "firebase-firestore-compat.js", "sha256": "093a74b04806368a18ff509289fc6ac726d8d224ba423ffeb9aa620fbeee5dc3" },
-    { "file": "firebase-storage-compat.js", "sha256": "39ff225b4a1d4ded3fb0c2612a89cee46680bb320ec1464af62d80485aeb8461" }
+    { "file": "firebase-storage-compat.js", "sha256": "39ff225b4a1d4ded3fb0c2612a89cee46680bb320ec1464af62d80485aeb8461" },
+    { "file": "firebase-functions-compat.js", "sha256": "4b165baf26b755b4fccb5b3d8f1f91ec2586104946202092295b3aa0c5dd594a" }
   ]
 }

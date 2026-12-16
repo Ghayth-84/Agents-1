@@ -27,7 +27,7 @@ main('s2a owner boots on seeded data', async () => {
     check('signed out: no data and no example data', !s.jobs.length && !s.users.length && s.mode !== 'preview' && !EXAMPLE.test(s.text), { mode: s.mode, jobs: s.jobs.length });
     // 2. Sign in: the boot goes on in the same page.
     await B.signIn(page, co.owner);
-    const st = await B.waitBoot(page, 45000);
+    const st = await B.afterSignIn(page);
     const a = await state(page);
     check('owner: boot ready after sign-in', st === 'ready', { st, screen: a.screen, log: log.slice(-5) });
     check('owner: live mode, no example fallback', a.mode === 'live' && a.fallback === false, a);
@@ -129,7 +129,7 @@ main('s2a owner boots on seeded data', async () => {
     await page.exposeFunction('__srBlockFirestore', () => { blocked = true; });
     await page.evaluate(() => { const o = SRS.openCompany; SRS.openCompany = async (cid) => { const r = await o(cid); await window.__srBlockFirestore(); return r; }; });
     await B.signIn(page, co.owner);
-    const st = await B.waitBoot(page, 90000);
+    const st = await B.afterSignIn(page, 90000);
     const s = await state(page);
     check('server gone after the company opened: "Can\'t reach the server" + Reload', blocked && st === 'offline' && /reach the server/.test(s.screen) && /Reload/.test(s.screen), { blocked, st, screen: s.screen });
     check('server gone after the company opened: no example data, no data shown', s.mode !== 'preview' && s.fallback === false && !s.users.length && !EXAMPLE.test(s.text), { mode: s.mode, users: s.users.length });

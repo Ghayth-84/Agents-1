@@ -7,6 +7,8 @@
    - Firestore: ignoreUndefinedProperties; memory cache only (no enablePersistence, A2-A4: a refused queued write is
      not lost silently, and one person's data is not kept for the next).
    - Emulators only when SR_FIREBASE.emu is set, and only for the emu target (target guard; build.js checks it too).
+   - Callable functions (A3: redeemInvite, createInvite ...): region FN_REGION (Toronto, as server/functions); the sign-in
+     app calls the ones that need no signed-in user (redeemInvite), the company app the others (SRS.callable).
    Everything the adapter adds lives under window.SRS, so no app global name is taken. */
 var SRS = window.SRS = window.SRS || {};
 (function(){
@@ -66,6 +68,32 @@ var SRS = window.SRS = window.SRS || {};
     if (!c.app.auth().currentUser || c.app.auth().currentUser.uid !== user.uid) await c.app.auth().updateCurrentUser(user);
     c.uid = user.uid;
     return c;
+  };
+
+  /* Callable functions. opts.company: call from the open company's app (sends the signed-in user's token); else from
+     the sign-in app (no user needed: redeemInvite). Returns the function's result data; an error keeps its code
+     ("functions/not-found" ...). */
+  const FN_REGION = "northamerica-northeast2";
+  const fnsOf = new Map();
+  function functionsOf(app){
+    let f = fnsOf.get(app.name);
+    if (!f){ f = app.functions(FN_REGION); if (C.emu && C.emu.functions){ const [h, p] = hp(C.emu.functions); f.useEmulator(h, p); } fnsOf.set(app.name, f); }
+    return f;
+  }
+  SRS.callable = async function(name, data, opts){
+    if (typeof name !== "string" || !/^[A-Za-z][A-Za-z0-9]{0,62}$/.test(name)) throw srsErr("invalid-argument", "bad function name");
+    let app;
+    if (opts && opts.company){ if (!SRS.session || !SRS.session.app) throw srsErr("unauthenticated", "no company is open"); app = SRS.session.app; }
+    else app = SRS.authApp();
+    const r = await functionsOf(app).httpsCallable(name, {timeout:20000})(data === undefined ? null : data);
+    return r ? r.data : null;
+  };
+  SRS.FN_REGION = FN_REGION;
+
+  /* Sign out everywhere on this page: the sign-in app and every company app (no token stays in memory). */
+  SRS.signOut = async function(){
+    const all = [SRS.authApp()].concat(Object.values(companies).map((c)=> c.app));
+    await Promise.all(all.map((a)=> a.auth().signOut().catch((e)=> console.error("sign out", a.name, e))));
   };
 
   /* An error with a database-style code (the app sorts failures by code: 01-core-data/02-data-layer.js fsCode). */

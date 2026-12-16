@@ -145,10 +145,13 @@ function idb(){
    A field the user did not change in the draft keeps today's value (no silent undo of someone else's change); a field
    changed both here and by someone else is marked. Safety ticks and safety results are never kept or restored (lead
    decision): they must be ticked again. ---- */
-const draftScope = ()=> ({mode:mode==="preview" ? "preview" : "live", ws:"legacy", user:S.userId||""});
+/* A3 hook: the workspace part of the key. "legacy" here; the server build (src/server/js/late) gives the company and
+   the signed-in person, so drafts and pending safety entries stay with that person in that company (owner answer 5). */
+function draftWs(){ return "legacy"; }
+const draftScope = ()=> ({mode:mode==="preview" ? "preview" : "live", ws:draftWs(), user:S.userId||""});
 const draftPrefix = sc=> [sc.mode, sc.ws, sc.user].map(encodeURIComponent).join("|")+"|";
 const draftKeyOf = (sc, jobId, name)=> draftPrefix(sc)+encodeURIComponent(jobId||"-")+"|"+encodeURIComponent(name);
-const draftScopeOk = d=> !!d && typeof d==="object" && draftModeOk(d) && d.ws==="legacy" && !!S.userId && d.user===S.userId;
+const draftScopeOk = d=> !!d && typeof d==="object" && draftModeOk(d) && d.ws===draftWs() && !!S.userId && d.user===S.userId;
 /* An older draft waiting for "Restore / Discard" is moved here, so new typing is kept under the normal key meanwhile. */
 const DRAFT_PREV = "|~prev";
 /* W5: ids of new records already tried from a form whose typing was discarded (kept until done — see autoDraft keepIds). */

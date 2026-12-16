@@ -525,9 +525,11 @@ function renderReports(){
 }
 
 /* ------------------------------ TEAM ------------------------------ */
+/* A3 hook: the Team screen's add button. Here: "Add person" opens the person form. The server build: "Invite person". */
+function addPersonButton(){ return {label:"Add person", open:()=>userForm()}; }
 function renderTeam(){
-  const wrap = el(`<div><div class="pagehead"><div><h1>Team</h1><div class="sub">Roles decide what each person can see and do. Licences with expiry dates are tracked.</div></div><button class="btn primary" id="add">${icon("plus","sm")} Add person</button></div><div class="grid g3" id="g"></div></div>`);
-  $("#add", wrap).addEventListener("click", ()=>userForm());
+  const wrap = el(`<div><div class="pagehead"><div><h1>Team</h1><div class="sub">Roles decide what each person can see and do. Licences with expiry dates are tracked.</div></div><button class="btn primary" id="add">${icon("plus","sm")} ${esc(addPersonButton().label)}</button></div><div class="grid g3" id="g"></div></div>`);
+  $("#add", wrap).addEventListener("click", ()=>addPersonButton().open());
   S.users.slice().sort((a,b)=>(b.active!==false)-(a.active!==false) || String(a.name).localeCompare(b.name)).forEach(u=>{
     const creds = (u.credentials||[]).map(c=>{ const d = c.expires?Math.ceil((ts(c.expires)-Date.now())/DAY):null; return `<span class="pill ${d===null?"slate":d<0?"bad":d<=60?"warn":"ok"}" title="${esc(c.number||"")}">${esc(c.name)}${d!==null?` · ${d<0?"expired":"exp. "+fmtDateOnly(c.expires)}`:""}</span>`; }).join(" ");
     const c = el(`<div class="card" style="${u.active===false?"opacity:.55":""}"><div class="row">${avatar(u,"lg")}<div style="flex:1;min-width:0"><b>${esc(u.name)}</b><div class="hint">${esc(ROLE_LABELS[u.role]||u.role)} · ${esc(THEMES[u.trade]?.label||"—")}</div></div><span class="pill nodot ${licOf(u)==="none"?"slate":"info"}" title="${esc(hasTssa(u)?"TSSA cert "+tssaClean(u.tssaCertNumber):"")}">${licOf(u)==="none"?"No gas licence":esc(licOf(u))}</span><button class="btn ghost sm" aria-label="Edit">${icon("pencil","sm")}</button></div>

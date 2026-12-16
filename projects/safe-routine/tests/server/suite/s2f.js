@@ -20,7 +20,7 @@ main('s2f waiting write is "unknown"; export reads app/config', async () => {
     });
     await B.waitBoot(page, 30000, true);
     await B.signIn(page, co.owner);
-    check('owner: boot ready', (await B.waitBoot(page, 45000)) === 'ready');
+    check('owner: boot ready', (await B.afterSignIn(page)) === 'ready');
     blockWrites = true;
     const r = await page.evaluate(async () => {
       const x = await writeDocR('app/config', { companyName: 'Pending Co' }, true, true);

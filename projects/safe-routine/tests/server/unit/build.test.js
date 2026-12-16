@@ -76,7 +76,13 @@ test('target guard: only emu may hold emulator hosts; emu must hold them and a d
   okRun(d, ['--server', '--target', 'staging', '--out', path.join(d, 'dist', 's.html')]);
   const h = fs.readFileSync(path.join(d, 'dist', 's.html'), 'utf8');
   assert.match(h, /"target": "staging"/);
-  assert.ok(!/127\.0\.0\.1:(8180|9299|9399)/.test(h.slice(h.indexOf('const SR_FIREBASE'), h.indexOf('const SR_FIREBASE') + 600)));
+  assert.ok(!/127\.0\.0\.1:(8180|9299|9399|5101)/.test(h.slice(h.indexOf('const SR_FIREBASE'), h.indexOf('const SR_FIREBASE') + 600)));
+  // A3: the test-only hooks (src/server/js/emu/) are in the emu build only.
+  assert.ok(!/SRS\.testHooks\s*=/.test(h) && !/TEST-ONLY HOOKS/.test(h), 'staging build holds the test-only hooks');
+  const he = (okRun(d, ['--server', '--out', path.join(d, 'dist', 'e.html')]), fs.readFileSync(path.join(d, 'dist', 'e.html'), 'utf8'));
+  assert.match(he, /SRS\.testHooks = \{idleMs:null\};/);
+  writeCfg(d, 'staging', Object.assign({}, PROD, { emu: { functions: '127.0.0.1:5101' } }));
+  badRun(d, ['--server', '--target', 'staging'], /only the emu target may name emulator hosts/);
   writeCfg(d, 'emu', Object.assign({}, PROD, { projectId: 'demo-x' }));
   badRun(d, ['--server'], /emu target needs/);
   writeCfg(d, 'emu', Object.assign({}, PROD, { emu: { firestore: '127.0.0.1:8180', auth: '127.0.0.1:9299', storage: '127.0.0.1:9399' } }));

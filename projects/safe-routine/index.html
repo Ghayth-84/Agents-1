@@ -2027,10 +2027,13 @@ function idb(){
    A field the user did not change in the draft keeps today's value (no silent undo of someone else's change); a field
    changed both here and by someone else is marked. Safety ticks and safety results are never kept or restored (lead
    decision): they must be ticked again. ---- */
-const draftScope = ()=> ({mode:mode==="preview" ? "preview" : "live", ws:"legacy", user:S.userId||""});
+/* A3 hook: the workspace part of the key. "legacy" here; the server build (src/server/js/late) gives the company and
+   the signed-in person, so drafts and pending safety entries stay with that person in that company (owner answer 5). */
+function draftWs(){ return "legacy"; }
+const draftScope = ()=> ({mode:mode==="preview" ? "preview" : "live", ws:draftWs(), user:S.userId||""});
 const draftPrefix = sc=> [sc.mode, sc.ws, sc.user].map(encodeURIComponent).join("|")+"|";
 const draftKeyOf = (sc, jobId, name)=> draftPrefix(sc)+encodeURIComponent(jobId||"-")+"|"+encodeURIComponent(name);
-const draftScopeOk = d=> !!d && typeof d==="object" && draftModeOk(d) && d.ws==="legacy" && !!S.userId && d.user===S.userId;
+const draftScopeOk = d=> !!d && typeof d==="object" && draftModeOk(d) && d.ws===draftWs() && !!S.userId && d.user===S.userId;
 /* An older draft waiting for "Restore / Discard" is moved here, so new typing is kept under the normal key meanwhile. */
 const DRAFT_PREV = "|~prev";
 /* W5: ids of new records already tried from a form whose typing was discarded (kept until done — see autoDraft keepIds). */
@@ -6921,7 +6924,7 @@ const pendKey = (jid, nid)=> pendPrefix()+encodeURIComponent(jid||"-")+"|"+encod
 /* The entry belongs to the mode / workspace in use now and to the current example data (any person on this device). */
 const pendCur = x=>{ const sc = draftScope(); return !!x && x.mode===sc.mode && x.ws===sc.ws && (x.gen===undefined || x.gen===PEND_GEN); };
 /* A stored copy is usable here: same mode (draftModeOk) and workspace. */
-const pendScopeOk = d=> !!d && typeof d==="object" && draftModeOk(d) && d.ws==="legacy";
+const pendScopeOk = d=> !!d && typeof d==="object" && draftModeOk(d) && d.ws===draftWs();
 /* Any pending entry (any person) with a job waiting on this device — for the memory-only note and the leave warning (S2). */
 const pendAny = ()=> [...HZ_IMMLOG.values(), ...HZ_LATELOG.values()].some(x=> x && x.jid && pendCur(x));
 async function pendLogPut(nid, x){
@@ -7318,7 +7321,7 @@ async function pendLegacyMove(api){
     try{
       const d = await api.get("drafts", k);
       if (g!==PEND_GEN) return;
-      const ok = !!d && typeof d==="object" && draftModeOk(d) && d.ws==="legacy" && typeof d.user==="string" && !!d.user && d.user===user
+      const ok = !!d && typeof d==="object" && draftModeOk(d) && d.ws===draftWs() && typeof d.user==="string" && !!d.user && d.user===user
         && d.nid===nid && d.jid===jidK && SAFE_ID.test(String(d.jid||"")) && !!d.note;
       if (ok && !NOTE_LOGGED.has(nid) && !NOTE_RETRY.get(nid)?.refused){
         const nk = pendKey(d.jid, nid);
@@ -9814,9 +9817,11 @@ function renderReports(){
 }
 
 /* ------------------------------ TEAM ------------------------------ */
+/* A3 hook: the Team screen's add button. Here: "Add person" opens the person form. The server build: "Invite person". */
+function addPersonButton(){ return {label:"Add person", open:()=>userForm()}; }
 function renderTeam(){
-  const wrap = el(`<div><div class="pagehead"><div><h1>Team</h1><div class="sub">Roles decide what each person can see and do. Licences with expiry dates are tracked.</div></div><button class="btn primary" id="add">${icon("plus","sm")} Add person</button></div><div class="grid g3" id="g"></div></div>`);
-  $("#add", wrap).addEventListener("click", ()=>userForm());
+  const wrap = el(`<div><div class="pagehead"><div><h1>Team</h1><div class="sub">Roles decide what each person can see and do. Licences with expiry dates are tracked.</div></div><button class="btn primary" id="add">${icon("plus","sm")} ${esc(addPersonButton().label)}</button></div><div class="grid g3" id="g"></div></div>`);
+  $("#add", wrap).addEventListener("click", ()=>addPersonButton().open());
   S.users.slice().sort((a,b)=>(b.active!==false)-(a.active!==false) || String(a.name).localeCompare(b.name)).forEach(u=>{
     const creds = (u.credentials||[]).map(c=>{ const d = c.expires?Math.ceil((ts(c.expires)-Date.now())/DAY):null; return `<span class="pill ${d===null?"slate":d<0?"bad":d<=60?"warn":"ok"}" title="${esc(c.number||"")}">${esc(c.name)}${d!==null?` · ${d<0?"expired":"exp. "+fmtDateOnly(c.expires)}`:""}</span>`; }).join(" ");
     const c = el(`<div class="card" style="${u.active===false?"opacity:.55":""}"><div class="row">${avatar(u,"lg")}<div style="flex:1;min-width:0"><b>${esc(u.name)}</b><div class="hint">${esc(ROLE_LABELS[u.role]||u.role)} · ${esc(THEMES[u.trade]?.label||"—")}</div></div><span class="pill nodot ${licOf(u)==="none"?"slate":"info"}" title="${esc(hasTssa(u)?"TSSA cert "+tssaClean(u.tssaCertNumber):"")}">${licOf(u)==="none"?"No gas licence":esc(licOf(u))}</span><button class="btn ghost sm" aria-label="Edit">${icon("pencil","sm")}</button></div>
@@ -15514,6 +15519,9 @@ function axDrop(e){
      no line is starved by others that keep failing (review W2; round 2, finding 2).
    - The pass stops early only when the phone goes offline, or when AX_WAIT_MAX lines in a row got no answer ("net": the
      rest would wait the same). A refusal does not stop it. */
+/* A3 hook (SR24): may this queued line be sent now? Always here; the server build sends only the signed-in person's own
+   lines (the others stay queued on this phone until that person signs in again). */
+function axLineMine(x){ return true; }
 async function axFlush(force){
   if (!AX_BOOTED || AX_RUN || !db || mode==="loading" || isOffline()) return;
   if (!force && Date.now() < AX_NEXT) return;
@@ -15524,7 +15532,7 @@ async function axFlush(force){
     for (let i = 0; i < AX_Q_MAX*2; i++){
       if (isOffline()){ failed = true; break; }
       const t0 = Date.now(), due = x=> !(x.nt > t0) || x.nt > t0+2*AX_RETRY_MS;
-      const e = axQ().find(x=>x.m===mode && !tried.has(x.id) && due(x)); if (!e) break;
+      const e = axQ().find(x=>x.m===mode && axLineMine(x) && !tried.has(x.id) && due(x)); if (!e) break;
       tried.add(e.id);
       if (!e.tr){ /* tried once: its lostNotes is never changed again (it may have arrived with it) */
         e.tr = 1; axQSave(); /* stored before the send, so it survives a page closed during the send (round 8 S1; round 8 C3: only when new) */

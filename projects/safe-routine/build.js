@@ -35,7 +35,8 @@
  * The DEFAULT build deletes each slot line (its newline too), so index.html stays byte-identical.
  * --server fills them: head = the Firebase compat SDK files listed in src/server/vendor.json (version and
  * SHA-256 checked, the last "//# sourceMappingURL" line removed), then `const SR_FIREBASE = {...}` from
- * src/server/config/<target>.json, then src/server/js/head/*.js; late = src/server/js/late/*.js (name order).
+ * src/server/config/<target>.json, then src/server/js/head/*.js; late = src/server/js/late/*.js (name order), then
+ * (emu target only) src/server/js/emu/*.js: test-only hooks that never exist in a staging / prod build.
  * More checks (the build stops): a slot line missing, twice or in the wrong format; a config with an
  * emulator host outside the emu target (or the emu target without one); a vendor file with another version
  * or hash; "</script", "<script" or "<!--" in a server or vendor file; a server file that names, in an
@@ -299,6 +300,7 @@ function vendorScripts() {
    staging / prod: a real project, no "emu" key, and no emulator-looking host anywhere (target guard). */
 const CONFIG_KEYS = ["apiKey", "authDomain", "projectId", "storageBucket", "appId", "messagingSenderId", "emu"];
 const EMU_KEYS = ["firestore", "auth", "storage"];
+const EMU_KEYS_OPT = ["functions"]; // optional (callable functions, step A3)
 const EMU_HOST = /^(127\.0\.0\.1|localhost):\d{2,5}$/;
 const EMU_LOOK = /localhost|127\.0\.0\.1|0\.0\.0\.0|\[?::1\]?|emulator/i;
 function serverConfig(target) {
@@ -315,8 +317,8 @@ function serverConfig(target) {
   if (target === "emu") {
     if (!c.projectId.startsWith("demo-")) fail(where + ": the emu target must use a demo- project id (a demo- project never reaches real Firebase)");
     if (!c.emu || typeof c.emu !== "object") fail(where + ": the emu target needs \"emu\": {firestore, auth, storage} (host:port)");
-    for (const k of Object.keys(c.emu)) if (!EMU_KEYS.includes(k)) fail(where + ": unknown emu key '" + k + "'");
-    for (const k of EMU_KEYS) if (typeof c.emu[k] !== "string" || !EMU_HOST.test(c.emu[k])) fail(where + ": emu." + k + " must be 127.0.0.1:<port> or localhost:<port>");
+    for (const k of Object.keys(c.emu)) if (!EMU_KEYS.includes(k) && !EMU_KEYS_OPT.includes(k)) fail(where + ": unknown emu key '" + k + "'");
+    for (const k of EMU_KEYS.concat(EMU_KEYS_OPT.filter((x) => x in c.emu))) if (typeof c.emu[k] !== "string" || !EMU_HOST.test(c.emu[k])) fail(where + ": emu." + k + " must be 127.0.0.1:<port> or localhost:<port>");
   } else {
     if ("emu" in c) fail(where + ": only the emu target may name emulator hosts (remove \"emu\")");
     if (c.projectId.startsWith("demo-")) fail(where + ": a " + target + " build must not use a demo- project id");
@@ -326,13 +328,13 @@ function serverConfig(target) {
 }
 
 /* The .js files of src/server/js/<part>/ in name order (each non-empty, ending with a newline, script-safe). */
-function serverParts(part, appHtml) {
+function serverParts(part, appHtml, optional) {
   const dir = path.join(SERVER_SRC, "js", part);
-  if (!fs.existsSync(dir)) fail("missing folder src/server/js/" + part + "/");
+  if (!fs.existsSync(dir)) { if (optional) return ""; fail("missing folder src/server/js/" + part + "/"); }
   const names = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name);
   for (const n of names) if (!/^\d\d-[a-z0-9-]+\.js$/.test(n)) fail("src/server/js/" + part + "/" + n + ": server files are named NN-name.js");
   names.sort();
-  if (!names.length) fail("src/server/js/" + part + "/ has no .js file");
+  if (!names.length && !optional) fail("src/server/js/" + part + "/ has no .js file");
   let body = "";
   for (const n of names) {
     const rel = "src/server/js/" + part + "/" + n;
@@ -363,7 +365,9 @@ function serverFill(target, appHtml) {
     "<!-- SafeRoutine SERVER build, target " + target + ". Firebase JS SDK " + v.version + " (compat), Apache License 2.0. -->\n" +
     vendor.map((f) => "<script>\n" + f.text + "</script>\n").join("") +
     "<script>\n" + cfgJs + serverParts("head", appHtml) + "</script>\n";
-  const late = "<script>\n" + serverParts("late", appHtml) + "</script>\n";
+  // src/server/js/emu/: test-only hooks, in the emu build ONLY (never in a staging / prod build).
+  const emuOnly = target === "emu" ? serverParts("emu", appHtml, true) : "";
+  const late = "<script>\n" + serverParts("late", appHtml) + emuOnly + "</script>\n";
   return { head, late };
 }
 

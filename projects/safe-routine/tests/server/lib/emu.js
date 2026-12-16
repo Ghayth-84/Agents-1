@@ -72,8 +72,25 @@ function plainTs(v, F) {
   return v;
 }
 
-/* A sign-in account on the auth emulator. Returns {uid, email, password}. */
-async function account(name) {
+/* Admin calls to the auth emulator ("Bearer owner" = admin on the emulator only). */
+async function authAdmin(pathPart, body) {
+  const r = await fetch('http://' + HOSTS.auth + '/identitytoolkit.googleapis.com/v1/projects/' + PROJECT + pathPart, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer owner' }, body: JSON.stringify(body),
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error('auth emulator ' + pathPart + ' failed: ' + JSON.stringify(j));
+  return j;
+}
+const setVerified = (uid, v = true) => authAdmin('/accounts:update', { localId: uid, emailVerified: v });
+/* The emulator's out-of-band codes (verify email, password reset) for one email. */
+async function oobCodes(email) {
+  const r = await fetch('http://' + HOSTS.auth + '/emulator/v1/projects/' + PROJECT + '/oobCodes');
+  const j = await r.json();
+  return (j.oobCodes || []).filter((c) => !email || c.email === email);
+}
+/* A sign-in account on the auth emulator. Returns {uid, email, password}. opts.verified (default true): the email
+   is verified (the server build loads nothing for an unverified email). */
+async function account(name, opts = {}) {
   const email = name.toLowerCase().replace(/[^a-z0-9]/g, '') + '.' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) + '@example.test';
   const password = 'pw-' + Math.random().toString(36).slice(2) + '-X9';
   const r = await fetch('http://' + HOSTS.auth + '/identitytoolkit.googleapis.com/v1/accounts:signUp?key=' + CFG.apiKey, {
@@ -81,6 +98,7 @@ async function account(name) {
   });
   const j = await r.json();
   if (!r.ok || !j.localId) throw new Error('auth emulator signUp failed: ' + JSON.stringify(j));
+  if (opts.verified !== false) await setVerified(j.localId, true);
   return { uid: j.localId, email, password, name };
 }
 
@@ -112,4 +130,4 @@ async function company(tag, opts = {}) {
   return { cid, owner, tech, jobId, docs };
 }
 
-module.exports = { CFG, PROJECT, HOSTS, checkEnv, env, seed, read, list, account, company, iso };
+module.exports = { CFG, PROJECT, HOSTS, checkEnv, env, seed, read, list, account, company, iso, setVerified, oobCodes, authAdmin };

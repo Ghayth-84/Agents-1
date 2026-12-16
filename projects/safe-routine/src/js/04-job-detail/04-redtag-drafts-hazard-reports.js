@@ -644,7 +644,7 @@ const pendKey = (jid, nid)=> pendPrefix()+encodeURIComponent(jid||"-")+"|"+encod
 /* The entry belongs to the mode / workspace in use now and to the current example data (any person on this device). */
 const pendCur = x=>{ const sc = draftScope(); return !!x && x.mode===sc.mode && x.ws===sc.ws && (x.gen===undefined || x.gen===PEND_GEN); };
 /* A stored copy is usable here: same mode (draftModeOk) and workspace. */
-const pendScopeOk = d=> !!d && typeof d==="object" && draftModeOk(d) && d.ws==="legacy";
+const pendScopeOk = d=> !!d && typeof d==="object" && draftModeOk(d) && d.ws===draftWs();
 /* Any pending entry (any person) with a job waiting on this device — for the memory-only note and the leave warning (S2). */
 const pendAny = ()=> [...HZ_IMMLOG.values(), ...HZ_LATELOG.values()].some(x=> x && x.jid && pendCur(x));
 async function pendLogPut(nid, x){
