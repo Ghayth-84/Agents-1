@@ -16,6 +16,10 @@
 
 const { FieldPath } = require("firebase-admin/firestore");
 const { parseTagFileName, findTagFileRefs } = require("./paths");
+const { makeDeadline, NEVER, cycleFrom } = require("./sweepState");
+
+// Thrown inside a company's work when the run's time budget is used up (caught by cleanupOrphanTagFiles).
+class TimeUp extends Error {}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MIN_AGE_DAYS = 90;
@@ -49,30 +53,40 @@ function planOrphanDeletes({ files, referencedByCompany, nowMs, minAgeDays = MIN
 // streamed; ALL their updates are read with ONE collection-group query per company (not one query per record).
 // The query range is wider than the company (a document-id range can not stop exactly at "companies/{cid}/"), so every
 // update is checked against the exact path companies/{cid}/(hazards|hzreports)/{id}/updates/{id} (company separation).
-async function referencedTagFiles(db, cid) {
+// deadline (optional): checked while reading; throws TimeUp when the run's time budget is used up.
+async function referencedTagFiles(db, cid, deadline = NEVER) {
   const refs = new Set();
   const add = (data) => {
     for (const r of findTagFileRefs(data).values()) if (r.cid === cid) refs.add(r.path);
   };
   for (const kind of ["hazards", "hzreports"]) {
-    for await (const rec of db.collection(`companies/${cid}/${kind}`).stream()) add(rec.data());
+    for await (const rec of db.collection(`companies/${cid}/${kind}`).stream()) {
+      if (deadline.timeUp()) throw new TimeUp();
+      add(rec.data());
+    }
   }
   const exact = new RegExp(`^companies/${escapeRe(cid)}/(hazards|hzreports)/[^/]+/updates/[^/]+$`);
   const q = db.collectionGroup("updates")
     .orderBy(FieldPath.documentId())
     .startAt(`companies/${cid}`)
     .endAt(`companies/${cid}\uf8ff`);
-  for await (const u of q.stream()) if (exact.test(u.ref.path)) add(u.data());
+  for await (const u of q.stream()) {
+    if (deadline.timeUp()) throw new TimeUp();
+    if (exact.test(u.ref.path)) add(u.data());
+  }
   return refs;
 }
 function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
 
-// Company ids that have files (one page of "folders" at a time, never the whole bucket in memory).
-async function* companyIdsInBucket(bucket, pageSize) {
+// Company ids that have files, in name order (one page of "folders" at a time, never the whole bucket in memory).
+// startCid (optional): ask Cloud Storage to start at that company (startOffset; the Storage emulator ignores it, the
+// callers skip the earlier ids themselves, see sweepState.cycleFrom).
+async function* companyIdsInBucket(bucket, pageSize, startCid) {
   let pageToken;
   do {
-    const [, next, resp] = await bucket.getFiles({ prefix: "companies/", delimiter: "/", maxResults: pageSize,
-      pageToken, autoPaginate: false });
+    const opts = { prefix: "companies/", delimiter: "/", maxResults: pageSize, pageToken, autoPaginate: false };
+    if (startCid) opts.startOffset = `companies/${startCid}`;
+    const [, next, resp] = await bucket.getFiles(opts);
     for (const p of (resp && resp.prefixes) || []) {
       const m = /^companies\/([^/]+)\/$/.exec(p);
       if (m) yield m[1];
@@ -83,10 +97,11 @@ async function* companyIdsInBucket(bucket, pageSize) {
 
 // The company's job tag files that are already older than 90 days by the start clock (paged; only these are kept in
 // memory). A file younger at the start is left for the next run (safe side).
-async function oldTagFilesOf(bucket, cid, startMs, pageSize) {
+async function oldTagFilesOf(bucket, cid, startMs, pageSize, deadline = NEVER) {
   const out = [];
   let pageToken;
   do {
+    if (deadline.timeUp()) throw new TimeUp();
     const [files, next] = await bucket.getFiles({ prefix: `companies/${cid}/jobs/`, maxResults: pageSize, pageToken,
       autoPaginate: false });
     for (const f of files) {
@@ -101,49 +116,80 @@ async function oldTagFilesOf(bucket, cid, startMs, pageSize) {
   return out;
 }
 
-// db = Admin Firestore, bucket = Admin Storage bucket. nowMs: the clock (tests pass a fake one; default: now). The
-// decision is still made by planOrphanDeletes with the clock read AFTER the company's records were read. Works one
-// company at a time. dryRun: decide but delete nothing. Returns a summary.
+// db = Admin Firestore, bucket = Admin Storage bucket. nowMs: the clock for the 90-day age (tests pass a fake one;
+// default: now). The decision is still made by planOrphanDeletes with the clock read AFTER the company's records were
+// read. Works one company at a time. dryRun: decide but delete nothing. Returns a summary.
 // onlyCompanies (optional): limit the run to these company ids (tests on a shared emulator, or a manual run).
-async function cleanupOrphanTagFiles({ db, bucket, nowMs, dryRun = false, log = console, pageSize = 1000, onlyCompanies }) {
+// Time budget + resume (review round 3, W2; lib/sweepState.js): deadline is checked before each company and inside it.
+// When the time is up the run stops cleanly and saves { from: cid } in `store` (cid = the company it was working on or
+// about to start); the next run starts again at that company (its work is redone from its start: the record read must
+// be complete before anything is deleted), goes on to the last company, then wraps around to the first.
+// A company that does not finish even with a WHOLE run's budget (it was the first company of the run) would block the
+// cycle every day, so it is logged as an error and the next run starts AFTER it ({ from: cid, skip: true }); none of
+// its remaining files are deleted (safe side), and it is tried again in the next cycle.
+async function cleanupOrphanTagFiles({ db, bucket, nowMs, dryRun = false, log = console, pageSize = 1000, onlyCompanies,
+  store = null, deadline = makeDeadline() }) {
   const clock = () => (nowMs == null ? Date.now() : nowMs);
+  const cur = store ? ((await store.load()) || {}) : {};
   let checked = 0;
   let companies = 0;
   const planned = [];
   const deleted = [];
   const failed = [];
-  for await (const cid of companyIdsInBucket(bucket, pageSize)) {
+  let next = null;
+  let startedInRun = 0;
+  for await (const cid of cycleFrom((start) => companyIdsInBucket(bucket, pageSize, start), cur.from, { skipFrom: !!cur.skip })) {
     if (onlyCompanies && !onlyCompanies.includes(cid)) continue;
+    if (deadline.timeUp()) { next = { from: cid }; break; }
+    startedInRun += 1;
     companies += 1;
-    const files = await oldTagFilesOf(bucket, cid, clock(), pageSize);
-    checked += files.length;
-    if (!files.length) continue; // nothing old enough: no record reads needed
-    let refs;
     try {
-      refs = await referencedTagFiles(db, cid);
-    } catch (e) {
-      failed.push(cid);
-      log.error(`orphan cleanup: records of company ${cid} could not be read; none of its files are deleted`, e);
-      continue;
-    }
-    // The same pure decision as before (90 days strict, tag files only, referenced kept), clock read now.
-    const plan = planOrphanDeletes({ files, referencedByCompany: new Map([[cid, refs]]), nowMs: clock() });
-    planned.push(...plan.del);
-    if (dryRun) continue;
-    const byName = new Map(files.map((f) => [f.name, f.file]));
-    for (const name of plan.del) {
+      const files = await oldTagFilesOf(bucket, cid, clock(), pageSize, deadline);
+      checked += files.length;
+      if (!files.length) continue; // nothing old enough: no record reads needed
+      let refs;
       try {
-        await byName.get(name).delete({ ignoreNotFound: true });
-        deleted.push(name);
+        refs = await referencedTagFiles(db, cid, deadline);
       } catch (e) {
-        log.error("orphan cleanup: delete failed for " + name, e);
+        if (e instanceof TimeUp) throw e;
+        failed.push(cid);
+        log.error(`orphan cleanup: records of company ${cid} could not be read; none of its files are deleted`, e);
+        continue;
       }
+      // The same pure decision as before (90 days strict, tag files only, referenced kept), clock read now.
+      const plan = planOrphanDeletes({ files, referencedByCompany: new Map([[cid, refs]]), nowMs: clock() });
+      planned.push(...plan.del);
+      if (dryRun) continue;
+      const byName = new Map(files.map((f) => [f.name, f.file]));
+      for (const name of plan.del) {
+        if (deadline.timeUp()) throw new TimeUp(); // the rest of this company's orphans: next run
+        try {
+          await byName.get(name).delete({ ignoreNotFound: true });
+          deleted.push(name);
+        } catch (e) {
+          log.error("orphan cleanup: delete failed for " + name, e);
+        }
+      }
+    } catch (e) {
+      if (!(e instanceof TimeUp)) throw e;
+      if (startedInRun === 1) {
+        log.error(`orphan cleanup: company ${cid} did not finish within one whole run's time budget; it is skipped `
+          + "for this cycle (none of its remaining files deleted)");
+        next = { from: cid, skip: true };
+      } else {
+        next = { from: cid };
+      }
+      break;
     }
   }
+  const summary = { companies, checked, planned: planned.length, deleted: deleted.length, skippedCompanies: failed.length };
+  if (store) await store.save(next, summary);
   log.info(`orphan cleanup summary: ${companies} company(ies), ${checked} tag file(s) older than ${MIN_AGE_DAYS} days `
     + `checked, ${planned.length} orphan(s), ${deleted.length} deleted${dryRun ? " (dry run)" : ""}, `
-    + `${failed.length} company(ies) skipped (records not readable)`);
-  return { companies, checked, planned, deleted, skippedCompanies: failed };
+    + `${failed.length} company(ies) skipped (records not readable)`
+    + (next ? ` (time budget used up: the next run starts ${next.skip ? "after" : "at"} company ${next.from})` : ""));
+  return { companies, checked, planned, deleted, skippedCompanies: failed, next };
 }
 
-module.exports = { DAY_MS, MIN_AGE_DAYS, planOrphanDeletes, referencedTagFiles, cleanupOrphanTagFiles, companyIdsInBucket };
+module.exports = { DAY_MS, MIN_AGE_DAYS, planOrphanDeletes, referencedTagFiles, cleanupOrphanTagFiles, companyIdsInBucket,
+  escapeRe };

@@ -23,8 +23,13 @@
 //   a 412 answer means "already there". The Storage EMULATOR ignores this precondition on a copy, so the emulator
 //   tests cannot prove it; a fake-file test checks the 412 handling (real Cloud Storage not tested).
 
+const { FieldPath } = require("firebase-admin/firestore");
 const { findTagFileRefs, recordCopyPath, RECORD_KINDS } = require("./paths");
 const { stripDownloadTokens } = require("./tokens");
+const { companyIdsInBucket, escapeRe } = require("./orphans");
+const { makeDeadline, cycleFrom } = require("./sweepState");
+
+const REPORT_ID_RE = /^[A-Za-z0-9_-]{1,100}$/;
 
 function refsOf(data, cid) {
   return [...findTagFileRefs(data).values()].filter((r) => r.cid === cid);
@@ -33,7 +38,7 @@ function refsOf(data, cid) {
 // Paths that the hazard report fromReportId (and its updates) points to, if it is on the same job as the red tag.
 async function reportPaths(db, cid, record) {
   const repId = record && record.fromReportId;
-  if (typeof repId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(repId)) return new Set();
+  if (typeof repId !== "string" || !REPORT_ID_RE.test(repId)) return new Set();
   const repRef = db.doc(`companies/${cid}/hzreports/${repId}`);
   const rep = await repRef.get();
   if (!rep.exists) return new Set();
@@ -55,8 +60,10 @@ function isPrecondition(e) {
 
 // kind: "hazards" | "hzreports"; record = the record's first doc (data); doc = the doc just created (the record itself
 // or one of its updates). existing (optional): a Set of copy names known to exist (the catch-up lists them once).
+// skipLogLevel: the log level of "not copied" lines ("warn" for the triggers; the daily catch-up uses "debug", because
+// it meets the same never-copyable paths every day, review round 3 S2).
 // Returns { copied: [dest], skipped: [{path, why}] }.
-async function copyRecordTagFiles({ db, bucket, cid, kind, recId, record, doc, existing, log = console }) {
+async function copyRecordTagFiles({ db, bucket, cid, kind, recId, record, doc, existing, log = console, skipLogLevel = "warn" }) {
   if (!RECORD_KINDS.includes(kind)) throw new Error("unknown record kind " + kind);
   const copied = [];
   const skipped = [];
@@ -94,16 +101,31 @@ async function copyRecordTagFiles({ db, bucket, cid, kind, recId, record, doc, e
     await stripDownloadTokens(dest, log);
     copied.push(dest.name);
   }
+  const skipLog = typeof log[skipLogLevel] === "function" ? log[skipLogLevel].bind(log) : () => {};
   for (const s of skipped) {
-    if (s.why !== "copy already there") log.warn(`tag photo copy: ${s.path} not copied to ${kind}/${recId}: ${s.why}`);
+    if (s.why !== "copy already there") skipLog(`tag photo copy: ${s.path} not copied to ${kind}/${recId}: ${s.why}`);
   }
   return { copied, skipped };
 }
 
-// Catch-up (daily): make every copy that is still missing for the records of company cid (e.g. the file was not there
-// yet when the record was saved, or a trigger failed). Same checks as the trigger (copyRecordTagFiles). The existing
-// copies are listed once (paged), so a record whose copies are all there costs no Storage call.
-async function catchUpCompanyCopies({ db, bucket, cid, log = console, pageSize = 1000 }) {
+// ---- Catch-up (daily) ----
+// Makes every copy that is still missing (e.g. the file was not there yet when the record was saved, or every run of a
+// trigger failed). Same checks as the trigger (copyRecordTagFiles). Review round 3, W1 / W2 / S2:
+//   - The existing copies of the company are listed once (paged), so a doc whose copies are all there costs no
+//     Storage call and no extra read.
+//   - The updates are read with ONE collection-group query per company plus an exact-path check (as orphans.js), not
+//     one query per record. The query range is wider than the company (company "A" also matches "AB"), so every
+//     update path must be exactly companies/{cid}/(hazards|hzreports)/{id}/updates/{id}.
+//   - A path that can never be copied from this doc is left out WITHOUT any Storage call or read: another person's
+//     upload, unless the doc is a red tag (or its update) whose record has a fromReportId (then the report decides,
+//     in copyRecordTagFiles). The skip lines of the remaining cases ("file not found", a report file of another
+//     person) are logged at debug level, not warn, so the daily logs are not filled with the same lines.
+//   - Time budget + resume: the deadline is checked before each doc. When the time is up the position is returned
+//     ({ phase, key } = the next doc to look at) and the next run starts there inside the same company.
+// Order inside a company: phase "hazards" (records by id), "hzreports" (records by id), "updates" (by full path).
+const PHASES = ["hazards", "hzreports", "updates"];
+
+async function existingCopiesOf(bucket, cid, pageSize) {
   const existing = new Set();
   for (const kind of RECORD_KINDS) {
     let pageToken;
@@ -114,44 +136,103 @@ async function catchUpCompanyCopies({ db, bucket, cid, log = console, pageSize =
       pageToken = next && next.pageToken;
     } while (pageToken);
   }
-  const copied = [];
-  for (const kind of RECORD_KINDS) {
-    for await (const rec of db.collection(`companies/${cid}/${kind}`).stream()) { // streamed, not all in memory
-      const record = rec.data();
-      const docs = [record];
-      const ups = await rec.ref.collection("updates").get();
-      for (const u of ups.docs) docs.push(u.data());
-      for (const d of docs) {
-        // Cheap pre-check without Storage calls: does this doc name a file whose copy is missing?
-        const missing = refsOf(d, cid).some((r) => !existing.has(recordCopyPath(cid, kind, rec.id, r)));
-        if (!missing) continue;
-        const res = await copyRecordTagFiles({ db, bucket, cid, kind, recId: rec.id, record, doc: d, existing, log });
-        for (const c of res.copied) { existing.add(c); copied.push(c); }
-      }
-    }
-  }
-  return { copied };
+  return existing;
 }
 
-// Every company that has files (paged). One company failing is logged and does not stop the others.
-async function catchUpAllCopies({ db, bucket, log = console, pageSize = 1000 }) {
-  const { companyIdsInBucket } = require("./orphans");
+// start: { phase, key } from a previous run (null = from the start of the company). deadline: see sweepState.js.
+// Returns { copied: [dest], quietSkips: number of paths left out, next: null (company done) or { phase, key } }.
+async function catchUpCompanyCopies({ db, bucket, cid, log = console, pageSize = 1000, deadline = makeDeadline(), start = null }) {
+  const existing = await existingCopiesOf(bucket, cid, pageSize);
+  const copied = [];
+  let quietSkips = 0;
+  const own = (d, r) => typeof d.byId === "string" && d.byId !== "" && r.uid === d.byId;
+  const debug = typeof log.debug === "function" ? log.debug.bind(log) : () => {};
+  const hasReport = (rec) => !!rec && typeof rec.fromReportId === "string" && REPORT_ID_RE.test(rec.fromReportId);
+
+  // d = the doc (record or update); getRecord() = the record's first doc (read only when needed).
+  async function handle(kind, recId, d, getRecord) {
+    const missing = refsOf(d, cid).filter((r) => !existing.has(recordCopyPath(cid, kind, recId, r)));
+    if (!missing.length) return;
+    const needRecord = kind === "hazards" && missing.some((r) => !own(d, r));
+    const record = needRecord ? await getRecord() : null;
+    if (needRecord && !record) debug(`tag photo copy catch-up: record ${kind}/${recId} of company ${cid} not found`);
+    const viaReport = kind === "hazards" && hasReport(record);
+    const candidates = missing.filter((r) => own(d, r) || viaReport);
+    quietSkips += missing.length - candidates.length;
+    if (!candidates.length) return;
+    const res = await copyRecordTagFiles({ db, bucket, cid, kind, recId, record, doc: d, existing, log, skipLogLevel: "debug" });
+    for (const c of res.copied) { existing.add(c); copied.push(c); }
+    const cand = new Set(candidates.map((r) => r.path)); // the others are already counted above
+    quietSkips += res.skipped.filter((x) => x.why !== "copy already there" && cand.has(x.path)).length;
+  }
+
+  let i = start ? Math.max(0, PHASES.indexOf(start.phase)) : 0;
+  let key = start && PHASES.includes(start.phase) && typeof start.key === "string" ? start.key : null;
+  for (; i < PHASES.length; i += 1, key = null) {
+    const phase = PHASES[i];
+    if (phase !== "updates") {
+      let q = db.collection(`companies/${cid}/${phase}`).orderBy(FieldPath.documentId());
+      if (key) q = q.startAt(key);
+      for await (const rec of q.stream()) { // streamed, not all in memory
+        if (deadline.timeUp()) return { copied, quietSkips, next: { phase, key: rec.id } };
+        const d = rec.data();
+        await handle(phase, rec.id, d, async () => d);
+      }
+      continue;
+    }
+    const exact = new RegExp(`^companies/${escapeRe(cid)}/(hazards|hzreports)/([^/]+)/updates/[^/]+$`);
+    const q = db.collectionGroup("updates").orderBy(FieldPath.documentId())
+      .startAt(key || `companies/${cid}`)
+      .endAt(`companies/${cid}\uf8ff`);
+    let parent = { path: null, data: null }; // updates come sorted by path: those of one record are together
+    for await (const u of q.stream()) {
+      const m = exact.exec(u.ref.path);
+      if (!m) continue; // another company whose id starts with cid
+      if (deadline.timeUp()) return { copied, quietSkips, next: { phase, key: u.ref.path } };
+      const [, kind, recId] = m;
+      const recPath = `companies/${cid}/${kind}/${recId}`;
+      await handle(kind, recId, u.data(), async () => {
+        if (parent.path !== recPath) {
+          const snap = await db.doc(recPath).get();
+          parent = { path: recPath, data: snap.exists ? snap.data() : null };
+        }
+        return parent.data;
+      });
+    }
+  }
+  return { copied, quietSkips, next: null };
+}
+
+// Every company that has files, one cycle (lib/sweepState.js): starts where the last run stopped ({ cid, inner } in
+// `store`), goes to the last company, then wraps around to the first. One company failing is logged and does not
+// stop the others. onlyCompanies (optional): limit the run to these company ids (tests on a shared emulator).
+async function catchUpAllCopies({ db, bucket, log = console, pageSize = 1000, store = null, deadline = makeDeadline(), onlyCompanies }) {
+  const cur = store ? ((await store.load()) || {}) : {};
   let companies = 0;
+  let quietSkips = 0;
   const copied = [];
   const failed = [];
-  for await (const cid of companyIdsInBucket(bucket, pageSize)) {
+  let next = null;
+  for await (const cid of cycleFrom((start) => companyIdsInBucket(bucket, pageSize, start), cur.cid)) {
+    if (onlyCompanies && !onlyCompanies.includes(cid)) continue;
+    if (deadline.timeUp()) { next = { cid, inner: null }; break; }
     companies += 1;
     try {
-      const r = await catchUpCompanyCopies({ db, bucket, cid, log, pageSize });
+      const r = await catchUpCompanyCopies({ db, bucket, cid, log, pageSize, deadline,
+        start: cur.cid === cid ? (cur.inner || null) : null });
       copied.push(...r.copied);
+      quietSkips += r.quietSkips;
+      if (r.next) { next = { cid, inner: r.next }; break; }
     } catch (e) {
       failed.push(cid);
       log.error(`tag photo copy catch-up: company ${cid} failed`, e);
     }
   }
+  if (store) await store.save(next, { companies, copied: copied.length, failed: failed.length, quietSkips });
   log.info(`tag photo copy catch-up summary: ${companies} company(ies), ${copied.length} missing copy(ies) made, `
-    + `${failed.length} company(ies) failed`);
-  return { companies, copied, failed };
+    + `${failed.length} company(ies) failed, ${quietSkips} path(s) that cannot be copied left out (debug log)`
+    + (next ? ` (time budget used up: the next run starts at company ${next.cid})` : ""));
+  return { companies, copied, failed, quietSkips, next };
 }
 
 module.exports = { copyRecordTagFiles, catchUpCompanyCopies, catchUpAllCopies };

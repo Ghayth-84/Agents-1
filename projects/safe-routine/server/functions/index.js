@@ -21,15 +21,22 @@ const { stripDownloadTokens, sweepDownloadTokens } = require("./lib/tokens");
 const { cleanupOrphanTagFiles } = require("./lib/orphans");
 const { closeProject } = require("./lib/closeProject");
 const { copyRecordTagFiles, catchUpAllCopies } = require("./lib/copyTagFiles");
+const { firestoreStore } = require("./lib/sweepState");
+const { withEventAgeGuard } = require("./lib/events");
 
 initializeApp();
 // Region: Toronto (northamerica-northeast2), ARCH2-PLAN. Emulator only for now.
 setGlobalOptions({ region: "northamerica-northeast2", maxInstances: 10 });
-// The daily jobs walk the whole bucket / all records: the 2nd-gen maximum for a scheduled function is 540 s.
+// The daily jobs walk the whole bucket / all records: the 2nd-gen maximum for a scheduled function is 540 s. Each job
+// stops by itself after 480 s, saves where it stopped (Firestore ops/sweeps/jobs/{name}, no app access) and the next
+// run goes on from there (lib/sweepState.js).
 const DAILY = { timeZone: "America/Toronto", timeoutSeconds: 540, memory: "512MiB" };
 
 const db = () => getFirestore();
 const bucketOf = (name) => getStorage().bucket(name);
+// Event triggers with retry: true drop an event older than 1 hour with one warning (a permanent error is not retried
+// for the whole retry window); the daily jobs do that work (lib/events.js).
+const guarded = (name, fn) => withEventAgeGuard(name, fn, { log: logger });
 
 // ---- 1. Download-token strip (launch gate 7) ----
 // Runs for EVERY new file and every metadata change in the default bucket (a token can also be added later by a
@@ -39,17 +46,19 @@ async function strip(event, why) {
   if (res === "removed") logger.info(`download token delete sent (${why})`, { name: event.data.name });
 }
 // retry: true - a failed run is tried again (the strip is idempotent: it reads the current metadata first).
-exports.stripTokensOnUpload = onObjectFinalized({ retry: true }, (event) => strip(event, "upload"));
-exports.stripTokensOnMetadata = onObjectMetadataUpdated({ retry: true }, (event) => strip(event, "metadata change"));
+exports.stripTokensOnUpload = onObjectFinalized({ retry: true },
+  guarded("stripTokensOnUpload", (event) => strip(event, "upload")));
+exports.stripTokensOnMetadata = onObjectMetadataUpdated({ retry: true },
+  guarded("stripTokensOnMetadata", (event) => strip(event, "metadata change")));
 // Backstop (review W3): files uploaded before these functions existed, or whose strip failed for good.
 exports.sweepDownloadTokens = onSchedule({ schedule: "57 3 * * *", ...DAILY }, async () => {
-  await sweepDownloadTokens({ bucket: bucketOf(), log: logger });
+  await sweepDownloadTokens({ bucket: bucketOf(), log: logger, store: firestoreStore(db(), "sweepDownloadTokens") });
 });
 
 // ---- 2. Orphan tag-photo cleanup (SR13) ----
 // Once a day at 03:17 Toronto time (a quiet hour). Deletes only job tag files older than 90 days that no record names.
 exports.cleanupOrphanTagFiles = onSchedule({ schedule: "17 3 * * *", ...DAILY }, async () => {
-  await cleanupOrphanTagFiles({ db: db(), bucket: bucketOf(), log: logger });
+  await cleanupOrphanTagFiles({ db: db(), bucket: bucketOf(), log: logger, store: firestoreStore(db(), "cleanupOrphanTagFiles") });
 });
 
 // ---- 3. Project close (SR8 close part) ----
@@ -79,16 +88,16 @@ async function copyFor(kind, cid, recId, docData, isUpdate) {
 }
 // retry: true - a failed run is tried again; the copy is "create only" (ifGenerationMatch 0) after an exists check,
 // so a retry skips copies that are already there.
-const onCreated = (path) => (fn) => onDocumentCreated({ document: path, retry: true }, fn);
-exports.copyTagFilesHazard = onCreated("companies/{cid}/hazards/{recId}")((event) =>
+const onCreated = (name, path) => (fn) => onDocumentCreated({ document: path, retry: true }, guarded(name, fn));
+exports.copyTagFilesHazard = onCreated("copyTagFilesHazard", "companies/{cid}/hazards/{recId}")((event) =>
   event.data && copyFor("hazards", event.params.cid, event.params.recId, event.data.data(), false));
-exports.copyTagFilesHazardUpdate = onCreated("companies/{cid}/hazards/{recId}/updates/{upId}")((event) =>
+exports.copyTagFilesHazardUpdate = onCreated("copyTagFilesHazardUpdate", "companies/{cid}/hazards/{recId}/updates/{upId}")((event) =>
   event.data && copyFor("hazards", event.params.cid, event.params.recId, event.data.data(), true));
-exports.copyTagFilesReport = onCreated("companies/{cid}/hzreports/{recId}")((event) =>
+exports.copyTagFilesReport = onCreated("copyTagFilesReport", "companies/{cid}/hzreports/{recId}")((event) =>
   event.data && copyFor("hzreports", event.params.cid, event.params.recId, event.data.data(), false));
-exports.copyTagFilesReportUpdate = onCreated("companies/{cid}/hzreports/{recId}/updates/{upId}")((event) =>
+exports.copyTagFilesReportUpdate = onCreated("copyTagFilesReportUpdate", "companies/{cid}/hzreports/{recId}/updates/{upId}")((event) =>
   event.data && copyFor("hzreports", event.params.cid, event.params.recId, event.data.data(), true));
 // Catch-up (review W6): a file that was not there yet when the record was saved, or a copy whose runs all failed.
 exports.catchUpTagFileCopies = onSchedule({ schedule: "37 3 * * *", ...DAILY }, async () => {
-  await catchUpAllCopies({ db: db(), bucket: bucketOf(), log: logger });
+  await catchUpAllCopies({ db: db(), bucket: bucketOf(), log: logger, store: firestoreStore(db(), "catchUpTagFileCopies") });
 });

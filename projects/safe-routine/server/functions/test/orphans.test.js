@@ -7,6 +7,7 @@ const assert = require("assert");
 const { admin, seedDocs, sleep } = require("./helpers");
 const { DAY_MS, planOrphanDeletes, cleanupOrphanTagFiles, referencedTagFiles } = require("../lib/orphans");
 const { findTagFileRefs, parseTagFileName } = require("../lib/paths");
+const { memoryStore } = require("../lib/sweepState");
 
 const quiet = { error() {}, warn() {}, info() {} };
 const NOW = Date.parse("2026-12-16T12:00:00.000Z");
@@ -168,6 +169,61 @@ describe("B. cleanupOrphanTagFiles on the emulators (fake clock)", () => {
     assert.equal(res.planned.length, 3);
     assert.deepEqual(res.deleted, []);
     assert.equal(await exists(files.orphan), true);
+  });
+
+  // Review round 3, W2: time budget + resume cursor. Company order in the bucket: orphA < orphB ("orphAX" has no files).
+  const notYet = { timeUp: () => false };
+  test("resume: a run stopped by the time budget inside the 2nd company saves it; the next run starts there and wraps around", async () => {
+    let stop = false;
+    // The budget runs out while company orphB is being worked on (its file list is the signal; no real time used).
+    const spyBucket = {
+      getFiles: (o) => { if (o.prefix === `companies/${D}/jobs/`) stop = true; return bucket.getFiles(o); },
+    };
+    const store = memoryStore();
+    const r1 = await run({ bucket: spyBucket, store, deadline: { timeUp: () => stop }, nowMs: Date.now() + 91 * DAY_MS });
+    assert.deepEqual(r1.deleted, [files.orphan]);
+    assert.deepEqual(store.st.cursor, { from: D });
+    assert.equal(await exists(files.otherCoOrphan), true);
+    const r2 = await run({ store, deadline: notYet, nowMs: Date.now() + 91 * DAY_MS });
+    // orphB first (where run 1 stopped), then the wrap-around to orphA (nothing left there).
+    assert.deepEqual(r2.deleted.sort(), [files.otherCoOrphan, files.otherCoPointedFromC].sort());
+    assert.equal(r2.companies, 2);
+    assert.equal(store.st.cursor, null, "one full cycle done: cursor cleared");
+  });
+
+  test("resume order: a saved cursor at orphB does orphB first, then wraps around to orphA", async () => {
+    const store = memoryStore({ from: D });
+    const r = await run({ store, deadline: notYet, nowMs: Date.now() + 91 * DAY_MS });
+    assert.equal(r.deleted.length, 3);
+    assert.deepEqual(r.deleted.slice(0, 2).sort(), [files.otherCoOrphan, files.otherCoPointedFromC].sort());
+    assert.equal(r.deleted[2], files.orphan);
+    assert.equal(store.st.cursor, null);
+  });
+
+  test("no time at all: nothing is done, the cursor points at the first company", async () => {
+    const store = memoryStore();
+    const r = await run({ store, deadline: { timeUp: () => true }, nowMs: Date.now() + 91 * DAY_MS });
+    assert.deepEqual(r.deleted, []);
+    assert.equal(r.companies, 0);
+    assert.deepEqual(store.st.cursor, { from: C });
+  });
+
+  test("a company that does not finish within a WHOLE run is logged and skipped for this cycle (it cannot block the others)", async () => {
+    let n = 0;
+    const errors = [];
+    const log = { error: (m) => errors.push(m), warn() {}, info() {} };
+    const store = memoryStore();
+    // 1st check (before orphA) passes; the budget is gone at the next check, inside orphA (the run's first company).
+    const r1 = await run({ store, log, deadline: { timeUp: () => ++n > 1 }, nowMs: Date.now() + 91 * DAY_MS });
+    assert.deepEqual(r1.deleted, []);
+    assert.deepEqual(store.st.cursor, { from: C, skip: true });
+    assert.ok(errors.some((m) => /company orphA did not finish within one whole run/.test(m)));
+    const r2 = await run({ store, deadline: notYet, nowMs: Date.now() + 91 * DAY_MS });
+    assert.deepEqual(r2.deleted.sort(), [files.otherCoOrphan, files.otherCoPointedFromC].sort()); // orphA left out
+    assert.equal(await exists(files.orphan), true);
+    assert.equal(store.st.cursor, null);
+    const r3 = await run({ store, deadline: notYet, nowMs: Date.now() + 91 * DAY_MS }); // next cycle: orphA again
+    assert.deepEqual(r3.deleted, [files.orphan]);
   });
 
   test("when a company's records cannot be read, none of its files are deleted (other companies still are)", async () => {

@@ -8,6 +8,7 @@ const { initializeTestEnvironment } = require("@firebase/rules-unit-testing");
 const { ref, getMetadata, getBytes, uploadBytes, deleteObject, listAll } = require("firebase/storage");
 const { PROJECT, BUCKET, admin, waitFor, sleep, seedDocs, rulesText, hostPort } = require("./helpers");
 const { copyRecordTagFiles, catchUpCompanyCopies, catchUpAllCopies } = require("../lib/copyTagFiles");
+const { makeDeadline, memoryStore } = require("../lib/sweepState");
 
 const CID = "copyA";
 const C = `companies/${CID}`;
@@ -281,5 +282,102 @@ describe("storage.rules: who reads the record's copies (= the record's address, 
   test("the content can be read with getBytes (the app's way to show a file)", async () => {
     const b = await getBytes(ref(st("dispA"), P1));
     assert.equal(Buffer.from(b).toString(), "img:" + TAG("jA", "techA", "photo001"));
+  });
+});
+
+// Review round 3 (W1, W2, S2): the daily catch-up reads the updates with ONE collection-group query per company (exact
+// path check), stops cleanly when its time budget is used up, and the next run goes on from the saved place, then wraps
+// around. Company "cuPreX" starts with the id of company "cuPre" (the collection-group range of cuPre also covers it).
+describe("catch-up: collection-group read, resume cursor, quiet skips (fake clock)", () => {
+  const P = "cuPre", Q = "cuPreX";
+  const T = (cid, jb, uid, f) => `companies/${cid}/jobs/${jb}/tagfiles/${uid}/${f}`;
+  const CP = (cid, kind, rec, jb, uid, f) => `companies/${cid}/${kind}/${rec}/tagfiles/${jb}/${uid}/${f}`;
+  // The fake clock moves 1 ms per read: timeUp() is false for the first budget-1 checks.
+  const ticking = (budget) => { let t = 0; return makeDeadline({ now: () => t++, budgetMs: budget }); };
+  const logs = { warn: [], debug: [], error: [] };
+  const log = { info() {}, warn: (m) => logs.warn.push(String(m)), debug: (m) => logs.debug.push(String(m)),
+    error: (m, e) => logs.error.push(String(m) + " " + (e && e.message)) };
+  let groupCalls = 0;
+  let spyDb;
+
+  before(async () => {
+    // A db that refuses the old way (one "updates" query per record) and counts the collection-group reads.
+    spyDb = {
+      collection: (p) => { if (/\/updates$/.test(p)) throw new Error("per-record updates query: " + p); return db.collection(p); },
+      collectionGroup: (n) => { groupCalls += 1; return db.collectionGroup(n); },
+      doc: (p) => db.doc(p),
+    };
+    // Records FIRST (their triggers find no file and copy nothing), the files after.
+    await seedDocs(db, {
+      [`companies/${P}/hazards/h1`]: { jobId: "j1", byId: "u1", attachments: [{ path: T(P, "j1", "u1", "a1") }] },
+      [`companies/${P}/hazards/h2`]: { jobId: "j1", byId: "u1",
+        attachments: [{ path: T(P, "j1", "u1", "a2") }, { path: T(P, "j1", "u1", "miss01") }] }, // miss01: never uploaded
+      [`companies/${P}/hzreports/r1`]: { jobId: "j1", byId: "u1",
+        attachments: [{ path: T(P, "j1", "u1", "a3") }, { path: T(P, "j1", "u9", "nm01") }] }, // nm01: another person's
+      [`companies/${Q}/hazards/hq`]: { jobId: "j1", byId: "u1", attachments: [{ path: T(Q, "j1", "u1", "b1") }] },
+    });
+    await seedDocs(db, {
+      [`companies/${P}/hazards/h1/updates/up1`]: { byId: "u2", removalAttachments: [{ path: T(P, "j2", "u2", "a4") }] },
+      [`companies/${P}/hzreports/r1/updates/up2`]: { byId: "u1", change: { attachments: [{ path: T(P, "j1", "u1", "a5") }] } },
+      // Company cuPreX's update names its own file AND a file of company cuPre (by the same writer id). Read as if it
+      // were cuPre's, cuPre would get a copy under companies/cuPre/hazards/hq/.
+      [`companies/${Q}/hazards/hq/updates/uq`]: { byId: "u1",
+        removalAttachments: [{ path: T(Q, "j1", "u1", "b2") }, { path: T(P, "j1", "u1", "a1") }] },
+    });
+    await sleep(2000); // let the record triggers finish (they skip: no file yet)
+    for (const p of [T(P, "j1", "u1", "a1"), T(P, "j1", "u1", "a2"), T(P, "j1", "u1", "a3"), T(P, "j2", "u2", "a4"),
+      T(P, "j1", "u1", "a5"), T(P, "j1", "u9", "nm01"), T(Q, "j1", "u1", "b1"), T(Q, "j1", "u1", "b2")]) {
+      await bucket.file(p).save(Buffer.from("img:" + p), { contentType: "image/jpeg" });
+    }
+  });
+
+  const run = (store, deadline) => catchUpAllCopies({ db: spyDb, bucket, log, pageSize: 2, store, deadline, onlyCompanies: [P, Q] });
+
+  test("each run stops when its budget is used up and the next run starts exactly there; the last one wraps around", async () => {
+    const store = memoryStore();
+    // Checks: 1 = before company cuPre, then one per doc.
+    const r1 = await run(store, ticking(3)); // cuPre: h1, then out of time at h2
+    assert.deepEqual(store.st.cursor, { cid: P, inner: { phase: "hazards", key: "h2" } });
+    assert.ok(r1.next);
+    const r2 = await run(store, ticking(3)); // cuPre from h2: h2, then out of time at r1
+    assert.deepEqual(store.st.cursor, { cid: P, inner: { phase: "hzreports", key: "r1" } });
+    const r3 = await run(store, ticking(4)); // cuPre from r1: r1, update up1, out of time at update up2
+    assert.deepEqual(store.st.cursor, { cid: P, inner: { phase: "updates", key: `companies/${P}/hzreports/r1/updates/up2` } });
+    const r4 = await run(store, ticking(4)); // up2 (cuPreX's update in the range is not cuPre's: no check), cuPreX: out at hq
+    assert.deepEqual(store.st.cursor, { cid: Q, inner: { phase: "hazards", key: "hq" } });
+    const r5 = await run(store, ticking(1000)); // cuPreX from hq to the end, then wraps around to cuPre: all done
+    assert.equal(store.st.cursor, null, "full cycle: cursor cleared");
+    assert.equal(r5.next, null);
+    for (const r of [r1, r2, r3, r4, r5]) assert.deepEqual(r.failed, [], "no company failed");
+    assert.deepEqual(logs.error, []);
+    assert.ok(groupCalls >= 2, "updates read with the collection-group query");
+    // What each run copied (a trigger may also have made one, so only "not twice" and the final state are checked).
+    const all = [r1, r2, r3, r4, r5].flatMap((r) => r.copied);
+    assert.equal(new Set(all).size, all.length, "no copy made twice");
+  });
+
+  test("the copies are all there; nothing crossed between cuPre and cuPreX; another person's file is not copied", async () => {
+    for (const p of [CP(P, "hazards", "h1", "j1", "u1", "a1"), CP(P, "hazards", "h2", "j1", "u1", "a2"),
+      CP(P, "hzreports", "r1", "j1", "u1", "a3"), CP(P, "hazards", "h1", "j2", "u2", "a4"), CP(P, "hzreports", "r1", "j1", "u1", "a5"),
+      CP(Q, "hazards", "hq", "j1", "u1", "b1"), CP(Q, "hazards", "hq", "j1", "u1", "b2")]) {
+      assert.equal(await there(p), true, p);
+    }
+    assert.equal(await there(CP(P, "hazards", "hq", "j1", "u1", "a1")), false, "cuPreX's update made no copy for cuPre");
+    assert.equal(await there(CP(P, "hzreports", "r1", "j1", "u9", "nm01")), false);
+  });
+
+  test("S2: never-copyable paths are not logged as warnings by the catch-up (a file never uploaded goes to debug)", async () => {
+    assert.deepEqual(logs.warn, []);
+    assert.ok(logs.debug.some((m) => m.includes("miss01") && /file not found/.test(m)));
+    const r = await run(memoryStore(), ticking(1000)); // a second full cycle: nothing to copy, still no warning
+    assert.deepEqual(r.copied, []);
+    assert.ok(r.quietSkips >= 2, "nm01 and miss01 left out quietly");
+    assert.deepEqual(logs.warn, []);
+  });
+
+  test("catchUpCompanyCopies on cuPre alone: same answer, only cuPre's update paths count", async () => {
+    const r = await catchUpCompanyCopies({ db: spyDb, bucket, cid: P, log, pageSize: 2, deadline: ticking(1000) });
+    assert.deepEqual(r.copied, []);
+    assert.equal(r.next, null);
   });
 });

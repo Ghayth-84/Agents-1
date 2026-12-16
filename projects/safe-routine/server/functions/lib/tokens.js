@@ -14,6 +14,7 @@
 // it: we log an error and stop. A NEW token (e.g. made later by a read) has another hash, so it is removed again.
 
 const crypto = require("crypto");
+const { makeDeadline, cycleFrom } = require("./sweepState");
 
 const TOKEN_KEY = "firebaseStorageDownloadTokens";
 const MARK_KEY = "srTokenStripped";
@@ -61,25 +62,40 @@ async function stripDownloadTokens(file, log = console) {
 // Backstop sweep (daily): every file that still has a token (uploaded before the functions were deployed, or a strip
 // run that failed for good) gets the same strip. Paged: one page of files in memory at a time. A file whose token is
 // the one we already tried to delete (loop-guard mark) is only counted, not patched again.
+// Time budget + resume (review round 3, W2; lib/sweepState.js): before each file the deadline is checked. When the time
+// is up, the name of the next file is saved in `store` and the run stops cleanly; the next run starts at that file,
+// goes to the end, then wraps around to the start. Without a store every run starts at the start.
 // Returns counts { checked, withToken, removed, keptByStorage }.
-async function sweepDownloadTokens({ bucket, prefix = "", pageSize = 1000, log = console }) {
+async function sweepDownloadTokens({ bucket, prefix = "", pageSize = 1000, log = console, store = null, deadline = makeDeadline() }) {
   const n = { checked: 0, withToken: 0, removed: 0, keptByStorage: 0 };
-  let pageToken;
-  do {
-    const [files, next] = await bucket.getFiles({ prefix, maxResults: pageSize, pageToken, autoPaginate: false });
-    for (const f of files) {
-      n.checked += 1;
-      if (!hasDownloadToken(f.metadata)) continue;
-      n.withToken += 1;
-      if (f.metadata.metadata[MARK_KEY] === tokenHash(f.metadata)) { n.keptByStorage += 1; continue; }
-      const res = await stripDownloadTokens(f, log);
-      if (res === "removed") n.removed += 1;
-      else if (res === "kept-by-storage") n.keptByStorage += 1;
-    }
-    pageToken = next && next.pageToken;
-  } while (pageToken);
+  const from = store ? ((await store.load()) || {}).from : null;
+  // startOffset: real Cloud Storage starts the list at that name (the Storage emulator ignores it; cycleFrom then skips
+  // the earlier names itself).
+  const list = async function* (start) {
+    let pageToken;
+    do {
+      const opts = { prefix, maxResults: pageSize, pageToken, autoPaginate: false };
+      if (start) opts.startOffset = start;
+      const [files, next] = await bucket.getFiles(opts);
+      yield* files;
+      pageToken = next && next.pageToken;
+    } while (pageToken);
+  };
+  let stoppedAt = null;
+  for await (const f of cycleFrom(list, from, { key: (x) => x.name })) {
+    if (deadline.timeUp()) { stoppedAt = f.name; break; }
+    n.checked += 1;
+    if (!hasDownloadToken(f.metadata)) continue;
+    n.withToken += 1;
+    if (f.metadata.metadata[MARK_KEY] === tokenHash(f.metadata)) { n.keptByStorage += 1; continue; }
+    const res = await stripDownloadTokens(f, log);
+    if (res === "removed") n.removed += 1;
+    else if (res === "kept-by-storage") n.keptByStorage += 1;
+  }
+  if (store) await store.save(stoppedAt ? { from: stoppedAt } : null, Object.assign({}, n));
   const line = `token sweep summary: ${n.checked} file(s) checked, ${n.withToken} with a token, ${n.removed} delete(s) sent, `
-    + `${n.keptByStorage} kept by the storage after a delete`;
+    + `${n.keptByStorage} kept by the storage after a delete`
+    + (stoppedAt ? ` (time budget used up: the next run starts at ${stoppedAt})` : "");
   if (n.keptByStorage) log.error(line + " (expected only on the emulator; on real Firebase this is a launch-gate-7 failure)");
   else log.info(line);
   return n;
