@@ -1,5 +1,5 @@
 // Opens the SERVER build in Chromium at http://localhost:8765/ (served from memory through page.route; localhost is
-// a secure context). Requests to the app-test emulators pass through; everything else is aborted (fonts, the qrcode
+// a secure context). Requests to the app-test emulators (Firestore, Auth, Storage, Functions) pass through; everything else is aborted (fonts, the qrcode
 // script gets an empty file), as in the default tests (tests/suite/h.js).
 'use strict';
 const fs = require('fs');
@@ -19,8 +19,9 @@ let browserP = null;
 const browser = () => (browserP = browserP || playwright().chromium.launch({ args: ['--disable-features=BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults,LocalNetworkAccessChecks'] }));
 
 /* opts.block(url) -> true to abort an emulator request too (e.g. "server can't be reached").
-   opts.fulfil(url, request) -> a Playwright fulfil object to answer that request here (e.g. a stub of a callable
-   function, which is not built yet), or null. */
+   opts.fulfil(url, request) -> a Playwright fulfil object to answer that request here (e.g. a stub answer of a callable
+   function for a case the real server can not give on purpose, such as "internal"), or null. An EMULATOR request
+   reaches fulfil only when opts.block(url) is true for it. */
 async function open(vp = DESK, opts = {}) {
   const b = await browser();
   const ctx = await b.newContext({ viewport: vp, hasTouch: vp.width < 600, isMobile: vp.width < 600, deviceScaleFactor: 1 });

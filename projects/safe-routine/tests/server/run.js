@@ -2,10 +2,10 @@
 // SafeRoutine SERVER-build tests (steps A2, A3).
 //   node run.js --unit           unit tests only (no emulators): 02-paths, 03-values, 06-view-members, build.js --server
 //   node run.js                  unit tests + the browser suites s2a-s2f, s3a-s3e on the app-test emulators
-//   (s3d answers the redeemInvite / createInvite callables itself: those functions are not built yet)
+//   (s3d calls the real redeemInvite / createInvite callables on the Functions emulator)
 //   node run.js s2b s2c          only these browser suites (and the unit tests)
-// The browser suites need the emulators of server/firebase.apptest.json. From server/:
-//   npx firebase emulators:exec --config firebase.apptest.json --only auth,firestore,storage \
+// The browser suites need the emulators of server/firebase.apptest.json. From server/ (or `npm run test:app`):
+//   npx firebase emulators:exec --config firebase.apptest.json --only auth,firestore,storage,functions \
 //       --project demo-saferoutine-app "node ../tests/server/run.js"
 // The server build is made first: node build.js --server --target emu --out tests/server/out/saferoutine-server.html
 // Each suite's output goes to tests/server/out/logs/<name>.txt. Exit 1 when anything fails.

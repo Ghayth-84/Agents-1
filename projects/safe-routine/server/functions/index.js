@@ -7,14 +7,18 @@
 //   closeProject                                 SR8 close part: callable; closes a project only when no job of it is open.
 //   copyTagFiles*                                README known gap S7 / S9: copy tag photos into the record's own folder.
 //   catchUpTagFileCopies                         daily: make record copies that are still missing.
+//   createInvite / redeemInvite / cancelInvite / listInvites   step A3: invite codes (lib/invites.js).
+//   signOutMember                                step A3: lost-phone sign-out (lib/signOutMember.js).
+// Every callable with a signed-in caller needs a verified email (request.auth.token.email_verified, owner answer 4).
 
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
 const { getStorage } = require("firebase-admin/storage");
+const { getAuth } = require("firebase-admin/auth");
 const { setGlobalOptions, logger } = require("firebase-functions/v2");
 const { onObjectFinalized, onObjectMetadataUpdated } = require("firebase-functions/v2/storage");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
-const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { onCall } = require("firebase-functions/v2/https");
 const { onDocumentCreated } = require("firebase-functions/v2/firestore");
 
 const { stripDownloadTokens, sweepDownloadTokens } = require("./lib/tokens");
@@ -23,6 +27,9 @@ const { closeProject } = require("./lib/closeProject");
 const { copyRecordTagFiles, catchUpAllCopies } = require("./lib/copyTagFiles");
 const { firestoreStore } = require("./lib/sweepState");
 const { withEventAgeGuard } = require("./lib/events");
+const { createInvite, redeemInvite, cancelInvite, listInvites } = require("./lib/invites");
+const { signOutMember } = require("./lib/signOutMember");
+const { verifiedCaller } = require("./lib/callers");
 
 initializeApp();
 // Region: Toronto (northamerica-northeast2), ARCH2-PLAN. Emulator only for now.
@@ -64,7 +71,7 @@ exports.cleanupOrphanTagFiles = onSchedule({ schedule: "17 3 * * *", ...DAILY },
 // ---- 3. Project close (SR8 close part) ----
 // Called by the app with { companyId, projectId, op? }. The caller is the signed-in user (request.auth.uid).
 exports.closeProject = onCall(async (request) => {
-  if (!request.auth || typeof request.auth.uid !== "string") throw new HttpsError("unauthenticated", "Sign in first.");
+  verifiedCaller(request.auth); // signed in AND email verified (step A3)
   const data = request.data || {};
   return closeProject(db(), {
     uid: request.auth.uid,
@@ -101,3 +108,18 @@ exports.copyTagFilesReportUpdate = onCreated("copyTagFilesReportUpdate", "compan
 exports.catchUpTagFileCopies = onSchedule({ schedule: "37 3 * * *", ...DAILY }, async () => {
   await catchUpAllCopies({ db: db(), bucket: bucketOf(), log: logger, store: firestoreStore(db(), "catchUpTagFileCopies") });
 });
+
+// ---- 5. Invite codes and lost-phone sign-out (step A3) ----
+// The caller is request.auth (never an id from the data). redeemInvite needs no sign-in (the person has no account yet).
+exports.createInvite = onCall((request) => createInvite(db(), getAuth(), { caller: request.auth, data: request.data }));
+exports.cancelInvite = onCall((request) => cancelInvite(db(), { caller: request.auth, data: request.data }));
+exports.listInvites = onCall((request) => listInvites(db(), { caller: request.auth, data: request.data }));
+exports.signOutMember = onCall((request) => signOutMember(db(), getAuth(), { caller: request.auth, data: request.data }));
+// The IP for the failure counter: what the hosting reports for the request (rawRequest.ip). NOT PROVEN on real Firebase
+// which address that is (see the A3 report); "" when unknown (then only the per-email counter applies).
+const ipOf = (request) => {
+  const r = request.rawRequest;
+  const ip = r && typeof r.ip === "string" ? r.ip : "";
+  return ip.slice(0, 100);
+};
+exports.redeemInvite = onCall((request) => redeemInvite(db(), getAuth(), { data: request.data, ip: ipOf(request), log: logger }));

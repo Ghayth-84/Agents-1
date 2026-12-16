@@ -9,7 +9,9 @@
     "test": "firebase emulators:exec --only firestore,storage --project demo-saferoutine-storage \"node --test 'tests/**/*.test.js'\"",
     "functions:install": "npm ci --prefix functions --no-audit --no-fund",
     "pretest:functions": "node build-rules.js --check",
-    "test:functions": "firebase emulators:exec --only functions,firestore,storage --project demo-saferoutine-fns \"node --test --test-concurrency=1 'functions/test/**/*.test.js'\""
+    "test:functions": "firebase emulators:exec --only auth,functions,firestore,storage --project demo-saferoutine-fns \"node --test --test-concurrency=1 'functions/test/**/*.test.js'\"",
+    "test:app": "firebase emulators:exec --config firebase.apptest.json --only auth,firestore,storage,functions --project demo-saferoutine-app \"node ../tests/server/run.js\"",
+    "create-company": "node tools/create-company.js"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "6.0.0",

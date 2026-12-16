@@ -1,64 +1,67 @@
 // s3d: "I have an invite code" (redeemInvite) and Team → "Invite person" (createInvite), step A3.
-// The two callable functions are NOT built yet (server/functions belongs to another step), so this suite answers them
-// itself: Playwright fulfils the requests to the functions emulator address (127.0.0.1:5101, region
-// northamerica-northeast2) with the callable protocol ({data} in, {result} or {error:{status}} out). It tests the
-// page's side only: what it sends, the checks before sending, and what it shows for each answer.
+// The page talks to the REAL callable functions (server/functions) on the Functions emulator (127.0.0.1:5101, region
+// northamerica-northeast2): each server answer is made for real (an unknown code, a canceled invite, another email, an
+// existing account, a too-long name, 10 failed tries). Only two answers the real server can not give on purpose are
+// still answered here by Playwright (opts.block + opts.fulfil): "internal" and a lost connection.
 'use strict';
 const { check, main } = require('../lib/check');
 const E = require('../lib/emu');
 const B = require('../lib/browser');
 
-const FN = '/' + E.PROJECT + '/northamerica-northeast2/';
+const FN = '/' + E.PROJECT + '/' + E.FN_REGION + '/';
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, OPTIONS' };
-const HTTP = { NOT_FOUND: 404, FAILED_PRECONDITION: 400, PERMISSION_DENIED: 403, ALREADY_EXISTS: 409, INVALID_ARGUMENT: 400, RESOURCE_EXHAUSTED: 429, INTERNAL: 500 };
+const HTTP = { INTERNAL: 500, PERMISSION_DENIED: 403 };
+const CODE_RE = /^([0-9A-HJKMNP-TV-Z]{4}-){6}[0-9A-HJKMNP-TV-Z]{4}$/;
+const isFn = (u) => u.host === E.HOSTS.functions && u.pathname.startsWith(FN);
 
-/* A stub callable server. handler(name, data, headers) -> {result} | {error:'STATUS'} | 'abort'. */
-function stub(handler) {
+/* Callable traffic of a page: every request to the Functions emulator (real or stubbed). Stub mode: when stub.answer
+   is set, the requests are answered here ({error:'STATUS'} or 'abort'); else they reach the real functions. */
+function watch(page) {
   const calls = [];
-  const fulfil = async (u, req) => {
-    if (u.host !== '127.0.0.1:5101' || !u.pathname.startsWith(FN)) return null;
-    if (req.method() === 'OPTIONS') return { status: 204, headers: CORS, body: '' };
-    const name = u.pathname.slice(FN.length);
+  page.on('request', (req) => {
+    const u = new URL(req.url());
+    if (!isFn(u) || req.method() !== 'POST') return;
     let data = null; try { data = JSON.parse(req.postData() || '{}').data; } catch (e) { /* keep null */ }
-    const headers = req.headers();
-    calls.push({ name, data, auth: headers.authorization || null });
-    const a = await handler(name, data, headers);
-    if (a === 'abort') return null; /* the route then aborts it: like a lost connection */
-    if (a.error) return { status: HTTP[a.error] || 400, headers: Object.assign({ 'content-type': 'application/json' }, CORS), body: JSON.stringify({ error: { status: a.error, message: 'server text the page must not show' } }) };
-    return { status: 200, headers: Object.assign({ 'content-type': 'application/json' }, CORS), body: JSON.stringify({ result: a.result }) };
+    calls.push({ name: u.pathname.slice(FN.length), data, auth: req.headers().authorization || null });
+  });
+  return calls;
+}
+function stubber() {
+  const st = { answer: null };
+  st.block = (u) => st.answer != null && isFn(u);
+  st.fulfil = async (u, req) => {
+    if (!isFn(u) || st.answer == null) return null;
+    if (req.method() === 'OPTIONS') return { status: 204, headers: CORS, body: '' };
+    if (st.answer === 'abort') return null; /* the route then aborts it: like a lost connection */
+    return { status: HTTP[st.answer.error] || 400, headers: Object.assign({ 'content-type': 'application/json' }, CORS), body: JSON.stringify({ error: { status: st.answer.error, message: 'server text the page must not show' } }) };
   };
-  return { calls, fulfil };
+  return st;
 }
 const msg = (page, sel) => page.evaluate((s) => { const m = document.querySelector(s + ' [data-msg]'); return m && !m.hidden ? m.textContent.trim() : ''; }, sel);
 async function submit(page, sel, values) {
   await page.evaluate(([s, v]) => { const f = document.querySelector(s); f.querySelector('[data-msg]').hidden = true; for (const [k, x] of Object.entries(v)) f.querySelector('[name=' + k + ']').value = x; f.requestSubmit(); }, [sel, values]);
   await page.waitForFunction((s) => { const f = document.querySelector(s); if (!f) return true; const m = f.querySelector('[data-msg]'); return m && !m.hidden && m.textContent.trim(); }, sel, { timeout: 30000 }).catch(() => null);
 }
-/* Make the account a real redeemInvite would make (email not verified yet), and its membership. */
-async function makeAccount(co, data) {
-  const r = await fetch('http://' + E.HOSTS.auth + '/identitytoolkit.googleapis.com/v1/accounts:signUp?key=' + E.CFG.apiKey, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: data.email, password: data.password, returnSecureToken: true }) });
-  const j = await r.json();
-  if (!j.localId) throw new Error('signUp failed ' + JSON.stringify(j));
-  await E.seed({
-    ['companies/' + co.cid + '/members/' + j.localId]: { name: data.name, role: 'technician', active: true, trade: 'hvac', gasLicence: 'G2', tssaOnFile: true, createdAt: E.iso(0), roleLogId: 'seed' },
-    ['companies/' + co.cid + '/members/' + j.localId + '/private/main']: { email: data.email, address: '', tssaCertNumber: '', credentials: [] },
-    ['userCompanies/' + j.localId]: { companies: { [co.cid]: { role: 'technician', active: true } } },
-  });
-  return j.localId;
+const newEmail = (p) => p + '.' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) + '@example.test';
+/* A real invite made by the owner through the real createInvite. */
+async function invite(co, email, role = 'technician') {
+  const r = await E.callFn('createInvite', { cid: co.cid, email, name: 'Invited ' + role, role }, co.owner);
+  if (!r.body.result) throw new Error('createInvite failed: ' + JSON.stringify(r.body));
+  return r.body.result;
+}
+async function uidOf(email) {
+  const j = await E.authAdmin('/accounts:lookup', { email: [email] });
+  return j.users && j.users[0] ? j.users[0] : null;
 }
 
-main('s3d invite codes (stubbed callable functions)', async () => {
+main('s3d invite codes (real callable functions on the Functions emulator)', async () => {
+  await E.functionsReady();
   const co = await E.company('s3d');
   const RSEL = 'form[data-srsauth=redeem]';
-  const email = 'newbie.' + Date.now().toString(36) + '@example.test', password = 'a-long-pass-123';
-  let answer = { error: 'NOT_FOUND' }, uid = null;
-  const S = stub(async (name, data) => {
-    if (name !== 'redeemInvite') return { error: 'NOT_FOUND' };
-    if (answer === 'make') { uid = await makeAccount(co, data); return { result: { ok: true } }; }
-    return answer;
-  });
-  const { page, ctx, log } = await B.open(B.PHONE, { fulfil: S.fulfil });
+  const email = newEmail('newbie'), password = 'a-long-pass-123';
+  const S = stubber();
+  const { page, ctx, log } = await B.open(B.PHONE, { block: S.block, fulfil: S.fulfil });
+  const calls = watch(page);
   await B.waitBoot(page, 30000, true);
   await page.click('[data-invite]');
   check('"I have an invite code" opens the join form', (await B.bootState(page)) === 'redeemInvite');
@@ -75,75 +78,137 @@ main('s3d invite codes (stubbed callable functions)', async () => {
     const m = await msg(page, RSEL);
     check('join form refuses before sending: ' + rx.source, rx.test(m), m);
   }
-  check('join form: nothing sent for a refused form', S.calls.length === 0, S.calls.length);
+  check('join form: nothing sent for a refused form', calls.length === 0, calls.length);
 
-  // 2. Each server answer gives its own message; the server's text is never shown; still signed out.
-  const answers = [
-    ['NOT_FOUND', /not valid/], ['FAILED_PRECONDITION', /already used or has expired/], ['PERMISSION_DENIED', /another email/],
-    ['ALREADY_EXISTS', /already exists\. Sign in/], ['INVALID_ARGUMENT', /did not accept/], ['RESOURCE_EXHAUSTED', /Too many tries/], ['INTERNAL', /Try signing in with this email and password first/],
-  ];
-  for (const [st, rx] of answers) {
-    answer = { error: st };
-    await submit(page, RSEL, good);
-    const m = await msg(page, RSEL);
-    check('redeemInvite ' + st + ': ' + rx.source, rx.test(m) && !/server text/.test(m) && (await B.bootState(page)) === 'redeemInvite', m);
+  // 2. Each REAL server answer gives its own message; the server's text is never shown; still signed out. Each case
+  //    has its own email (failed tries are counted per email).
+  const canceledEmail = newEmail('canceled'), wrongEmail = newEmail('wrong'), existsEmail = newEmail('exists'), longEmail = newEmail('long'), limitEmail = newEmail('limit');
+  const canceled = await invite(co, canceledEmail);
+  const list = await E.callFn('listInvites', { cid: co.cid }, co.owner);
+  const canceledId = ((list.body.result || {}).invites || []).find((x) => x.email === canceledEmail).id;
+  const cx = await E.callFn('cancelInvite', { cid: co.cid, inviteId: canceledId }, co.owner);
+  check('setup: the owner cancels an invite (real cancelInvite)', cx.body.result && cx.body.result.canceled === true, cx.body);
+  const forOther = await invite(co, newEmail('someoneelse'));
+  const forExisting = await invite(co, existsEmail);
+  {
+    const r = await fetch('http://' + E.HOSTS.auth + '/identitytoolkit.googleapis.com/v1/accounts:signUp?key=' + E.CFG.apiKey, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: existsEmail, password: 'existing-pass-1', returnSecureToken: true }) });
+    check('setup: an account already exists for one invited email', r.ok);
   }
-  answer = 'abort';
+  const forLong = await invite(co, longEmail);
+  for (let i = 0; i < 10; i++) await E.callFn('redeemInvite', { code: 'ZZZZ-' + i + 'ZZZ', email: limitEmail, name: 'X', password }, null);
+  const forLimit = await invite(co, limitEmail);
+  const answers = [
+    ['NOT_FOUND (unknown code)', { code: 'ABCD-2345', email: newEmail('unknown') }, /not valid/],
+    ['FAILED_PRECONDITION (canceled invite)', { code: canceled.code, email: canceledEmail }, /already used or has expired/],
+    ['PERMISSION_DENIED (invite for another email)', { code: forOther.code, email: wrongEmail }, /another email/],
+    ['ALREADY_EXISTS (account exists)', { code: forExisting.code, email: existsEmail }, /already exists\. Sign in/],
+    ['INVALID_ARGUMENT (name over 100)', { code: forLong.code, email: longEmail, name: 'N'.repeat(101) }, /did not accept/],
+    ['RESOURCE_EXHAUSTED (10 failed tries for this email)', { code: forLimit.code, email: limitEmail }, /Too many tries/],
+  ];
+  for (const [what, chg, rx] of answers) {
+    const before = calls.length;
+    await submit(page, RSEL, Object.assign({}, good, chg));
+    const m = await msg(page, RSEL);
+    check('redeemInvite ' + what + ': ' + rx.source, rx.test(m) && !/server text/.test(m) && (await B.bootState(page)) === 'redeemInvite' && calls.length === before + 1, m);
+  }
+  check('no account was made by the refused redeems', !(await uidOf(wrongEmail)) && !(await uidOf(longEmail)) && !(await uidOf(limitEmail)) && !(await uidOf(canceledEmail)));
+  // The two answers the real server can not give on purpose: stubbed here.
+  S.answer = { error: 'INTERNAL' };
+  await submit(page, RSEL, good);
+  const mInt = await msg(page, RSEL);
+  check('redeemInvite INTERNAL (stubbed): /Try signing in with this email and password first/', /Try signing in with this email and password first/.test(mInt) && !/server text/.test(mInt) && (await B.bootState(page)) === 'redeemInvite', mInt);
+  S.answer = 'abort';
   await submit(page, RSEL, good);
   const mAbort = await msg(page, RSEL);
-  check('redeemInvite connection lost: "try signing in first" (the invite may be used), still on the form', /signing in with this email/.test(mAbort) && (await B.bootState(page)) === 'redeemInvite', mAbort);
+  check('redeemInvite connection lost (stubbed): "try signing in first" (the invite may be used), still on the form', /signing in with this email/.test(mAbort) && (await B.bootState(page)) === 'redeemInvite', mAbort);
   console.log('   (connection lost shows: "' + mAbort + '")');
-  const last = S.calls[S.calls.length - 1];
+  S.answer = null;
+  const last = calls[calls.length - 1];
   check('redeemInvite gets {code, email, name, password}, no sign-in token', last && last.name === 'redeemInvite' && last.data.code === good.code && last.data.email === email && last.data.name === good.name && last.data.password === password && !last.auth && Object.keys(last.data).sort().join() === 'code,email,name,password', last);
 
-  // 3. Success: the page signs in with the new password; the email is not verified yet, so the verify screen shows
-  //    and sends the first verify email by itself; after verifying, the lock setup and the app.
-  answer = 'make';
-  await page.evaluate(([s, v]) => { const f = document.querySelector(s); for (const [k, x] of Object.entries(v)) f.querySelector('[name=' + k + ']').value = x; f.requestSubmit(); }, [RSEL, good]);
+  // 3. Success with a REAL invite: the function makes the account and the membership; the page signs in with the new
+  //    password; the email is not verified yet, so the verify screen shows and sends the first verify email by itself;
+  //    after verifying, the lock setup and the app.
+  const real = await invite(co, email, 'technician');
+  check('the owner\'s invite code has the server format (7 groups of 4)', CODE_RE.test(real.code), real.code);
+  await page.evaluate(([s, v]) => { const f = document.querySelector(s); for (const [k, x] of Object.entries(v)) f.querySelector('[name=' + k + ']').value = x; f.requestSubmit(); }, [RSEL, Object.assign({}, good, { code: real.code.toLowerCase().replace(/-/g, ' ') })]);
   const st = await page.waitForFunction(() => SRS.bootState === 'verifyEmail', null, { timeout: 30000 }).then(() => 'verifyEmail', () => null);
-  check('redeemed: signed in, "Verify your email", nothing loaded', st === 'verifyEmail' && uid && await page.evaluate((u) => SRS.auth().currentUser && SRS.auth().currentUser.uid === u && !S.jobs.length && !S.users.length, uid), st);
+  const acc = await uidOf(email);
+  const uid = acc && acc.localId;
+  check('redeemed (code typed in lower case with spaces): signed in, "Verify your email", nothing loaded', st === 'verifyEmail' && uid && await page.evaluate((u) => SRS.auth().currentUser && SRS.auth().currentUser.uid === u && !S.jobs.length && !S.users.length, uid), st + ' ' + await msg(page, RSEL));
+  const mem = uid ? await E.read('companies/' + co.cid + '/members/' + uid) : null;
+  const uc = uid ? await E.read('userCompanies/' + uid) : null;
+  const priv = uid ? await E.read('companies/' + co.cid + '/members/' + uid + '/private/main') : null;
+  check('redeemed: account not verified; member (technician, active), private email and userCompanies made by the server',
+    acc && acc.emailVerified !== true && mem && mem.role === 'technician' && mem.active === true && mem.name === 'Nina Newbie'
+      && priv && priv.email === email.toLowerCase() && uc && uc.companies && uc.companies[co.cid] && uc.companies[co.cid].role === 'technician', { acc, mem, priv, uc });
   await page.waitForTimeout(1500);
   const sent = (await E.oobCodes(email)).filter((c) => c.requestType === 'VERIFY_EMAIL').length;
-  check('redeemed: the first verify email is sent by itself', sent === 1, sent);
+  check('redeemed: the first verify email is sent by itself (by the page, not the server)', sent === 1, sent);
   await E.setVerified(uid, true);
   await page.click('[data-continue]');
   await page.waitForFunction(() => SRS.bootState !== 'verifyEmail', null, { timeout: 30000 }).catch(() => null);
   const st2 = await B.afterSignIn(page);
   check('redeemed + verified: lock setup, then the app as the new person', st2 === 'ready' && await page.evaluate((u) => S.userId === u && mode === 'live', uid), st2);
+  const reuse = await E.callFn('redeemInvite', { code: real.code, email, name: 'Again', password }, null);
+  check('the used code can not be used again', reuse.body.error && ['ALREADY_EXISTS', 'FAILED_PRECONDITION'].includes(reuse.body.error.status), reuse.body);
   check('join: no page errors', !log.some((l) => l.startsWith('pageerror')), log.filter((l) => l.startsWith('pageerror')));
   await ctx.close();
 
-  // 4. Team → "Invite person" (owner): createInvite gets {cid, email, name, role} with the owner's token; shows the code.
+  // 4. Team → "Invite person" (owner): the real createInvite gets {cid, email, name, role} with the owner's token and
+  //    answers with a code; the page shows it.
   {
-    let ans = { result: { code: 'K7QX-93MZ', expiresAt: E.iso(7) } };
-    const C = stub(async (name) => (name === 'createInvite' ? ans : { error: 'NOT_FOUND' }));
-    const { page: p, ctx: c2, log: log2 } = await B.openAs(co.owner, B.DESK, { fulfil: C.fulfil });
+    const C = stubber();
+    const { page: p, ctx: c2, log: log2 } = await B.openAs(co.owner, B.DESK, { block: C.block, fulfil: C.fulfil });
+    const calls2 = watch(p);
     await p.evaluate(() => go('users'));
     await p.waitForFunction(() => document.querySelector('#main #add'), null, { timeout: 15000 });
     await p.click('#main #add');
     const ISEL = 'form[data-srsauth=invite]';
     await p.waitForSelector(ISEL, { timeout: 10000 });
     await submit(p, ISEL, { name: '', email: 'x@example.test' });
-    check('invite form refuses before sending (no name)', /full name/.test(await msg(p, ISEL)) && C.calls.length === 0);
+    check('invite form refuses before sending (no name)', /full name/.test(await msg(p, ISEL)) && calls2.length === 0);
     const roles = await p.evaluate((s) => [...document.querySelectorAll(s + ' [name=role] option')].map((o) => o.value), ISEL);
     check('invite form: the role list has no "owner" (an invite never gives the owner role)', roles.length > 0 && !roles.includes('owner') && roles.includes('technician'), roles);
     await p.evaluate((s) => { const sel = document.querySelector(s + ' [name=role]'); const o = document.createElement('option'); o.value = 'owner'; sel.appendChild(o); sel.value = 'owner'; }, ISEL);
     await submit(p, ISEL, { name: 'Oscar Owner', email: 'oscar@example.test' });
-    check('invite form: a forced "owner" role is refused before sending', /Choose a role/.test(await msg(p, ISEL)) && C.calls.length === 0);
+    check('invite form: a forced "owner" role is refused before sending', /Choose a role/.test(await msg(p, ISEL)) && calls2.length === 0);
+    const ownerTry = await E.callFn('createInvite', { cid: co.cid, email: newEmail('oscar'), name: 'Oscar', role: 'owner' }, co.owner);
+    check('the server refuses an "owner" invite too (INVALID_ARGUMENT)', ownerTry.body.error && ownerTry.body.error.status === 'INVALID_ARGUMENT', ownerTry.body);
+    const dinaEmail = newEmail('dina');
     await p.evaluate((s) => { document.querySelector(s + ' [name=role]').value = 'dispatcher'; }, ISEL);
-    await p.evaluate(([s, v]) => { const f = document.querySelector(s); for (const [k, x] of Object.entries(v)) f.querySelector('[name=' + k + ']').value = x; f.requestSubmit(); }, [ISEL, { name: 'Dina Dispatch', email: 'dina@example.test' }]);
+    await p.evaluate(([s, v]) => { const f = document.querySelector(s); for (const [k, x] of Object.entries(v)) f.querySelector('[name=' + k + ']').value = x; f.requestSubmit(); }, [ISEL, { name: 'Dina Dispatch', email: dinaEmail }]);
     const code = await p.waitForFunction(() => { const b = document.querySelector('[data-invitecode]'); return b && b.textContent.trim(); }, null, { timeout: 30000 }).then((h) => h.jsonValue(), () => null);
-    const call = C.calls[C.calls.length - 1];
-    check('createInvite gets {cid, email, name, role} with the owner\'s sign-in token', call && call.name === 'createInvite' && call.data.cid === co.cid && call.data.email === 'dina@example.test'
+    const call = calls2[calls2.length - 1];
+    check('createInvite gets {cid, email, name, role} with the owner\'s sign-in token', call && call.name === 'createInvite' && call.data.cid === co.cid && call.data.email === dinaEmail
       && call.data.name === 'Dina Dispatch' && call.data.role === 'dispatcher' && /^Bearer \S+/.test(call.auth || ''), call);
-    check('the invite code is shown once made', code === 'K7QX-93MZ', code);
+    check('the real invite code is shown once made', CODE_RE.test(code || ''), code);
+    const inv = (await E.list('invites')).find((d) => d.data.email === dinaEmail);
+    check('the invite is stored with only a hash of the code (no code)', inv && /^[0-9a-f]{64}$/.test(inv.data.codeHash) && !JSON.stringify(inv.data).includes(String(code).replace(/-/g, '')) && inv.data.role === 'dispatcher' && inv.data.status === 'open', inv);
+    const dRedeem = await E.callFn('redeemInvite', { code, email: dinaEmail, name: 'Dina Dispatch', password: 'dina-long-pass-1' }, null);
+    check('the code shown on the page works once (real redeemInvite)', dRedeem.body.result && dRedeem.body.result.ok === true, dRedeem.body);
     await p.evaluate(() => closeOverlay());
-    ans = { error: 'PERMISSION_DENIED' };
+    // A real refusal: an open invite for this email already exists.
+    const openEmail = newEmail('open');
+    await invite(co, openEmail);
     await p.click('#main #add');
     await p.waitForSelector(ISEL, { timeout: 10000 });
-    await submit(p, ISEL, { name: 'Dina Dispatch', email: 'dina2@example.test' });
+    await submit(p, ISEL, { name: 'Open Invite', email: openEmail });
+    const mDup = await msg(p, ISEL);
+    check('createInvite ALREADY_EXISTS (real, open invite): "already in the company, or has an open invite" (no server text)', /already in the company, or has an open invite/.test(mDup) && !/server text|open invite for this email/.test(mDup), mDup);
+    // Not an owner: the real server refuses (the page never offers it to a non-owner; checked through the API).
+    const techTry = await E.callFn('createInvite', { cid: co.cid, email: newEmail('t'), name: 'T', role: 'technician' }, co.tech);
+    check('the server refuses createInvite from a technician (PERMISSION_DENIED)', techTry.body.error && techTry.body.error.status === 'PERMISSION_DENIED', techTry.body);
+    // The page's message for a refusal.
+    await p.evaluate(() => closeOverlay());
+    C.answer = { error: 'PERMISSION_DENIED' };
+    await p.click('#main #add');
+    await p.waitForSelector(ISEL, { timeout: 10000 });
+    await submit(p, ISEL, { name: 'Dina Dispatch', email: newEmail('dina2') });
     const m = await msg(p, ISEL);
-    check('createInvite refused: "Only an owner can invite people." (no server text)', /Only an owner/.test(m) && !/server text/.test(m), m);
+    check('createInvite refused (stubbed PERMISSION_DENIED): "Only an owner can invite people." (no server text)', /Only an owner/.test(m) && !/server text/.test(m), m);
+    C.answer = null;
     check('invite: no page errors', !log2.some((l) => l.startsWith('pageerror')), log2.filter((l) => l.startsWith('pageerror')));
     await c2.close();
   }

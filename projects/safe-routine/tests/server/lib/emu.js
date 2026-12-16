@@ -8,16 +8,42 @@ const { ROOT, serverRequire } = require('./req');
 
 const CFG = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'server', 'config', 'emu.json'), 'utf8'));
 const PROJECT = CFG.projectId;
-const HOSTS = { firestore: CFG.emu.firestore, auth: CFG.emu.auth, storage: CFG.emu.storage };
+const HOSTS = { firestore: CFG.emu.firestore, auth: CFG.emu.auth, storage: CFG.emu.storage, functions: CFG.emu.functions };
+const FN_REGION = 'northamerica-northeast2'; /* = setGlobalOptions in server/functions/index.js */
 
 /* The emulators must be the ones of firebase.apptest.json (emulators:exec sets these variables). */
 function checkEnv() {
   const want = { FIRESTORE_EMULATOR_HOST: HOSTS.firestore, FIREBASE_AUTH_EMULATOR_HOST: HOSTS.auth, FIREBASE_STORAGE_EMULATOR_HOST: HOSTS.storage };
   const bad = Object.entries(want).filter(([k, v]) => process.env[k] !== v && process.env[k] !== v.replace('127.0.0.1', 'localhost'));
   if (bad.length) {
-    throw new Error('Run inside the app-test emulators (from server/):\n  npx firebase emulators:exec --config firebase.apptest.json --only auth,firestore,storage --project ' + PROJECT +
+    throw new Error('Run inside the app-test emulators (from server/):\n  npx firebase emulators:exec --config firebase.apptest.json --only auth,firestore,storage,functions --project ' + PROJECT +
       ' "node ../tests/server/run.js"\nMissing or different: ' + bad.map(([k, v]) => k + '=' + v + ' (now ' + process.env[k] + ')').join(', '));
   }
+}
+
+/* The Functions emulator of firebase.apptest.json is running on HOSTS.functions (asked from the emulator hub). */
+async function functionsReady() {
+  const hub = process.env.FIREBASE_EMULATOR_HUB;
+  if (!hub) throw new Error('FIREBASE_EMULATOR_HUB is not set (run inside emulators:exec)');
+  const j = await (await fetch('http://' + hub + '/emulators')).json();
+  const f = j.functions;
+  if (!f || f.host + ':' + f.port !== HOSTS.functions) {
+    throw new Error('the Functions emulator is not running on ' + HOSTS.functions + ' (add "functions" to --only): ' + JSON.stringify(f || null));
+  }
+}
+/* Call a callable function on the Functions emulator as the app does ({data} in; {result} or {error} out).
+   acc: an account from account() (its ID token is sent), or null for no sign-in. Returns {status, body}. */
+async function callFn(name, data, acc) {
+  const headers = { 'content-type': 'application/json' };
+  if (acc) {
+    const r = await fetch('http://' + HOSTS.auth + '/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + CFG.apiKey, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: acc.email, password: acc.password, returnSecureToken: true }) });
+    const j = await r.json();
+    if (!j.idToken) throw new Error('sign-in for callFn failed: ' + JSON.stringify(j));
+    headers.authorization = 'Bearer ' + j.idToken;
+  }
+  const r = await fetch('http://' + HOSTS.functions + '/' + PROJECT + '/' + FN_REGION + '/' + name, { method: 'POST', headers, body: JSON.stringify({ data }) });
+  return { status: r.status, body: await r.json() };
 }
 
 let envP = null;
@@ -130,4 +156,4 @@ async function company(tag, opts = {}) {
   return { cid, owner, tech, jobId, docs };
 }
 
-module.exports = { CFG, PROJECT, HOSTS, checkEnv, env, seed, read, list, account, company, iso, setVerified, oobCodes, authAdmin };
+module.exports = { CFG, PROJECT, HOSTS, FN_REGION, functionsReady, callFn, checkEnv, env, seed, read, list, account, company, iso, setVerified, oobCodes, authAdmin };
