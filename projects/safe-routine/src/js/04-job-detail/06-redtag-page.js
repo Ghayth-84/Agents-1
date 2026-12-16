@@ -589,7 +589,7 @@ function redTagPage(j, h, draft, rep){
     if (first){ try{ first.scrollIntoView({block:"start"}); }catch(e){} }
   });
   /* Person picker inside the page (the account was turned off or removed while it was open): pick, then save again. */
-  const showWho = ()=>{ const w = $("[data-who]", b); $("[data-whosel]", w).innerHTML = userOptions(false); w.hidden = false; showEdit(); try{ w.scrollIntoView({block:"center"}); }catch(e){} };
+  const showWho = ()=>{ const w = $("[data-who]", b); $("[data-whosel]", w).innerHTML = userOptions(false); whoPickerExtra(w); w.hidden = false; showEdit(); try{ w.scrollIntoView({block:"center"}); }catch(e){} };
   $("[data-whosel]", b).addEventListener("change", e=>{ if (setUser(e.target.value)) $("[data-who]", b).hidden = true; });
   /* A new red tag's draft: its Tag front / Tag back photos go back to the quick screen, the rest to section 3. */
   if (draft?.items?.length){

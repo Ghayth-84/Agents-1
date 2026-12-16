@@ -81,9 +81,10 @@
   async function serverBoot(){
     renderBanner();
     screen("connecting");
-    /* 1. Who is signed in. fresh = signed in on this page (not a sign-in kept from an earlier visit). */
-    let user = await SRS.nextAuth(), fresh = false;
-    if (!user){ user = await SRS.authUi.signIn(); fresh = true; }
+    /* 1. Who is signed in. fresh = signed in by this page's own form (not a sign-in kept from an earlier visit, nor one
+       made in another tab while this one showed the sign-in screen: otherTab). */
+    let user = await SRS.nextAuth(), fresh = false, otherTab = false;
+    if (!user){ const r = await SRS.authUi.signIn(); user = r.user; fresh = r.fresh; otherTab = !r.fresh; }
     SRS.bootUid = user.uid;
     SRS.freshSignIn = fresh;
     /* 2. Nothing loads until the email is verified (owner answer 4; the rules will check it too). */
@@ -98,7 +99,7 @@
     if (list.length > 1){ screen("manyCompanies"); return; }
     const cid = list[0];
     /* 4. The app lock (owner decision 14), before any company data is read. */
-    if (!(await SRS.lock.gate({uid:user.uid, cid, fresh, email:user.email || ""}))) return;
+    if (!(await SRS.lock.gate({uid:user.uid, cid, fresh, otherTab, email:user.email || ""}))) return;
     screen("connecting");
     /* 5. Open the company and load. */
     let sess;

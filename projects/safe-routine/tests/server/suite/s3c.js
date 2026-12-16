@@ -43,7 +43,7 @@ const setClock = (page, y, mo, d, h, mi) => page.evaluate(([a, b, c, e, f]) => {
 const setLastPin = (page, k, t) => page.evaluate(([key, v]) => new Promise((res) => {
   const r = indexedDB.open('sr_lock', 1);
   r.onsuccess = () => { const tx = r.result.transaction('locks', 'readwrite'), st = tx.objectStore('locks'); const g = st.get(key);
-    g.onsuccess = () => { st.put(Object.assign({}, g.result, { lastPinAt: v }), key); }; tx.oncomplete = () => { r.result.close(); res(true); }; };
+    g.onsuccess = () => { st.put(Object.assign({}, g.result, { lastPinAt: v, maxSeenAt: v }), key); }; tx.oncomplete = () => { r.result.close(); res(true); }; };
 }), [k, t]);
 
 main('s3c app lock with a virtual platform authenticator', async () => {
@@ -114,7 +114,15 @@ main('s3c app lock with a virtual platform authenticator', async () => {
   await lockByHide(page, false);
   const v7 = await lockView(page);
   check('7 hours later, same day: Face ID offered again', v7.st === 'locked' && v7.bio && !v7.why, v7);
+  await bioClick(page);
+  check('Face ID opens it (lastPinAt stays 09:01; the device has now seen 16:00)', (await page.evaluate(() => SRS.lockState)) === 'open');
+  // Fix round 2 W2: the clock set back within the same day (to 10:00, after 16:00 was seen): the passcode is needed.
+  await setClock(page, Y, M, D, 10, 0);
+  await lockByHide(page, false);
+  const vc = await lockView(page);
+  check('clock set back the same day (16:00 seen, now 10:00, 1 h after the last passcode): no Face ID, "The time on this phone changed"', vc.st === 'locked' && !vc.bio && /time on this phone changed/.test(vc.why), vc);
   await pinOpen(page);
+  check('after the passcode: not signed out, open', (await page.evaluate(() => SRS.lockState + '/' + !!SRS.auth().currentUser)) === 'open/true');
   // The 8-hour limit through the emu-only hook.
   await page.evaluate(() => { SRS.testHooks.pinMaxMs = 1000; });
   await page.waitForTimeout(1500);
@@ -136,7 +144,7 @@ main('s3c app lock with a virtual platform authenticator', async () => {
   await page.evaluate(() => { SRS.testHooks.clockOffsetMs = null; });
   await lockByHide(page, false);
   const vb = await lockView(page);
-  check('last passcode time in the future (clock moved back): passcode needed', vb.st === 'locked' && !vb.bio && /needed once a day/.test(vb.why), vb);
+  check('last passcode time in the future (clock moved back): passcode needed ("The time on this phone changed")', vb.st === 'locked' && !vb.bio && /time on this phone changed/.test(vb.why), vb);
   await pinOpen(page);
 
   // The key is gone from the device: the same, passcode still works.
@@ -185,6 +193,37 @@ main('s3c app lock with a virtual platform authenticator', async () => {
   const sf2 = await B.waitBoot(page, 60000), rn = await lockRec(page, key);
   const nCred1 = (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials.length;
   check('switch off at setup: no "Face ID / fingerprint" step, no new key, record without a key', sf2 === 'ready' && rn && rn.cred === null && rn.allowBio === false && nCred1 === nCred0, { sf2, rn, nCred0, nCred1 });
+
+
+  // Fix round 2: the owner turns the switch back on; the person turns Face ID on again from "Signed in as" (passcode first).
+  const bioBtn = () => page.evaluate(() => !!document.querySelector('[data-bioonbtn]'));
+  await page.waitForTimeout(1000);
+  check('switch off: no "Turn on Face ID" button', !(await bioBtn()));
+  await page.evaluate(() => { S.ui.settingsTab = 'company'; go('settings'); });
+  await page.waitForSelector('[data-biotoggle]', { timeout: 15000 });
+  await page.click('[data-biotoggle]');
+  await page.waitForFunction(() => S.config.allowBiometric === true, null, { timeout: 15000 }).catch(() => null);
+  const on = await page.waitForFunction(() => !!document.querySelector('[data-bioonbtn]'), null, { timeout: 15000 }).then(() => true, () => false);
+  check('switch on again, no key here: "Turn on Face ID / fingerprint" offered', on);
+  await page.evaluate(() => document.querySelector('[data-bioonbtn]').click());
+  await page.waitForSelector('form[data-bioon]', { timeout: 10000 });
+  const bioForm = async (pin) => {
+    await page.evaluate((p) => { const f = document.querySelector('form[data-bioon]'); f.querySelector('[data-msg]').hidden = true; f.srBioPin.value = p; f.requestSubmit(); }, pin);
+    await page.waitForFunction(() => { const f = document.querySelector('form[data-bioon]'); if (!f) return true; const m = f.querySelector('[data-msg]'); return m && !m.hidden; }, null, { timeout: 30000 });
+  };
+  const nC0 = (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials.length;
+  await bioForm('000001');
+  const wm = await page.evaluate(() => { const f = document.querySelector('form[data-bioon]'); return f ? f.querySelector('[data-msg]').textContent : ''; });
+  check('turn on: a wrong passcode is refused and counted; no key made', /Wrong passcode\. 4 tries left/.test(wm) && (await lockRec(page, key)).fails === 1
+    && (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials.length === nC0, wm);
+  await bioForm('135790');
+  const rOn = await lockRec(page, key), nC1 = (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials.length;
+  check('turn on: after the right passcode a key is made and stored; the count is 0', rOn.cred && rOn.cred.id && rOn.fails === 0 && nC1 === nC0 + 1 && !(await page.evaluate(() => !!document.querySelector('form[data-bioon]'))), { rOn, nC0, nC1 });
+  await page.waitForTimeout(800);
+  check('a key here: the button is gone', !(await bioBtn()));
+  await lockByHide(page);
+  await bioClick(page);
+  check('Face ID opens the lock again', (await page.evaluate(() => SRS.lockState)) === 'open', { st: await page.evaluate(() => SRS.lockState), msg: await lockMsg(page), rec: await lockRec(page, key), log: log.slice(-6) });
 
   check('no page errors', !log.some((l) => l.startsWith('pageerror')), log.filter((l) => l.startsWith('pageerror')));
   await ctx.close();

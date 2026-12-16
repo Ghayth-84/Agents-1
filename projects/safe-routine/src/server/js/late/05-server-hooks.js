@@ -11,7 +11,8 @@
      card / More sheet get "Signed in as … / Sign out" instead.
    - restoreUser() / pickPersonCard() / userOptions() (fix round 1): never a team list. A person whose account was turned
      off (or removed) sees "Your access was turned off" and Sign out; a person picker (the red tag page's) lists only the
-     signed-in person.
+     signed-in person; whoPickerExtra() adds Sign out to the red tag page's picker for a turned-off person.
+   - the "Signed in as" block gets "Turn on Face ID / fingerprint" when allowed (04-app-lock.js bioOffer / bioTurnOn).
    - axDropEntry(): a "dropped" note for an access-log line with no writer (byId null) is written as the signed-in person
      (its id and byId), so the server can accept it; before, it waited on this phone for ever (fix round 1).
    - loginWarning(): the banner and Launch readiness describe the real sign-in.
@@ -19,7 +20,7 @@
      (config/main.allowBiometric, default on; 04-app-lock.js).
    - SRS.otherWorkWarn(): after the boot, a plain warning when this phone keeps unsent work of another person of this
      company (owner decision d, Dec 16 2026). No names, no details. */
-// @overrides: draftWs, axLineMine, addPersonButton, setUser, drawSide, openMoreSheet, restoreUser, pickPersonCard, userOptions, axDropEntry, loginWarning, renderSettings
+// @overrides: draftWs, axLineMine, addPersonButton, setUser, drawSide, openMoreSheet, restoreUser, pickPersonCard, userOptions, axDropEntry, loginWarning, renderSettings, whoPickerExtra
 (function(){
   "use strict";
   window.draftWs = function draftWs(){
@@ -47,6 +48,14 @@
       if (typeof draftsUnsaved === "function" && draftsUnsaved() && !confirm("Some typing is not stored on this phone yet. Sign out anyway?")) return;
       SRS.signOutNow();
     });
+    /* "Turn on Face ID" (lead decision, fix round 2): only when the company allows it, the device has it and this person
+       has no Face ID key here yet. The passcode is asked first (04-app-lock.js). */
+    SRS.lock.bioOffer().then((ok)=>{
+      if (!ok || !b.isConnected || b.querySelector("[data-bioonbtn]")) return;
+      const x = el(`<button type="button" class="btn sm" data-bioonbtn>Turn on Face ID / fingerprint</button>`);
+      x.addEventListener("click", ()=> SRS.lock.bioTurnOn());
+      b.appendChild(x);
+    }).catch((e)=> console.error("bio offer", e));
     return b;
   }
   const appDrawSide = window.drawSide;
@@ -107,12 +116,14 @@
     if (first && first.nextSibling) box.insertBefore(c, first.nextSibling); else box.appendChild(c);
     return w;
   };
-  /* Owner decision d: unsent work of ANOTHER person of this company on this phone (drafts and waiting safety entries in
-     the phone store under "c:<cid>:<their uid>", red tags / hazard reports kept on the phone by a team member). */
+  /* Owner decision d: unsent SAFETY work of ANOTHER person of this company on this phone (lead decision, fix round 2:
+     safety work only; ordinary typing drafts don't count): waiting safety timeline entries in the phone store under
+     "c:<cid>:<their uid>" (key part PEND_USER), and red tags / hazard reports kept on the phone by a team member. */
   SRS.otherWork = async function otherWork(){
     const s = SRS.session; if (!s || !s.cid || !s.uid) return false;
     const company = "live|" + encodeURIComponent("c:" + s.cid + ":"), mine = "live|" + encodeURIComponent("c:" + s.cid + ":" + s.uid) + "|";
-    try{ const api = await idb(); const ks = await api.keys("drafts", company); if (ks.some((k)=> !k.startsWith(mine))) return true; }
+    const pend = (k)=> k.slice(company.length).split("|")[1] === encodeURIComponent(PEND_USER);
+    try{ const api = await idb(); const ks = await api.keys("drafts", company); if (ks.some((k)=> !k.startsWith(mine) && pend(k))) return true; }
     catch(e){ console.error("other work check", e); }
     const team = new Set((S.users || []).map((u)=> u.id));
     const other = (d)=> d && d.mode === "live" && typeof d.byId === "string" && d.byId !== s.uid && team.has(d.byId);
@@ -125,6 +136,16 @@
       <div class="mf"><button type="button" class="btn primary" data-close>OK</button></div></div>`);
     showModal(b);
     return true;
+  };
+  /* The red tag page's "Choose who you are" box: a turned-off person gets Sign out there too (fix round 2). */
+  window.whoPickerExtra = function whoPickerExtra(box){
+    const uid = myUid(), u = uid ? pickableUsers().find((x)=> x.id === uid) : null;
+    const old = box.querySelector("[data-whosignout]");
+    if (u){ if (old) old.remove(); return; }
+    if (old) return;
+    const x = el(`<div class="mf" data-whosignout><span class="hint">Your access was turned off.</span><button type="button" class="btn sm" data-signoutbtn>Sign out</button></div>`);
+    x.querySelector("[data-signoutbtn]").addEventListener("click", ()=> SRS.signOutNow());
+    (box.querySelector(".field") || box).appendChild(x);
   };
   const appMore = window.openMoreSheet;
   window.openMoreSheet = function openMoreSheet(rest){

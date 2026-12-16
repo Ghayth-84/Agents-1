@@ -53,8 +53,12 @@ async function waitBoot(page, ms = 30000, allowSignedOut = false) {
   await page.waitForFunction((a) => window.SRS && SRS.bootState && SRS.bootState !== 'connecting' && (a || SRS.bootState !== 'signedOut'), allowSignedOut, { timeout: ms });
   return bootState(page);
 }
+/* Sign in through the page's own sign-in form (a "fresh" sign-in of this page). Resolves with the uid. */
 async function signIn(page, acc) {
-  return page.evaluate(([e, p]) => SRS.auth().signInWithEmailAndPassword(e, p).then((c) => c.user.uid), [acc.email, acc.password]);
+  await page.waitForSelector('form[data-srsauth=signin]', { timeout: 30000 });
+  await page.evaluate(([e, p]) => { const f = document.querySelector('form[data-srsauth=signin]'); f.email.value = e; f.password.value = p; f.requestSubmit(); }, [acc.email, acc.password]);
+  await page.waitForFunction(() => SRS.auth().currentUser, null, { timeout: 30000 });
+  return page.evaluate(() => SRS.auth().currentUser.uid);
 }
 /* The app lock passcode the tests use. */
 const PIN = '246810';

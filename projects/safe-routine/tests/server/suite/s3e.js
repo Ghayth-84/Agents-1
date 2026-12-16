@@ -34,6 +34,11 @@ async function pinOpen(page) {
   await B.lockSubmit(page, { srPin: B.PIN });
   await page.waitForFunction(() => SRS.lockState === 'open', null, { timeout: 30000 });
 }
+/* Focus the passcode field and wait until the focus really is there (the lock screen also moves it there after 30 ms). */
+async function pinFocused(page) {
+  await page.waitForFunction(() => { const p = document.getElementById('srPin'); if (!p) return false; if (document.activeElement !== p) p.focus(); return document.activeElement === p; }, null, { timeout: 10000, polling: 50 });
+  await page.waitForFunction(() => document.activeElement && document.activeElement.id === 'srPin', null, { timeout: 10000, polling: 'raf' });
+}
 async function waitReloaded(page, state, ms = 60000) {
   const t0 = Date.now();
   for (;;) {
@@ -96,17 +101,15 @@ main('s3e app lock fix round 1', async () => {
   await page.evaluate(() => SRS.authUi.inviteForm());
   await page.fill('form[data-srsauth=invite] [name=name]', 'Half typed');
   await lockByHide(page);
-  await page.waitForTimeout(300); /* the lock screen puts the focus on the passcode field after 30 ms */
-  await page.focus('#srPin');
+  await pinFocused(page); /* the lock screen moves the focus to the passcode field after 30 ms: wait for it to settle */
   const seen = [];
   for (let i = 0; i < 6; i++) { await page.keyboard.press('Tab'); seen.push(await focusInfo(page)); }
   check('Tab: focus stays in the lock screen and goes round', seen.every((x) => x.inLock) && new Set(seen.map((x) => x.what)).size >= 3, seen);
-  await page.focus('#srPin');
-  await page.waitForTimeout(100);
+  await pinFocused(page);
   await page.keyboard.press('Shift+Tab');
   const back = await focusInfo(page);
   check('Shift+Tab from the passcode field: to the last button of the lock', back.inLock && back.what === 'signout', back);
-  await page.focus('#srPin');
+  await pinFocused(page);
   await page.keyboard.press('Escape');
   await page.keyboard.press('Control+k');
   await page.waitForTimeout(400);
@@ -121,7 +124,7 @@ main('s3e app lock fix round 1', async () => {
   await page.reload({ waitUntil: 'load' });
   check('reload: locked', (await B.waitBoot(page, 60000)) === 'locked');
   const bootCard = await page.evaluate(() => !!document.querySelector('#setup[data-srsboot]'));
-  await page.focus('#srPin');
+  await pinFocused(page);
   await page.keyboard.press('Tab');
   const f1 = await focusInfo(page);
   check('boot lock: the boot card is off the page while the lock shows; Tab moves inside the lock', !bootCard && f1.inLock && f1.what !== 'srPin', { bootCard, f1 });
@@ -147,6 +150,37 @@ main('s3e app lock fix round 1', async () => {
   await pinOpen(page);
   check('passcode: the app is usable, loaded', await page.evaluate(() => SRS.bootState === 'ready' && !document.getElementById('main').closest('[inert]') && S.users.length > 0));
 
+  // 5b. Fix round 2 C1: the phone clock set back while away: locked (fail closed), never opened by the grace time.
+  await page.evaluate(() => { SRS.testHooks.graceMs = null; });
+  await setHidden(page, true);
+  await page.evaluate(() => { window.__realNow = Date.now.bind(Date); Date.now = () => window.__realNow() - 86400000; });
+  await setHidden(page, false);
+  const cb = await page.waitForFunction(() => SRS.lockState === 'locked', null, { timeout: 10000 }).then(() => true, () => false);
+  await page.evaluate(() => { Date.now = window.__realNow; });
+  check('clock set back 1 day while away (back after 0 s): locked, the passcode is needed', cb && (await page.evaluate(() => SRS.lastLockWhy)) === 'hidden', await page.evaluate(() => SRS.lockState));
+  await pinOpen(page);
+  // The same with a small step back (2 minutes): the wall clock and performance.now disagree: locked.
+  await setHidden(page, true);
+  await page.evaluate(() => { Date.now = () => window.__realNow() - 120000; });
+  await setHidden(page, false);
+  const cb2 = await page.waitForFunction(() => SRS.lockState === 'locked', null, { timeout: 10000 }).then(() => true, () => false);
+  await page.evaluate(() => { Date.now = window.__realNow; });
+  check('clock set back 2 minutes while away: locked', cb2, await page.evaluate(() => SRS.lockState));
+  await pinOpen(page);
+  // The idle lock still works with the clock set back (it is measured with performance.now too).
+  await page.evaluate(() => { SRS.testHooks.idleMs = 1500; Date.now = () => window.__realNow() - 3600000; });
+  const ci = await page.waitForFunction(() => SRS.lockState === 'locked', null, { timeout: 20000 }).then(() => true, () => false);
+  await page.evaluate(() => { Date.now = window.__realNow; SRS.testHooks.idleMs = null; });
+  check('clock set back 1 hour while open: the idle lock still fires (why "idle")', ci && (await page.evaluate(() => SRS.lastLockWhy)) === 'idle', await page.evaluate(() => SRS.lockState));
+  await pinOpen(page);
+  // Fix round 2 W4: back from the back-forward cache with only a "pageshow" (no visible event): handled.
+  await setHidden(page, true);
+  const ps = await page.evaluate(() => { const v = SRS.lockState;
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    return { veil: v, after: SRS.lockState, cover: !!document.getElementById('srlock') }; });
+  check('pageshow (from the back-forward cache) within the grace time: the cover goes, not stuck on the veil', ps.veil === 'veil' && ps.after === 'open' && !ps.cover, ps);
+
   // 6. Access log: a "dropped" note for a line with no writer is made as the signed-in person.
   const dz = await page.evaluate(() => { const d = axDropEntry({ id: 'ax_v_nowriter_abcd1234', m: 'live', rec: { kind: 'job', byId: null, at: new Date().toISOString(), day: '2026-12-16' } }, 'full');
     return d ? { id: d.id, byId: d.rec.byId, uid: SRS.session.uid } : null; });
@@ -171,6 +205,8 @@ main('s3e app lock fix round 1', async () => {
     check('tech again: ready', (await B.bootState(p)) === 'ready');
     const only = await p.evaluate(() => { const d = document.createElement('select'); d.innerHTML = userOptions(false); return [...d.options].map((o) => o.value).filter(Boolean); });
     check('person picker lists only the signed-in person', only.length === 1 && only[0] === T.uid, only);
+    const whoBox = () => p.evaluate(() => { const w = document.createElement('div'); w.innerHTML = '<div class="field"><select data-whosel></select></div>'; whoPickerExtra(w); return !!w.querySelector('[data-whosignout] [data-signoutbtn]'); });
+    check('red tag "who" box, active person: no extra Sign out', !(await whoBox()));
     await E.seed({ ['companies/' + co.cid + '/members/' + T.uid]: { name: T.name, role: 'technician', active: false, trade: 'hvac', gasLicence: 'G2', tssaOnFile: true, createdAt: E.iso(-20), roleLogId: 'seed' } });
     await p.evaluate(() => freshMe(null, {}));
     await p.waitForFunction(() => !!document.querySelector('#main [data-accessoff]'), null, { timeout: 20000 }).catch(() => null);
@@ -178,9 +214,33 @@ main('s3e app lock fix round 1', async () => {
     check('turned off: "Your access was turned off" + Sign out; no person picker, no team names', off.card && off.signout && !off.picker && !/Olga Owner/.test(off.text) && off.user === null, off);
     const only2 = await p.evaluate(() => { const d = document.createElement('select'); d.innerHTML = userOptions(false); return [...d.options].map((o) => o.textContent); });
     check('turned off: the person picker offers nobody', only2.length === 1 && /turned off/.test(only2[0]), only2);
+    check('turned off: the red tag "who" box gets a Sign out button', await whoBox());
     await p.click('#main [data-accessoff] [data-signoutbtn]');
     check('turned off: Sign out works', await waitReloaded(p, 'signedOut'));
     check('tech page: no page errors', !l2.some((l) => l.startsWith('pageerror')), l2.filter((l) => l.startsWith('pageerror')));
+    await c.close();
+  }
+
+  // 9. Fix round 2 W3: two tabs on the sign-in screen; the person signs in in tab B. Tab A is NOT a fresh sign-in: no
+  //    lock setup there, no record deleted, nobody signed out.
+  {
+    const { page: A, ctx: c, log: l3 } = await B.open(B.PHONE);
+    const { page: Bp } = await B.newPage(c);
+    await B.waitBoot(A, 30000, true); await B.waitBoot(Bp, 30000, true);
+    check('two tabs: both on the sign-in screen', (await B.bootState(A)) === 'signedOut' && (await B.bootState(Bp)) === 'signedOut');
+    await B.signIn(Bp, O);
+    const sb = await B.afterSignIn(Bp);
+    const recB = await lockRec(Bp, okey);
+    await A.waitForFunction(() => SRS.bootState && !['signedOut', 'connecting'].includes(SRS.bootState), null, { timeout: 30000 }).catch(() => null);
+    await Bp.waitForTimeout(1500);
+    const sa = await B.bootState(A), recB2 = await lockRec(Bp, okey);
+    const stillIn = await Bp.evaluate(() => !!SRS.auth().currentUser && SRS.bootState === 'ready');
+    check('tab B (signed in by its own form): lock setup, then ready', sb === 'ready' && recB && recB.setAt, { sb, recB });
+    check('tab A (sign-in came from tab B): no lock setup there ("other tab" or the lock), nobody signed out, B\'s record kept',
+      ['otherTab', 'locked'].includes(sa) && stillIn && recB2 && recB2.setAt === recB.setAt && recB2.salt === recB.salt, { sa, stillIn, recB2 });
+    await A.reload({ waitUntil: 'load' });
+    check('tab A reloaded: locked (passcode), not a new setup', (await B.waitBoot(A, 60000)) === 'locked');
+    check('two tabs: no page errors', !l3.some((l) => l.startsWith('pageerror')), l3.filter((l) => l.startsWith('pageerror')));
     await c.close();
   }
 });

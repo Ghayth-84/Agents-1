@@ -71,6 +71,9 @@ function restoreUser(pickMsg){
   if (list.length) S.ui.pickMsg = pickMsg || (saved && mode!=="preview" ? OFF_PICK_MSG : "Pick who is using this device.");
   draftFlushAll(); S.userId = null; S.role = "technician"; render();
 }
+/* A3 hook: more for the red tag page's "Choose who you are" box (box = that box). Nothing here; the server build adds a
+   Sign out button there for a person whose account was turned off. */
+function whoPickerExtra(box){}
 /* Shown instead of the page while no person is chosen. */
 function pickPersonCard(){
   const c = el(`<div class="card"><div class="card-h"><h3>Who is using this device?</h3></div>

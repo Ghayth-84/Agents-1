@@ -21,7 +21,14 @@
    - Leaving the app (owner decision a, Dec 16 2026): the screen is covered AT ONCE (so the app switcher never shows data).
      Back within GRACE_MS (30 s): the cover goes with no passcode. Away longer: it stays locked. A reload or a new page load
      always locks. On a desktop a window blur does nothing (owner decision b).
-   - First-time setup only right after a sign-in on this page (password). A sign-in kept from an earlier visit with no
+   - Clock (fix round 2): time away and idle time are measured with performance.now AND the wall clock (the larger
+     counts); if the wall clock went back or the two disagree, the app locks (fail closed). maxSeenAt (the latest time this
+     device showed) is kept on the record: a clock set back below it, or any clock change this page saw, needs the
+     passcode (never a sign-out). Coming back from the back-forward cache (pageshow) is handled like "visible".
+   - "Turn on Face ID / fingerprint" again from the person's own "Signed in as" block (passcode first), when the company
+     switch is on, the device has it and there is no key here.
+   - First-time setup only right after a sign-in by THIS page's own form (password); a sign-in made in another tab is not
+     fresh here (that tab sets the lock up; this one never signs out for it). A sign-in kept from an earlier visit with no
      lock record here (e.g. the record was cleared) must sign in again first. After a fresh password sign-in an old record
      (and its credential id) is deleted and a NEW passcode is set (the password is the stronger proof).
    Honest limits (ROADMAP): the lock protects the screen on this phone. It does not encrypt the data on the phone; the
@@ -45,6 +52,22 @@
   const pinMaxMs = ()=>{ const h = hooks(); return h && h.pinMaxMs > 0 ? h.pinMaxMs : PIN_MAX_MS; };
   /* The clock for the passcode-per-day / 8-hour rule (a test can move it forward; idle and grace use the real clock). */
   const nowMs = ()=>{ const h = hooks(); return Date.now() + (h && Number.isFinite(h.clockOffsetMs) ? h.clockOffsetMs : 0); };
+  /* Time passed on this page, measured two ways (fix round 2 C1): the wall clock (Date.now, which the person can set back)
+     and performance.now (can't be set, but some phones pause it during sleep). The larger one counts. Fail closed: when
+     the wall clock went back, or the two disagree by more than CLOCK_SLACK_MS, the time is "unknown" (Infinity) and the
+     clock is marked as changed (then the passcode is needed, not Face ID). */
+  const CLOCK_SLACK_MS = 5000;
+  const stamp = ()=> ({w:Date.now(), p:performance.now()});
+  let clockMoved = false;
+  function since(st){
+    const dw = Date.now() - st.w, dp = performance.now() - st.p;
+    if (dw < -CLOCK_SLACK_MS || Math.abs(dw - dp) > CLOCK_SLACK_MS){
+      /* A phone that slept with performance.now paused shows dw > dp: that only makes the time longer (no clock change). */
+      if (!(dw > dp && dw >= 0)) clockMoved = true;
+      return Infinity;
+    }
+    return Math.max(dw, dp);
+  }
 
   /* ---- IndexedDB ---- */
   let dbP = null;
@@ -103,12 +126,24 @@
   }
   /* Codes too easy to guess: all the same digit, straight up / down, a repeated pair (121212) or triple (123123). */
   const weakPin = (p)=> /^(\d)\1{5}$/.test(p) || "0123456789".includes(p) || "9876543210".includes(p) || /^(\d\d)\1\1$/.test(p) || /^(\d{3})\1$/.test(p);
-  /* The passcode is needed (not Face ID): no correct passcode yet today (local day), or PIN_MAX_MS since the last one. */
-  function needPin(rec){
-    const last = rec && Number(rec.lastPinAt), t = nowMs();
-    if (!Number.isFinite(last) || last <= 0 || last > t + 60000) return true; /* never, or a time in the future (clock moved back) */
-    if (new Date(last).toDateString() !== new Date(t).toDateString()) return true;
-    return t - last >= pinMaxMs();
+  /* Why the passcode is needed (not Face ID), or "" when Face ID may open: "day" = no correct passcode yet today (local
+     day) or PIN_MAX_MS since the last one; "clock" = the phone's clock went back (a last passcode or a time already seen
+     on this device lies in the future, or this page saw the clock change). Owner's lead: a clock change never signs out. */
+  const CLOCK_MARGIN_MS = 60000;
+  function pinWhy(rec){
+    const last = rec && Number(rec.lastPinAt), seen = rec && Number(rec.maxSeenAt), t = nowMs();
+    if (clockMoved) return "clock";
+    if (!Number.isFinite(last) || last <= 0) return "day";
+    if (last > t + CLOCK_MARGIN_MS || (Number.isFinite(seen) && seen > t + CLOCK_MARGIN_MS)) return "clock";
+    if (new Date(last).toDateString() !== new Date(t).toDateString()) return "day";
+    return t - last >= pinMaxMs() ? "day" : "";
+  }
+  const needPin = (rec)=> !!pinWhy(rec);
+  const WHY_TEXT = {day:"Enter your passcode (needed once a day).", clock:"The time on this phone changed. Enter your passcode."};
+  /* The latest time this device has shown (raised at each lock and unlock; set to now by a correct passcode). */
+  const raiseSeen = (r)=> Object.assign({}, r, {maxSeenAt:Math.max(Number(r.maxSeenAt) || 0, nowMs())});
+  async function markSeen(k){
+    try{ await idbUpdate(k, (r)=> r && typeof r === "object" ? raiseSeen(r) : undefined); }catch(e){ console.error("lock seen", e); }
   }
 
   /* ---- WebAuthn (platform authenticator, user verification required) ---- */
@@ -179,8 +214,8 @@
 
   /* ---- the lock screen (one overlay over everything; the rest of the page is inert while it shows) ---- */
   let cur = null;           /* {uid, cid, email}: the person and company of this page */
-  let locked = false, veiled = false, gated = false, inerted = [], mo = null, lastUse = Date.now(), timer = null, watching = false;
-  let hiddenAt = 0, stash = null, keysOn = false;
+  let locked = false, veiled = false, gated = false, inerted = [], mo = null, lastUse = stamp(), timer = null, watching = false;
+  let hiddenAt = stamp(), stash = null, keysOn = false;
   const FOC = 'button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])';
   /* While the cover shows, the keyboard stays in it (fix round 1 W3): Tab moves inside the cover only; Escape and Ctrl+K
      never reach the app behind (they would close or ask to discard a form under the lock). */
@@ -228,7 +263,7 @@
     if (keysOn){ keysOn = false; window.removeEventListener("keydown", onKey, true); }
     inerted.forEach((n)=>{ n.inert = false; }); inerted = [];
     locked = false; veiled = false; SRS.lockState = "open";
-    if (used) lastUse = Date.now();
+    if (used) lastUse = stamp();
     const s = stash; stash = null;
     if (s && SRS.bootState !== "ready" && !document.querySelector("#setup[data-srsboot]")){
       document.body.appendChild(s); SRS.bootState = s.dataset.srsboot || "connecting";
@@ -260,7 +295,7 @@
           const salt = rand(16), hash = await hashPin(a, salt, PBKDF2_ITER);
           allow = (await bioAvailable()) ? await bioAllowed(null) : true;
           await putRec(keyOf(cur.uid, cur.cid), {v:1, uid:cur.uid, cid:cur.cid, salt:b64(salt), iter:PBKDF2_ITER, hash:b64(hash), cred:null, fails:0,
-            lastPinAt:nowMs(), allowBio:allow, setAt:new Date().toISOString()});
+            lastPinAt:nowMs(), maxSeenAt:nowMs(), allowBio:allow, setAt:new Date().toISOString()});
         }catch(e){ console.error("lock save", e); f.querySelector("button").disabled = false; say(f, "Couldn't save the passcode on this device. Try again.", true); return; }
         if (!allow || !(await bioAvailable())){ resolve(); return; }
         const o2 = cover("lockBio", "Face ID / fingerprint", `<div class="hint mt">This device can open SafeRoutine with Face ID or a fingerprint. Your passcode is still needed once a day.</div>
@@ -296,7 +331,8 @@
     catch(e){ console.error("lock check", e); return {damaged:true}; }
     if (good){
       const t = nowMs();
-      const z = await idbUpdate(k, (x)=> x && typeof x === "object" ? Object.assign({}, x, {fails:0, lastPinAt:t}) : undefined);
+      const z = await idbUpdate(k, (x)=> x && typeof x === "object" ? Object.assign({}, x, {fails:0, lastPinAt:t, maxSeenAt:t}) : undefined);
+      if (z.before) clockMoved = false; /* the passcode proves the person; the clock as it is now becomes the reference */
       return z.before ? {ok:true} : {gone:true};
     }
     return r.fails >= MAX_FAILS ? {out:true} : {wrong:true, left:MAX_FAILS - r.fails};
@@ -307,11 +343,11 @@
     locked = true;
     const k = keyOf(cur.uid, cur.cid);
     rec = await syncBioFlag(k, rec);
-    const pinNeeded = needPin(rec);
+    const why0 = pinWhy(rec), pinNeeded = !!why0;
     const bioOn = !!(rec && rec.cred && rec.allowBio !== false && !pinNeeded);
     return new Promise((resolve)=>{
       const o = cover("locked", "SafeRoutine is locked", `<div class="hint mt">Signed in as <b>${esc(cur.email || "")}</b>. Enter your passcode to open the app.</div>
-        ${pinNeeded && rec && rec.cred ? `<div class="hint mt" data-pinwhy>Enter your passcode (needed once a day).</div>` : ""}
+        ${pinNeeded && rec && rec.cred ? `<div class="hint mt" data-pinwhy>${esc(WHY_TEXT[why0])}</div>` : ""}
         <form class="stack mt" data-lockform novalidate>${pinField("srPin", "Passcode", "off")}
         <div data-msg role="alert" hidden></div>
         <div class="mf">${bioOn ? `<button type="button" class="btn" data-bio>Use Face ID / fingerprint</button>` : ""}<button class="btn primary">Unlock</button></div>
@@ -331,6 +367,7 @@
         try{ res = await withLock(()=> tryPin(k, pin)); }
         catch(e){ console.error("lock check", e); res = {damaged:true}; }
         if (res.ok){ running = false; ok(); return; }
+        if (res.gone && otherTabLogin){ running = false; busy(false); say(f, "Set up the app lock in the other tab first, then reload this tab.", true); return; }
         if (res.gone){ SRS.signOutNow(NOREC_MSG); return; }
         if (res.out){ say(f, "5 wrong passcodes. Signing out…", true); SRS.signOutNow(OUT_MSG); return; }
         running = false; busy(false);
@@ -353,12 +390,13 @@
           if (!recOk(r)) throw new Error("lock record damaged");
           if (failsOf(r) >= MAX_FAILS){ SRS.signOutNow(OUT_MSG); return; }
           /* Checked again now: the day may have changed or the company may have turned it off while the screen was up. */
-          if (needPin(r)){ bb.remove(); why = "Enter your passcode (needed once a day)."; }
+          if (needPin(r)){ bb.remove(); why = WHY_TEXT[pinWhy(r)]; }
           else if (!r.cred || !(await bioAllowed(r))){ bb.remove(); why = "Use your passcode."; }
           else good = await bioCheck(r);
+          if (good) await markSeen(k); /* before the buttons come back, so the screen never looks ready while it still waits */
         }catch(e){ console.warn("bio unlock", e && e.name); }
+        if (good){ running = false; ok(); return; }  /* lastPinAt and the wrong-passcode count are not changed by Face ID */
         running = false; busy(false);
-        if (good){ ok(); return; }  /* lastPinAt and the wrong-passcode count are not changed by Face ID */
         say(f, why, true);
         try{ f.srPin.focus(); }catch(e){ /* ignore */ }
       });
@@ -370,13 +408,13 @@
   /* Leaving the app: cover at once (synchronous, fix round 1 W5). Back within the grace time: the cover goes. */
   function onHide(){
     if (!gated || !cur) return;
-    hiddenAt = Date.now();
+    hiddenAt = stamp();
     if (!locked && !veiled) veil();
   }
   function onShow(){
     if (!veiled || locked) return;
-    const away = Date.now() - hiddenAt;
-    if (away < graceMs() && Date.now() - lastUse < idleMs()) uncover(false);
+    const away = since(hiddenAt), idle = since(lastUse);
+    if (away < graceMs() && idle < idleMs()) uncover(false);
     else lockNow("hidden");
   }
   function visChange(){ if (document.visibilityState === "hidden") onHide(); else onShow(); }
@@ -385,11 +423,15 @@
     if (visOn) return; visOn = true;
     document.addEventListener("visibilitychange", visChange);
     window.addEventListener("pagehide", onHide);
+    /* Back from the back-forward cache: there may be no "visible" event (fix round 2 W4). */
+    window.addEventListener("pageshow", ()=>{ if (document.visibilityState !== "hidden") onShow(); });
   }
 
   /* Boot gate: setup (after a sign-in on this page) or unlock. true = go on; false = stopped (signing out). */
+  let otherTabLogin = false;
   async function gate(o){
     cur = {uid:o.uid, cid:o.cid, email:o.email || ""};
+    otherTabLogin = !!o.otherTab;
     const k = keyOf(cur.uid, cur.cid);
     let rec = null;
     try{
@@ -399,6 +441,12 @@
     }
     catch(e){ console.error("lock store", e); SRS.ui.card("lockBroken", "Can't open the app lock", `<div class="callout bad mt" role="alert">${icon("alert","sm")}<div>This browser does not let SafeRoutine keep its lock on this device (private mode or storage turned off). Use a normal browser window.</div></div>`); return false; }
     if (!rec){
+      /* Signed in in another tab, which sets the lock up: never sign out here (that would sign out the other tab too). */
+      if (o.otherTab){
+        const w = SRS.ui.card("otherTab", "Signed in in another tab", `<div class="callout warn mt" role="status">${icon("alert","sm")}<div>You signed in in another tab. Set up the app lock there, then reload this tab.</div></div><div class="mf"><button type="button" class="btn primary" data-reload>Reload</button></div>`);
+        w.querySelector("[data-reload]").addEventListener("click", ()=> location.reload());
+        return false;
+      }
       if (!o.fresh){ await SRS.signOutNow(NOREC_MSG); return false; }
       await setup();
     } else {
@@ -423,21 +471,62 @@
     if (!rec){ await SRS.signOutNow(NOREC_MSG); return; }
     if (typeof rec === "object" && failsOf(rec) >= MAX_FAILS){ await SRS.signOutNow(OUT_MSG); return; }
     SRS.lastLockWhy = why;
+    if (typeof rec === "object") await markSeen(keyOf(cur.uid, cur.cid)); /* max(): a clock set back never lowers it */
     await unlock(rec);
   }
   /* After the boot: 5 minutes without real input locks. If the page is already hidden when the boot ends, it is covered. */
   function watch(){
     if (watching) return; watching = true;
-    lastUse = Date.now();
-    const used = (e)=>{ if (!locked && !veiled && e.isTrusted) lastUse = Date.now(); };
+    lastUse = stamp();
+    const used = (e)=>{ if (!locked && !veiled && e.isTrusted) lastUse = stamp(); };
     ["pointerdown", "keydown", "wheel", "touchstart"].forEach((t)=> document.addEventListener(t, used, {capture:true, passive:true}));
-    const tick = ()=>{ if (!locked && Date.now() - lastUse >= idleMs()) lockNow("idle"); };
+    const tick = ()=>{ if (!locked && since(lastUse) >= idleMs()) lockNow("idle"); };
     timer = setInterval(tick, Math.max(250, Math.min(10000, Math.floor(idleMs() / 4))));
     if (document.visibilityState === "hidden") onHide();
+  }
+  /* "Turn on Face ID / fingerprint" from the person's own "Signed in as" block (lead decision, fix round 2: after the owner
+     turns the company switch back on). Offered only when the company allows it, the device has it and there is no key
+     here yet. The passcode is checked first (it counts as a passcode try, like on the lock screen). */
+  async function bioOffer(){
+    if (!cur || !gated || locked || typeof S !== "object" || !S.config || S.config.allowBiometric === false) return false;
+    if (!(await bioAvailable())) return false;
+    try{ const r = await getRec(keyOf(cur.uid, cur.cid)); return recOk(r) && !r.cred; }catch(e){ return false; }
+  }
+  function bioTurnOn(){
+    const k = keyOf(cur.uid, cur.cid);
+    const b = el(`<form data-bioon novalidate>${modalHead("Turn on Face ID / fingerprint", "Enter your passcode first.")}
+      <div class="stack">${pinField("srBioPin", "Passcode", "off")}<div data-msg role="alert" hidden></div></div>
+      <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Continue</button></div></form>`);
+    let running = false;
+    const busy = (on)=> b.querySelectorAll("button").forEach((x)=>{ x.disabled = on; });
+    b.addEventListener("submit", async (ev)=>{
+      ev.preventDefault();
+      if (running || locked) return;
+      const pin = b.srBioPin.value;
+      if (!PIN.test(pin)){ say(b, "Enter your 6-digit passcode.", true); return; }
+      running = true; busy(true);
+      let res;
+      try{ res = await withLock(()=> tryPin(k, pin)); }catch(e){ console.error("lock check", e); res = {damaged:true}; }
+      if (res.gone){ SRS.signOutNow(NOREC_MSG); return; }
+      if (res.out){ say(b, "5 wrong passcodes. Signing out…", true); SRS.signOutNow(OUT_MSG); return; }
+      if (!res.ok){
+        running = false; busy(false); b.srBioPin.value = "";
+        say(b, res.damaged ? "The app lock on this device is damaged. Sign out, then sign in again." : `Wrong passcode. ${res.left} ${res.left === 1 ? "try" : "tries"} left before you are signed out.`, true);
+        return;
+      }
+      try{
+        if (S.config.allowBiometric === false) throw new Error("turned off by the company");
+        const cred = await bioCreate(cur);
+        await idbUpdate(k, (r)=> r && typeof r === "object" ? Object.assign({}, r, {cred, allowBio:true}) : undefined);
+      }catch(e){ console.error("bio on", e); running = false; busy(false); say(b, "Couldn't turn it on. Your passcode still works.", true); return; }
+      closeOverlay(); toast("Face ID / fingerprint is on for the app lock."); render();
+    });
+    showModal(b);
+    return b;
   }
   /* Sign-out: this person's lock record here goes (the next sign-in sets a new passcode). Drafts are not touched. */
   async function forgetCurrent(){ if (cur) await delRec(keyOf(cur.uid, cur.cid)); }
 
-  SRS.lock = {gate, watch, lockNow, forgetCurrent, isLocked:()=> locked, IDLE_MS, MAX_FAILS, PBKDF2_ITER, GRACE_MS, PIN_MAX_MS,
+  SRS.lock = {gate, watch, lockNow, forgetCurrent, bioOffer, bioTurnOn, isLocked:()=> locked, IDLE_MS, MAX_FAILS, PBKDF2_ITER, GRACE_MS, PIN_MAX_MS,
     _hashPin:hashPin, _weakPin:weakPin, _needPin:needPin};
 })();

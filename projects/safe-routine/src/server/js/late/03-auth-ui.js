@@ -37,11 +37,25 @@
   const busy = (form, on)=> form.querySelectorAll("button, input").forEach((x)=>{ x.disabled = on; });
   const MSGBOX = `<div data-msg role="alert" hidden></div>`;
 
-  /* The sign-in screen. Resolves with the user once someone is signed in (also when a script signs in). */
+  /* A sign-in made by THIS page (its sign-in form, or its redeem-then-sign-in): the promise of that call, and the uid it
+     signed in. Only such a sign-in is "fresh" (sets a new lock passcode); a sign-in made in another tab of this browser
+     reaches this page too (fix round 2 W3), but it is not fresh here. */
+  let ownCall = null, ownUid = null;
+  function ownSignIn(email, password){
+    const p = SRS.auth().signInWithEmailAndPassword(email, password).then((c)=>{ ownUid = c && c.user ? c.user.uid : null; return c; });
+    ownCall = p.catch(()=> null);
+    return p;
+  }
+  /* The sign-in screen. Resolves {user, fresh} once someone is signed in: fresh = by this page; otherwise the sign-in
+     came from another tab (or a script). */
   function signIn(){
     return new Promise((resolve)=>{
       let done = false;
-      const finish = (u)=>{ if (done || !u) return; done = true; resolve(u); };
+      const finish = async (u)=>{
+        if (done || !u) return; done = true;
+        if (ownCall) await ownCall; /* this page's own call may end just after the change of user */
+        resolve({user:u, fresh:!!ownUid && ownUid === u.uid});
+      };
       const wait = ()=> SRS.nextAuth().then((u)=>{ if (u) finish(u); else if (!done) wait(); });
       wait();
       let note = ""; try{ note = sessionStorage.getItem("sr_signin_note") || ""; sessionStorage.removeItem("sr_signin_note"); }catch(e){ /* private mode */ }
@@ -64,7 +78,7 @@
       const em = f.email.value.trim(), pw = f.password.value;
       if (!em || !pw){ say(f, "Enter your email and password.", true); return; }
       busy(f, true); say(f, "");
-      try{ await SRS.auth().signInWithEmailAndPassword(em, pw); }
+      try{ await ownSignIn(em, pw); }
       catch(e){ console.error("sign in", e); busy(f, false); say(f, signInMsg(e), true); }
     });
     w.querySelector("[data-forgot]").addEventListener("click", ()=> showForgot(f.email.value.trim()));
@@ -122,7 +136,7 @@
       try{ await SRS.callable("redeemInvite", {code, email:em, name, password:pw}); }
       catch(e){ console.error("redeem invite", e); busy(f, false); say(f, redeemMsg(e), true); return; }
       SRS.justRedeemed = true; /* the verify screen sends the first email by itself */
-      try{ await SRS.auth().signInWithEmailAndPassword(em, pw); }
+      try{ await ownSignIn(em, pw); }
       catch(e){ console.error("sign in after invite", e); showSignIn("Your account is ready. Sign in with your email and new password.", em); }
     });
     w.querySelector("[data-back]").addEventListener("click", ()=> showSignIn("", f.email.value.trim()));

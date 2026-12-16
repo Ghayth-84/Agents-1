@@ -146,11 +146,26 @@ main('s3b app lock', async () => {
   // 7. Another person on this phone does not get it; the same person signing in again does.
   await B.signIn(page, co.owner);
   check('another person: boot ready after lock setup', (await B.afterSignIn(page)) === 'ready');
+  await page.waitForTimeout(1500);
+  check('another person: an ordinary typing draft of another person gives NO warning (safety work only)', await page.evaluate(() => !document.querySelector('[data-otherwork]')));
+  // A waiting safety timeline entry of the technician (phone store, key part "~pend" under his company + person).
+  const pk = await page.evaluate(async ([cid, uid, jid]) => {
+    const k = 'live|' + encodeURIComponent('c:' + cid + ':' + uid) + '|~pend|' + encodeURIComponent(jid) + '|' + encodeURIComponent('~nlog:s3btest');
+    await (await idb()).put('drafts', k, { mode: 'live', ws: 'c:' + cid + ':' + uid, at: new Date().toISOString(), nid: 's3btest', jid, note: 'x', by: 'Tariq Tech', byId: uid });
+    return k;
+  }, [co.cid, T.uid, co.jobId]);
+  check('another person: a waiting safety entry of the technician is found', await page.evaluate(() => SRS.otherWork()));
+  await page.evaluate(() => SRS.otherWorkWarn());
   await page.waitForFunction(() => !!document.querySelector('[data-otherwork]'), null, { timeout: 15000 }).catch(() => null);
   const ow = await page.evaluate(() => { const b = document.querySelector('[data-otherwork]'); return b ? b.textContent.replace(/\s+/g, ' ').trim() : ''; });
   check('another person of the company: plain warning "unsent safety work from another person", no names or details',
-    /This phone has unsent safety work from another person\. Ask them to sign in to send it, or tell the office\./.test(ow) && !/Tariq|lockTestForm|typed before/.test(ow), ow);
+    /This phone has unsent safety work from another person\. Ask them to sign in to send it, or tell the office\./.test(ow) && !/Tariq|lockTestForm|typed before|s3btest/.test(ow), ow);
   await page.evaluate(() => closeOverlay());
+  await page.evaluate(async (k) => { await (await idb()).del('drafts', k); }, pk);
+  // A red tag kept on the phone by the technician (localStorage), then nothing.
+  const rtk = await page.evaluate((uid) => { localStorage.setItem('sr_rtdraft_s3btest', JSON.stringify({ mode: 'live', at: new Date().toISOString(), by: 'Tariq Tech', byId: uid, jobId: 'job_not_loaded', items: [] })); return SRS.otherWork(); }, T.uid);
+  const none = await page.evaluate(() => { localStorage.removeItem('sr_rtdraft_s3btest'); return SRS.otherWork(); });
+  check('another person: a red tag kept by the technician is found; without it (only a typing draft) nothing', rtk === true && none === false, { rtk, none });
   const other = await page.evaluate(async (k) => { await draftsRefresh(); return { has: DRAFT_KEYS.has(k), prefixMine: k.startsWith(draftPrefix(draftScope())) }; }, dk.k);
   check('another person: the draft is not theirs (not listed, other key)', !other.has && !other.prefixMine, other);
   check('another person: the draft is still kept on the phone', !!(await rawDraft(page, dk.k)));
