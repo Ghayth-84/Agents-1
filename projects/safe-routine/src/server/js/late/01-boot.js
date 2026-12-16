@@ -9,7 +9,8 @@
      -> open the company, window.claude.use("db") = the adapter -> loadAll()
      -> a failed load (or the team list could not be read) -> "Can't reach the server" + Reload
      -> the signed-in person is the user (setUser(uid)); not found or turned off -> a message, never someone else
-     -> the lock watches for 5 minutes idle and for leaving the app.
+     -> the lock watches for 5 minutes idle; leaving the app is watched from the lock on (also during the load)
+     -> a warning when this phone keeps unsent work of another person of this company.
    After the first signed-in user is known, a sign-out or another sign-in reloads the page (no data of one person stays
    for the next). SRS.ui.screen() is the one full-screen card all server screens use. */
 // @overrides: boot, seedPreview
@@ -113,7 +114,9 @@
     if (!me || me.active === false || !setUser(user.uid, true)){ screen("notMember"); return; }
     clearScreen();
     SRS.bootState = "ready";
-    SRS.lock.watch();
+    SRS.lock.watch(); /* the page hidden at this moment is covered at once (fix round 1 W4) */
+    /* Owner decision d: unsent work of another person of this company on this phone: a plain warning (no names). */
+    SRS.otherWorkWarn().catch((e)=> console.error("other work", e));
   }
 
   /* Replaces the app's boot() (the call at the end of 13-preview-seed.js runs this one). */

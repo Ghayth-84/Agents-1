@@ -194,6 +194,9 @@ const QR_CONSENT_VERSION = "qr-consent v0.1 (draft, not yet legally reviewed)";
 const RULES_APPROVED = false;
 const RULES_WARNING = "Safety rules not yet approved against Ontario gas and building codes (TSSA). Do not use for real work.";
 const LOGIN_WARNING = "Prototype: “Viewing as” can pick any user, so the licence rules (G3/G2/G1) are not real security until a real login is added.";
+/* A3 hook: the sign-in warning texts (banner: long / short; Launch readiness: launch). These texts here; the server build
+   (src/server/js/late) describes its real sign-in instead. */
+function loginWarning(){ return {long:LOGIN_WARNING, short:"“Viewing as” is not real security.", launch:"Not built in this prototype. Today anyone with the link can switch roles. “Viewing as” can pick any user, so the licence rules (G3/G2/G1) are not real security until a real login is added."}; }
 /* Gas licence on each user: "none" | "G3" | "G2" | "G1" (G1 is the highest). */
 const GAS_LICENCES = ["none","G3","G2","G1"];
 const LIC_RANK = {none:0, G3:1, G2:2, G1:3};

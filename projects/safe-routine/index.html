@@ -1151,6 +1151,9 @@ const QR_CONSENT_VERSION = "qr-consent v0.1 (draft, not yet legally reviewed)";
 const RULES_APPROVED = false;
 const RULES_WARNING = "Safety rules not yet approved against Ontario gas and building codes (TSSA). Do not use for real work.";
 const LOGIN_WARNING = "Prototype: “Viewing as” can pick any user, so the licence rules (G3/G2/G1) are not real security until a real login is added.";
+/* A3 hook: the sign-in warning texts (banner: long / short; Launch readiness: launch). These texts here; the server build
+   (src/server/js/late) describes its real sign-in instead. */
+function loginWarning(){ return {long:LOGIN_WARNING, short:"“Viewing as” is not real security.", launch:"Not built in this prototype. Today anyone with the link can switch roles. “Viewing as” can pick any user, so the licence rules (G3/G2/G1) are not real security until a real login is added."}; }
 /* Gas licence on each user: "none" | "G3" | "G2" | "G1" (G1 is the highest). */
 const GAS_LICENCES = ["none","G3","G2","G1"];
 const LIC_RANK = {none:0, G3:1, G2:2, G1:3};
@@ -3599,7 +3602,7 @@ document.addEventListener("focusin", e=>{
 function renderBanner(){
   const b = $("#banner"); const rows = [];
   /* .long on wider screens, .short on phones (the banner stays on screen, so it must stay small there). */
-  if (!RULES_APPROVED) rows.push(`${icon("alert","sm")}<span class="long"><b>${esc(RULES_WARNING)}</b> ${esc(LOGIN_WARNING)}</span><span class="short"><b>Safety rules not approved (TSSA) — not for real work.</b> “Viewing as” is not real security.</span>`);
+  if (!RULES_APPROVED) rows.push(`${icon("alert","sm")}<span class="long"><b>${esc(RULES_WARNING)}</b> ${esc(loginWarning().long)}</span><span class="short"><b>Safety rules not approved (TSSA) — not for real work.</b> ${esc(loginWarning().short)}</span>`);
   if (mode==="preview" && PREVIEW_FALLBACK){ const nd = rtDrafts(()=>true, true).filter(d=>d.mode!=="preview").length;
     rows.push(`${icon("alert","sm")}<span class="long"><b>Couldn't reach the server — showing example data.</b> Nothing you do here is saved. Reload to try again.${nd?` ${nd} red tag(s) saved on this phone are kept and can be sent when the server is reachable again.`:""}</span><span class="short"><b>Couldn't reach the server — showing example data.</b></span>`); }
   else if (mode==="preview") rows.push(`${icon("eye","sm")}<span class="long"><b>Preview mode.</b> Shared storage isn't reachable here, so example data is shown and changes last only until you reload.</span><span class="short"><b>Preview:</b> example data, lost on reload.</span>`);
@@ -10134,7 +10137,7 @@ function renderLaunch(){
     ["Red tag records", "Confirm the record fields and retention match O. Reg. 212/01 and CSA B149.1, and how long work orders must be kept."],
     ["Refrigerant records", "Confirm what must be logged when refrigerant is added or recovered (Ontario refrigerant regulations) before relying on the app for it."],
     ["Photo and video retention", "Decide how long job photos are kept and who can delete them."],
-    ["Real sign-in, role permissions and company data separation", "Not built in this prototype. Today anyone with the link can switch roles. “Viewing as” can pick any user, so the licence rules (G3/G2/G1) are not real security until a real login is added."],
+    ["Real sign-in, role permissions and company data separation", loginWarning().launch],
     ["Server-side audit log", "The audit log must be written on the server so it can't be altered."],
     ["Access log written by the server", "Who opened which customer / job page and every CSV export must be logged by the server (create-only, server time, the signed-in person), not by the phone. Today the phone writes it: a deterrent, not proof. Server rules: list reads and other people's lines stay owner-only (and the manager when shown); a non-owner may read one record by its id only when their own user id is exactly the writer place of the id (read by a fixed format, not just anywhere in the id) and the record does not exist yet or is their own (byId = the signed-in person). The writer place must be the sign-in user id (auth.uid, which has no underscore); today's user ids (u_owner in the example data, user_xxxxxxxx made by the live app (first-start setup and every person added on the Team screen)) contain an underscore and must be replaced at real login, and live records that hold them (byId, technicianId, ...) must be moved too. For export ids the server also checks that the last part is exactly 8 letters or digits (a-z, 0-9). Records of kind dropped may carry the field lostNotes, a whole number of 1 or more (the server rule must allow it). The retry needs this to check whether an earlier try arrived, and nobody can test whether someone else opened a page."],
     ["Calendar and team privacy", "Owner sees every technician; dispatchers / Team Leaders only their teams; technicians only themselves. Today this is a screen filter only — anyone with the data can still read other calendars. Needs real login and server-side rules."],

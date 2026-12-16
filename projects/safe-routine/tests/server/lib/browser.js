@@ -22,9 +22,14 @@ const browser = () => (browserP = browserP || playwright().chromium.launch({ arg
    opts.fulfil(url, request) -> a Playwright fulfil object to answer that request here (e.g. a stub of a callable
    function, which is not built yet), or null. */
 async function open(vp = DESK, opts = {}) {
-  const html = app();
   const b = await browser();
   const ctx = await b.newContext({ viewport: vp, hasTouch: vp.width < 600, isMobile: vp.width < 600, deviceScaleFactor: 1 });
+  const { page, log } = await newPage(ctx, opts);
+  return { ctx, page, log };
+}
+/* One more tab in the same browser context (same IndexedDB, same kept sign-in), with the same routes. */
+async function newPage(ctx, opts = {}) {
+  const html = app();
   const page = await ctx.newPage();
   const log = [];
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') log.push(m.type() + ': ' + m.text()); });
@@ -40,7 +45,7 @@ async function open(vp = DESK, opts = {}) {
     return r.abort(isEmu(u) ? 'connectionrefused' : 'failed');
   });
   await page.goto(ORIGIN + '/', { waitUntil: 'load' });
-  return { ctx, page, log };
+  return { page, log };
 }
 const bootState = (page) => page.evaluate(() => (window.SRS && window.SRS.bootState) || null);
 /* Wait until the boot stops on a state other than "connecting" (and other than signedOut, unless allowed). */
@@ -84,4 +89,4 @@ async function openAs(acc, vp = DESK, opts = {}) {
 const toasts = (page) => page.evaluate(() => [...document.querySelectorAll('#toasts > *')].map((t) => t.textContent.trim()).filter(Boolean));
 async function close() { if (browserP) { const b = await browserP; browserP = null; await b.close(); } }
 
-module.exports = { ORIGIN, PHONE, DESK, PIN, open, openAs, afterSignIn, lockSubmit, waitBoot, signIn, bootState, toasts, close };
+module.exports = { ORIGIN, PHONE, DESK, PIN, open, newPage, openAs, afterSignIn, lockSubmit, waitBoot, signIn, bootState, toasts, close };

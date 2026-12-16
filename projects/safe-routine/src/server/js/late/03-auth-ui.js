@@ -156,7 +156,8 @@
     });
   }
 
-  /* "Invite person" (Team, owner): createInvite makes a one-use code (7 days, bound to the email, role set here). */
+  /* "Invite person" (Team, owner): createInvite makes a one-use code (7 days, bound to the email, role set here; never
+     "owner"). */
   function createMsg(e){
     const c = authCode(e);
     if (c === "permission-denied") return "Only an owner can invite people.";
@@ -173,7 +174,7 @@
       <div class="stack">
         <div class="field"><label for="srIName">Full name</label><input id="srIName" name="name" maxlength="100"></div>
         <div class="field"><label for="srIEmail">Email</label><input id="srIEmail" name="email" type="email"></div>
-        <div class="field"><label for="srIRole">Role</label><select id="srIRole" name="role">${Object.entries(ROLE_LABELS).map(([k, v])=> `<option value="${esc(k)}" ${k === "technician" ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
+        <div class="field"><label for="srIRole">Role</label><select id="srIRole" name="role">${Object.entries(ROLE_LABELS).filter(([k])=> k !== "owner").map(([k, v])=> `<option value="${esc(k)}" ${k === "technician" ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
         ${MSGBOX}<div data-code hidden></div>
       </div>
       <div class="mf"><button type="button" class="btn" data-close>Close</button><button class="btn primary" data-make>Make invite code</button></div></form>`);
@@ -183,7 +184,8 @@
       const name = b.name.value.trim(), email = b.email.value.trim(), role = b.role.value;
       if (!name){ say(b, "Enter the person's full name.", true); return; }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ say(b, "Enter a valid email address.", true); return; }
-      if (!ROLE_LABELS[role]){ say(b, "Choose a role.", true); return; }
+      /* An invite never gives the owner role (owner decision c, Dec 16 2026; the callable will refuse it too). */
+      if (!ROLE_LABELS[role] || role === "owner"){ say(b, "Choose a role.", true); return; }
       const mk = b.querySelector("[data-make]"); mk.disabled = true; say(b, "");
       let r;
       try{ r = await SRS.callable("createInvite", {cid:SRS.session.cid, email, name, role}, {company:true}); }

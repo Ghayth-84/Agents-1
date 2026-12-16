@@ -74,17 +74,32 @@ main('s3b app lock', async () => {
     const s = new Uint8Array(16), b = (u) => btoa(String.fromCharCode(...u));
     const a = await SRS.lock._hashPin(pin, s, 1000), a2 = await SRS.lock._hashPin(pin, s, 1000), c = await SRS.lock._hashPin('135790', s, 1000);
     const s2 = new Uint8Array(16); s2[0] = 1; const d = await SRS.lock._hashPin(pin, s2, 1000);
-    return { same: b(a) === b(a2), otherPin: b(a) !== b(c), otherSalt: b(a) !== b(d), weak: ['000000', '999999', '012345', '345678', '543210', '876543'].map(SRS.lock._weakPin), ok: ['246810', '135790', '120934'].map(SRS.lock._weakPin) };
+    return { same: b(a) === b(a2), otherPin: b(a) !== b(c), otherSalt: b(a) !== b(d), weak: ['000000', '999999', '012345', '345678', '543210', '876543', '121212', '909090', '123123', '857857'].map(SRS.lock._weakPin), ok: ['246810', '135790', '120934', '112233', '121213'].map(SRS.lock._weakPin) };
   }, B.PIN);
   check('hash: same passcode + salt = same hash; another passcode or salt = another hash', hp.same && hp.otherPin && hp.otherSalt, hp);
-  check('weak passcodes: all-same and straight runs refused; others allowed', hp.weak.every(Boolean) && !hp.ok.some(Boolean), hp);
+  check('weak passcodes: all-same, straight runs, repeated pairs / triples refused; others (112233) allowed', hp.weak.every(Boolean) && !hp.ok.some(Boolean), hp);
 
-  // 2. Leaving the app (page hidden) locks; the app behind is inert; a wrong passcode is counted; the right one opens.
-  await hide(page, true);
-  await page.waitForFunction(() => SRS.lockState === 'locked', null, { timeout: 15000 });
+  // 2. Leaving the app: covered AT ONCE (same task as the event); back within the 30 s grace: open with no passcode.
+  const g0 = await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    const o = document.getElementById('srlock');
+    return { st: SRS.lockState, cover: !!o, form: !!(o && o.querySelector('form')), inert: !!document.getElementById('main').closest('[inert]'), text: o ? o.textContent : '' };
+  });
+  check('page hidden: covered at once (synchronously), no form, the app behind inert', g0.st === 'veil' && g0.cover && !g0.form && g0.inert && !/JOB-|Tariq|Olga/.test(g0.text), g0);
   await hide(page, false);
+  const g1 = await page.evaluate(() => ({ st: SRS.lockState, cover: !!document.getElementById('srlock'), inert: !!document.getElementById('main').closest('[inert]') }));
+  check('back within the grace time: open again, no passcode', g1.st === 'open' && !g1.cover && !g1.inert, g1);
+  check('grace time is 30 s in the app', (await page.evaluate(() => SRS.lock.GRACE_MS)) === 30000);
+  // Away longer than the grace time (short through the emu-only hook): locked, the passcode is needed.
+  await page.evaluate(() => { SRS.testHooks.graceMs = 300; });
+  await hide(page, true);
+  await page.waitForTimeout(500);
+  await hide(page, false);
+  await page.waitForFunction(() => SRS.lockState === 'locked', null, { timeout: 15000 });
+  await page.evaluate(() => { SRS.testHooks.graceMs = null; });
   const lk = await page.evaluate(() => ({ why: SRS.lastLockWhy, inert: !!document.getElementById('main').closest('[inert]'), boot: SRS.bootState, overlay: !!document.querySelector('#srlock form[data-lockform]') }));
-  check('page hidden: locks (why "hidden"), the app behind is inert', lk.why === 'hidden' && lk.inert === true && lk.overlay && lk.boot === 'ready', lk);
+  check('away longer than the grace time: locked (why "hidden"), the app behind is inert', lk.why === 'hidden' && lk.inert === true && lk.overlay && lk.boot === 'ready', lk);
   await enterPin(page, '000001');
   const m1 = await lockMsg(page), r1 = await lockRec(page, key);
   check('wrong passcode: "4 tries left", counted on the device', /Wrong passcode\. 4 tries left/.test(m1) && r1.fails === 1, { m1, fails: r1.fails });
@@ -131,6 +146,11 @@ main('s3b app lock', async () => {
   // 7. Another person on this phone does not get it; the same person signing in again does.
   await B.signIn(page, co.owner);
   check('another person: boot ready after lock setup', (await B.afterSignIn(page)) === 'ready');
+  await page.waitForFunction(() => !!document.querySelector('[data-otherwork]'), null, { timeout: 15000 }).catch(() => null);
+  const ow = await page.evaluate(() => { const b = document.querySelector('[data-otherwork]'); return b ? b.textContent.replace(/\s+/g, ' ').trim() : ''; });
+  check('another person of the company: plain warning "unsent safety work from another person", no names or details',
+    /This phone has unsent safety work from another person\. Ask them to sign in to send it, or tell the office\./.test(ow) && !/Tariq|lockTestForm|typed before/.test(ow), ow);
+  await page.evaluate(() => closeOverlay());
   const other = await page.evaluate(async (k) => { await draftsRefresh(); return { has: DRAFT_KEYS.has(k), prefixMine: k.startsWith(draftPrefix(draftScope())) }; }, dk.k);
   check('another person: the draft is not theirs (not listed, other key)', !other.has && !other.prefixMine, other);
   check('another person: the draft is still kept on the phone', !!(await rawDraft(page, dk.k)));
@@ -138,6 +158,8 @@ main('s3b app lock', async () => {
   await waitReloaded(page, 'signedOut');
   await B.signIn(page, T);
   check('same person again: new lock setup, then ready', (await B.afterSignIn(page)) === 'ready');
+  await page.waitForTimeout(1500);
+  check('same person again: no "another person" warning (the work is their own)', await page.evaluate(() => !document.querySelector('[data-otherwork]')));
   const mine = await page.evaluate(async (k) => { await draftsRefresh(); return { has: DRAFT_KEYS.has(k), prefixMine: k.startsWith(draftPrefix(draftScope())) }; }, dk.k);
   check('same person again: the draft is theirs again', mine.has && mine.prefixMine, mine);
 

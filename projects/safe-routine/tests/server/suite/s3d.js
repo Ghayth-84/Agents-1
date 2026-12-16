@@ -125,6 +125,11 @@ main('s3d invite codes (stubbed callable functions)', async () => {
     await p.waitForSelector(ISEL, { timeout: 10000 });
     await submit(p, ISEL, { name: '', email: 'x@example.test' });
     check('invite form refuses before sending (no name)', /full name/.test(await msg(p, ISEL)) && C.calls.length === 0);
+    const roles = await p.evaluate((s) => [...document.querySelectorAll(s + ' [name=role] option')].map((o) => o.value), ISEL);
+    check('invite form: the role list has no "owner" (an invite never gives the owner role)', roles.length > 0 && !roles.includes('owner') && roles.includes('technician'), roles);
+    await p.evaluate((s) => { const sel = document.querySelector(s + ' [name=role]'); const o = document.createElement('option'); o.value = 'owner'; sel.appendChild(o); sel.value = 'owner'; }, ISEL);
+    await submit(p, ISEL, { name: 'Oscar Owner', email: 'oscar@example.test' });
+    check('invite form: a forced "owner" role is refused before sending', /Choose a role/.test(await msg(p, ISEL)) && C.calls.length === 0);
     await p.evaluate((s) => { document.querySelector(s + ' [name=role]').value = 'dispatcher'; }, ISEL);
     await p.evaluate(([s, v]) => { const f = document.querySelector(s); for (const [k, x] of Object.entries(v)) f.querySelector('[name=' + k + ']').value = x; f.requestSubmit(); }, [ISEL, { name: 'Dina Dispatch', email: 'dina@example.test' }]);
     const code = await p.waitForFunction(() => { const b = document.querySelector('[data-invitecode]'); return b && b.textContent.trim(); }, null, { timeout: 30000 }).then((h) => h.jsonValue(), () => null);

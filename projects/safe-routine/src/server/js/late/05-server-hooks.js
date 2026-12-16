@@ -8,8 +8,18 @@
    - addPersonButton(): Team → "Invite person" (an invite code, 03-auth-ui.js), never a person record without an
      account.
    - setUser(): only the signed-in person (no "viewing as"); the person pickers are taken off the page, and the side
-     card / More sheet get "Signed in as … / Sign out" instead. */
-// @overrides: draftWs, axLineMine, addPersonButton, setUser, drawSide, openMoreSheet
+     card / More sheet get "Signed in as … / Sign out" instead.
+   - restoreUser() / pickPersonCard() / userOptions() (fix round 1): never a team list. A person whose account was turned
+     off (or removed) sees "Your access was turned off" and Sign out; a person picker (the red tag page's) lists only the
+     signed-in person.
+   - axDropEntry(): a "dropped" note for an access-log line with no writer (byId null) is written as the signed-in person
+     (its id and byId), so the server can accept it; before, it waited on this phone for ever (fix round 1).
+   - loginWarning(): the banner and Launch readiness describe the real sign-in.
+   - renderSettings(): Settings → Company gets the owner's switch "Face ID / fingerprint for the app lock"
+     (config/main.allowBiometric, default on; 04-app-lock.js).
+   - SRS.otherWorkWarn(): after the boot, a plain warning when this phone keeps unsent work of another person of this
+     company (owner decision d, Dec 16 2026). No names, no details. */
+// @overrides: draftWs, axLineMine, addPersonButton, setUser, drawSide, openMoreSheet, restoreUser, pickPersonCard, userOptions, axDropEntry, loginWarning, renderSettings
 (function(){
   "use strict";
   window.draftWs = function draftWs(){
@@ -45,6 +55,76 @@
     const side = document.getElementById("side"); if (!side) return;
     const sel = side.querySelector("#roleSel"), lab = side.querySelector('label[for="roleSel"]');
     if (sel){ if (lab) lab.remove(); sel.replaceWith(signedInBlock()); }
+  };
+  const myUid = ()=> (SRS.session && SRS.auth && SRS.auth().currentUser && SRS.auth().currentUser.uid === SRS.session.uid) ? SRS.session.uid : null;
+  window.restoreUser = function restoreUser(pickMsg){
+    const uid = myUid(), u = uid && !pickMsg ? pickableUsers().find((x)=> x.id === uid) : null;
+    if (u && setUser(u.id, true)) return;
+    S.ui.pickMsg = "";
+    draftFlushAll(); S.userId = null; S.role = "technician"; render();
+  };
+  window.pickPersonCard = function pickPersonCard(){
+    const c = el(`<div class="card" data-accessoff><div class="card-h"><h3>Your access was turned off</h3></div>
+      <div class="callout bad" style="margin-bottom:12px" role="alert">${icon("alert","sm")}<div>Your account is turned off in this company, or was removed. Ask the company owner. Work not sent yet stays on this phone for you.</div></div>
+      <div class="mf"><button type="button" class="btn primary" data-signoutbtn>Sign out</button></div></div>`);
+    c.querySelector("[data-signoutbtn]").addEventListener("click", ()=> SRS.signOutNow());
+    return c;
+  };
+  window.userOptions = function userOptions(compact){
+    const uid = myUid(), u = uid ? pickableUsers().find((x)=> x.id === uid) : null;
+    if (!u) return `<option value="">Your access was turned off — sign out</option>`;
+    return `<option value="${esc(u.id)}" ${S.userId === u.id ? "selected" : ""}>${esc(userLabel(u, compact))}</option>`
+      + (S.userId === u.id ? "" : `<option value="" selected disabled>Choose yourself…</option>`);
+  };
+  const appDropEntry = window.axDropEntry;
+  window.axDropEntry = function axDropEntry(e, why){
+    const uid = myUid();
+    if (uid && e && e.rec && typeof e.rec === "object" && e.rec.kind !== "dropped" && typeof e.rec.byId !== "string")
+      return appDropEntry(Object.assign({}, e, {rec:Object.assign({}, e.rec, {byId:uid})}), why);
+    return appDropEntry(e, why);
+  };
+  window.loginWarning = function loginWarning(){
+    return {long:"Each person signs in with their own email and password; the server rules decide what each role may read and write (still being tested).",
+      short:"Real sign-in; server rules still being tested.",
+      launch:"Built in the server version: sign-in with email and password (invite only, verified email), app lock on each phone, and server rules per company and role. The server rules are still being tested and must be checked before launch."};
+  };
+  const appSettings = window.renderSettings;
+  window.renderSettings = function renderSettings(){
+    const w = appSettings();
+    if (S.ui.settingsTab !== "company" && S.ui.settingsTab) return w;
+    const box = w.querySelector("#b"); if (!box) return w;
+    const on = S.config.allowBiometric !== false, mine = can.manage();
+    const c = el(`<div class="card mt row between" style="max-width:640px" data-biocard><div><b>Face ID / fingerprint for the app lock</b><div class="hint">When on, people may open the app lock with Face ID or a fingerprint between passcodes. The passcode is still needed once a day. Note: the phone accepts any face or finger saved on it, and its own PIN.</div>${mine ? "" : `<div class="hint">${esc(SETTINGS_ROLE_MSG)}</div>`}</div>${mine ? `<button type="button" class="btn ${on ? "go" : ""} sm" data-biotoggle>${on ? "On" : "Off"}</button>` : `<span class="pill nodot">${on ? "On" : "Off"}</span>`}</div>`);
+    const tb = c.querySelector("[data-biotoggle]");
+    if (tb) tb.addEventListener("click", withBusy(tb, async ()=>{
+      if (!roleGate(can.manage(), SETTINGS_ROLE_MSG)) return;
+      const next = !(S.config.allowBiometric !== false);
+      if (!(await writeConfig({allowBiometric:next}))) return;
+      S.config.allowBiometric = next;
+      toast(`Face ID / fingerprint ${next ? "turned on" : "turned off"} for the app lock.`); render();
+    }));
+    const first = box.firstElementChild;
+    if (first && first.nextSibling) box.insertBefore(c, first.nextSibling); else box.appendChild(c);
+    return w;
+  };
+  /* Owner decision d: unsent work of ANOTHER person of this company on this phone (drafts and waiting safety entries in
+     the phone store under "c:<cid>:<their uid>", red tags / hazard reports kept on the phone by a team member). */
+  SRS.otherWork = async function otherWork(){
+    const s = SRS.session; if (!s || !s.cid || !s.uid) return false;
+    const company = "live|" + encodeURIComponent("c:" + s.cid + ":"), mine = "live|" + encodeURIComponent("c:" + s.cid + ":" + s.uid) + "|";
+    try{ const api = await idb(); const ks = await api.keys("drafts", company); if (ks.some((k)=> !k.startsWith(mine))) return true; }
+    catch(e){ console.error("other work check", e); }
+    const team = new Set((S.users || []).map((u)=> u.id));
+    const other = (d)=> d && d.mode === "live" && typeof d.byId === "string" && d.byId !== s.uid && team.has(d.byId);
+    try{ if (rtDrafts(other, true).length || hzDrafts(other).length) return true; }catch(e){ console.error("other work check", e); }
+    return false;
+  };
+  SRS.otherWorkWarn = async function otherWorkWarn(){
+    if (!(await SRS.otherWork())) return false;
+    const b = el(`<div data-otherwork>${modalHead("Unsent work on this phone")}<div class="callout warn" role="alert">${icon("alert","sm")}<div>This phone has unsent safety work from another person. Ask them to sign in to send it, or tell the office.</div></div>
+      <div class="mf"><button type="button" class="btn primary" data-close>OK</button></div></div>`);
+    showModal(b);
+    return true;
   };
   const appMore = window.openMoreSheet;
   window.openMoreSheet = function openMoreSheet(rest){

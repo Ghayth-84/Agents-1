@@ -240,7 +240,7 @@ document.addEventListener("focusin", e=>{
 function renderBanner(){
   const b = $("#banner"); const rows = [];
   /* .long on wider screens, .short on phones (the banner stays on screen, so it must stay small there). */
-  if (!RULES_APPROVED) rows.push(`${icon("alert","sm")}<span class="long"><b>${esc(RULES_WARNING)}</b> ${esc(LOGIN_WARNING)}</span><span class="short"><b>Safety rules not approved (TSSA) — not for real work.</b> “Viewing as” is not real security.</span>`);
+  if (!RULES_APPROVED) rows.push(`${icon("alert","sm")}<span class="long"><b>${esc(RULES_WARNING)}</b> ${esc(loginWarning().long)}</span><span class="short"><b>Safety rules not approved (TSSA) — not for real work.</b> ${esc(loginWarning().short)}</span>`);
   if (mode==="preview" && PREVIEW_FALLBACK){ const nd = rtDrafts(()=>true, true).filter(d=>d.mode!=="preview").length;
     rows.push(`${icon("alert","sm")}<span class="long"><b>Couldn't reach the server — showing example data.</b> Nothing you do here is saved. Reload to try again.${nd?` ${nd} red tag(s) saved on this phone are kept and can be sent when the server is reachable again.`:""}</span><span class="short"><b>Couldn't reach the server — showing example data.</b></span>`); }
   else if (mode==="preview") rows.push(`${icon("eye","sm")}<span class="long"><b>Preview mode.</b> Shared storage isn't reachable here, so example data is shown and changes last only until you reload.</span><span class="short"><b>Preview:</b> example data, lost on reload.</span>`);

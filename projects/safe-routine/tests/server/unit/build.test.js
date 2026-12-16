@@ -80,7 +80,7 @@ test('target guard: only emu may hold emulator hosts; emu must hold them and a d
   // A3: the test-only hooks (src/server/js/emu/) are in the emu build only.
   assert.ok(!/SRS\.testHooks\s*=/.test(h) && !/TEST-ONLY HOOKS/.test(h), 'staging build holds the test-only hooks');
   const he = (okRun(d, ['--server', '--out', path.join(d, 'dist', 'e.html')]), fs.readFileSync(path.join(d, 'dist', 'e.html'), 'utf8'));
-  assert.match(he, /SRS\.testHooks = \{idleMs:null\};/);
+  assert.match(he, /SRS\.testHooks = \{idleMs:null, graceMs:null, pinMaxMs:null, clockOffsetMs:null\};/);
   writeCfg(d, 'staging', Object.assign({}, PROD, { emu: { functions: '127.0.0.1:5101' } }));
   badRun(d, ['--server', '--target', 'staging'], /only the emu target may name emulator hosts/);
   writeCfg(d, 'emu', Object.assign({}, PROD, { projectId: 'demo-x' }));

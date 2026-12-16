@@ -13,18 +13,38 @@ const lockRec = (page, k) => page.evaluate((key) => new Promise((res) => {
   r.onsuccess = () => { const g = r.result.transaction('locks').objectStore('locks').get(key); g.onsuccess = () => { r.result.close(); res(g.result || null); }; };
   r.onerror = () => res('err');
 }), k);
+async function enterWrong(page) {
+  await B.lockSubmit(page, { srPin: '000001' });
+  await page.waitForFunction(() => { const m = document.querySelector('#srlock [data-msg]'); return m && !m.hidden && /Wrong passcode/.test(m.textContent); }, null, { timeout: 30000 });
+}
 async function bioClick(page) {
   await page.click('#srlock [data-bio]');
   await page.waitForFunction(() => { const o = document.getElementById('srlock'); if (!o) return true; const b = o.querySelector('[data-bio]'); return b && !b.disabled; }, null, { timeout: 30000 });
 }
-async function lockByHide(page) {
+/* Leave the app and come back (grace time 0 through the emu-only hook: always locks). bio: wait for the Face ID button. */
+async function lockByHide(page, bio = true) {
   await page.evaluate(() => {
+    SRS.testHooks.graceMs = 0;
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
     document.dispatchEvent(new Event('visibilitychange'));
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
   });
-  await page.waitForFunction(() => SRS.lockState === 'locked' && document.querySelector('#srlock [data-bio]'), null, { timeout: 15000 });
+  await page.waitForFunction((b) => SRS.lockState === 'locked' && document.querySelector('#srlock form[data-lockform]') && (!b || document.querySelector('#srlock [data-bio]')), bio, { timeout: 15000 });
 }
+const lockView = (page) => page.evaluate(() => { const o = document.getElementById('srlock'); const w = o && o.querySelector('[data-pinwhy]');
+  return { st: SRS.lockState, bio: !!(o && o.querySelector('[data-bio]')), why: w ? w.textContent.trim() : '' }; });
+async function pinOpen(page) {
+  await B.lockSubmit(page, { srPin: B.PIN });
+  await page.waitForFunction(() => SRS.lockState === 'open', null, { timeout: 30000 });
+}
+/* Fake clock (emu-only hook) so that "now" is the given local time; returns that time in ms. */
+const setClock = (page, y, mo, d, h, mi) => page.evaluate(([a, b, c, e, f]) => { const t = new Date(a, b, c, e, f).getTime(); SRS.testHooks.clockOffsetMs = t - Date.now(); return t; }, [y, mo, d, h, mi]);
+const setLastPin = (page, k, t) => page.evaluate(([key, v]) => new Promise((res) => {
+  const r = indexedDB.open('sr_lock', 1);
+  r.onsuccess = () => { const tx = r.result.transaction('locks', 'readwrite'), st = tx.objectStore('locks'); const g = st.get(key);
+    g.onsuccess = () => { st.put(Object.assign({}, g.result, { lastPinAt: v }), key); }; tx.oncomplete = () => { r.result.close(); res(true); }; };
+}), [k, t]);
 
 main('s3c app lock with a virtual platform authenticator', async () => {
   const co = await E.company('s3c');
@@ -66,6 +86,58 @@ main('s3c app lock with a virtual platform authenticator', async () => {
   await B.lockSubmit(page, { srPin: B.PIN });
   await page.waitForFunction(() => SRS.lockState === 'open', null, { timeout: 30000 });
   check('not verified: the passcode opens it', true);
+  await cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: true });
+
+  // Owner decision (Dec 16 2026): the passcode is needed for the first unlock of each local day and 8 h after the last
+  // correct passcode; in between Face ID may unlock, and a Face ID unlock never changes lastPinAt.
+  const r0 = await lockRec(page, key);
+  check('a correct passcode stores lastPinAt (and fails 0)', r0 && Number.isFinite(r0.lastPinAt) && Math.abs(r0.lastPinAt - Date.now()) < 120000 && r0.fails === 0, r0);
+  await lockByHide(page);
+  await enterWrong(page);
+  await bioClick(page);
+  const r1 = await lockRec(page, key);
+  check('Face ID unlock: open; lastPinAt NOT changed; the wrong-passcode count NOT reset', (await page.evaluate(() => SRS.lockState)) === 'open' && r1.lastPinAt === r0.lastPinAt && r1.fails === 1, { r0, r1 });
+  const today = await page.evaluate(() => { const d = new Date(); return [d.getFullYear(), d.getMonth(), d.getDate()]; });
+  const [Y, M, D] = today;
+  // 8 hours: last passcode at 01:00, now 09:01 the same day.
+  const t1 = await page.evaluate(([a, b, c]) => new Date(a, b, c, 1, 0).getTime(), today);
+  await setLastPin(page, key, t1);
+  await setClock(page, Y, M, D, 9, 1);
+  await lockByHide(page, false);
+  const v8 = await lockView(page);
+  check('8 hours after the last passcode (fake clock): no Face ID button, "Enter your passcode (needed once a day)"', v8.st === 'locked' && !v8.bio && /needed once a day/.test(v8.why), v8);
+  await pinOpen(page);
+  const r2 = await lockRec(page, key);
+  check('the passcode opens it; lastPinAt = the (fake) time of that passcode; fails back to 0', r2.fails === 0 && Math.abs(r2.lastPinAt - (await page.evaluate(() => Date.now() + SRS.testHooks.clockOffsetMs))) < 60000, r2);
+  // 7 hours after it, the same day: Face ID again.
+  await setClock(page, Y, M, D, 16, 0);
+  await lockByHide(page, false);
+  const v7 = await lockView(page);
+  check('7 hours later, same day: Face ID offered again', v7.st === 'locked' && v7.bio && !v7.why, v7);
+  await pinOpen(page);
+  // The 8-hour limit through the emu-only hook.
+  await page.evaluate(() => { SRS.testHooks.pinMaxMs = 1000; });
+  await page.waitForTimeout(1500);
+  await lockByHide(page, false);
+  const vh = await lockView(page);
+  check('the limit is configurable (emu hook pinMaxMs = 1 s): passcode needed after it', vh.st === 'locked' && !vh.bio && /needed once a day/.test(vh.why), vh);
+  await pinOpen(page);
+  await page.evaluate(() => { SRS.testHooks.pinMaxMs = null; });
+  check('the limit is 8 hours in the app', (await page.evaluate(() => SRS.lock.PIN_MAX_MS)) === 8 * 3600 * 1000);
+  // Day change: last passcode 23:30, now 00:30 the next day (1 hour later).
+  const t2 = await page.evaluate(([a, b, c]) => new Date(a, b, c, 23, 30).getTime(), today);
+  await setLastPin(page, key, t2);
+  await setClock(page, Y, M, D + 1, 0, 30);
+  await lockByHide(page, false);
+  const vd = await lockView(page);
+  check('a new day (1 hour after the last passcode): passcode needed, no Face ID button', vd.st === 'locked' && !vd.bio && /needed once a day/.test(vd.why), vd);
+  await pinOpen(page);
+  // Back to the real clock: the last passcode is now "in the future" (clock moved back): the passcode is needed.
+  await page.evaluate(() => { SRS.testHooks.clockOffsetMs = null; });
+  await lockByHide(page, false);
+  const vb = await lockView(page);
+  check('last passcode time in the future (clock moved back): passcode needed', vb.st === 'locked' && !vb.bio && /needed once a day/.test(vb.why), vb);
+  await pinOpen(page);
 
   // The key is gone from the device: the same, passcode still works.
   await cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: true });
@@ -77,6 +149,42 @@ main('s3c app lock with a virtual platform authenticator', async () => {
   await B.lockSubmit(page, { srPin: B.PIN });
   await page.waitForFunction(() => SRS.lockState === 'open', null, { timeout: 30000 });
   check('key gone: the passcode opens it', true);
+
+  // The company switch: config/main.allowBiometric. The owner turns it off in Settings → Company.
+  await page.evaluate(() => { S.ui.settingsTab = 'company'; go('settings'); });
+  await page.waitForSelector('[data-biocard]', { timeout: 15000 }).catch(() => null);
+  const card = await page.evaluate(() => { const c = document.querySelector('[data-biocard]'); return c ? { text: c.textContent, btn: (c.querySelector('[data-biotoggle]') || {}).textContent } : null; });
+  check('Settings → Company: the owner sees "Face ID / fingerprint for the app lock" (On)', card && /Face ID \/ fingerprint for the app lock/.test(card.text) && card.btn === 'On', card);
+  await page.click('[data-biotoggle]');
+  await page.waitForFunction(() => S.config.allowBiometric === false, null, { timeout: 15000 }).catch(() => null);
+  const cfg = await E.read('companies/' + co.cid + '/config/main');
+  check('the switch writes config/main.allowBiometric = false (the rules accept it)', cfg && cfg.allowBiometric === false && cfg.companyName, cfg);
+  // A working key again, then the next lock deletes the stored id and offers no button.
+  await page.evaluate((k) => new Promise((res) => { const r = indexedDB.open('sr_lock', 1); r.onsuccess = () => { const tx = r.result.transaction('locks', 'readwrite'), st = tx.objectStore('locks'); const g = st.get(k);
+    g.onsuccess = () => { st.put(Object.assign({}, g.result, { cred: { id: 'AAAA' } }), k); }; tx.oncomplete = () => { r.result.close(); res(true); }; }; }), key);
+  await lockByHide(page, false);
+  const vf = await lockView(page), rf = await lockRec(page, key);
+  check('switch off: no Face ID button at the lock; the stored credential id is deleted', vf.st === 'locked' && !vf.bio && rf.cred === null && rf.allowBio === false, { vf, rf });
+  await pinOpen(page);
+  // A new page load reads the switch before the company loads.
+  await page.reload({ waitUntil: 'load' });
+  check('switch off, app opened again: locked, no Face ID button', (await B.waitBoot(page, 60000)) === 'locked' && !(await lockView(page)).bio);
+  await pinOpen(page);
+  await page.waitForFunction(() => SRS.bootState === 'ready', null, { timeout: 60000 });
+  // A fresh password sign-in with an old record on the device (the sign-in ended without the app's sign-out): the old
+  // record goes and a new passcode is set; with the switch off no Face ID is offered and no key is made.
+  await page.evaluate(() => SRS.signOut());
+  await page.waitForFunction(() => window.SRS && SRS.bootState === 'signedOut', null, { timeout: 60000 }).catch(() => null);
+  check('signed out without the app sign-out: the old lock record is still on the device', !!(await lockRec(page, key)));
+  const nCred0 = (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials.length;
+  await B.signIn(page, O);
+  const sf = await B.waitBoot(page, 60000);
+  check('fresh sign-in: the old record is deleted, a new passcode is asked for', sf === 'lockSetup' && (await lockRec(page, key)) === null, sf);
+  await B.lockSubmit(page, { srPin1: '135790', srPin2: '135790' });
+  await page.waitForFunction(() => SRS.bootState !== 'lockSetup', null, { timeout: 60000 });
+  const sf2 = await B.waitBoot(page, 60000), rn = await lockRec(page, key);
+  const nCred1 = (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials.length;
+  check('switch off at setup: no "Face ID / fingerprint" step, no new key, record without a key', sf2 === 'ready' && rn && rn.cred === null && rn.allowBio === false && nCred1 === nCred0, { sf2, rn, nCred0, nCred1 });
 
   check('no page errors', !log.some((l) => l.startsWith('pageerror')), log.filter((l) => l.startsWith('pageerror')));
   await ctx.close();
