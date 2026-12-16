@@ -116,7 +116,25 @@ firestore.indexes.json, test on staging in A11); rule cost limits on job writes;
 (`ignoreUndefinedProperties`); compat SDK adds ~860 KB (pinned hashes); overriding globals (build check that each
 overridden function still exists); polling cost (listeners); emulator target in production (target guard).
 
-## Owner questions (open)
+## Owner answers (Dec 16 2026)
+1. Claude's technical choice: byte-identical default build in A2; from A3 small hooks that do nothing in the
+   default build (all default tests must pass).
+2. We create each company and its first owner with the operator tool (pilot).
+3. Invite: one use, 7 days, bound to the email, role set by the owner, code shown in the app for the owner to send.
+4. Blocked until the email is verified, enforced by the rules.
+5. Lost-phone sign-out works at once; unsent safety work on that phone is kept and sent only if the same person
+   signs in again.
+6. Offline copy for field roles only (technician, Solo); office roles keep data in memory only.
+7. The live claude.ai copy holds no real data (test only). The migration tool is built and tested, not run on
+   real data.
+8. siteShort for old jobs: the tool guesses + a review list.
+9. Refused actions are shown disabled with a short reason.
+10. Claude's technical choice: instant listeners instead of 30-second polling.
+11. Notifications: one notice per recipient.
+12. A customer edit also updates that customer's open jobs (closed jobs keep what was recorded).
+13. Minimum password length: 10.
+
+## Owner questions (as asked)
 1. Byte-identical default build only in A2, then small no-op hooks (recommended), or always?
 2. Who creates a company and its first owner? (a) us with the operator tool (recommended for the pilot),
    (b) a self-serve page with a creation code, (c) open sign-up.

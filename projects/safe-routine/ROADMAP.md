@@ -1057,6 +1057,15 @@ Claude's notes (honest):
     to red-tag photos (owner OK, Dec 16 2026): the accountant reads job files but not tag photos.
   - Server step to build (Claude, Dec 2026): copy red-tag photos into the tag record's own folder, so everyone who may
     read the tag's photos finds them (today they sit under the uploader's current job; README known gaps).
+  App to server, steps A2-A5 (owner, Dec 16 2026; details in A2-A5-PLAN.md "Owner answers"):
+  - Companies and their first owner are created by us with an operator tool during the pilot.
+  - Invite codes: one use, 7 days, bound to the email, role set by the owner, shown in the app for the owner to send.
+  - Nothing works until the person's email is verified (server rule). Password at least 10 characters.
+  - Lost-phone sign-out works at once; unsent safety work on that phone is sent only if the same person signs in again.
+  - Offline copy on the device for field roles only; office roles need the internet.
+  - Notifications: one notice per person. A customer edit also updates that customer's open jobs.
+  - Actions the server refuses for now are shown disabled with a short reason.
+  - The live claude.ai copy holds only test data: nothing to migrate.
   Server rules, step S4 projects (Claude's technical decisions, Dec 2026; the owner can change any of them):
   - Closing a project is refused by the rules until a server step checks that all its jobs are closed (the rules
     alone cannot count the jobs safely).
