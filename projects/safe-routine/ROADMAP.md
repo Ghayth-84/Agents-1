@@ -1078,6 +1078,24 @@ Claude's notes (honest):
     safety work stays and is sent only if the same person signs in again. Built with the login step (A3).
     Honest limit: the lock protects the screen on the phone. It does not encrypt the offline copy; the real
     protection of the data is the server rules and the sign-out.
+    Owner answers (Dec 16 2026, after the A3 review): (a) leaving the app covers the screen at once; coming back
+    within 30 seconds (e.g. from the camera) needs no passcode, longer than that stays locked; a reload always locks.
+    (b) On a computer, switching to another window does not lock; only 5 minutes idle or the page being hidden.
+    (c) An invite code can never give the owner role; a second owner is made only by the main owner changing an
+    existing member's role. (d) Shared phone: person A's unsent safety work waits for A; person B sees a plain warning
+    (no names, no details) that unsent work of another person is on this phone.
+    Claude's technical choices: after a fresh password sign-in the person sets a new passcode; repeating pairs and
+    triples (121212, 123123) are refused as too easy.
+  Server rules, steps S11 + S13 customers / equipment / statements (owner, Dec 16 2026):
+  - A technician may add an appliance only for the customer of an open job he is on now (the record carries the
+    job id; the server checks it).
+  - A technician sees only the appliance linked to his own job, not all equipment of the customer; the app changes to
+    match. The office links another appliance to the job if needed.
+  - Clearing a red tag may also clear the "left safe" mark on other jobs of the same appliance; each such clear carries
+    the tag's id and the server checks the tag was really cleared.
+  - Claude's technical choices: customers and equipment are not limited by team for dispatcher / Team Leader, and Solo
+    reads all of the company's (as the app does); the "someone with field work recorded" cancel statement stays
+    refused; old statement fields on the job doc are refused once the app writes statements.
   Server rules, step S4 projects (Claude's technical decisions, Dec 2026; the owner can change any of them):
   - Closing a project is refused by the rules until a server step checks that all its jobs are closed (the rules
     alone cannot count the jobs safely).
