@@ -1053,8 +1053,8 @@ Claude's notes (honest):
   - Remover's details: coworkers must not see each other's personal information. The remover's home address is never
     put in the tag record. His TSSA number is kept in a private record that only the owner (and the general manager,
     when that role exists) can read; it appears in official output only if needed (lawyer question D14).
-  - The accountant does NOT read safety records (red tags, hazard reports, safety updates). Claude applied the same
-    to red-tag photos (Dec 2026 final review): the accountant reads job files but not tag photos.
+  - The accountant does NOT read safety records (red tags, hazard reports, safety updates). The same applies
+    to red-tag photos (owner OK, Dec 16 2026): the accountant reads job files but not tag photos.
   - Server step to build (Claude, Dec 2026): copy red-tag photos into the tag record's own folder, so everyone who may
     read the tag's photos finds them (today they sit under the uploader's current job; README known gaps).
   Server rules, step S4 projects (Claude's technical decisions, Dec 2026; the owner can change any of them):
