@@ -418,6 +418,30 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   number personal information under PIPEDA that needs the worker's consent to store or show?
 - Lawyer's answer:
 
+**D15. The text of the company pledge** (added Dec 2026)
+- Q: Every company must accept a pledge (the safety and confidentiality promise, see D6) when it is created. There is
+  no text yet. Owner decision (Dec 16 2026): the lawyer writes or fixes the text, then the owner approves it; Claude may
+  prepare a first draft for the lawyer. What must the pledge say (worker confidentiality, customer data, safety records
+  are add-only, screenshots)? Who must accept it (the company owner only, or every worker on first sign-in)? Must a new
+  version be accepted again?
+- Our plan now: test companies use a clearly marked TEST text; no real company is created before the approved text.
+- Lawyer's answer:
+
+**D16. Invite records and sign-in limits: how long to keep them** (added Dec 2026)
+- Q: An owner invites a worker by email. The server keeps the invite (the worker's name and email, who invited him,
+  role, when it was used) and, to stop guessing of invite codes, short-lived counters keyed by a one-way hash of the
+  email or internet address. How long may the invite records be kept after use or expiry? Is the hashed email / IP in
+  the counters personal information? (Our plan: counters deleted after 2 days; invites kept until the lawyer answers.)
+- Lawyer's answer:
+
+**D17. The app lock is not encryption** (added Dec 2026)
+- Q: The app requires a lock on every phone (6-digit passcode, Face ID / fingerprint only in between, passcode once a
+  day). The lock protects the screen; it does not encrypt the copy of jobs kept on the phone for offline work. Someone
+  who copies the browser's files from an unlocked or rooted phone could read that copy, and could try all 6-digit
+  codes offline. Real protection is the server rules and the remote sign-out. Is this enough for customer and worker
+  data under PIPEDA, and what must the app tell the business and the workers about it?
+- Lawyer's answer:
+
 ## E. Records as evidence
 
 **E1. Can the app's records prove what happened?**
@@ -545,6 +569,7 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-16: D15 (pledge text), D16 (invite records and sign-in limits), D17 (app lock is not encryption) added.
 - 2026-12-15: B17 added (optional AI reading of instrument photos).
 - 2026-12-12: D14 added (worker's TSSA number on safety records).
 - 2026-12-11: B9b note added (sign-in data location); B17, C5, C6, D12, D13 added (Architecture part 2: Google terms,

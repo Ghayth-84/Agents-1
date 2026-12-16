@@ -1071,6 +1071,12 @@ Claude's notes (honest):
   - Notifications: one notice per person. A customer edit also updates that customer's open jobs.
   - Actions the server refuses for now are shown disabled with a short reason.
   - The live claude.ai copy holds only test data: nothing to migrate.
+  - Invites, server side (owner, Dec 16 2026, after A3 part 2): a person who already has an account (e.g. works for
+    another company) joins a second company with the SAME account, signed in; only the MAIN owner may sign out another
+    owner (a second owner signs out non-owners only; a sign-out ends the person's whole account); the person types
+    their own name when joining and the owner confirms it (the invite name is shown next to it); the pledge text is
+    written by the lawyer, then approved by the owner (LAWYER-QUESTIONS D15). Claude's choice: "solo" is not given by
+    invite (Solo companies are made by the operator tool).
   - App lock (owner, Dec 16 2026): required for everyone, nobody can turn it off. Locks when the app opens, after 5
     minutes without use, and when the person leaves the app. Unlock with Face ID / fingerprint when the phone has it
     and the person turned it on (WebAuthn, platform authenticator, user verification required), and always a
