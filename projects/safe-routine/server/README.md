@@ -202,9 +202,11 @@ Open points for these parts:
 - S9: download-token links are removed by `stripTokensOnUpload` / `stripTokensOnMetadata` and the daily
   `sweepDownloadTokens`. The emulator cannot prove the token is really gone: check it on a real Firebase test project
   (ROADMAP launch gate 7). The app must not call `getDownloadURL` / rely on tokens; use `getBlob` / `getBytes`.
-- Functions (Dec 2026 review): the three daily jobs are not yet resumable on a very large bucket (540 s limit); fix
-  round 3 adds a time budget + stored cursor. Must be done before any real deploy. The collection-group read in the
-  orphan cleanup must be checked on real Firestore (index).
+- Functions (Dec 2026, fix rounds 3-4, reviewed Ready): the three daily jobs stop at a 480 s budget and resume from a
+  cursor in `ops/sweeps/jobs/{job}` (clients refused); a company too big for one whole run is skipped for that cycle
+  (logged as an error, nothing deleted). Left for real data volumes: a company whose copy list takes most of a run
+  handles few docs per run; no stored list of never-copyable paths. Must be checked on real Firebase: the
+  collection-group reads (index), `startOffset`, event age on retries, token removal (launch gate 7).
 - S8b: audit log writes are refused for everyone (SR12 step later). Notice text is not checked for customer data (rules
   cannot). Any active member can get a notice id that does not exist yet (shows only that it does not exist).
   Narrower than the app: a technician in no live team gets pause / 3-day / Forward notices sent only to the owner and
