@@ -257,7 +257,7 @@ describe("redeemInvite", () => {
     assert.strictEqual(await errCode(redeem({ code: used.code, email: mail("late"), name: "P", password: PW })), "failed-precondition");
 
     const canceled = await invite();
-    await inv.cancelInvite(db, { caller: owner("mainO"), data: { cid: canceled.cid, inviteId: canceled.inviteId } });
+    await inv.cancelInvite(db, auth, { caller: owner("mainO"), data: { cid: canceled.cid, inviteId: canceled.inviteId } });
     assert.strictEqual(await errCode(redeem({ code: canceled.code, email: canceled.email, name: "P", password: PW })), "failed-precondition");
     assert.ok(await noAccount(canceled.email));
 
@@ -588,22 +588,23 @@ describe("cancelInvite and listInvites", () => {
     const other = await company();
     const r = await inv.createInvite(db, auth, { caller: owner("mainO"), data: { cid, email: mail("c"), name: "Cara", role: "technician" } });
     for (const uid of ["tech1", "ownerAsTech", "ownerOff"]) {
-      assert.strictEqual(await errCode(inv.cancelInvite(db, { caller: owner(uid), data: { cid, inviteId: r.inviteId } })), "permission-denied", uid);
+      assert.strictEqual(await errCode(inv.cancelInvite(db, auth, { caller: owner(uid), data: { cid, inviteId: r.inviteId } })), "permission-denied", uid);
     }
-    assert.strictEqual(await errCode(inv.cancelInvite(db, { caller: { uid: "mainO", token: { email_verified: false } }, data: { cid, inviteId: r.inviteId } })), "permission-denied");
+    assert.strictEqual(await errCode(inv.cancelInvite(db, auth, { caller: { uid: "mainO", token: { email_verified: false } }, data: { cid, inviteId: r.inviteId } })), "permission-denied");
     // The other company's owner, naming his own company: the invite is not his -> not-found.
-    assert.strictEqual(await errCode(inv.cancelInvite(db, { caller: owner("mainO"), data: { cid: other.cid, inviteId: r.inviteId } })), "not-found");
-    assert.strictEqual(await errCode(inv.cancelInvite(db, { caller: owner("mainO"), data: { cid, inviteId: "nope" } })), "not-found");
-    assert.strictEqual(await errCode(inv.cancelInvite(db, { caller: owner("mainO"), data: { cid, inviteId: "a/b" } })), "invalid-argument");
-    assert.deepStrictEqual(await inv.cancelInvite(db, { caller: owner("owner2"), data: { cid, inviteId: r.inviteId } }), { canceled: true });
+    assert.strictEqual(await errCode(inv.cancelInvite(db, auth, { caller: owner("mainO"), data: { cid: other.cid, inviteId: r.inviteId } })), "not-found");
+    assert.strictEqual(await errCode(inv.cancelInvite(db, auth, { caller: owner("mainO"), data: { cid, inviteId: "nope" } })), "not-found");
+    assert.strictEqual(await errCode(inv.cancelInvite(db, auth, { caller: owner("mainO"), data: { cid, inviteId: "a/b" } })), "invalid-argument");
+    assert.deepStrictEqual(await inv.cancelInvite(db, auth, { caller: owner("owner2"), data: { cid, inviteId: r.inviteId } }), { canceled: true });
     const v = (await db.doc(`invites/${r.inviteId}`).get()).data();
     assert.deepStrictEqual([v.status, v.canceledById], ["canceled", "owner2"]);
-    assert.strictEqual(await errCode(inv.cancelInvite(db, { caller: owner("mainO"), data: { cid, inviteId: r.inviteId } })), "failed-precondition");
+    assert.strictEqual(await errCode(inv.cancelInvite(db, auth, { caller: owner("mainO"), data: { cid, inviteId: r.inviteId } })), "failed-precondition");
     assert.ok((await auditOf(cid)).some((a) => /Invite canceled: Cara/.test(a.what) && a.byId === "owner2"));
-    // An invite being redeemed (status "redeeming") is not canceled.
+    // An invite being redeemed this minute (status "redeeming", lock under 10 min) is not canceled.
     const busy = await inv.createInvite(db, auth, { caller: owner("mainO"), data: { cid, email: mail("busy"), name: "Bea", role: "technician" } });
     await db.doc(`invites/${busy.inviteId}`).update({ status: "redeeming", redeemToken: "t", redeemStartedAt: Timestamp.now(), redeemUid: "u1", redeemMode: "new" });
-    assert.strictEqual(await errCode(inv.cancelInvite(db, { caller: owner("mainO"), data: { cid, inviteId: busy.inviteId } })), "failed-precondition");
+    assert.strictEqual(await errCode(inv.cancelInvite(db, auth, { caller: owner("mainO"), data: { cid, inviteId: busy.inviteId } })), "failed-precondition");
+    assert.strictEqual((await db.doc(`invites/${busy.inviteId}`).get()).data().redeemToken, "t", "the lock is untouched");
   });
 
   test("list: owner only, this company only, statuses, never a code or a hash", async () => {
@@ -613,22 +614,335 @@ describe("cancelInvite and listInvites", () => {
     const a = await inv.createInvite(db, auth, { caller: owner("mainO"), data: { cid, email: mail("la"), name: "A", role: "technician" }, nowMs: t0 - 8 * DAY });
     const b = await inv.createInvite(db, auth, { caller: owner("mainO"), data: { cid, email: mail("lb"), name: "B", role: "dispatcher" }, nowMs: t0 - 1000 });
     const c = await inv.createInvite(db, auth, { caller: owner("mainO"), data: { cid, email: mail("lc"), name: "C", role: "accountant" }, nowMs: t0 });
-    await inv.cancelInvite(db, { caller: owner("mainO"), data: { cid, inviteId: b.inviteId } });
+    await inv.cancelInvite(db, auth, { caller: owner("mainO"), data: { cid, inviteId: b.inviteId } });
     await inv.createInvite(db, auth, { caller: owner("mainO"), data: { cid: other.cid, email: mail("ld"), name: "D", role: "technician" } });
-    // A running redeem shows as "open" (and never shows its lock fields).
-    await db.doc(`invites/${c.inviteId}`).update({ status: "redeeming", redeemToken: "t", redeemStartedAt: Timestamp.now(), redeemUid: "u1", redeemMode: "new" });
+    // A running redeem shows as "joining" with since-when (and never shows its lock fields).
+    await db.doc(`invites/${c.inviteId}`).update({ status: "redeeming", redeemToken: "t", redeemStartedAt: Timestamp.fromMillis(t0 - 5000), redeemUid: "u1", redeemMode: "new" });
     const r = await inv.listInvites(db, { caller: owner("owner2"), data: { cid }, nowMs: t0 });
-    assert.deepStrictEqual(r.invites.map((x) => [x.id, x.status]), [[c.inviteId, "open"], [b.inviteId, "canceled"], [a.inviteId, "expired"]]);
+    assert.deepStrictEqual(r.invites.map((x) => [x.id, x.status, x.joiningSince]), [[c.inviteId, "joining", new Date(t0 - 5000).toISOString()],
+      [b.inviteId, "canceled", null], [a.inviteId, "expired", null]]);
     const json = JSON.stringify(r);
-    assert.ok(!/codeHash|redeemToken|redeemUid/.test(json));
+    assert.ok(!/codeHash|redeemToken|redeemUid|redeemDeleting|deletingAt/.test(json));
     for (const x of [a, b, c]) {
       assert.ok(!json.includes(codeHash(normalizeCode(x.code))) && !json.includes(normalizeCode(x.code)));
     }
-    assert.deepStrictEqual(Object.keys(r.invites[0]).sort(), ["canceledAt", "createdAt", "createdBy", "createdById", "email", "expiresAt", "id", "name", "role", "status", "usedAt", "usedByUid"]);
+    assert.deepStrictEqual(Object.keys(r.invites[0]).sort(), ["canceledAt", "createdAt", "createdBy", "createdById", "email", "expiresAt", "id", "joiningSince", "name", "role", "status", "usedAt", "usedByUid"]);
     for (const uid of ["tech1", "disp1", "ownerAsTech", "ownerOff"]) {
       assert.strictEqual(await errCode(inv.listInvites(db, { caller: owner(uid), data: { cid } })), "permission-denied", uid);
     }
     assert.strictEqual(await errCode(inv.listInvites(db, { caller: { uid: "mainO", token: {} }, data: { cid } })), "permission-denied");
+  });
+});
+
+// Fix round 2: W-a (mark "deleting" before a delete; a zombie try never deletes an account a newer try uses), W-b, W-c,
+// empty IP, owner cancel of a stuck invite (owner decision, Dec 16 2026).
+const inviteDoc = async (I) => (await db.doc(`invites/${I.inviteId}`).get()).data();
+const KNOWN = ["mainO", "owner2", "ownerAsTech", "ownerOff", "tech1", "disp1"];
+const newMembers = async (C) => (await db.collection(`${C}/members`).get()).docs.filter((d) => !KNOWN.includes(d.id)).map((d) => d.id);
+
+describe("redeemInvite fix round 2 (W-a, W-b, W-c, empty IP)", () => {
+  test("W-a zombie: try 1 fails its save; before its clean-up, try 2 takes the stale lock over, reuses the account and "
+    + "commits; try 1 then does NOT delete the account", async () => {
+    const I = await invite();
+    const t0 = Date.now();
+    const errors = [];
+    const crash = Object.assign(new Error("crash"), { code: "test-crash" });
+    let try2 = null;
+    const r1 = await errCode(inv.redeemInvite(db, auth, { data: { code: I.code, email: I.email, name: "First", password: PW }, ip: uniq("ip"),
+      nowMs: t0, log: { error: (...a) => errors.push(a) }, hooks: {
+        afterAccount: async () => { throw crash; },
+        // Try 1 "pauses" here; meanwhile (after STALE_MS) try 2 runs to the end.
+        beforeUndo: async () => { try2 = await redeem({ code: I.code, email: I.email, name: "Second", password: "another-pass-456" }, { nowMs: t0 + inv.STALE_MS + 1 }); },
+      } }));
+    assert.strictEqual(r1, "test-crash");
+    assert.deepStrictEqual(try2, { ok: true });
+    const u = await auth.getUserByEmail(I.email); // throws if deleted
+    assert.ok((await db.doc(`${I.C}/members/${u.uid}`).get()).exists, "the member points to a live account");
+    const v = await inviteDoc(I);
+    assert.deepStrictEqual([v.status, v.usedByUid], ["used", u.uid]);
+    assert.ok(!("redeemDeleting" in v));
+    assert.strictEqual(errors.length, 1);
+    assert.strictEqual(errors[0][1].result, "lost");
+    assert.ok((await signInRest(I.email, "another-pass-456")).ok);
+  });
+
+  test("W-a takenOver: a newer try holds the lock (not finished yet) when try 1 cleans up: account kept, lock untouched", async () => {
+    const I = await invite();
+    const errors = [];
+    let uidSeen = null;
+    await errCode(inv.redeemInvite(db, auth, { data: { code: I.code, email: I.email, name: "P", password: PW }, ip: uniq("ip"),
+      log: { error: (...a) => errors.push(a) }, hooks: {
+        afterAccount: async (uid) => { uidSeen = uid; throw new Error("crash"); },
+        beforeUndo: async () => db.doc(`invites/${I.inviteId}`).update({ redeemToken: "newer-try" }),
+      } }));
+    assert.strictEqual((await auth.getUserByEmail(I.email)).uid, uidSeen, "not deleted");
+    const v = await inviteDoc(I);
+    assert.deepStrictEqual([v.status, v.redeemToken, v.redeemUid, "redeemDeleting" in v], ["redeeming", "newer-try", uidSeen, false]);
+    assert.strictEqual(errors[0][1].result, "lost");
+  });
+
+  test("W-a: the lock is marked 'deleting' while the account is deleted; a redeem try then is refused (not counted) "
+    + "even long after; the invite opens when done", async () => {
+    const I = await invite();
+    const t0 = Date.now();
+    let during = null, tryDuring = null;
+    const watchDelete = authWith({ deleteUser: async (u) => {
+      during = await inviteDoc(I);
+      tryDuring = await errCode(redeem({ code: I.code, email: I.email, name: "P", password: PW }, { nowMs: t0 + 3600 * 1000 }));
+      return auth.deleteUser(u);
+    } });
+    await errCode(inv.redeemInvite(db, watchDelete, { data: { code: I.code, email: I.email, name: "P", password: PW }, ip: uniq("ip"), nowMs: t0,
+      log: { error() {} }, hooks: { afterAccount: async () => { throw new Error("crash"); } } }));
+    assert.deepStrictEqual([during.status, during.redeemDeleting, during.deletingAt.toMillis()], ["redeeming", true, t0]);
+    assert.strictEqual(tryDuring, "failed-precondition");
+    assert.strictEqual((await db.doc(`ops/rateLimits/redeem/${rate.keyOf("email", I.email)}`).get()).exists, false, "not counted");
+    assert.ok(await noAccount(I.email));
+    const v = await inviteDoc(I);
+    assert.strictEqual(v.status, "open");
+    assert.ok(!["redeemUid", "redeemToken", "redeemMode", "redeemDeleting", "deletingAt"].some((k) => k in v));
+  });
+
+  test("W-a: a failed delete takes the 'deleting' mark off: the next try (after STALE_MS) reuses the account", async () => {
+    const I = await invite();
+    const t0 = Date.now();
+    const broken = authWith({ deleteUser: async () => { throw new Error("auth down"); } });
+    await errCode(inv.redeemInvite(db, broken, { data: { code: I.code, email: I.email, name: "P", password: PW }, ip: uniq("ip"), nowMs: t0,
+      log: { error() {} }, hooks: { afterAccount: async () => { throw new Error("crash"); } } }));
+    const u = await auth.getUserByEmail(I.email);
+    const v = await inviteDoc(I);
+    assert.deepStrictEqual([v.status, v.redeemUid, "redeemDeleting" in v, "deletingAt" in v], ["redeeming", u.uid, false, false]);
+    assert.deepStrictEqual(await redeem({ code: I.code, email: I.email, name: "P", password: PW }, { nowMs: t0 + inv.STALE_MS + 1 }), { ok: true });
+    assert.strictEqual((await auth.getUserByEmail(I.email)).uid, u.uid);
+  });
+
+  test("unknown = exists: the read after a failed save fails -> the account is kept, the invite stays locked", async () => {
+    const I = await invite();
+    const errors = [];
+    // A Firestore whose member-doc reads fail (only used after the failed save: step C never runs here).
+    const flaky = new Proxy(db, { get(t, k) {
+      if (k === "doc") return (p) => (p.includes("/members/") ? { get: async () => { throw new Error("read failed"); } } : t.doc(p));
+      const x = t[k]; return typeof x === "function" ? x.bind(t) : x;
+    } });
+    assert.strictEqual(await errCode(inv.redeemInvite(flaky, auth, { data: { code: I.code, email: I.email, name: "P", password: PW }, ip: uniq("ip"),
+      log: { error: (...a) => errors.push(a) }, hooks: { afterAccount: async () => { throw Object.assign(new Error("x"), { code: "test-x" }); } } })), "test-x");
+    const u = await auth.getUserByEmail(I.email);
+    const v = await inviteDoc(I);
+    assert.deepStrictEqual([v.status, v.redeemUid], ["redeeming", u.uid]);
+    assert.strictEqual(errors.length, 1);
+    // The clean-up itself failing (beforeUndo stands for any error there): also kept.
+    const J = await invite();
+    const errs2 = [];
+    await errCode(inv.redeemInvite(db, auth, { data: { code: J.code, email: J.email, name: "P", password: PW }, ip: uniq("ip"),
+      log: { error: (...a) => errs2.push(a) }, hooks: { afterAccount: async () => { throw new Error("x"); }, beforeUndo: async () => { throw new Error("down"); } } }));
+    assert.ok(await auth.getUserByEmail(J.email));
+    assert.strictEqual((await inviteDoc(J)).status, "redeeming");
+    assert.strictEqual(errs2.length, 1);
+  });
+
+  test("W-b: an error looking up the email keeps the lock WITH redeemUid (not 'open'); a later try works", async () => {
+    const I = await invite();
+    const t0 = Date.now();
+    const down = authWith({ getUserByEmail: async () => { throw Object.assign(new Error("auth down"), { code: "auth/internal-error" }); } });
+    assert.strictEqual(await errCode(inv.redeemInvite(db, down, { data: { code: I.code, email: I.email, name: "P", password: PW }, ip: uniq("ip"), nowMs: t0,
+      log: { error() {} } })), "auth/internal-error");
+    const v = await inviteDoc(I);
+    assert.strictEqual(v.status, "redeeming");
+    assert.ok(typeof v.redeemUid === "string" && v.redeemUid.length === 28);
+    assert.strictEqual(v.redeemMode, "new");
+    // The reuse path: an account of an earlier try exists (made here by hand with that uid); the lookup fails again.
+    await auth.createUser({ uid: v.redeemUid, email: I.email, password: PW });
+    assert.strictEqual(await errCode(inv.redeemInvite(db, down, { data: { code: I.code, email: I.email, name: "P", password: PW }, ip: uniq("ip"),
+      nowMs: t0 + inv.STALE_MS + 1, log: { error() {} } })), "auth/internal-error");
+    const v2 = await inviteDoc(I);
+    assert.deepStrictEqual([v2.status, v2.redeemUid], ["redeeming", v.redeemUid], "the account stays named on the invite");
+    assert.deepStrictEqual(await redeem({ code: I.code, email: I.email, name: "P", password: "another-pass-456" }, { nowMs: t0 + 2 * inv.STALE_MS + 2 }), { ok: true });
+    assert.strictEqual((await auth.getUserByEmail(I.email)).uid, v.redeemUid);
+  });
+
+  test("W-c: updateUser refusing the form on the reuse path keeps the lock with redeemUid; with no account the invite opens", async () => {
+    // (Not reachable with the real Auth: the password and name are checked before. Tested with a stub.)
+    const I = await invite();
+    const t0 = Date.now();
+    const uid = uniq("reuse").padEnd(28, "x").slice(0, 28);
+    await auth.createUser({ uid, email: I.email, password: PW });
+    await db.doc(`invites/${I.inviteId}`).update({ status: "redeeming", redeemToken: "old", redeemStartedAt: Timestamp.fromMillis(t0 - inv.STALE_MS - 1),
+      redeemUid: uid, redeemMode: "new" });
+    const refuse = authWith({ updateUser: async () => { throw Object.assign(new Error("bad"), { code: "auth/invalid-password" }); },
+      createUser: async () => { throw Object.assign(new Error("bad"), { code: "auth/invalid-display-name" }); } });
+    assert.strictEqual(await errCode(inv.redeemInvite(db, refuse, { data: { code: I.code, email: I.email, name: "P", password: PW }, ip: uniq("ip"), nowMs: t0 })), "invalid-argument");
+    const v = await inviteDoc(I);
+    assert.deepStrictEqual([v.status, v.redeemUid, v.redeemMode], ["redeeming", uid, "new"]);
+    assert.ok((await auth.getUser(uid)), "kept");
+    // No account yet (createUser refuses): the invite opens again, no redeemUid.
+    const J = await invite();
+    assert.strictEqual(await errCode(inv.redeemInvite(db, refuse, { data: { code: J.code, email: J.email, name: "P", password: PW }, ip: uniq("ip") })), "invalid-argument");
+    const w = await inviteDoc(J);
+    assert.strictEqual(w.status, "open");
+    assert.ok(!("redeemUid" in w));
+  });
+
+  test("a signed-in try takes over a stale 'new' lock (no account was made); a new-account try takes over a stale "
+    + "'signedIn' lock and gets already-exists, the signed-in account untouched", async () => {
+    const co1 = await company();
+    const email = mail("swap");
+    const r1 = await inv.createInvite(db, auth, { caller: owner("mainO"), data: { cid: co1.cid, email, name: "S", role: "technician" } });
+    await inv.redeemInvite(db, auth, { data: { code: r1.code, email, name: "Sam", password: PW }, ip: uniq("ip") });
+    const P = await auth.getUserByEmail(email);
+    const signed = { uid: P.uid, token: { email_verified: true, email } };
+    const t0 = Date.now();
+    // a) stale "new" lock with a uid that never got an account
+    const I = await invite("dispatcher", { email });
+    const ghost = uniq("ghost");
+    await db.doc(`invites/${I.inviteId}`).update({ status: "redeeming", redeemToken: "old", redeemStartedAt: Timestamp.fromMillis(t0 - inv.STALE_MS - 1),
+      redeemUid: ghost, redeemMode: "new" });
+    assert.deepStrictEqual(await inv.redeemInvite(db, auth, { data: { code: I.code }, caller: signed, ip: uniq("ip"), nowMs: t0 }), { ok: true });
+    assert.deepStrictEqual(await newMembers(I.C), [P.uid]);
+    const v = await inviteDoc(I);
+    assert.deepStrictEqual([v.status, v.usedByUid, v.redeemMode], ["used", P.uid, "signedIn"]);
+    // b) stale "signedIn" lock of P; a new-account try with P's email
+    const J = await invite("technician", { email });
+    await db.doc(`invites/${J.inviteId}`).update({ status: "redeeming", redeemToken: "old", redeemStartedAt: Timestamp.fromMillis(t0 - inv.STALE_MS - 1),
+      redeemUid: P.uid, redeemMode: "signedIn" });
+    assert.strictEqual(await errCode(redeem({ code: J.code, email, name: "X", password: "another-pass-456" }, { nowMs: t0 })), "already-exists");
+    assert.ok((await signInRest(email, PW)).ok, "password unchanged");
+    const w = await inviteDoc(J);
+    assert.strictEqual(w.status, "open");
+    assert.ok(!("redeemUid" in w));
+    assert.deepStrictEqual(await newMembers(J.C), []);
+  });
+
+  test("empty IP: failed tries are counted under one shared 'no IP' key", async () => {
+    const key = rate.keyOf("ip", rate.NO_IP);
+    await db.doc(`ops/rateLimits/redeem/${key}`).delete();
+    for (let i = 0; i < 2; i++) {
+      assert.strictEqual(await errCode(inv.redeemInvite(db, auth, { data: { code: "ABCD-2345", email: mail("noip"), name: "P", password: PW }, ip: "" })), "not-found");
+    }
+    assert.strictEqual((await db.doc(`ops/rateLimits/redeem/${key}`).get()).data().count, 2);
+    await db.doc(`ops/rateLimits/redeem/${key}`).delete();
+  });
+});
+
+describe("stuck invites: cleanup of 'deleting' locks and the owner's cancel (owner decision, Dec 16 2026)", () => {
+  const lockIt = (I, extra) => db.doc(`invites/${I.inviteId}`).update({ status: "redeeming", redeemToken: uniq("tok"), redeemMode: "new", ...extra });
+  const cancel = (I, nowMs, uid = "mainO") => inv.cancelInvite(db, auth, { caller: owner(uid), data: { cid: I.cid, inviteId: I.inviteId }, nowMs });
+
+  test("cleanup: a 'deleting' lock older than 24 h is finished (account deleted, invite open); a younger one is left; "
+    + "markedUsed counts only real changes", async () => {
+    const t0 = Date.now();
+    const a = await invite();
+    const ua = await auth.createUser({ uid: uniq("del"), email: a.email, password: PW });
+    await lockIt(a, { redeemUid: ua.uid, redeemStartedAt: Timestamp.fromMillis(t0 - inv.CLEANUP_AFTER_MS - 5000), redeemDeleting: true,
+      deletingAt: Timestamp.fromMillis(t0 - inv.CLEANUP_AFTER_MS - 1000) });
+    const b = await invite();
+    const ub = await auth.createUser({ uid: uniq("dely"), email: b.email, password: PW });
+    // started long ago, but marked "deleting" only an hour ago: under 24 h from the newest lock event
+    await lockIt(b, { redeemUid: ub.uid, redeemStartedAt: Timestamp.fromMillis(t0 - 3 * inv.CLEANUP_AFTER_MS), redeemDeleting: true,
+      deletingAt: Timestamp.fromMillis(t0 - 3600 * 1000) });
+    const s = await inv.cleanupStaleRedeems({ db, auth, now: () => t0, log: { warn() {}, error() {} } });
+    assert.ok(await noAccount(a.email));
+    const va = await inviteDoc(a);
+    assert.strictEqual(va.status, "open");
+    assert.ok(!["redeemDeleting", "deletingAt", "redeemUid"].some((k) => k in va));
+    assert.ok(!(await noAccount(b.email)));
+    assert.strictEqual((await inviteDoc(b)).status, "redeeming");
+    assert.ok(s.accountsDeleted >= 1, JSON.stringify(s));
+    // markedUsed: counted when the job marks the invite used; a second run does not count it again.
+    const c = await invite();
+    const uc = uniq("mem");
+    await seedDocs(db, { [`${c.C}/members/${uc}`]: { name: "C", role: "technician", active: true } });
+    await lockIt(c, { redeemUid: uc, redeemStartedAt: Timestamp.fromMillis(t0 - inv.CLEANUP_AFTER_MS - 1000) });
+    const before = await inv.cleanupStaleRedeems({ db, auth, now: () => t0, log: { warn() {}, error() {} } });
+    assert.strictEqual((await inviteDoc(c)).status, "used");
+    assert.ok(before.markedUsed >= 1);
+    const again = await inv.cleanupStaleRedeems({ db, auth, now: () => t0, log: { warn() {}, error() {} } });
+    assert.strictEqual((await inviteDoc(c)).status, "used");
+    assert.ok(again.markedUsed <= before.markedUsed - 1, "the used invite is not counted again");
+  });
+
+  test("cancel: a lock under 10 min -> failed-precondition with the 'someone is joining' text; the lock is untouched", async () => {
+    const I = await invite();
+    const t0 = Date.now();
+    await lockIt(I, { redeemUid: uniq("u"), redeemStartedAt: Timestamp.fromMillis(t0 - inv.CANCEL_STUCK_MS + 1000) });
+    let err = null;
+    try { await cancel(I, t0); } catch (e) { err = e; }
+    assert.strictEqual(err && err.code, "failed-precondition");
+    assert.strictEqual(err.message, "Someone is joining with this invite right now. Try again in a few minutes.");
+    assert.strictEqual((await inviteDoc(I)).status, "redeeming");
+    // A 'deleting' mark 5 min old (started long ago): still too young.
+    const J = await invite();
+    await lockIt(J, { redeemUid: uniq("u"), redeemStartedAt: Timestamp.fromMillis(t0 - DAY), redeemDeleting: true, deletingAt: Timestamp.fromMillis(t0 - 5 * 60000) });
+    assert.strictEqual(await errCode(cancel(J, t0)), "failed-precondition");
+    assert.strictEqual(inv.CANCEL_STUCK_MS, 10 * 60 * 1000);
+  });
+
+  test("cancel after 10 min: a new account in no company is deleted, the invite canceled, an audit line; then a new "
+    + "invite for that email can be made and used", async () => {
+    const I = await invite();
+    const t0 = Date.now();
+    const u = await auth.createUser({ uid: uniq("half"), email: I.email, password: PW });
+    await lockIt(I, { redeemUid: u.uid, redeemStartedAt: Timestamp.fromMillis(t0 - inv.CANCEL_STUCK_MS - 1) });
+    const listed = (await inv.listInvites(db, { caller: owner("mainO"), data: { cid: I.cid }, nowMs: t0 })).invites.find((x) => x.id === I.inviteId);
+    assert.deepStrictEqual([listed.status, listed.joiningSince], ["joining", new Date(t0 - inv.CANCEL_STUCK_MS - 1).toISOString()]);
+    assert.deepStrictEqual(await cancel(I, t0, "owner2"), { canceled: true });
+    assert.ok(await noAccount(I.email));
+    const v = await inviteDoc(I);
+    assert.deepStrictEqual([v.status, v.canceledById], ["canceled", "owner2"]);
+    assert.ok(!["redeemUid", "redeemToken", "redeemMode", "redeemDeleting", "deletingAt", "redeemStartedAt"].some((k) => k in v));
+    assert.ok((await auditOf(I.cid)).some((a) => a.byId === "owner2" && a.what === `Invite canceled: Invited Name (${I.email}) as technician. Invite ${I.inviteId}.`));
+    assert.strictEqual(await errCode(redeem({ code: I.code, email: I.email, name: "P", password: PW })), "failed-precondition");
+    const again = await invite("technician", { co: { cid: I.cid, C: I.C }, email: I.email });
+    assert.deepStrictEqual(await redeem({ code: again.code, email: I.email, name: "P", password: PW }), { ok: true });
+  });
+
+  test("cancel after 10 min: a member doc exists -> marked used, not canceled; signed-in mode or an account in a "
+    + "company -> kept, canceled; a stuck 'deleting' lock -> finished and canceled", async () => {
+    const t0 = Date.now();
+    const old = Timestamp.fromMillis(t0 - inv.CANCEL_STUCK_MS - 1);
+    // member doc exists
+    const a = await invite();
+    const ua = uniq("mem");
+    await seedDocs(db, { [`${a.C}/members/${ua}`]: { name: "A", role: "technician", active: true } });
+    await lockIt(a, { redeemUid: ua, redeemStartedAt: old });
+    assert.deepStrictEqual(await cancel(a, t0), { canceled: false, used: true });
+    assert.deepStrictEqual([(await inviteDoc(a)).status, (await inviteDoc(a)).usedByUid], ["used", ua]);
+    // signed-in mode
+    const b = await invite();
+    const ub = await auth.createUser({ uid: uniq("sgn"), email: b.email, password: PW });
+    await lockIt(b, { redeemUid: ub.uid, redeemMode: "signedIn", redeemStartedAt: old });
+    assert.deepStrictEqual(await cancel(b, t0), { canceled: true });
+    assert.ok(!(await noAccount(b.email)), "signed-in account kept");
+    assert.strictEqual((await inviteDoc(b)).status, "canceled");
+    // new account that is in a company
+    const c = await invite();
+    const uc = await auth.createUser({ uid: uniq("inco"), email: c.email, password: PW });
+    await seedDocs(db, { [`userCompanies/${uc.uid}`]: { companies: { x: { role: "technician", active: true } } } });
+    await lockIt(c, { redeemUid: uc.uid, redeemStartedAt: old });
+    assert.deepStrictEqual(await cancel(c, t0), { canceled: true });
+    assert.ok(!(await noAccount(c.email)), "account in a company kept");
+    assert.strictEqual((await inviteDoc(c)).status, "canceled");
+    // a "deleting" lock left by a stopped redeem (its mark 11 min old)
+    const d = await invite();
+    const ud = await auth.createUser({ uid: uniq("deld"), email: d.email, password: PW });
+    await lockIt(d, { redeemUid: ud.uid, redeemStartedAt: old, redeemDeleting: true, deletingAt: old });
+    assert.deepStrictEqual(await cancel(d, t0), { canceled: true });
+    assert.ok(await noAccount(d.email));
+    assert.strictEqual((await inviteDoc(d)).status, "canceled");
+  });
+
+  test("cancel vs a zombie redeem: the owner cancels a stuck lock; the old try resumes and changes nothing", async () => {
+    const I = await invite();
+    const t0 = Date.now();
+    const errors = [];
+    let cancelRes = null;
+    await errCode(inv.redeemInvite(db, auth, { data: { code: I.code, email: I.email, name: "P", password: PW }, ip: uniq("ip"), nowMs: t0,
+      log: { error: (...a) => errors.push(a) }, hooks: {
+        afterAccount: async () => { throw new Error("crash"); },
+        beforeUndo: async () => { cancelRes = await cancel(I, t0 + inv.CANCEL_STUCK_MS + 1); },
+      } }));
+    assert.deepStrictEqual(cancelRes, { canceled: true });
+    assert.ok(await noAccount(I.email), "the cancel removed the half-made account");
+    assert.strictEqual((await inviteDoc(I)).status, "canceled", "the old try did not reopen it");
+    assert.strictEqual(errors[0][1].result, "lost");
   });
 });
 
@@ -654,6 +968,28 @@ describe("through the Functions emulator (callables)", () => {
     const list = await callFn("listInvites", { cid }, "owner2");
     assert.strictEqual(list.body.result.invites[0].status, "used");
     assert.ok(!JSON.stringify(list.body).includes("codeHash"));
+  });
+
+  test("redeemInvite passes the request to clientIp: the right-most X-Forwarded-For entry is the counted IP; a stuck "
+    + "invite canceled through the callable", async () => {
+    const hub = await (await fetch(`http://${process.env.FIREBASE_EMULATOR_HUB}/emulators`)).json();
+    const ip = `198.51.100.${Math.floor(Math.random() * 200) + 1}-${uniq("x")}`;
+    const res = await fetch(`http://${hub.functions.host}:${hub.functions.port}/${PROJECT}/northamerica-northeast2/redeemInvite`, {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Forwarded-For": `203.0.113.9, ${ip}` },
+      body: JSON.stringify({ data: { code: "ABCD-2345", email: mail("xff"), name: "X", password: PW } }) });
+    const body = await res.json();
+    assert.strictEqual(body.error && body.error.status, "NOT_FOUND", JSON.stringify(body));
+    const snap = await db.doc(`ops/rateLimits/redeem/${rate.keyOf("ip", ip)}`).get();
+    assert.ok(snap.exists && snap.data().count === 1, "counted under the right-most X-Forwarded-For entry");
+    assert.strictEqual((await db.doc(`ops/rateLimits/redeem/${rate.keyOf("ip", "203.0.113.9")}`).get()).exists, false, "not the left-most");
+    // cancelInvite through the callable (index.js passes getAuth()): a stuck new-account lock older than 10 min.
+    const I = await invite();
+    const u = await auth.createUser({ uid: uniq("cstk"), email: I.email, password: PW });
+    await db.doc(`invites/${I.inviteId}`).update({ status: "redeeming", redeemToken: "t", redeemMode: "new", redeemUid: u.uid,
+      redeemStartedAt: Timestamp.fromMillis(Date.now() - inv.CANCEL_STUCK_MS - 60000) });
+    const cx = await callFn("cancelInvite", { cid: I.cid, inviteId: I.inviteId }, "mainO");
+    assert.deepStrictEqual(cx.body.result, { canceled: true }, JSON.stringify(cx.body));
+    assert.ok(await noAccount(I.email));
   });
 
   test("unverified or signed-out callers are refused by every signed-in callable", async () => {

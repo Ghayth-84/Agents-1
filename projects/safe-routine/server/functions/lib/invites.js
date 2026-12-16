@@ -10,7 +10,11 @@
 // createdBy; when used: usedAt, usedByUid; when canceled: canceledAt, canceledById.
 // status: "open" -> "redeeming" (a redeem is running: redeemToken, redeemStartedAt, redeemUid, redeemMode) -> "used";
 // or "open" -> "canceled". A "redeeming" lock older than STALE_MS may be taken over by a new try; one older than
-// 24 h is undone by cleanupStaleRedeems (review W3).
+// 24 h is undone by cleanupStaleRedeems (review W3); an owner may cancel one older than CANCEL_STUCK_MS (10 min).
+// "Deleting" (fix round 2, W-a): status stays "redeeming" with redeemDeleting true and deletingAt: the holder of the
+// lock is deleting the half-made account redeemUid. A redeem try NEVER takes such a lock over (failed-precondition,
+// not counted); only cleanupStaleRedeems (24 h) or an owner cancel (10 min) may, and they check again that the account
+// is in no company and has no member doc before deleting it.
 //
 // Error codes are the ones the app maps (src/server/js/late/03-auth-ui.js redeemMsg / createMsg):
 //   redeemInvite: not-found (no such code), failed-precondition (used, canceled, expired, or being redeemed right
@@ -98,9 +102,12 @@ async function createInvite(db, auth, { caller, data, nowMs = Date.now() }) {
 //   C. one transaction: the lock is still ours -> member, roleLog "create", private/main, userCompanies, invite "used",
 //      audit line.
 //   On an error after B: if the member doc exists, the save happened (answer lost): success. Else a NEW-account
-//   redeem deletes the account (only when it is in no company) and unlocks the invite. If that delete fails, the invite
-//   stays "redeeming" with redeemUid: a try after STALE_MS reuses the account; cleanupStaleRedeems deletes it after 24 h.
-// hooks (tests only): afterAccount(uid), afterCommit() - async functions that may throw.
+//   redeem runs settleLock (W-a): one transaction checks the lock is still ours, no member doc, the account in no
+//   company, and marks the lock "deleting"; then the delete; then the invite opens again. A lock taken over by a newer
+//   try is left alone (that try may be using the same account). If the delete fails, the mark comes off and the invite
+//   stays "redeeming" with redeemUid: a try after STALE_MS reuses the account; cleanupStaleRedeems deletes it after
+//   24 h; an owner may cancel it after 10 min.
+// hooks (tests only): afterAccount(uid), afterCommit(), beforeUndo(uid) - async functions that may throw.
 const STALE_MS = 2 * 60 * 1000; // > the redeemInvite timeout (60 s, index.js), so a lock this old has no live call
 const CLEANUP_AFTER_MS = 24 * 60 * 60 * 1000;
 
@@ -157,7 +164,8 @@ async function redeemInvite(db, auth, { data, caller = null, ip = "", nowMs = Da
       const v = snap.data();
       const p = inviteProblem(v, email, nowMs);
       if (p) fail = { ...p, countEmail: true };
-      else if (v.status === "redeeming" && nowMs - v.redeemStartedAt.toMillis() < STALE_MS) {
+      else if (v.status === "redeeming" && (v.redeemDeleting === true || nowMs - lockMs(v) < STALE_MS)) {
+        // A live lock, or a half-made account being deleted (W-a: never taken over by a redeem try).
         fail = { code: "failed-precondition", text: "This invite is being used right now.", noCount: true };
       }
     }
@@ -186,10 +194,14 @@ async function redeemInvite(db, auth, { data, caller = null, ip = "", nowMs = Da
       name = u && typeof u.displayName === "string" && u.displayName.trim() ? cleanNameOr(u.displayName, v.name) : v.name;
     }
   } else {
-    let existing;
-    try { existing = await userByEmail(auth, email); } catch (e) { await unlock(db, ref, token, true); throw e; }
+    // An unknown error here (W-b): the invite stays locked WITH redeemUid (an account of an earlier try may exist; a
+    // later try reuses it, cleanupStaleRedeems or an owner cancel removes it). Never "open" without redeemUid.
+    const existing = await userByEmail(auth, email);
     // An account with this email that this redeem did not make, or one that joined a company meanwhile (it is a
     // real account now: a new password must not be set through a code), means: sign in first.
+    // Not re-checked after updateUser (suggestion, round 2): to join a company between this read and updateUser (a few
+    // ms) the account would need a verified email and a signed-in redeem of ANOTHER invite at that very moment; and only
+    // the holder of this invite's code for this same email can set the password here. Low impact; left as is.
     if (existing && (existing.uid !== uid || inAnyCompany(await db.doc(`userCompanies/${uid}`).get()))) {
       await unlock(db, ref, token, true);
       throw new HttpsError("already-exists", "An account with this email exists. Sign in first, then use the code.");
@@ -202,7 +214,9 @@ async function redeemInvite(db, auth, { data, caller = null, ip = "", nowMs = Da
       // Not made: unlock. (uid-already-exists would be an account with this uid and ANOTHER email: never deleted.)
       if (known === "auth/email-already-exists") { await unlock(db, ref, token, true); throw new HttpsError("already-exists", "An account with this email exists."); }
       if (["auth/invalid-password", "auth/invalid-email", "auth/invalid-display-name"].includes(known)) {
-        await unlock(db, ref, token, !existing);
+        // No account was made: unlock. An account of an earlier try exists (updateUser refused): the lock stays as it
+        // is, with redeemUid (W-c), so that account is reused by a later try or removed by the cleanup / an owner cancel.
+        if (!existing) await unlock(db, ref, token, true);
         throw new HttpsError("invalid-argument", "The server did not accept the form.");
       }
       if (known === "auth/uid-already-exists") { await unlock(db, ref, token, true); }
@@ -257,17 +271,18 @@ async function redeemInvite(db, auth, { data, caller = null, ip = "", nowMs = Da
     if (saved) return { ok: true };
     if (!signedIn) {
       try {
-        const [uc, s] = await Promise.all([db.doc(`userCompanies/${uid}`).get(), ref.get()]);
-        // A newer try took over our stale lock and reuses this same account: leave it to that try.
-        const cur = s.exists ? s.data() : null;
-        const takenOver = cur != null && cur.status === "redeeming" && cur.redeemToken !== token && cur.redeemUid === uid;
-        if (memberExists || inAnyCompany(uc) || takenOver) {
-          // Not deleted. The invite stays locked with redeemUid (unless taken over): cleanupStaleRedeems sorts it out.
-          log.error("redeemInvite: failed save; the account was kept (member doc, other company or a newer try)",
-            { uid, invite: ref.id, memberExists, takenOver });
-        } else {
-          await auth.deleteUser(uid);
-          await unlock(db, ref, token, true);
+        if (hooks.beforeUndo) await hooks.beforeUndo(uid);
+        // W-a: ONE transaction checks that the lock is still ours, that there is no member doc and that the account is
+        // in no company, and marks the lock "deleting" (no redeem try takes it over); only then the delete; then the
+        // invite opens again (only while the mark is still ours). A try that took our stale lock over keeps the account.
+        const res = memberExists ? { r: "member" } : await settleLock(db, auth, { ref, token, nowMs, onMember: "keep", onKept: "keep",
+          end: (tx) => tx.update(ref, { status: "open", ...CLEAR_LOCK }) });
+        if (res.r !== "deleted") {
+          // Not deleted. The invite stays locked with redeemUid (unless taken over): a later try, cleanupStaleRedeems
+          // or an owner cancel sorts it out.
+          log.error("redeemInvite: failed save; the account was kept or the invite left locked (member doc, other company, "
+            + "a newer try, or the lock taken by the cleanup / an owner cancel)",
+            { uid, invite: ref.id, result: res.r });
         }
       } catch (e3) {
         log.error("redeemInvite: the new account could not be removed after a failed save; the invite stays locked "
@@ -287,6 +302,75 @@ function inAnyCompany(ucSnap) {
 }
 
 function cleanNameOr(n, dflt) { try { return cleanName(n); } catch (e) { return dflt; } }
+
+// The time of the newest lock event (a try's start or the "deleting" mark), in ms.
+function lockMs(v) {
+  const a = v.redeemStartedAt && typeof v.redeemStartedAt.toMillis === "function" ? v.redeemStartedAt.toMillis() : 0;
+  const b = v.deletingAt && typeof v.deletingAt.toMillis === "function" ? v.deletingAt.toMillis() : 0;
+  return Math.max(a, b);
+}
+// Every lock field (for an invite that leaves "redeeming" with no account of a redeem left).
+const CLEAR_LOCK = { redeemToken: FieldValue.delete(), redeemStartedAt: FieldValue.delete(), redeemUid: FieldValue.delete(),
+  redeemMode: FieldValue.delete(), redeemDeleting: FieldValue.delete(), deletingAt: FieldValue.delete() };
+
+// settleLock: what happens to the half-made account of a lock WE hold (token). Shared by the failed-save path of
+// redeemInvite, cleanupStaleRedeems and cancelInvite (W-a). Steps:
+//   1. one transaction: the lock is still ours (else "lost": someone took it over; nothing is touched). Then:
+//      - a member doc of redeemUid exists in the invite's company: onMember "used" -> the invite is marked used
+//        ("markedUsed"); onMember "keep" -> nothing changes ("member");
+//      - redeemMode "new" and the account is in no company: the lock is marked "deleting" (redeemDeleting, deletingAt);
+//      - else (signed-in mode, no uid, or the account is in a company): onKept "end" -> end(tx, cur) ("ended" / "kept");
+//        onKept "keep" -> nothing changes ("kept").
+//   2. "deleting": the account is deleted (a missing account is fine). A failed delete takes the mark back off (the lock
+//      stays ours, so a later redeem try may reuse the account after STALE_MS) and throws.
+//   3. one transaction: the mark is still ours -> end(tx, cur) ("deleted"); else "deletedLost".
+// end(tx, cur) writes the end state of the invite (it must remove the lock fields).
+async function settleLock(db, auth, { ref, token, nowMs, onMember, onKept, end }) {
+  const ours = (s) => { const c = s.exists ? s.data() : null; return c && c.status === "redeeming" && c.redeemToken === token ? c : null; };
+  const step = await db.runTransaction(async (tx) => {
+    const cur = ours(await tx.get(ref));
+    if (!cur) return { r: "lost" };
+    const uid = typeof cur.redeemUid === "string" && cur.redeemUid ? cur.redeemUid : null;
+    const [m, uc] = uid ? await Promise.all([tx.get(db.doc(`companies/${cur.cid}/members/${uid}`)), tx.get(db.doc(`userCompanies/${uid}`))])
+      : [null, null];
+    if (m && m.exists) {
+      if (onMember !== "used") return { r: "member", uid };
+      tx.update(ref, { status: "used", usedAt: Timestamp.fromMillis(nowMs), usedByUid: uid, redeemToken: FieldValue.delete(),
+        redeemStartedAt: FieldValue.delete(), redeemDeleting: FieldValue.delete(), deletingAt: FieldValue.delete() });
+      return { r: "markedUsed", uid };
+    }
+    const isNew = uid != null && cur.redeemMode === "new";
+    const inCo = isNew && inAnyCompany(uc); // only a NEW account's companies matter (a signed-in one is never deleted)
+    if (isNew && !inCo) {
+      tx.update(ref, { redeemDeleting: true, deletingAt: Timestamp.fromMillis(nowMs) });
+      return { r: "delete", uid };
+    }
+    if (onKept !== "end") return { r: "kept", uid, inCompany: inCo };
+    end(tx, cur);
+    return { r: inCo ? "kept" : "ended", uid, inCompany: inCo, ended: true };
+  });
+  if (step.r !== "delete") return step;
+  let accountDeleted = true;
+  try {
+    await auth.deleteUser(step.uid);
+  } catch (e) {
+    if (e && e.code === "auth/user-not-found") accountDeleted = false;
+    else {
+      await db.runTransaction(async (tx) => {
+        const cur = ours(await tx.get(ref));
+        if (cur && cur.redeemDeleting === true) tx.update(ref, { redeemDeleting: FieldValue.delete(), deletingAt: FieldValue.delete() });
+      }).catch(() => null); // if this fails too, the lock stays "deleting": the cleanup or an owner cancel handles it
+      throw e;
+    }
+  }
+  const ended = await db.runTransaction(async (tx) => {
+    const cur = ours(await tx.get(ref));
+    if (!cur || cur.redeemDeleting !== true) return false;
+    end(tx, cur);
+    return true;
+  });
+  return { r: ended ? "deleted" : "deletedLost", uid: step.uid, accountDeleted, ended };
+}
 
 // Undo our lock (only while it is still ours). clearUid: also forget redeemUid / redeemMode (no account of ours left).
 async function unlock(db, ref, token, clearUid) {
@@ -308,13 +392,12 @@ function inviteProblem(v, email, nowMs) {
 }
 
 // ---- cleanupStaleRedeems (daily) ----
-// A redeem that stopped after its lock and never finished (crash, timeout, a failed account delete): after 24 h its
-// NEW account (redeemMode "new", named by redeemUid) is deleted when it has no member doc in that company and is in no
-// company at all, and the invite goes back to "open" (an expired one stays unusable by its date). If the member doc does
-// exist, the invite is marked "used". An account that joined signed in (redeemMode "signedIn") is never deleted.
-// The job first takes the lock itself (a fresh token), so a redeem starting at the same moment is refused for STALE_MS
-// instead of using an account that is being deleted. Time budget: lib/sweepState.js (no cursor needed: every handled
-// invite leaves the "redeeming" list).
+// A redeem that stopped after its lock and never finished (crash, timeout, a failed account delete): after 24 h (from
+// its newest lock event) the job takes the lock itself (a fresh token), then settleLock: a member doc of redeemUid in
+// that company -> the invite is marked "used"; a NEW account (redeemMode "new") in no company -> the lock is marked
+// "deleting", the account deleted, the invite "open" again (an expired one stays unusable by its date); a signed-in
+// account (redeemMode "signedIn") or an account in a company is never deleted (invite "open" again).
+// Time budget: lib/sweepState.js (no cursor needed: every handled invite leaves the "redeeming" list).
 async function cleanupStaleRedeems({ db, auth, log = console, now = Date.now, store = null, deadline = NEVER }) {
   const nowMs = now();
   const snap = await invitesCol(db).where("status", "==", "redeeming").get();
@@ -323,39 +406,14 @@ async function cleanupStaleRedeems({ db, auth, log = console, now = Date.now, st
     if (deadline.timeUp()) { summary.stoppedEarly = true; break; }
     summary.checked += 1;
     const v0 = doc.data();
-    if (!(v0.redeemStartedAt && nowMs - v0.redeemStartedAt.toMillis() >= CLEANUP_AFTER_MS)) continue;
+    if (nowMs - lockMs(v0) < CLEANUP_AFTER_MS) continue;
     const myToken = "cleanup-" + crypto.randomBytes(12).toString("hex");
-    const took = await db.runTransaction(async (tx) => {
-      const s = await tx.get(doc.ref);
-      const v = s.exists ? s.data() : null;
-      if (!v || v.status !== "redeeming" || v.redeemToken !== v0.redeemToken) return null;
-      tx.update(doc.ref, { redeemToken: myToken, redeemStartedAt: Timestamp.fromMillis(nowMs) });
-      return v;
-    });
+    const took = await takeLock(db, doc.ref, v0.redeemToken, myToken, nowMs);
     if (!took) continue;
     try {
-      const uid = took.redeemUid;
-      const m = uid ? await db.doc(`companies/${took.cid}/members/${uid}`).get() : null;
-      if (m && m.exists) {
-        await db.runTransaction(async (tx) => {
-          const s = await tx.get(doc.ref);
-          if (s.data().redeemToken !== myToken) return;
-          tx.update(doc.ref, { status: "used", usedAt: Timestamp.fromMillis(nowMs), usedByUid: uid,
-            redeemToken: FieldValue.delete(), redeemStartedAt: FieldValue.delete() });
-        });
-        summary.markedUsed += 1;
-        continue;
-      }
-      if (uid && took.redeemMode === "new") {
-        if (inAnyCompany(await db.doc(`userCompanies/${uid}`).get())) {
-          summary.kept += 1;
-          log.warn("cleanupStaleRedeems: the redeem account is in a company; not deleted", { uid, invite: doc.id });
-        } else {
-          try { await auth.deleteUser(uid); summary.accountsDeleted += 1; } catch (e) { if (!(e && e.code === "auth/user-not-found")) throw e; }
-        }
-      }
-      await unlock(db, doc.ref, myToken, true);
-      summary.reopened += 1;
+      const res = await settleLock(db, auth, { ref: doc.ref, token: myToken, nowMs, onMember: "used", onKept: "end",
+        end: (tx) => tx.update(doc.ref, { status: "open", ...CLEAR_LOCK }) });
+      tallyCleanup(summary, res, log, doc.id);
     } catch (e) {
       log.error("cleanupStaleRedeems: one invite failed; tried again after 24 h", { invite: doc.id, err: String(e) });
     }
@@ -364,33 +422,78 @@ async function cleanupStaleRedeems({ db, auth, log = console, now = Date.now, st
   return summary;
 }
 
+// Takes a "redeeming" lock over (only while its token is still oldToken): a fresh token and redeemStartedAt. A
+// "deleting" mark stays (no redeem try takes the lock while the account question is open). Returns the invite or null.
+async function takeLock(db, ref, oldToken, myToken, nowMs) {
+  return db.runTransaction(async (tx) => {
+    const s = await tx.get(ref);
+    const v = s.exists ? s.data() : null;
+    if (!v || v.status !== "redeeming" || v.redeemToken !== oldToken) return null;
+    tx.update(ref, { redeemToken: myToken, redeemStartedAt: Timestamp.fromMillis(nowMs) });
+    return v;
+  });
+}
+
+function tallyCleanup(summary, res, log, id) {
+  if (res.r === "markedUsed") summary.markedUsed += 1;
+  if (res.accountDeleted) summary.accountsDeleted += 1;
+  if (res.inCompany) {
+    summary.kept += 1;
+    log.warn("cleanupStaleRedeems: the redeem account is in a company; not deleted", { uid: res.uid, invite: id });
+  }
+  if (res.ended) summary.reopened += 1;
+}
+
 // ---- cancelInvite ----
-// data {cid, inviteId} -> {canceled: true}. Owner (working as owner) of that company only.
-async function cancelInvite(db, { caller, data, nowMs = Date.now() }) {
+// data {cid, inviteId} -> {canceled: true}; or {canceled: false, used: true} when a stuck invite turns out to be used
+// (the person's member doc exists: the invite is marked "used", not canceled). Owner (working as owner) of that company.
+// An "open" invite (also an expired one) is canceled at once. A "redeeming" one ("joining", also "deleting") only when
+// its lock is older than CANCEL_STUCK_MS (owner decision, Dec 16 2026); younger: failed-precondition. The stuck cancel
+// takes the lock first (one transaction, with the owner check), then settleLock exactly like cleanupStaleRedeems: a new
+// account in no company and with no member doc is deleted; a signed-in account or one in a company is kept.
+const CANCEL_STUCK_MS = 10 * 60 * 1000;
+async function cancelInvite(db, auth, { caller, data, nowMs = Date.now() }) {
   const { uid } = verifiedCaller(caller);
   const d = data || {};
   const cid = checkCid(d.cid);
   if (typeof d.inviteId !== "string" || !ID_RE.test(d.inviteId)) throw new HttpsError("invalid-argument", "Bad invite id.");
   const ref = invitesCol(db).doc(d.inviteId);
-  await db.runTransaction(async (tx) => {
+  const myToken = "cancel-" + crypto.randomBytes(12).toString("hex");
+  const cancelPatch = { status: "canceled", canceledAt: Timestamp.fromMillis(nowMs), canceledById: uid };
+  const auditLine = (tx, me, v) => addAudit(tx, db, cid, { by: me.name, byId: uid, type: "invite", nowMs,
+    what: `Invite canceled: ${v.name} (${v.email}) as ${v.role}. Invite ${ref.id}.` });
+  const first = await db.runTransaction(async (tx) => {
     const me = await ownerMember(tx, db, cid, uid);
     const s = await tx.get(ref);
     // An invite of another company answers the same as a missing one.
     if (!s.exists || s.data().cid !== cid) throw new HttpsError("not-found", "No such invite.");
     const v = s.data();
-    // "redeeming": a redeem is running or stopped half-way (its account is sorted out by the next try or the daily
-    // job): not canceled now.
-    if (v.status !== "open") throw new HttpsError("failed-precondition", "This invite was already used or canceled, or is being used.");
-    tx.update(ref, { status: "canceled", canceledAt: Timestamp.fromMillis(nowMs), canceledById: uid });
-    addAudit(tx, db, cid, { by: me.name, byId: uid, type: "invite", nowMs,
-      what: `Invite canceled: ${v.name} (${v.email}) as ${v.role}. Invite ${ref.id}.` });
+    if (v.status === "open") {
+      tx.update(ref, cancelPatch);
+      auditLine(tx, me, v);
+      return { done: true };
+    }
+    if (v.status !== "redeeming") throw new HttpsError("failed-precondition", "This invite was already used or canceled.");
+    if (nowMs - lockMs(v) < CANCEL_STUCK_MS) {
+      throw new HttpsError("failed-precondition", "Someone is joining with this invite right now. Try again in a few minutes.");
+    }
+    tx.update(ref, { redeemToken: myToken, redeemStartedAt: Timestamp.fromMillis(nowMs) });
+    return { done: false, me };
   });
+  if (first.done) return { canceled: true };
+  const res = await settleLock(db, auth, { ref, token: myToken, nowMs, onMember: "used", onKept: "end",
+    end: (tx, cur) => { tx.update(ref, { ...cancelPatch, ...CLEAR_LOCK }); auditLine(tx, first.me, cur); } });
+  if (res.r === "markedUsed") return { canceled: false, used: true };
+  if (!res.ended) throw new HttpsError("failed-precondition", "This invite changed meanwhile. Load the list again.");
   return { canceled: true };
 }
 
 // ---- listInvites ----
 // data {cid} -> {invites: [{id, email, name, role, status, createdAt, expiresAt, createdById, createdBy, usedAt,
-// usedByUid, canceledAt}]}, newest first, at most 200. status "expired" = open but past its time. Never the code hash.
+// usedByUid, canceledAt, joiningSince}]}, newest first, at most 200. status "expired" = open but past its time;
+// "joining" = a redeem holds the lock (also when past its time: it may need a cancel, owner decision Dec 16 2026),
+// joiningSince = the ISO time of the newest lock event (an owner may cancel it CANCEL_STUCK_MS after that; else null).
+// Never the code hash or the lock fields.
 async function listInvites(db, { caller, data, nowMs = Date.now() }) {
   const { uid } = verifiedCaller(caller);
   const cid = checkCid((data || {}).cid);
@@ -402,13 +505,14 @@ async function listInvites(db, { caller, data, nowMs = Date.now() }) {
     const v = s.data();
     return {
       id: s.id, email: v.email, name: v.name, role: v.role,
-      status: v.status === "open" || v.status === "redeeming" ? (isOpen(v, nowMs) ? "open" : "expired") : v.status,
+      status: v.status === "redeeming" ? "joining" : v.status === "open" ? (isOpen(v, nowMs) ? "open" : "expired") : v.status,
       createdAt: iso(v.createdAt), expiresAt: iso(v.expiresAt), createdById: v.createdById || null, createdBy: v.createdBy || "",
       usedAt: iso(v.usedAt), usedByUid: v.usedByUid || null, canceledAt: iso(v.canceledAt),
+      joiningSince: v.status === "redeeming" ? new Date(lockMs(v)).toISOString() : null,
     };
   });
   return { invites };
 }
 
 module.exports = { createInvite, redeemInvite, cancelInvite, listInvites, cleanupStaleRedeems, INVITE_DAYS, MAX_OPEN, MIN_PW,
-  STALE_MS, CLEANUP_AFTER_MS };
+  STALE_MS, CLEANUP_AFTER_MS, CANCEL_STUCK_MS };

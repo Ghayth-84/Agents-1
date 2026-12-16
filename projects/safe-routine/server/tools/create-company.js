@@ -20,6 +20,10 @@
 // again with
 //   node tools/create-company.js --links-only --owner-email <email> [--reset-link] [--project <id> --yes]
 // (never run the full command again: it would make a second company, unless you pass the same --cid, which is refused).
+// --json: one JSON object PER LINE (JSON Lines), not one document: first {"step":"company", projectId, emulator, cid,
+// ownerUid, ownerEmail, createdAccount, emailVerified, pledgeSet}, then {"step":"links", resetLink?, verifyLink?}; when
+// the links failed, {"step":"links", error, retry} and exit code 3. --links-only --json prints only the "links" line.
+// Read it line by line (e.g. jq -c 'select(.step=="company")').
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -30,7 +34,9 @@ const USAGE = `Usage: node tools/create-company.js --company-name <name> --owner
   [--continue-url <url>] [--project <id> [--yes]] [--json]
    or: node tools/create-company.js --links-only --owner-email <email> [--reset-link] [--continue-url <url>]
   [--project <id> [--yes]] [--json]
-Default target: the local emulators (demo-* project). A real project needs --project <id> AND --yes.`;
+Default target: the local emulators (demo-* project). A real project needs --project <id> AND --yes.
+--json prints JSON Lines (one object per line): {"step":"company",...} then {"step":"links",...}
+  (on a links failure: {"step":"links","error":...,"retry":<command>} and exit code 3).`;
 
 function parseArgs(argv) {
   const flags = new Set(["--yes", "--no-pledge", "--json", "--help", "--links-only", "--reset-link"]);

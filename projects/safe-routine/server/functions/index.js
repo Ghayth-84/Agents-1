@@ -115,7 +115,7 @@ exports.catchUpTagFileCopies = onSchedule({ schedule: "37 3 * * *", ...DAILY }, 
 // ---- 5. Invite codes and lost-phone sign-out (step A3) ----
 // The caller is request.auth (never an id from the data). redeemInvite needs no sign-in (the person has no account yet).
 exports.createInvite = onCall((request) => createInvite(db(), getAuth(), { caller: request.auth, data: request.data }));
-exports.cancelInvite = onCall((request) => cancelInvite(db(), { caller: request.auth, data: request.data }));
+exports.cancelInvite = onCall((request) => cancelInvite(db(), getAuth(), { caller: request.auth, data: request.data }));
 exports.listInvites = onCall((request) => listInvites(db(), { caller: request.auth, data: request.data }));
 exports.signOutMember = onCall((request) => signOutMember(db(), getAuth(), { caller: request.auth, data: request.data }));
 exports.confirmMemberName = onCall((request) => confirmMemberName(db(), { caller: request.auth, data: request.data }));

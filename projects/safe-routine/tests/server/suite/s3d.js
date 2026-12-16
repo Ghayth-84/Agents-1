@@ -213,4 +213,34 @@ main('s3d invite codes (real callable functions on the Functions emulator)', asy
     check('invite: no page errors', !log2.some((l) => l.startsWith('pageerror')), log2.filter((l) => l.startsWith('pageerror')));
     await c2.close();
   }
+
+  // 5. A stuck invite (owner decision, Dec 16 2026), through the real callables: a join that stopped half-way shows as
+  //    "joining" with since-when; the owner can cancel it only after 10 minutes; the cancel removes the half-made account
+  //    (new account, in no company, no member doc) and the owner can invite that email again. (The page itself has no
+  //    "joining" view or stuck-cancel button yet: 03-auth-ui.js change, see the report.)
+  {
+    const stuckEmail = newEmail('stuck');
+    await invite(co, stuckEmail);
+    const su = await fetch('http://' + E.HOSTS.auth + '/identitytoolkit.googleapis.com/v1/accounts:signUp?key=' + E.CFG.apiKey, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: stuckEmail, password: 'half-made-pass-1', returnSecureToken: true }) });
+    const half = (await su.json()).localId;
+    const row = (await E.list('invites')).find((d) => d.data.email === stuckEmail);
+    const lockAt = (msAgo) => E.seed({ ['invites/' + row.id]: Object.assign({}, row.data, { status: 'redeeming', redeemToken: 'stopped-try', redeemMode: 'new', redeemUid: half,
+      redeemStartedAt: { $ts: new Date(Date.now() - msAgo).toISOString() } }) });
+    await lockAt(2 * 60 * 1000);
+    const l1 = ((await E.callFn('listInvites', { cid: co.cid }, co.owner)).body.result || {}).invites || [];
+    const j = l1.find((x) => x.id === row.id);
+    check('stuck invite: listInvites shows "joining" with since-when (not "open")', j && j.status === 'joining' && typeof j.joiningSince === 'string' && Date.now() - Date.parse(j.joiningSince) >= 110000, j);
+    const young = await E.callFn('cancelInvite', { cid: co.cid, inviteId: row.id }, co.owner);
+    check('stuck invite: cancel under 10 minutes is refused (FAILED_PRECONDITION); the account is kept', young.body.error && young.body.error.status === 'FAILED_PRECONDITION' && !!(await uidOf(stuckEmail)), young.body);
+    await lockAt(11 * 60 * 1000);
+    const old = await E.callFn('cancelInvite', { cid: co.cid, inviteId: row.id }, co.owner);
+    check('stuck invite: cancel after 10 minutes works and removes the half-made account', old.body.result && old.body.result.canceled === true && !(await uidOf(stuckEmail)), old.body);
+    const l2 = ((await E.callFn('listInvites', { cid: co.cid }, co.owner)).body.result || {}).invites || [];
+    check('stuck invite: then listed as "canceled"', (l2.find((x) => x.id === row.id) || {}).status === 'canceled');
+    const again = await E.callFn('createInvite', { cid: co.cid, email: stuckEmail, name: 'Stuck Again', role: 'technician' }, co.owner);
+    check('stuck invite: the owner can invite that email again', again.body.result && CODE_RE.test(again.body.result.code), again.body);
+    const joined = again.body.result ? await E.callFn('redeemInvite', { code: again.body.result.code, email: stuckEmail, name: 'Stuck Again', password: 'a-long-pass-456' }, null) : null;
+    check('stuck invite: the new code works (a fresh account)', joined && joined.body.result && joined.body.result.ok === true, joined && joined.body);
+  }
 });

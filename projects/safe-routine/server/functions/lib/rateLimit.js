@@ -24,10 +24,13 @@ const COLLECTION = "ops/rateLimits/redeem";
 
 const keyOf = (kind, value) => sha256Hex(`${kind}:${value}`);
 
-// The counters of one call, read in the transaction tx: [{kind, ref, data|null}] (an empty IP is skipped).
+// A call with no IP at all (should not happen behind Google's front end) is counted under one shared IP key (fix
+// round 2): unknown-code guesses are still counted. Sharing it only changes which error message a FAILING try
+// gets; a correct code always works.
+const NO_IP = "(no ip)";
+// The counters of one call, read in the transaction tx: [{kind, ref, data|null}].
 async function read(tx, db, email, ip) {
-  const subs = [{ kind: "email", value: email }];
-  if (typeof ip === "string" && ip !== "") subs.push({ kind: "ip", value: ip });
+  const subs = [{ kind: "email", value: email }, { kind: "ip", value: typeof ip === "string" && ip !== "" ? ip : NO_IP }];
   const out = subs.map((s) => ({ kind: s.kind, ref: db.collection(COLLECTION).doc(keyOf(s.kind, s.value)) }));
   const snaps = await Promise.all(out.map((c) => tx.get(c.ref)));
   out.forEach((c, i) => { c.data = snaps[i].exists ? snaps[i].data() : null; });
@@ -48,4 +51,4 @@ function bump(tx, counters, { countEmail }, nowMs) {
   }
 }
 
-module.exports = { WINDOW_MS, TTL_MS, LIMITS, COLLECTION, keyOf, read, over, bump };
+module.exports = { WINDOW_MS, TTL_MS, LIMITS, COLLECTION, NO_IP, keyOf, read, over, bump };
