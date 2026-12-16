@@ -1084,6 +1084,10 @@ Claude's notes (honest):
     (c) An invite code can never give the owner role; a second owner is made only by the main owner changing an
     existing member's role. (d) Shared phone: person A's unsent safety work waits for A; person B sees a plain warning
     (no names, no details) that unsent work of another person is on this phone.
+    Owner (Dec 16 2026, after "all the locks can easily open with a pass key"): Face ID / fingerprint / passkey proves
+    only "someone who can unlock this phone" (any enrolled face or finger, or the phone's own PIN). So the 6-digit app
+    passcode is needed for the first unlock of each day and after 8 hours; in between Face ID may unlock. The owner can
+    switch Face ID off for the whole company (config/main.allowBiometric).
     Claude's technical choices: after a fresh password sign-in the person sets a new passcode; repeating pairs and
     triples (121212, 123123) are refused as too easy.
   Server rules, steps S11 + S13 customers / equipment / statements (owner, Dec 16 2026):
