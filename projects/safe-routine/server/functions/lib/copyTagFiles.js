@@ -26,8 +26,8 @@
 const { FieldPath } = require("firebase-admin/firestore");
 const { findTagFileRefs, recordCopyPath, RECORD_KINDS } = require("./paths");
 const { stripDownloadTokens } = require("./tokens");
-const { companyIdsInBucket, escapeRe } = require("./orphans");
-const { makeDeadline, cycleFrom } = require("./sweepState");
+const { cycleCompanies, escapeRe } = require("./orphans");
+const { makeDeadline } = require("./sweepState");
 
 const REPORT_ID_RE = /^[A-Za-z0-9_-]{1,100}$/;
 
@@ -120,16 +120,22 @@ async function copyRecordTagFiles({ db, bucket, cid, kind, recId, record, doc, e
 //     upload, unless the doc is a red tag (or its update) whose record has a fromReportId (then the report decides,
 //     in copyRecordTagFiles). The skip lines of the remaining cases ("file not found", a report file of another
 //     person) are logged at debug level, not warn, so the daily logs are not filled with the same lines.
-//   - Time budget + resume: the deadline is checked before each doc. When the time is up the position is returned
-//     ({ phase, key } = the next doc to look at) and the next run starts there inside the same company.
+//   - Time budget + resume: the deadline is checked before each doc and before each page of the copy list. When the
+//     time is up the position is returned ({ phase, key } = the next doc to look at) and the next run starts there
+//     inside the same company. The copy list is made again on each resume; the deadline also bounds its memory (it
+//     can not grow past what one run lists). A company that makes NO progress although it had a whole run's budget
+//     (the first company of the run) is logged as an error and skipped for this cycle (as orphans.js), so it can not
+//     block the others every day (review round 4).
 // Order inside a company: phase "hazards" (records by id), "hzreports" (records by id), "updates" (by full path).
 const PHASES = ["hazards", "hzreports", "updates"];
 
-async function existingCopiesOf(bucket, cid, pageSize) {
+// The names of the company's existing copies, or null when the time is up while listing.
+async function existingCopiesOf(bucket, cid, pageSize, deadline) {
   const existing = new Set();
   for (const kind of RECORD_KINDS) {
     let pageToken;
     do {
+      if (deadline.timeUp()) return null;
       const [files, next] = await bucket.getFiles({ prefix: `companies/${cid}/${kind}/`, maxResults: pageSize, pageToken,
         autoPaginate: false });
       for (const f of files) existing.add(f.name);
@@ -140,11 +146,16 @@ async function existingCopiesOf(bucket, cid, pageSize) {
 }
 
 // start: { phase, key } from a previous run (null = from the start of the company). deadline: see sweepState.js.
-// Returns { copied: [dest], quietSkips: number of paths left out, next: null (company done) or { phase, key } }.
+// Returns { copied: [dest], quietSkips: number of paths left out, docs: docs looked at,
+//   next: null (company done) or { phase, key } (where to go on) }.
 async function catchUpCompanyCopies({ db, bucket, cid, log = console, pageSize = 1000, deadline = makeDeadline(), start = null }) {
-  const existing = await existingCopiesOf(bucket, cid, pageSize);
   const copied = [];
   let quietSkips = 0;
+  let docs = 0;
+  const existing = await existingCopiesOf(bucket, cid, pageSize, deadline);
+  if (!existing) {
+    return { copied, quietSkips, docs, next: start && PHASES.includes(start.phase) ? start : { phase: PHASES[0], key: null } };
+  }
   const own = (d, r) => typeof d.byId === "string" && d.byId !== "" && r.uid === d.byId;
   const debug = typeof log.debug === "function" ? log.debug.bind(log) : () => {};
   const hasReport = (rec) => !!rec && typeof rec.fromReportId === "string" && REPORT_ID_RE.test(rec.fromReportId);
@@ -174,7 +185,8 @@ async function catchUpCompanyCopies({ db, bucket, cid, log = console, pageSize =
       let q = db.collection(`companies/${cid}/${phase}`).orderBy(FieldPath.documentId());
       if (key) q = q.startAt(key);
       for await (const rec of q.stream()) { // streamed, not all in memory
-        if (deadline.timeUp()) return { copied, quietSkips, next: { phase, key: rec.id } };
+        if (deadline.timeUp()) return { copied, quietSkips, docs, next: { phase, key: rec.id } };
+        docs += 1;
         const d = rec.data();
         await handle(phase, rec.id, d, async () => d);
       }
@@ -188,7 +200,8 @@ async function catchUpCompanyCopies({ db, bucket, cid, log = console, pageSize =
     for await (const u of q.stream()) {
       const m = exact.exec(u.ref.path);
       if (!m) continue; // another company whose id starts with cid
-      if (deadline.timeUp()) return { copied, quietSkips, next: { phase, key: u.ref.path } };
+      if (deadline.timeUp()) return { copied, quietSkips, docs, next: { phase, key: u.ref.path } };
+      docs += 1;
       const [, kind, recId] = m;
       const recPath = `companies/${cid}/${kind}/${recId}`;
       await handle(kind, recId, u.data(), async () => {
@@ -200,11 +213,12 @@ async function catchUpCompanyCopies({ db, bucket, cid, log = console, pageSize =
       });
     }
   }
-  return { copied, quietSkips, next: null };
+  return { copied, quietSkips, docs, next: null };
 }
 
 // Every company that has files, one cycle (lib/sweepState.js): starts where the last run stopped ({ cid, inner } in
-// `store`), goes to the last company, then wraps around to the first. One company failing is logged and does not
+// `store`; { cid, skip: true } = start AFTER cid), goes to the last company in Storage order (orphans.cycleCompanies),
+// then wraps around to the first. One company failing is logged and does not
 // stop the others. onlyCompanies (optional): limit the run to these company ids (tests on a shared emulator).
 async function catchUpAllCopies({ db, bucket, log = console, pageSize = 1000, store = null, deadline = makeDeadline(), onlyCompanies }) {
   const cur = store ? ((await store.load()) || {}) : {};
@@ -213,16 +227,25 @@ async function catchUpAllCopies({ db, bucket, log = console, pageSize = 1000, st
   const copied = [];
   const failed = [];
   let next = null;
-  for await (const cid of cycleFrom((start) => companyIdsInBucket(bucket, pageSize, start), cur.cid)) {
+  for await (const cid of cycleCompanies(bucket, pageSize, cur.cid, { skipFrom: !!cur.skip })) {
     if (onlyCompanies && !onlyCompanies.includes(cid)) continue;
     if (deadline.timeUp()) { next = { cid, inner: null }; break; }
     companies += 1;
     try {
       const r = await catchUpCompanyCopies({ db, bucket, cid, log, pageSize, deadline,
-        start: cur.cid === cid ? (cur.inner || null) : null });
+        start: cur.cid === cid && !cur.skip ? (cur.inner || null) : null });
       copied.push(...r.copied);
       quietSkips += r.quietSkips;
-      if (r.next) { next = { cid, inner: r.next }; break; }
+      if (r.next) {
+        if (companies === 1 && r.docs === 0) {
+          log.error(`tag photo copy catch-up: company ${cid} made no progress within one whole run's time budget; `
+            + "it is skipped for this cycle");
+          next = { cid, skip: true };
+        } else {
+          next = { cid, inner: r.next };
+        }
+        break;
+      }
     } catch (e) {
       failed.push(cid);
       log.error(`tag photo copy catch-up: company ${cid} failed`, e);
@@ -231,7 +254,7 @@ async function catchUpAllCopies({ db, bucket, log = console, pageSize = 1000, st
   if (store) await store.save(next, { companies, copied: copied.length, failed: failed.length, quietSkips });
   log.info(`tag photo copy catch-up summary: ${companies} company(ies), ${copied.length} missing copy(ies) made, `
     + `${failed.length} company(ies) failed, ${quietSkips} path(s) that cannot be copied left out (debug log)`
-    + (next ? ` (time budget used up: the next run starts at company ${next.cid})` : ""));
+    + (next ? ` (time budget used up: the next run starts ${next.skip ? "after" : "at"} company ${next.cid})` : ""));
   return { companies, copied, failed, quietSkips, next };
 }
 

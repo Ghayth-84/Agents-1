@@ -331,19 +331,21 @@ describe("catch-up: collection-group read, resume cursor, quiet skips (fake cloc
     }
   });
 
-  const run = (store, deadline) => catchUpAllCopies({ db: spyDb, bucket, log, pageSize: 2, store, deadline, onlyCompanies: [P, Q] });
+  // pageSize 1000: each copy list (hazards, hzreports) is ONE page, so it costs exactly 2 deadline checks per company.
+  const run = (store, deadline) => catchUpAllCopies({ db: spyDb, bucket, log, pageSize: 1000, store, deadline, onlyCompanies: [P, Q] });
 
   test("each run stops when its budget is used up and the next run starts exactly there; the last one wraps around", async () => {
     const store = memoryStore();
-    // Checks: 1 = before company cuPre, then one per doc.
-    const r1 = await run(store, ticking(3)); // cuPre: h1, then out of time at h2
+    // Checks: 1 = before company cuPre, 2-3 = its two copy lists (one page each), then one per doc.
+    const r1 = await run(store, ticking(5)); // cuPre: h1, then out of time at h2
     assert.deepEqual(store.st.cursor, { cid: P, inner: { phase: "hazards", key: "h2" } });
     assert.ok(r1.next);
-    const r2 = await run(store, ticking(3)); // cuPre from h2: h2, then out of time at r1
+    const r2 = await run(store, ticking(5)); // cuPre from h2: h2, then out of time at r1
     assert.deepEqual(store.st.cursor, { cid: P, inner: { phase: "hzreports", key: "r1" } });
-    const r3 = await run(store, ticking(4)); // cuPre from r1: r1, update up1, out of time at update up2
+    const r3 = await run(store, ticking(6)); // cuPre from r1: r1, update up1, out of time at update up2
     assert.deepEqual(store.st.cursor, { cid: P, inner: { phase: "updates", key: `companies/${P}/hzreports/r1/updates/up2` } });
-    const r4 = await run(store, ticking(4)); // up2 (cuPreX's update in the range is not cuPre's: no check), cuPreX: out at hq
+    // up2 (cuPreX's update in the range is not cuPre's: no check), then cuPreX (before + 2 lists): out at hq
+    const r4 = await run(store, ticking(8));
     assert.deepEqual(store.st.cursor, { cid: Q, inner: { phase: "hazards", key: "hq" } });
     const r5 = await run(store, ticking(1000)); // cuPreX from hq to the end, then wraps around to cuPre: all done
     assert.equal(store.st.cursor, null, "full cycle: cursor cleared");

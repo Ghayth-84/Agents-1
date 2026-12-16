@@ -78,14 +78,19 @@ async function referencedTagFiles(db, cid, deadline = NEVER) {
 }
 function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
 
-// Company ids that have files, in name order (one page of "folders" at a time, never the whole bucket in memory).
-// startCid (optional): ask Cloud Storage to start at that company (startOffset; the Storage emulator ignores it, the
-// callers skip the earlier ids themselves, see sweepState.cycleFrom).
-async function* companyIdsInBucket(bucket, pageSize, startCid) {
+// The order key of a company = its folder name, because Cloud Storage lists the folders in byte order of
+// "companies/{cid}/", NOT of the bare id: "A-B" comes BEFORE "A" ('-' 0x2D < '/' 0x2F). Every cursor compare of
+// company ids must use this key (review round 4).
+const companyKey = (cid) => `companies/${cid}/`;
+
+// Company ids that have files, in Storage order (one page of "folders" at a time, never the whole bucket in memory).
+// startKey (optional): a companyKey; Cloud Storage starts the list there (startOffset; the Storage emulator ignores
+// it, cycleCompanies then skips the earlier ids itself).
+async function* companyIdsInBucket(bucket, pageSize, startKey) {
   let pageToken;
   do {
     const opts = { prefix: "companies/", delimiter: "/", maxResults: pageSize, pageToken, autoPaginate: false };
-    if (startCid) opts.startOffset = `companies/${startCid}`;
+    if (startKey) opts.startOffset = startKey;
     const [, next, resp] = await bucket.getFiles(opts);
     for (const p of (resp && resp.prefixes) || []) {
       const m = /^companies\/([^/]+)\/$/.exec(p);
@@ -93,6 +98,13 @@ async function* companyIdsInBucket(bucket, pageSize, startCid) {
     }
     pageToken = next && next.pageToken;
   } while (pageToken);
+}
+
+// One cycle over the companies that have files (sweepState.cycleFrom), starting at company fromCid (left out when
+// skipFrom), in Storage order (companyKey).
+function cycleCompanies(bucket, pageSize, fromCid, { skipFrom = false } = {}) {
+  const from = typeof fromCid === "string" && fromCid !== "" ? companyKey(fromCid) : null;
+  return cycleFrom((start) => companyIdsInBucket(bucket, pageSize, start), from, { skipFrom, key: companyKey });
 }
 
 // The company's job tag files that are already older than 90 days by the start clock (paged; only these are kept in
@@ -138,7 +150,7 @@ async function cleanupOrphanTagFiles({ db, bucket, nowMs, dryRun = false, log = 
   const failed = [];
   let next = null;
   let startedInRun = 0;
-  for await (const cid of cycleFrom((start) => companyIdsInBucket(bucket, pageSize, start), cur.from, { skipFrom: !!cur.skip })) {
+  for await (const cid of cycleCompanies(bucket, pageSize, cur.from, { skipFrom: !!cur.skip })) {
     if (onlyCompanies && !onlyCompanies.includes(cid)) continue;
     if (deadline.timeUp()) { next = { from: cid }; break; }
     startedInRun += 1;
@@ -192,4 +204,4 @@ async function cleanupOrphanTagFiles({ db, bucket, nowMs, dryRun = false, log = 
 }
 
 module.exports = { DAY_MS, MIN_AGE_DAYS, planOrphanDeletes, referencedTagFiles, cleanupOrphanTagFiles, companyIdsInBucket,
-  escapeRe };
+  companyKey, cycleCompanies, escapeRe };

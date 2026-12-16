@@ -10,6 +10,8 @@ const { PROJECT, admin, rulesText, hostPort } = require("./helpers");
 const { makeDeadline, cycleFrom, memoryStore, firestoreStore, STATE_COLLECTION } = require("../lib/sweepState");
 const { eventTooOld, withEventAgeGuard, MAX_EVENT_AGE_MS } = require("../lib/events");
 const { TOKEN_KEY, sweepDownloadTokens } = require("../lib/tokens");
+const { companyKey, cycleCompanies, companyIdsInBucket, cleanupOrphanTagFiles } = require("../lib/orphans");
+const { catchUpAllCopies } = require("../lib/copyTagFiles");
 
 const quiet = { error() {}, warn() {}, info() {}, debug() {} };
 // A fake clock that moves 1 ms each time it is read: makeDeadline reads it once, so timeUp() is false for the first
@@ -186,5 +188,112 @@ describe("D. the cursor doc in Firestore (emulator)", () => {
       await assert.rejects(setDoc(doc(fs, p), { cursor: null }), /PERMISSION_DENIED|permission/i);
       await assert.rejects(setDoc(doc(fs, `${STATE_COLLECTION}/newJob`), { cursor: null }), /PERMISSION_DENIED|permission/i);
     }
+  });
+});
+
+// Review round 4 (W): Cloud Storage lists the company folders in byte order of "companies/{cid}/", so "A-B" comes
+// BEFORE "A" ('-' 0x2D < '/' 0x2F). The cursor must use that order, or a cycle that starts at "A-B" misses "A".
+// A fake bucket: the folder list in Storage byte order (startOffset honored or, like the emulator, ignored), and
+// copy / tag-file lists of `files` by prefix, paged.
+function companyBucket(cids, files = [], honorsStart = true) {
+  const calls = [];
+  const prefixes = cids.map(companyKey).sort(); // ASCII ids: JS order = byte order
+  return {
+    calls,
+    async getFiles(o) {
+      calls.push(o);
+      if (o.delimiter) return [[], null, { prefixes: prefixes.filter((p) => !honorsStart || !o.startOffset || p >= o.startOffset) }];
+      const names = files.filter((n) => n.startsWith(o.prefix));
+      const start = o.pageToken ? Number(o.pageToken) : 0;
+      const page = names.slice(start, start + o.maxResults).map((name) => ({ name, metadata: {} }));
+      return [page, start + o.maxResults < names.length ? { pageToken: String(start + o.maxResults) } : null, {}];
+    },
+  };
+}
+// A Firestore with no records (the catch-up then only lists copies).
+const emptyQuery = () => { const q = { orderBy: () => q, startAt: () => q, endAt: () => q, async* stream() {} }; return q; };
+const emptyDb = { collection: () => emptyQuery(), collectionGroup: () => emptyQuery(), doc: () => ({ get: async () => ({ exists: false }) }) };
+// The companies a run worked on, in order (its first list call of each company).
+const visited = (b, suffix) => b.calls.filter((o) => !o.delimiter && o.prefix.endsWith(suffix) && !o.pageToken)
+  .map((o) => o.prefix.slice("companies/".length, -suffix.length));
+const all = async (it) => { const out = []; for await (const x of it) out.push(x); return out; };
+
+describe("E. company order = Storage order (round 4, ids A and A-B)", () => {
+  const CIDS = ["A", "A-B", "B", "Z"];
+  for (const honors of [true, false]) {
+    const tag = honors ? "real Storage" : "emulator-like list";
+    test(`cycleCompanies from A-B and from A: every company once (${tag})`, async () => {
+      const b = companyBucket(CIDS, [], honors);
+      assert.deepEqual(await all(companyIdsInBucket(b, 10)), ["A-B", "A", "B", "Z"]); // the listing order
+      assert.deepEqual(await all(cycleCompanies(b, 10, "A-B")), ["A-B", "A", "B", "Z"]);
+      assert.deepEqual(await all(cycleCompanies(b, 10, "A")), ["A", "B", "Z", "A-B"]);
+      assert.deepEqual(await all(cycleCompanies(b, 10, "A-B", { skipFrom: true })), ["A", "B", "Z"]);
+      assert.deepEqual(await all(cycleCompanies(b, 10, "A", { skipFrom: true })), ["B", "Z", "A-B"]);
+      const st = b.calls.filter((o) => o.delimiter && o.startOffset).map((o) => o.startOffset);
+      assert.ok(st.includes("companies/A-B/") && st.includes("companies/A/"), "startOffset is the folder key");
+    });
+    test(`catch-up and orphan cleanup resumed at A-B or at A visit every company once (${tag})`, async () => {
+      for (const [cur, order] of [["A-B", ["A-B", "A", "B", "Z"]], ["A", ["A", "B", "Z", "A-B"]]]) {
+        const b1 = companyBucket(CIDS, [], honors);
+        const s1 = memoryStore({ cid: cur, inner: null });
+        await catchUpAllCopies({ db: emptyDb, bucket: b1, log: quiet, store: s1, deadline: ticking(1000) });
+        assert.deepEqual(visited(b1, "/hazards/"), order, "catch-up from " + cur);
+        assert.equal(s1.st.cursor, null);
+        const b2 = companyBucket(CIDS, [], honors);
+        const s2 = memoryStore({ from: cur });
+        await cleanupOrphanTagFiles({ db: emptyDb, bucket: b2, log: quiet, store: s2, deadline: ticking(1000) });
+        assert.deepEqual(visited(b2, "/jobs/"), order, "orphans from " + cur);
+        assert.equal(s2.st.cursor, null);
+      }
+    });
+  }
+  test("the Storage EMULATOR lists the folders the same way (ordT-b before ordT)", async () => {
+    const { bucket } = admin();
+    for (const c of ["ordT", "ordT-b"]) await bucket.file(`companies/${c}/misc/x`).save(Buffer.from("x"));
+    const mine = (await all(companyIdsInBucket(bucket, 1000))).filter((c) => c === "ordT" || c === "ordT-b");
+    assert.deepEqual(mine, ["ordT-b", "ordT"]);
+    for (const from of ["ordT", "ordT-b"]) {
+      const seen = (await all(cycleCompanies(bucket, 1000, from))).filter((c) => c === "ordT" || c === "ordT-b");
+      assert.deepEqual(seen.sort(), ["ordT", "ordT-b"], "both visited from " + from);
+    }
+  });
+});
+
+describe("F. catch-up copy list: deadline inside the list, a company that cannot progress is skipped (round 4, S)", () => {
+  // Company X has 5 copies (pageSize 1 = 5 pages of its hazards copy list); company Y has none.
+  const copies = [1, 2, 3, 4, 5].map((i) => `companies/X/hazards/h${i}/tagfiles/j/u/f`);
+  test("time runs out while listing the FIRST company of the run: error, skipped for this cycle, the others go on", async () => {
+    const b = companyBucket(["X", "Y"], copies);
+    const store = memoryStore();
+    const errors = [];
+    const log = { info() {}, warn() {}, debug() {}, error: (m) => errors.push(String(m)) };
+    // checks: 1 = before X, 2 = list page 1, 3 = page 2: time up inside the list.
+    const r1 = await catchUpAllCopies({ db: emptyDb, bucket: b, log, pageSize: 1, store, deadline: ticking(3) });
+    assert.equal(b.calls.filter((o) => o.prefix === "companies/X/hazards/").length, 1, "the list stopped at the deadline");
+    assert.deepEqual(store.st.cursor, { cid: "X", skip: true });
+    assert.ok(errors.some((m) => /company X made no progress within one whole run/.test(m)));
+    assert.ok(r1.next);
+    b.calls.length = 0;
+    await catchUpAllCopies({ db: emptyDb, bucket: b, log: quiet, pageSize: 1, store, deadline: ticking(1000) });
+    assert.deepEqual(visited(b, "/hazards/"), ["Y"], "X left out for this cycle");
+    assert.equal(store.st.cursor, null);
+    b.calls.length = 0;
+    await catchUpAllCopies({ db: emptyDb, bucket: b, log: quiet, pageSize: 1, store, deadline: ticking(1000) });
+    assert.deepEqual(visited(b, "/hazards/"), ["X", "Y"], "next cycle: X again");
+  });
+  test("time runs out while listing a LATER company: no skip, the next run starts at that company", async () => {
+    const b = companyBucket(["W", "X"], copies); // W first, no copies
+    const store = memoryStore();
+    const errors = [];
+    const log = { info() {}, warn() {}, debug() {}, error: (m) => errors.push(String(m)) };
+    // checks: 1 before W, 2-3 W's two lists, 4 before X, 5 X page 1, 6 X page 2: time up.
+    await catchUpAllCopies({ db: emptyDb, bucket: b, log, pageSize: 1, store, deadline: ticking(6) });
+    assert.deepEqual(store.st.cursor, { cid: "X", inner: { phase: "hazards", key: null } });
+    assert.deepEqual(errors, []);
+    b.calls.length = 0;
+    await catchUpAllCopies({ db: emptyDb, bucket: b, log: quiet, pageSize: 1, store, deadline: ticking(1000) });
+    assert.deepEqual(visited(b, "/hazards/"), ["X", "W"], "X first (resume), then the wrap-around to W");
+    assert.equal(b.calls.filter((o) => o.prefix === "companies/X/hazards/").length, 5, "X's whole copy list read");
+    assert.equal(store.st.cursor, null);
   });
 });
