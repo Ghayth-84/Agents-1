@@ -10,7 +10,7 @@ const fs = require("fs");
 const path = require("path");
 const { initializeTestEnvironment, assertSucceeds } = require("@firebase/rules-unit-testing");
 const {
-  doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, query, where,
+  doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, query, where, writeBatch, serverTimestamp, Timestamp,
 } = require("firebase/firestore");
 
 const PROJECT = "demo-saferoutine-customers";
@@ -39,8 +39,22 @@ const cust = (extra) => Object.assign({
   accessNotes: "dog", createdAt: CREATED,
 }, extra || {});
 const SIG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+// OLD shape (before owner decision D5): the signed name and signature inside the equipment record. Only seeded (legacy).
 const consent = () => ({ result: "approved", method: "Signature", policyVersion: "qr-v1", signedName: "Jane Doe",
   signatureImage: SIG, at: iso(-H), requestedBy: "Tariq" });
+// NEW shape (D5): the equipment record keeps result, date, names, qrConsentById, consentId; the signature goes to consent/*.
+const pCons = (uid, extra) => Object.assign({ result: "approved", method: "Signature", policyVersion: "qr-v1", at: iso(),
+  requestedBy: "X", qrConsentById: uid }, extra || {});
+const TOKEN = "abcdefabcdefabcdefabcdefabcdef12";
+// consent/{id} record (saveQr, 05-equipment.js:198) + byId, serverAt, signatureImage (D5).
+const signRec = (uid, eqId, extra) => Object.assign({ type: "qr_activation", equipmentId: eqId, policyVersion: "qr-v1",
+  at: iso(), by: "X", byId: uid, serverAt: serverTimestamp(), method: "Signature", result: "approved", signedName: "Jane Doe",
+  signatureImage: SIG }, extra || {});
+const storedSign = (uid, eqId, extra) => Object.assign(signRec(uid, eqId), { serverAt: Timestamp.fromMillis(Date.now() - 60000) }, extra || {});
+const activePatch = (uid, conId, extra) => Object.assign({ qrStatus: "active", qrToken: TOKEN,
+  qrConsent: pCons(uid, { consentId: conId }) }, extra || {});
+const withdrawPatch = (uid, st) => ({ qrStatus: st, qrToken: null, qrConsent: { result: st, method: "Signature",
+  policyVersion: "qr-v1", at: iso(), recordedBy: "X", qrConsentById: uid } });
 
 const SEED = {
   "companies/A": { name: "Company A", ownerUid: "ownerA" },
@@ -61,6 +75,8 @@ const SEED = {
   "companies/A/customers/c2": cust({ name: "John Roe", address: "9 Oak Ave" }),
   "companies/A/equipment/e1": eq(),
   "companies/A/equipment/e2": eq({ serial: "SN-2", siteCustomerId: "c2" }),
+  // A second appliance of customer c1 (D2: not on any of techA's jobs).
+  "companies/A/equipment/e3": eq({ serial: "SN-4" }),
   // A record with the homeowner's signature (QR approved): its appliance is on jFar (visit in 5 days: window closed).
   "companies/A/equipment/eCons": eq({ serial: "SN-3", qrStatus: "active", qrToken: "0123456789abcdef0123456789abcdef",
     qrConsent: consent() }),
@@ -71,6 +87,9 @@ const SEED = {
   "companies/A/safetyEqPass/techA/equipment/e1": { jobId: "jA" },
   "companies/A/safetyEqPass/techA/equipment/eCons": { jobId: "jFar" },
   "companies/A/safetyEqPass/techA/equipment/e2": { jobId: "jOther" },
+  "companies/A/safetyEqPass/techA/equipment/e3": { jobId: "jA" },
+  // A consent record (D5) of e1 (approved, signed).
+  "companies/A/consent/k1": Object.assign(signRec("dispA", "e1"), { serverAt: Timestamp.fromMillis(Date.now() - 24 * H) }),
   "companies/B/members/ownerB": { name: "Bob", role: "owner", active: true },
   "companies/B/customers/cB": cust({ name: "Other Co customer" }),
 };
@@ -108,6 +127,14 @@ const E = (db, id) => doc(db, `${A}/equipment/${id}`);
 const T = (db, id) => doc(db, `${A}/teams/${id}`);
 const rating = (by, toRaw, extra) => Object.assign({ from: "60,000 BTU/h", to: "80,000 BTU/h", fromRaw: "60000", toRaw, by: "X",
   byId: by, at: iso() }, extra || {});
+const K = (db, id) => doc(db, `${A}/consent/${id}`);
+// The QR approval as ONE batch (the app writes the consent record first, then the equipment: both orders pass).
+const approveBatch = (uid, eqId, conId, signExtra, eqExtra) => {
+  const db = as(uid); const b = writeBatch(db);
+  b.set(K(db, conId), signRec(uid, eqId, signExtra));
+  b.update(E(db, eqId), activePatch(uid, conId, eqExtra));
+  return b.commit();
+};
 
 // ---------------------------------------------------------------- customers
 describe("customers: who reads (SR1, SR25, owner decision S3)", () => {
@@ -199,6 +226,11 @@ describe("equipment: who reads", () => {
     await seed(`${A}/jobs/jA`, job({ equipmentId: "e1", customerId: "c2" })); // record e1 is at c1
     await deny(getDoc(E(as("techA"), "e1")));
   });
+  test("D2 refused: a technician gets ANOTHER appliance of the same customer (pass naming his job, or no pass)", async () => {
+    await deny(getDoc(E(as("techA"), "e3")));          // pass names jA, whose appliance is e1
+    await deny(getDoc(E(as("tech2A"), "e3")));
+    await assertSucceeds(getDoc(E(as("dispA"), "e3")));
+  });
   test("SR25 refused: a record with the homeowner's signed name, outside the visit window of the pass job", async () => {
     await deny(getDoc(E(as("techA"), "eCons")));
   });
@@ -212,14 +244,14 @@ describe("equipment: who reads", () => {
   });
 });
 
-describe("equipment: create (can.equipment, not the technician)", () => {
+describe("equipment: create (can.equipment; technician only through an open job of his, D1)", () => {
   test("allowed: owner, dispatcher, Team Leader, Solo add a record (with or without a customer)", async () => {
     await assertSucceeds(setDoc(E(as("ownerA"), "eN1"), eq({ createdAt: iso() })));
     await assertSucceeds(setDoc(E(as("dispA"), "eN2"), eq({ createdAt: iso(), siteCustomerId: null, inputBtuh: null })));
     await assertSucceeds(setDoc(E(as("supA"), "eN3"), eq({ createdAt: iso() })));
     await assertSucceeds(setDoc(E(as("soloA"), "eN4"), eq({ createdAt: iso() })));
   });
-  test("refused: technician (open owner question) and accountant", async () => {
+  test("refused: technician without a job link, accountant", async () => {
     await deny(setDoc(E(as("techA"), "eN5"), eq({ createdAt: iso() })));
     await deny(setDoc(E(as("acctA"), "eN6"), eq({ createdAt: iso() })));
   });
@@ -233,6 +265,28 @@ describe("equipment: create (can.equipment, not the technician)", () => {
     await deny(setDoc(E(as("ownerA"), "eN13"), eq({ ownerPhone: "555" })));
     await deny(setDoc(E(as("ownerA"), "eN14"), eq({ installDate: "May 2015" })));
   });
+  test("D1 allowed: the technician adds an appliance for the customer of his open job, inside the visit window (viaJobId)", async () => {
+    await assertSucceeds(setDoc(E(as("techA"), "eT1"), eq({ createdAt: iso(), viaJobId: "jA" })));
+  });
+  test("D1 refused: another technician's job, another customer, a closed / office-canceled job, outside the window, a bad id, the office with viaJobId", async () => {
+    await deny(setDoc(E(as("techA"), "eT2"), eq({ createdAt: iso(), viaJobId: "jOther", siteCustomerId: "c2" })));
+    await deny(setDoc(E(as("techA"), "eT3"), eq({ createdAt: iso(), viaJobId: "jA", siteCustomerId: "c2" })));
+    await deny(setDoc(E(as("techA"), "eT4"), eq({ createdAt: iso(), viaJobId: "jA", siteCustomerId: null })));
+    await deny(setDoc(E(as("techA"), "eT5"), eq({ createdAt: iso(), viaJobId: "jFar" })));         // visit in 5 days
+    await deny(setDoc(E(as("techA"), "eT6"), eq({ createdAt: iso(), viaJobId: "jNope" })));
+    await deny(setDoc(E(as("techA"), "eT7"), eq({ createdAt: iso(), viaJobId: "j/../jA" })));
+    await deny(setDoc(E(as("dispA"), "eT8"), eq({ createdAt: iso(), viaJobId: "jA" })));
+    await deny(setDoc(E(as("ownerTechA"), "eT9"), eq({ createdAt: iso(), viaJobId: "jA" })));      // not his job
+    await seed(`${A}/jobs/jA`, job({ equipmentId: "e1", status: "completed" }));
+    await deny(setDoc(E(as("techA"), "eT10"), eq({ createdAt: iso(), viaJobId: "jA" })));
+    await seed(`${A}/jobs/jA`, job({ equipmentId: "e1", canceled: { office: true, state: "closed", at: iso(-H), byId: "dispA" } }));
+    await deny(setDoc(E(as("techA"), "eT11"), eq({ createdAt: iso(), viaJobId: "jA" })));
+  });
+  test("D1 refused: nobody changes viaJobId later", async () => {
+    await seed(`${A}/equipment/eT1`, eq({ viaJobId: "jA" }));
+    await deny(updateDoc(E(as("ownerA"), "eT1"), { viaJobId: "jOther" }));
+    await deny(updateDoc(E(as("ownerA"), "eT1"), { viaJobId: null }));
+  });
 });
 
 describe("equipment: update", () => {
@@ -242,7 +296,10 @@ describe("equipment: update", () => {
   test("allowed: a rating change with exactly one new ratingChanges entry (05-equipment.js:119-127)", async () => {
     const first = rating("ownerA", 80000);
     await assertSucceeds(updateDoc(E(as("ownerA"), "e1"), { inputBtuh: 80000, ratingChanges: [first] }));
-    await assertSucceeds(updateDoc(E(as("supA"), "e1"), { inputBtuh: 90000, ratingChanges: [first, rating("supA", 90000)] }));
+    const second = rating("supA", 90000, { fromRaw: "80000" });
+    await assertSucceeds(updateDoc(E(as("supA"), "e1"), { inputBtuh: 90000, ratingChanges: [first, second] }));
+    await assertSucceeds(updateDoc(E(as("supA"), "e1"), { inputBtuh: null,
+      ratingChanges: [first, second, rating("supA", null, { fromRaw: "90000" })] }));
   });
   test("refused: a rating change with no entry, a wrong entry, or a rewritten history", async () => {
     await deny(updateDoc(E(as("ownerA"), "e1"), { inputBtuh: 80000 }));
@@ -252,26 +309,22 @@ describe("equipment: update", () => {
     await deny(updateDoc(E(as("ownerA"), "e1"), { inputBtuh: 80000, ratingChanges: [rating("ownerA", 60000), rating("ownerA", 80000)] }));
     await deny(updateDoc(E(as("ownerA"), "e1"), { ratingChanges: [] }));
   });
-  test("allowed: QR approval (token + consent with signature) and a withdrawal (saveQr)", async () => {
-    await assertSucceeds(updateDoc(E(as("supA"), "e1"), { qrStatus: "active", qrToken: "abcdefabcdefabcdefabcdefabcdef12", qrConsent: consent() }));
-    await assertSucceeds(updateDoc(E(as("supA"), "e1"), { qrStatus: "withdrawn", qrToken: null,
-      qrConsent: { result: "withdrawn", method: "Signature", policyVersion: "qr-v1", at: iso(), recordedBy: "Sami" } }));
+  test("W3 refused: the log lies about the old value (fromRaw), its type, or the time (back-dated / in the future)", async () => {
+    await deny(updateDoc(E(as("ownerA"), "e2"), { inputBtuh: 80000, ratingChanges: [rating("ownerA", 80000, { fromRaw: "400000" })] }));
+    await deny(updateDoc(E(as("ownerA"), "e2"), { inputBtuh: 80000, ratingChanges: [rating("ownerA", 80000, { fromRaw: { any: "thing" } })] }));
+    await deny(updateDoc(E(as("ownerA"), "e2"), { inputBtuh: 80000, ratingChanges: [rating("ownerA", 80000, { fromRaw: 60000 })] }));
+    await deny(updateDoc(E(as("ownerA"), "e2"), { inputBtuh: 80000, ratingChanges: [rating("ownerA", 80000, { fromRaw: null })] }));
+    await deny(updateDoc(E(as("ownerA"), "e2"), { inputBtuh: 80000, ratingChanges: [rating("ownerA", 80000, { at: iso(-365 * 24 * H) })] }));
+    await deny(updateDoc(E(as("ownerA"), "e2"), { inputBtuh: 80000, ratingChanges: [rating("ownerA", 80000, { at: iso(H) })] }));
+    await deny(updateDoc(E(as("ownerA"), "e2"), { inputBtuh: 80000, ratingChanges: [rating("ownerA", 80000, { toRaw: "80000" })] }));
   });
-  test("refused: an active QR with no token, a token on a declined QR, a signature that is not a PNG data picture", async () => {
-    await deny(updateDoc(E(as("supA"), "e1"), { qrStatus: "active", qrToken: null }));
-    await deny(updateDoc(E(as("supA"), "e1"), { qrStatus: "declined", qrToken: "abcdefabcdefabcdefabcdefabcdef12" }));
-    await deny(updateDoc(E(as("supA"), "e1"), { qrStatus: "active", qrToken: "abcdefabcdefabcdefabcdefabcdef12",
-      qrConsent: Object.assign(consent(), { signatureImage: "https://evil.example/x.png" }) }));
-  });
-  test("allowed: the technician edits / gets the signature on the appliance of his own job (equipment pass)", async () => {
-    await assertSucceeds(updateDoc(E(as("techA"), "e1"), { notes: "Behind the stairs" }));
-    await assertSucceeds(updateDoc(E(as("techA"), "e1"), { qrStatus: "active", qrToken: "abcdefabcdefabcdefabcdefabcdef12", qrConsent: consent() }));
-    await assertSucceeds(updateDoc(E(as("techA"), "e1"), { inputBtuh: 70000, ratingChanges: [rating("techA", 70000)] }));
-  });
-  test("refused: the technician moves the appliance to another customer, or edits one with no valid pass", async () => {
-    await deny(updateDoc(E(as("techA"), "e1"), { siteCustomerId: "c2" }));
-    await deny(updateDoc(E(as("techA"), "e2"), { notes: "x" }));
-    await deny(updateDoc(E(as("tech2A"), "e1"), { notes: "x" }));
+  test("W3 allowed: an old record with only the text 'input' (fromRaw = that text, trimmed) or no rating at all (fromRaw = '')", async () => {
+    await seed(`${A}/equipment/eOld`, (() => { const x = eq({ input: "  60 MBH " }); delete x.inputBtuh; return x; })());
+    await deny(updateDoc(E(as("ownerA"), "eOld"), { inputBtuh: 60000, ratingChanges: [rating("ownerA", 60000, { fromRaw: "60000" })] }));
+    await assertSucceeds(updateDoc(E(as("ownerA"), "eOld"), { inputBtuh: 60000, ratingChanges: [rating("ownerA", 60000, { fromRaw: "60 MBH" })] }));
+    await seed(`${A}/equipment/eNone`, eq({ inputBtuh: null }));
+    await deny(updateDoc(E(as("ownerA"), "eNone"), { inputBtuh: 70000, ratingChanges: [rating("ownerA", 70000, { fromRaw: "60000" })] }));
+    await assertSucceeds(updateDoc(E(as("ownerA"), "eNone"), { inputBtuh: 70000, ratingChanges: [rating("ownerA", 70000, { fromRaw: "" })] }));
   });
   test("refused: accountant edits; office moves it to an unknown customer; createdAt change; legacy input change; delete", async () => {
     await deny(updateDoc(E(as("acctA"), "e1"), { notes: "x" }));
@@ -281,6 +334,131 @@ describe("equipment: update", () => {
     await assertSucceeds(updateDoc(E(as("ownerA"), "eOld"), { notes: "old record still editable" }));
     await deny(updateDoc(E(as("ownerA"), "eOld"), { input: "80 MBH" }));
     await deny(deleteDoc(E(as("ownerA"), "e1")));
+  });
+});
+
+describe("equipment: technician writes (finding 1, D4)", () => {
+  test("allowed: the technician (pass, job writable and in its window) edits the form, the rating, and approves the QR", async () => {
+    await assertSucceeds(updateDoc(E(as("techA"), "e1"), { notes: "Behind the stairs" }));
+    await assertSucceeds(updateDoc(E(as("techA"), "e1"), { inputBtuh: 70000, ratingChanges: [rating("techA", 70000)] }));
+    await assertSucceeds(approveBatch("techA", "e1", "kT1"));
+  });
+  test("allowed: the app's order, two writes: the consent record first, then the equipment record", async () => {
+    await assertSucceeds(setDoc(K(as("techA"), "kT2"), signRec("techA", "e1")));
+    await assertSucceeds(updateDoc(E(as("techA"), "e1"), activePatch("techA", "kT2")));
+  });
+  test("refused: the technician moves the appliance to another customer, or edits one with no valid pass", async () => {
+    await deny(updateDoc(E(as("techA"), "e1"), { siteCustomerId: "c2" }));
+    await deny(updateDoc(E(as("techA"), "e2"), { notes: "x" }));
+    await deny(updateDoc(E(as("tech2A"), "e1"), { notes: "x" }));
+  });
+  test("finding 1 refused: any technician write when the pass job is completed or office-canceled", async () => {
+    await seed(`${A}/jobs/jA`, job({ equipmentId: "e1", status: "completed", scheduledAt: iso(-90 * 24 * H) }));
+    await deny(updateDoc(E(as("techA"), "e1"), { notes: "x" }));
+    await seed(`${A}/jobs/jA`, job({ equipmentId: "e1", canceled: { office: true, state: "closed", at: iso(-H), byId: "dispA" } }));
+    await deny(updateDoc(E(as("techA"), "e1"), { notes: "x" }));
+  });
+  test("finding 1 / D4: outside the visit window the technician may edit notes, but not the rating or the QR", async () => {
+    await seed(`${A}/jobs/jA`, job({ equipmentId: "e1", scheduledAt: iso(5 * 24 * H) }));
+    await assertSucceeds(updateDoc(E(as("techA"), "e1"), { notes: "x" }));
+    await deny(updateDoc(E(as("techA"), "e1"), { inputBtuh: 70000, ratingChanges: [rating("techA", 70000)] }));
+    await seed(`${A}/consent/kOut`, storedSign("techA", "e1"));
+    await deny(updateDoc(E(as("techA"), "e1"), activePatch("techA", "kOut")));
+    await deny(updateDoc(E(as("techA"), "e1"), withdrawPatch("techA", "declined")));
+    await deny(setDoc(K(as("techA"), "kOut2"), signRec("techA", "e1")));
+    // the office keeps its powers outside the window (D4)
+    await assertSucceeds(updateDoc(E(as("dispA"), "e1"), { inputBtuh: 70000, ratingChanges: [rating("dispA", 70000)] }));
+  });
+  test("finding 1 refused (probe P2): forging the signature inside the record, or wiping the QR / consent", async () => {
+    await seed(`${A}/jobs/jFar`, job({ refNumber: "JOB-1002", equipmentId: "eCons", scheduledAt: iso(10 * H) }));
+    await deny(updateDoc(E(as("techA"), "eCons"), { qrStatus: "active", qrToken: "ffffffffffffffffffffffffffffffff",
+      qrConsent: { result: "approved", signedName: "Fake", signatureImage: "data:image/png;base64,AAAA" } }));
+    await deny(updateDoc(E(as("techA"), "eCons"), { qrStatus: "not_active", qrToken: null, qrConsent: null }));
+    await deny(updateDoc(E(as("ownerA"), "eCons"), { qrStatus: "not_active", qrToken: null, qrConsent: null }));
+  });
+});
+
+describe("equipment: QR and consent (W2, D5)", () => {
+  test("allowed: office approval (batch), withdrawal and decline (saveQr)", async () => {
+    await assertSucceeds(approveBatch("supA", "e1", "kS1"));
+    await assertSucceeds(updateDoc(E(as("supA"), "e1"), withdrawPatch("supA", "withdrawn")));
+    await assertSucceeds(updateDoc(E(as("dispA"), "e2"), withdrawPatch("dispA", "declined")));
+    const dec = signRec("dispA", "e2", { result: "declined" }); delete dec.signedName; delete dec.signatureImage;
+    await assertSucceeds(setDoc(K(as("dispA"), "kS2"), dec));
+  });
+  test("W2 refused (probe P3): an active QR with no consent / no consent record", async () => {
+    await deny(updateDoc(E(as("dispA"), "e2"), { qrStatus: "active", qrToken: TOKEN }));
+    await deny(updateDoc(E(as("dispA"), "e2"), activePatch("dispA", "kMissing")));
+    await deny(updateDoc(E(as("dispA"), "e2"), activePatch("dispA", "kS1", { qrConsent: pCons("dispA") })));
+  });
+  test("W2 refused: the consent result does not match the status, another person's qrConsentById, a back-dated time", async () => {
+    await seed(`${A}/consent/kD`, storedSign("dispA", "e2"));
+    await deny(updateDoc(E(as("dispA"), "e2"), activePatch("dispA", "kD", { qrConsent: pCons("dispA", { consentId: "kD", result: "declined" }) })));
+    await deny(updateDoc(E(as("dispA"), "e2"), { qrStatus: "declined", qrToken: null, qrConsent: pCons("dispA", { result: "approved" }) }));
+    await deny(updateDoc(E(as("dispA"), "e2"), { qrStatus: "withdrawn", qrToken: null, qrConsent: pCons("dispA", { result: "declined" }) }));
+    await deny(updateDoc(E(as("dispA"), "e2"), activePatch("dispA", "kD", { qrConsent: pCons("ownerA", { consentId: "kD" }) })));
+    await deny(updateDoc(E(as("dispA"), "e2"), activePatch("dispA", "kD", { qrConsent: pCons("dispA", { consentId: "kD", at: iso(-48 * H) }) })));
+    await deny(updateDoc(E(as("dispA"), "e2"), { qrStatus: "declined", qrToken: null, qrConsent: null }));
+    await assertSucceeds(updateDoc(E(as("dispA"), "e2"), activePatch("dispA", "kD")));
+  });
+  test("W2 / D5 refused: the consent record is for another appliance, a decline, by someone else, or old (reused)", async () => {
+    await seed(`${A}/consent/kE1`, storedSign("dispA", "e1"));
+    await seed(`${A}/consent/kDec`, storedSign("dispA", "e2", { result: "declined" }));
+    await seed(`${A}/consent/kOwn`, storedSign("ownerA", "e2"));
+    await seed(`${A}/consent/kOld`, storedSign("dispA", "e2", { serverAt: Timestamp.fromMillis(Date.now() - 2 * H) }));
+    for (const k of ["kE1", "kDec", "kOwn", "kOld", "k/1"]) await deny(updateDoc(E(as("dispA"), "e2"), activePatch("dispA", k)));
+  });
+  test("refused: an active QR with no token, a token on a declined QR, the signed name or picture in the equipment record (D5)", async () => {
+    await seed(`${A}/consent/kD`, storedSign("supA", "e1"));
+    await deny(updateDoc(E(as("supA"), "e1"), activePatch("supA", "kD", { qrToken: null })));
+    await deny(updateDoc(E(as("supA"), "e1"), Object.assign(withdrawPatch("supA", "declined"), { qrToken: TOKEN })));
+    await deny(updateDoc(E(as("supA"), "e1"), activePatch("supA", "kD", { qrConsent: pCons("supA", { consentId: "kD", signedName: "Jane Doe" }) })));
+    await deny(updateDoc(E(as("supA"), "e1"), activePatch("supA", "kD", { qrConsent: pCons("supA", { consentId: "kD", signatureImage: SIG }) })));
+  });
+  test("D5 consent record create refused: accountant, no signed name / picture on an approval, a name on a decline, a URL picture, another byId, phone serverAt, unknown appliance, extra field", async () => {
+    await deny(setDoc(K(as("acctA"), "c1"), signRec("acctA", "e1")));
+    const noName = signRec("dispA", "e1"); delete noName.signedName;
+    await deny(setDoc(K(as("dispA"), "c2"), noName));
+    const noSig = signRec("dispA", "e1"); delete noSig.signatureImage;
+    await deny(setDoc(K(as("dispA"), "c3"), noSig));
+    const dec = signRec("dispA", "e1", { result: "declined" }); delete dec.signatureImage;
+    await deny(setDoc(K(as("dispA"), "c4"), dec));
+    await deny(setDoc(K(as("dispA"), "c5"), signRec("dispA", "e1", { signatureImage: "https://evil.example/x.png" })));
+    await deny(setDoc(K(as("dispA"), "c6"), signRec("ownerA", "e1")));
+    await deny(setDoc(K(as("dispA"), "c7"), signRec("dispA", "e1", { serverAt: Timestamp.now() })));
+    await deny(setDoc(K(as("dispA"), "c8"), signRec("dispA", "eNope")));
+    await deny(setDoc(K(as("dispA"), "c9"), signRec("dispA", "e1", { phone: "555" })));
+    await deny(setDoc(K(as("dispA"), "c10"), signRec("dispA", "e1", { type: "other" })));
+    await deny(setDoc(K(as("tech2A"), "c11"), signRec("tech2A", "e1")));   // no pass
+  });
+  test("D5 consent record create allowed: owner, dispatcher, Team Leader, Solo; a decline / withdrawal record with no name", async () => {
+    for (const u of ["ownerA", "dispA", "supA", "soloA"]) await assertSucceeds(setDoc(K(as(u), "kc" + u), signRec(u, "e1")));
+    const dec = signRec("dispA", "e1", { result: "withdrawn" }); delete dec.signatureImage; delete dec.signedName;
+    await assertSucceeds(setDoc(K(as("dispA"), "kw1"), dec));
+  });
+  test("D5 read: office roles and Solo read consent records; the accountant never (not even one); the technician gets one through his pass in the window, never a list", async () => {
+    for (const u of ["ownerA", "dispA", "supA", "soloA"]) {
+      await assertSucceeds(getDoc(K(as(u), "k1")));
+      await assertSucceeds(getDocs(collection(as(u), `${A}/consent`)));
+    }
+    await deny(getDoc(K(as("acctA"), "k1")));
+    await deny(getDocs(collection(as("acctA"), `${A}/consent`)));
+    await assertSucceeds(getDoc(K(as("techA"), "k1")));
+    await deny(getDocs(collection(as("techA"), `${A}/consent`)));
+    await deny(getDoc(K(as("tech2A"), "k1")));
+    await seed(`${A}/jobs/jA`, job({ equipmentId: "e1", scheduledAt: iso(5 * 24 * H) }));
+    await deny(getDoc(K(as("techA"), "k1")));
+  });
+  test("D5 allowed: the accountant reads the equipment record with the consent result and date (no name, no picture in it)", async () => {
+    await assertSucceeds(approveBatch("dispA", "e1", "kA1"));
+    const snap = await assertSucceeds(getDoc(E(as("acctA"), "e1")));
+    const c = snap.data().qrConsent;
+    if (c.result !== "approved" || !c.at || "signedName" in c || "signatureImage" in c) throw new Error("unexpected consent shape");
+  });
+  test("D5 refused: nobody changes or deletes a consent record", async () => {
+    await deny(updateDoc(K(as("ownerA"), "k1"), { signedName: "x" }));
+    await deny(deleteDoc(K(as("ownerA"), "k1")));
+    await deny(setDoc(K(as("dispA"), "k1"), signRec("dispA", "e1")));
   });
 });
 
@@ -330,18 +508,22 @@ describe("COST GUARD: heaviest customer / equipment / team writes stay under the
     fuel: "Propane", refrigerant: "R-410A", filterSize: "20x25x1", installDate: "2016-06-02", warrantyUntil: "2030-01-01",
     notes: "Moved to the attic" }, extra || {});
   const bigSig = "data:image/png;base64," + "A".repeat(60000);
-  test("COST GUARD equipment: the technician (pass) saves the form: every field changed + a rating change on a 500-entry log, the record has a signed QR", async () => {
-    const many = Array.from({ length: 499 }, (_, i) => rating("dispA", 60000 + i));
-    await seed(`${A}/equipment/e1`, eq({ ratingChanges: many, qrStatus: "active", qrToken: "abcdefabcdefabcdefabcdefabcdef12",
-      qrConsent: Object.assign(consent(), { signatureImage: bigSig }) }));
+  // 499 old entries; the last one leaves the rating at 60000 (fromRaw of the new entry = "60000").
+  const many = Array.from({ length: 499 }, (_, i) => rating("dispA", 60000 + i));
+  test("COST GUARD equipment: the technician (pass, window) saves the form: every field changed + a rating change on a 500-entry log, the record has an active QR", async () => {
+    await seed(`${A}/equipment/e1`, eq({ ratingChanges: many, qrStatus: "active", qrToken: TOKEN,
+      qrConsent: pCons("dispA", { consentId: "k1" }) }));
     await assertSucceeds(updateDoc(E(as("techA"), "e1"), allForm({ siteCustomerId: "c1", inputBtuh: 75000,
       ratingChanges: many.concat([rating("techA", 75000)]) })));
   });
-  test("COST GUARD equipment: the technician (pass) approves the QR with a large signature (saveQr)", async () => {
-    const many = Array.from({ length: 499 }, (_, i) => rating("dispA", 60000 + i));
+  test("COST GUARD equipment: the technician (pass, window) approves the QR with a large signature (consent record + equipment in one batch)", async () => {
     await seed(`${A}/equipment/e1`, eq({ ratingChanges: many }));
-    await assertSucceeds(updateDoc(E(as("techA"), "e1"), { qrStatus: "active", qrToken: "abcdefabcdefabcdefabcdefabcdef12",
-      qrConsent: Object.assign(consent(), { signatureImage: bigSig, recordedBy: "Tariq" }) }));
+    await assertSucceeds(approveBatch("techA", "e1", "kBig", { signatureImage: bigSig }, { qrConsent: pCons("techA", { consentId: "kBig", recordedBy: "Tariq" }) }));
+  });
+  test("COST GUARD equipment: the technician adds an appliance through his job (D1)", async () => {
+    await seed(`${A}/jobs/jA`, job({ equipmentId: "e1", status: "working", paused: null }));
+    await assertSucceeds(setDoc(E(as("techA"), "eT1"), eq({ createdAt: iso(), viaJobId: "jA", refrigerant: "R-410A",
+      warrantyUntil: "2030-01-01" })));
   });
   test("COST GUARD equipment: the dispatcher moves an appliance to another customer + every form field + rating", async () => {
     await assertSucceeds(updateDoc(E(as("dispA"), "e1"), allForm({ siteCustomerId: "c2", inputBtuh: 75000,
@@ -351,5 +533,8 @@ describe("COST GUARD: heaviest customer / equipment / team writes stay under the
     await seed(`${A}/jobs/jFar`, job({ refNumber: "JOB-1002", equipmentId: "eCons", status: "assigned", scheduledAt: iso(10 * H),
       paused: null }));
     await assertSucceeds(getDoc(E(as("techA"), "eCons")));
+  });
+  test("COST GUARD technician get of a consent record (D5) inside the window", async () => {
+    await assertSucceeds(getDoc(K(as("techA"), "k1")));
   });
 });

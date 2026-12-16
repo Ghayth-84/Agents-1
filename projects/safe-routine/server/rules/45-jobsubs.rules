@@ -5,10 +5,12 @@
     // the app's permission code (src/js/..., cited per function). Anything not allowed here stays refused (90-deny-all).
     // Uses the jobs_* helpers of 20-jobs.rules. COST: my role once (jobs_role), the job read once with get() (a missing job
     // = refused), "A ? B : false" around reads.
-    // COST measured in S13 (pad unit = a function of ten "1 == 1" joined by &&; spare reads = extra exists() of missing
-    // docs; one run each): expense replace by a Team Leader in team scope with a 49-entry history: 4 units, 5 reads spare;
-    // statement clear by a Team Leader: 12 units; photo record by a Team Leader: 11 units; help answer by a Team Leader:
-    // 12 units. COST GUARD tests in tests/jobsubs.test.js.
+    // COST measured in S13 fix round 1 (pad unit = a function of ten "1 == 1" joined by &&; spare reads = extra exists()
+    // of missing docs; one run each): expense replace by a Team Leader in team scope with a 49-entry history: 3 units,
+    // 5 reads spare (S13: 4 / 5); statement clear (a) gas-trade switch by a Team Leader in one batch with the job update:
+    // 9 units / 6 reads; (b) the writer unticks: 13 / 6; (c) through an upgrade update on another job: 12 / 5; (c) a new
+    // red tag + two clears in one batch: 12 / 7 (S13: one clear route, 12 units). Photo record / help answer by a Team
+    // Leader: 11 / 12 units (S13, not changed here). COST GUARD tests in tests/jobsubs.test.js.
     // Server time (D2, as notes / timeline in 40-notes.rules): new-record "at" and the decision / answer / reply times
     // equal request.time (the adapter sends serverTimestamp()). A time inside a list stays ISO text.
     // LICENCE / GAS-CODE CHECKS ARE NOT HERE (owner decision S3: only after CODE-RULES.md is approved): R27 (Solo gas),
@@ -22,6 +24,10 @@
     //                    363-366). Writer byId = me; url = a storage PATH under this job's "files" folder of the writer
     //                    (storage.rules: companies/{cid}/jobs/{jobId}/files/{uid}/{fileId}; S9: records keep the path).
     //            update / delete: nobody (the app never changes or deletes a photo record).
+    //            NOT CHECKED (review W4, open point): the items of materials / help "attachments" lists (only the list
+    //                    size, 50). The app puts no limit on the number of attachments (addBar / saveAttachments,
+    //                    03-addbar-notes-media-leak-materials.js:60-66, :131-156), and rules cannot loop, so each item's
+    //                    storage path cannot be checked without a fixed maximum count: owner decision needed.
     // materials  read  : whoever may read the job (Materials tab; Expenses screen for owner / accountant / Solo,
     //                    05-equipment.js:401).
     //            create: can.fieldWork as for media (materialForm 03-addbar-...:604-621), status "pending", byId = me.
@@ -54,10 +60,14 @@
     //                              on the job), or the named supervisor (canStateCancel :231, stmt pred :285). NARROWER than
     //                              the app: "someone with field work recorded on the job" (onSiteOnJob) is not checked
     //                              (rules cannot search the job's records) and is refused.
-    //              value false (cleared): anyone with field work or office scope on a job that is not closed: the job
-    //                              form clears them on a trade change (02-job-form-readings.js:345-352, office / Solo), the
-    //                              readings form when unticked (field work). NOT allowed: the red tag's clear on OTHER jobs
-    //                              of the same appliance (06-redtag-page.js:937-939) - no via-job proof here (open point).
+    //              value false (cleared), owner decision W6 (Dec 16 2026), ONLY the app's three cases, job not closed:
+    //                (a) clearsId = a statement by someone below G2 (member gasLicence), the job form switches the job
+    //                    to a gas trade in the SAME batch (02-job-form-readings.js:342-352), by the office in scope or
+    //                    Solo on his job;
+    //                (b) clearsId = my own statement, job writable (readings form untick);
+    //                (c) viaTagId (+ viaUpdId) = an IMMEDIATE red tag I recorded / upgraded, on the tag's job or (tag
+    //                    first recorded "open") another job of the same appliance (D3; 06-redtag-page.js:919-945).
+    //                    Narrower than the app: a reopened "no red tag needed" record clears only on its own job.
     // ---------------------------------------------------------------------------------------------
 
     match /companies/{cid}/jobs/{jobId} {
@@ -97,8 +107,10 @@
     }
     // A storage path under this job's "files" folder, uploaded by me (storage.rules path; fileId 8-64 letters / digits /
     // "_" / "-", st_fileIdOk).
+    // S8: cid, jobId and my uid go INTO the pattern, so each must be a plain id segment first (notes_seg: letters, digits,
+    // "_", "-"; no regex characters).
     function subs_myFilePath(cid, jobId, p) {
-      return p is string
+      return p is string && notes_seg(cid) && notes_seg(jobId) && notes_seg(request.auth.uid)
         && p.matches('^companies/' + cid + '/jobs/' + jobId + '/files/' + request.auth.uid + '/[A-Za-z0-9_-]{8,64}$');
     }
     function subs_writerOk(d) {
@@ -204,6 +216,7 @@
         && x.keys().hasOnly(['at', 'by', 'byId', 'replaced'])
         && x.get('byId', null) == request.auth.uid
         && jobs_isoOk(x.get('at', null))
+        && optStr(x, 'by', 200)
         && x.get('replaced', null) == {
              'description': o.get('description', null), 'qty': o.get('qty', null), 'unitCost': o.get('unitCost', null),
              'source': o.get('source', null), 'receiptUrl': o.get('receiptUrl', null),
@@ -244,29 +257,89 @@
       let r = jobs_role(cid);
       return jobs_nonAcct(r) ? jobs_canReadAs(cid, r, subs_job(cid, jobId)) : false;
     }
+    function subs_stmtPath(cid, jobId, stId) {
+      return /databases/$(database)/documents/companies/$(cid)/jobs/$(jobId)/statements/$(stId);
+    }
+    // clearsId (a clear: the statement it clears, same job), viaTagId / viaUpdId (a clear by a red tag): NEW fields.
     function subs_stmtCreateOk(cid, jobId) {
       let d = request.resource.data;
       let r = jobs_role(cid);
-      return d.keys().hasOnly(['kind', 'value', 'at', 'by', 'byId', 'lic'])
+      return d.keys().hasOnly(['kind', 'value', 'at', 'by', 'byId', 'lic', 'clearsId', 'viaTagId', 'viaUpdId'])
         && d.get('kind', null) in ['leftSafe', 'noWork', 'leftOff']
         && d.get('value', null) is bool
         && subs_writerOk(d)
         && optStr(d, 'lic', 10)
-        && (jobs_nonAcct(r) ? subs_stmtWhoAs(cid, r, d, subs_job(cid, jobId)) : false);
+        && (jobs_nonAcct(r) ? subs_stmtWhoAs(cid, jobId, r, d, subs_job(cid, jobId)) : false);
     }
-    function subs_stmtWhoAs(cid, r, d, j) {
+    function subs_stmtWhoAs(cid, jobId, r, d, j) {
       return d.value == false
-        ? (!jobs_isClosed(j) && subs_fieldOrOfficeAs(cid, r, j))
-        : (d.kind == 'leftSafe'
-             ? (jobs_isEdit(j.get('status', '')) && subs_fieldOkAs(cid, r, j))
-             : subs_cancelStmtAs(r, j));
+        ? (!jobs_isClosed(j) && subs_clearOk(cid, jobId, r, d, j))
+        : (!d.keys().hasAny(['clearsId', 'viaTagId', 'viaUpdId'])
+             && (d.kind == 'leftSafe'
+                   ? (jobs_isEdit(j.get('status', '')) && subs_fieldOkAs(cid, r, j))
+                   : subs_cancelStmtAs(r, j)));
     }
-    // jobs_fieldWhoAs or jobs_officeScopeAs, with the team scope worked out once.
-    function subs_fieldOrOfficeAs(cid, r, j) {
-      return r == 'owner'
-        || jobs_isTechOnJobAs(r, j)
-        || jobs_isNamedSupAs(r, j)
-        || ((r == 'dispatcher' || r == 'supervisor') && jobs_teamScope(cid, j));
+    // A clear (value false), owner decision W6 (Dec 16 2026): ONLY the app's three cases; nobody else, at any time.
+    //   (c) red tag (viaTagId): see subs_tagClearOk.
+    //   (b) clearsId names a statement of this job, same kind, value true, written by ME: I untick my own statement on a
+    //       writable job (SR21: not closed, not office-canceled; readings form 02-job-form-readings.js:615-645).
+    //   (a) clearsId names a statement of someone else: the job form's switch to a gas trade (02-job-form-readings.js:
+    //       342-352): see subs_gasClearOk.
+    function subs_clearOk(cid, jobId, r, d, j) {
+      return 'viaTagId' in d
+        ? (d.kind == 'leftSafe' && !('clearsId' in d) && notes_seg(d.viaTagId)
+             && subs_tagClearOk(cid, jobId, d, j, getAfter(safety_hzPath(cid, d.viaTagId)).data))
+        : (!('viaUpdId' in d) && notes_seg(d.get('clearsId', null))
+             && subs_clearsOk(cid, jobId, r, d, j, get(subs_stmtPath(cid, jobId, d.clearsId)).data));
+    }
+    function subs_clearsOk(cid, jobId, r, d, j, s) {
+      return s.get('kind', null) == d.kind && s.get('value', null) == true
+        && (s.get('byId', null) == request.auth.uid
+              ? jobs_writable(j)
+              : subs_gasClearOk(cid, jobId, r, j, s.get('byId', null)));
+    }
+    // (a) Who may save the job form: the office in scope (can.editJob) or Solo on his own job. The SAME batch changes the
+    // job's trade to a gas trade (get = before the batch, getAfter = after it): toGas / themeOn of the app, bounded as
+    // "the trade changes, and the new trade is hvac, or it goes from a non-gas path to a trade outside the non-gas paths"
+    // (TRADE_PATH / THEMES, 01-icons-constants-util.js:75-105; the app's extra "job has no own gas records" test is not
+    // repeated: wider by that only). The writer of the cleared statement is not an active G2 / G1 (g2Ok: the member doc's
+    // gasLicence level, SAFETY_LIC, 04-lookups-permissions-pause.js:368, :481-482; a missing member counts as not G2).
+    function subs_gasClearOk(cid, jobId, r, j, w) {
+      return (jobs_officeScopeAs(cid, r, j) || (r == 'solo' && jobs_isTechOnJobAs(r, j)))
+        && subs_toGas(j.get('requiredTrade', null), getAfter(jobs_path(cid, jobId)).data.get('requiredTrade', null))
+        && (w is string ? (exists(memberPath(cid, w)) ? subs_notG2(get(memberPath(cid, w)).data) : true) : true);
+    }
+    function subs_toGas(a, b) {
+      let ng = ['electrical', 'plumbing', 'handyman', 'gc', 'painting', 'carpentry'];
+      return a != b && (b == 'hvac' || (a in ng && !(b in ng)));
+    }
+    function subs_notG2(m) {
+      return m.get('active', true) == false || !(m.get('gasLicence', 'none') in ['G2', 'G1']);
+    }
+    // (c) owner decision D3 (Dec 16 2026): an IMMEDIATE hazard red tag clears "left safe" on its own job and on the other
+    // not-closed jobs of the same appliance (clearLeftSafeImm, 06-redtag-page.js:919-945; called for a new immediate tag
+    // :728, a "no red tag needed" record reopened as immediate :862, an upgrade to immediate :871). The tag record or
+    // the update that made it immediate (same batch or earlier: getAfter) must be written by ME (so the S7 rules already
+    // checked that I may record it):
+    //   no viaUpdId: the tag record itself: byId = me, status "open", hazardLevel "immediate".
+    //   viaUpdId: hazards/{viaTagId}/updates/{viaUpdId}: byId = me, change.hazardLevel = "immediate" (upgrade / reopen).
+    // The job: the tag's own job, or (only for a tag first recorded "open", whose appliance can never change, S7 lock)
+    // a job with the tag's equipmentId. A reopened "no red tag needed" record clears only on its own job (its appliance
+    // may have changed in an earlier edit update; rules cannot follow the updates).
+    function subs_tagClearOk(cid, jobId, d, j, t) {
+      return (t.get('jobId', null) == jobId
+                || (t.get('status', null) == 'open' && t.get('equipmentId', null) is string
+                      && t.equipmentId == j.get('equipmentId', null)))
+        && ('viaUpdId' in d
+              ? (notes_seg(d.viaUpdId)
+                   ? subs_tagUpdOk(getAfter(/databases/$(database)/documents/companies/$(cid)/hazards/$(d.viaTagId)/updates/$(d.viaUpdId)).data)
+                   : false)
+              : (t.get('byId', null) == request.auth.uid && t.get('status', null) == 'open'
+                   && t.get('hazardLevel', null) == 'immediate'));
+    }
+    function subs_tagUpdOk(u) {
+      return u.get('byId', null) == request.auth.uid
+        && u.get('change', {}).get('hazardLevel', null) == 'immediate';
     }
     // A cancel made on site (canceled map, not office), job not closed (STMT_STATUSES = every status but completed).
     function subs_cancelStmtAs(r, j) {

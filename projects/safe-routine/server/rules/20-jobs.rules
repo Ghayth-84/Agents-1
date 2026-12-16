@@ -302,10 +302,12 @@
                         : (j.status == 'completion_review' ? false : jobs_schedWindow(j)))));
     }
     // custSchedWindow: from 24 h before scheduledAt until the end of the day after it. No valid time: hidden.
+    // COST: the visit time is converted once (jobs_schedWindowAt), about 1 pad unit less than converting it twice.
     function jobs_schedWindow(j) {
-      return jobs_isoOk(j.get('scheduledAt', null))
-        && request.time >= jobs_isoTime(j.scheduledAt) - duration.value(24, 'h')
-        && request.time < jobs_dayAfterEnd(jobs_isoTime(j.scheduledAt));
+      return jobs_isoOk(j.get('scheduledAt', null)) && jobs_schedWindowAt(jobs_isoTime(j.scheduledAt));
+    }
+    function jobs_schedWindowAt(t) {
+      return request.time >= t - duration.value(24, 'h') && request.time < jobs_dayAfterEnd(t);
     }
     // canceled.at = phone time; open until +2 h; a time more than 5 min ahead of now is hidden (CUST_CLOCK_SKEW).
     function jobs_cancelWindow(j) {

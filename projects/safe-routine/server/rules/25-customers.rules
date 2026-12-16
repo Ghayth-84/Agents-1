@@ -1,20 +1,26 @@
     // ---------------------------------------------------------------------------------------------
-    // Customers, equipment and teams (step S11): companies/{cid}/customers/{custId}, equipment/{eqId}, teams/{teamId}.
+    // Customers, equipment, QR consent records and teams (step S11): companies/{cid}/customers/{custId},
+    // equipment/{eqId}, consent/{conId}, teams/{teamId}.
     // Sources: DATA-MODEL.md section 2 (fields), SERVER-RULES SR1 / SR25, owner decision "Server rules, step S3 jobs"
     // (the accountant sees the customer's name and address only, never the phone), and the app's permission code
-    // (src/js/..., cited per function). Anything not allowed here stays refused (90-deny-all.rules).
+    // (src/js/..., cited per function), owner decisions D1-D5 "Server rules, steps S11 + S13" (ROADMAP, Dec 16 2026).
+    // Anything not allowed here stays refused (90-deny-all.rules).
     // Uses the jobs_* helpers of 20-jobs.rules (jobs_role, jobs_isTechOnJobAs, jobs_windowOpen, jobs_isoOk, jobs_path) and
     // safety_eqPassPath of 60-safety.rules (the technician's "equipment pass", owner decision S7 (a)).
     // COST: my role is worked out once (jobs_role) and passed on; document reads go through "A ? B : false" (A && B does not
     // stop early when A reads a document); a doc that must exist is read with get() only (a missing doc = refused).
     // An equipment UPDATE re-checks only the groups of fields that change (cust_eqUpdShapeOk): values written through the
     // rules are always valid, so this only matters for data written around the rules (the import, A4, must check them).
-    // COST measured in S11 (pad unit = a function of ten "1 == 1" joined by &&; spare reads = extra exists() of missing
-    // docs; one run each): technician form save through his pass (every field + rating, 500-entry log, signed QR on the
-    // record): 3 units, 6 reads spare; technician QR approval with a 60 KB signature: 8 units; dispatcher form save that
-    // moves the appliance to another customer: 5 units; technician get of a signed record in the window: 11 units; team
-    // edit by the owner: 16 units. COST GUARD tests in tests/customers.test.js. The form save and the QR are separate
-    // writes in the app (05-equipment.js:128, :224 / :227); both in ONE write (not an app write) had only 1 unit spare.
+    // COST measured in S11 fix round 1 (pad unit = a function of ten "1 == 1" joined by &&; spare reads = extra exists()
+    // of missing docs; one run each; method: server/README.md "Measuring the cost margin"): technician form save through
+    // his pass on an "assigned" job in its window (every field + rating, 500-entry log, active QR on the record): 2 units,
+    // 6 reads spare (S11: 3 / 6); technician QR approval (consent record with a 60 KB signature + equipment, one batch):
+    // equipment update 2 units / 6 reads (S11: 8 units), consent record 9 units / 9 reads; technician create through his
+    // job (D1): 6 units / 7 reads; dispatcher form save that moves the appliance to another customer: 6 units / 7 reads
+    // (S11: 5); technician get of a signed record in the window: 12 units (S11: 11); technician get of a consent record:
+    // 12 units. COST GUARD tests in tests/customers.test.js. The form save and the QR are separate writes in the app
+    // (05-equipment.js:128, :224 / :227). The technician's rating / QR window (cust_visitNow) leaves out the pause and
+    // cancel parts of jobs_windowOpen: with them (pause window = about 8 units) the form save does not fit.
     //
     // WHO (r = my active role, SR15):
     //   customers  read  : owner, dispatcher, Team Leader ("supervisor"), Solo - every customer of the company (the app
@@ -35,17 +41,27 @@
     //                      page, 04-job-detail/01-job-page-status-flow.js:17). Technician: get ONE record by id, only the
     //                      appliance of a job that is his NOW, proved by his equipment pass (60-safety.rules (a): the pass
     //                      names the job; the job must be his, carry this equipmentId, and its customerId must be the
-    //                      record's siteCustomerId). SR25: a record that holds the homeowner's signed name or signature
-    //                      (qrConsent.signedName / signatureImage) is read by the technician only inside that job's visit
-    //                      window (jobs_windowOpen, SR18). No list for a technician (rules cannot prove a list).
+    //                      record's siteCustomerId; D2: never another appliance of the same customer). The record holds
+    //                      no signed name or signature any more (D5: they are in consent/*); an OLD record that still
+    //                      holds them (qrConsent.signedName / signatureImage, to be moved by the import A4) is read by the
+    //                      technician only inside that job's visit window (jobs_windowOpen, SR18). No technician list.
     //              create: owner, dispatcher, Team Leader, Solo (can.equipment = not accountant,
-    //                      04-lookups-permissions-pause.js:482; Add equipment 05-equipment.js:140-141). NOT the technician
-    //                      (see "owner question" in the S11 report: the record has no job link the rules could check).
+    //                      04-lookups-permissions-pause.js:482; Add equipment 05-equipment.js:140-141). Technician (D1):
+    //                      only with viaJobId = an open job of his, inside its visit window, for that job's customer.
     //              update: the same roles (Edit 05-equipment.js:128, QR 05-equipment.js:224, :227); a technician only on
-    //                      the appliance of his own job (equipment pass), without moving it to another customer.
-    //                      A change of the input rating adds exactly one ratingChanges entry (05-equipment.js:119-127:
-    //                      the rating decides who may remove a red tag); old entries never change.
+    //                      the appliance of his own job (equipment pass) while that job is writable (SR21), without
+    //                      moving it to another customer; a change of the rating or the QR also inside the visit
+    //                      (D4, finding 1: cust_visitNow). A change of the input rating adds exactly one ratingChanges
+    //                      entry with the real old value and a time near server time (05-equipment.js:119-127: the
+    //                      rating decides who may remove a red tag); old entries never change. A QR change (W2): active
+    //                      only with a fresh approved consent record of mine; declined / withdrawn say so; never back
+    //                      to "not_active".
     //              delete: nobody.
+    //   consent    read  : owner, dispatcher, Team Leader, Solo; a technician one record (get) through his equipment pass
+    //                      inside the visit window; NEVER the accountant (D5: the record holds the signed name and the
+    //                      signature picture; the accountant sees result and date in the equipment record).
+    //              create: who may write the equipment record's QR (technician: pass, cust_visitNow); add-only.
+    //              update / delete: nobody.
     //   teams      read  : every active member (the app loads the list for every role, 01-core-data/02-data-layer.js:117;
     //                      a technician's hazard report reads it to find who is told, 04-job-detail/04-redtag-drafts-hazard-
     //                      reports.js:187-193, :254). A team holds only a name and internal user ids.
@@ -67,6 +83,16 @@
         allow list: if cust_eqListOk(jobs_role(cid));
         allow create: if cust_eqCreateOk(cid);
         allow update: if cust_eqUpdateOk(cid, eqId);
+      }
+
+      // QR consent records (05-equipment.js saveQr :198-209): add-only. An approval holds the homeowner's signed name and
+      // signature picture (owner decision D5, Dec 16 2026: never the accountant). Read: office roles and Solo; a
+      // technician only one record, through his equipment pass, inside the visit window.
+      match /consent/{conId} {
+        allow get: if cust_conGetOk(cid);
+        allow list: if cust_readOk(jobs_role(cid));
+        allow create: if cust_conCreateOk(cid);
+        // update, delete: nobody (add-only; a withdrawal is a new state on the equipment record + a new record here).
       }
 
       match /teams/{teamId} {
@@ -118,23 +144,40 @@
       return r in ['owner', 'dispatcher', 'supervisor', 'accountant', 'solo'];
     }
     // A get of a missing id (the app's createCheck / freshEquipment): the roles that may list. A technician: an existing
-    // record through his pass only.
+    // record through his pass only (owner decision D2: only the appliance linked to his own job).
     function cust_eqGetOk(cid, eqId) {
       let r = jobs_role(cid);
       return cust_eqListOk(r)
-        || (r == 'technician' && resource != null && cust_eqTechOk(cid, r, eqId, resource.data, true));
+        || (r == 'technician' && resource != null
+              && cust_eqTechOk(cid, r, eqId, resource.data, true, false));
     }
     // e = the record (before the write). The pass names a job; get() of a missing pass / job = refused.
-    // read == true: also the SR25 window check when the record holds the homeowner's name or signature.
-    function cust_eqTechOk(cid, r, eqId, e, read) {
-      return cust_eqTechJobOk(r, eqId, e, read, get(jobs_path(cid, get(safety_eqPassPath(cid, eqId)).data.jobId)).data);
+    // read == true: the SR25 window check when an OLD record still holds the homeowner's name or signature in the
+    // record itself (the import, A4, must move them to consent/*). read == false (a write): the job must be writable
+    // (SR21: not closed, not office-canceled; finding 1), and when win == true (input rating, QR / consent: owner
+    // decision D4, finding 1) its visit window must be open.
+    function cust_eqTechOk(cid, r, eqId, e, read, win) {
+      return cust_eqTechJobOk(r, eqId, e, read, win, get(jobs_path(cid, get(safety_eqPassPath(cid, eqId)).data.jobId)).data);
     }
-    function cust_eqTechJobOk(r, eqId, e, read, j) {
+    function cust_eqTechJobOk(r, eqId, e, read, win, j) {
       return j.get('equipmentId', null) == eqId
         && jobs_isTechOnJobAs(r, j)
         && j.get('customerId', null) is string
         && e.get('siteCustomerId', null) == j.customerId
-        && (!read || !cust_eqHasConsentName(e) || jobs_windowOpen(j));
+        && (read ? (!cust_eqHasConsentName(e) || jobs_windowOpen(j))
+                 : (win ? cust_visitNow(j) : jobs_writable(j)));
+    }
+    // A technician's rating / QR change (D4, finding 1): the visit window (SR18, jobs_windowOpen) WITHOUT its pause and
+    // cancel parts: the job has no cancel of any kind and no pause record, and it is en route / on site / working, or
+    // assigned inside the scheduled window (24 h before the visit until the end of the day after it). NARROWER than
+    // jobs_windowOpen on purpose (COST: the pause window does not fit in the technician's form save, see the COST note):
+    // a paused job or a job canceled on site within its 2 h is refused. Implies writable (not closed, not office-canceled).
+    function cust_visitNow(j) {
+      return j.get('tz', 'America/Toronto') == 'America/Toronto'
+        && j.get('canceled', null) == null
+        && j.get('paused', null) == null
+        && (j.get('status', '') in ['en_route', 'arrived', 'working']
+              || (j.status == 'assigned' && jobs_schedWindow(j)));
     }
     function cust_eqHasConsentName(e) {
       return e.get('qrConsent', null) is map
@@ -146,7 +189,7 @@
     function cust_eqKeys() {
       return ['manufacturer', 'model', 'serial', 'type', 'fuel', 'refrigerant', 'filterSize', 'installDate',
               'warrantyUntil', 'notes', 'siteCustomerId', 'inputBtuh', 'qrStatus', 'qrToken', 'qrConsent',
-              'ratingChanges', 'createdAt', 'input'];
+              'ratingChanges', 'createdAt', 'input', 'viaJobId'];
     }
     // manufacturer / model / serial required (05-equipment.js:113); dates are the form's date inputs ("" or YYYY-MM-DD);
     // inputBtuh a whole number of at least BTU_MIN = 1000, or null (05-equipment.js:103-112; BTU_MIN
@@ -164,11 +207,21 @@
     function cust_reqStr(d, k, n) {
       return d.get(k, null) is string && d[k].size() > 0 && d[k].size() <= n;
     }
+    // COST (update path): the same results as optStr / cust_dateOk with fewer expressions. A missing field passes; a
+    // value of another type is refused (for cust_d: an evaluation error = refused).
+    function cust_s(d, k, n) {
+      return d.get(k, '') is string && d.get(k, '').size() <= n;
+    }
+    function cust_d(d, k) {
+      return d.get(k, '').matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$');
+    }
     function cust_dateOk(d, k) {
       return !(k in d) || d[k] == '' || (d[k] is string && d[k].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'));
     }
     // QR (qrCard / saveQr / qrConsentForm, 05-equipment.js:189-263): status one of the app's four; an active QR has a token
-    // (newToken: 32 lower-case hex, :214); any other status has no token. qrConsent: only the keys the app writes.
+    // (newToken: 32 lower-case hex, :214); any other status has no token. qrConsent: only the keys below. Owner decision
+    // D5: the homeowner's signed name and signature picture are NOT in the equipment record (the accountant reads it);
+    // they live in consent/{consentId}. The record keeps result, date, method, policy, names and qrConsentById.
     function cust_qrShapeOk(d) {
       let st = d.get('qrStatus', 'not_active');
       let tk = d.get('qrToken', null);
@@ -178,77 +231,181 @@
     }
     function cust_consentOk(c) {
       return c is map
-        && c.keys().hasOnly(['result', 'method', 'policyVersion', 'signedName', 'signatureImage', 'at', 'requestedBy',
-                             'recordedBy'])
+        && c.keys().hasOnly(['result', 'method', 'policyVersion', 'at', 'requestedBy', 'recordedBy', 'qrConsentById',
+                             'consentId'])
         && optStr(c, 'result', 20) && optStr(c, 'method', 60) && optStr(c, 'policyVersion', 60)
-        && optStr(c, 'signedName', 200) && optStr(c, 'at', 40) && optStr(c, 'requestedBy', 200) && optStr(c, 'recordedBy', 200)
-        // the signature is a PNG picture of the canvas (cv.toDataURL("image/png"), 05-equipment.js:260); size: Claude, technical
-        && (!('signatureImage' in c) || (c.signatureImage is string && c.signatureImage.size() <= 300000
-              && c.signatureImage.matches('^data:image/png;base64,[A-Za-z0-9+/=]*$')));
+        && optStr(c, 'at', 40) && optStr(c, 'requestedBy', 200) && optStr(c, 'recordedBy', 200);
+    }
+    // A QR change (finding 1, W2): the status is active / declined / withdrawn (never back to not_active: no wipe), the
+    // consent says the same (approved for active), qrConsentById = me (D3), its time is now (+-5 min, no back-dating), and
+    // an active QR names an APPROVAL in consent/{consentId} written by me in the last 10 minutes for this appliance
+    // (written first, 05-equipment.js:203-205; the signed name and signature are checked when that record is written).
+    // Declined / withdrawn: no consentId (the app writes its consent record after the equipment, :207-208).
+    function cust_qrChangeOk(cid, eqId, d) {
+      let st = d.get('qrStatus', null);
+      let c = d.get('qrConsent', null);
+      return st in ['active', 'declined', 'withdrawn']
+        && c is map
+        && c.get('result', null) == (st == 'active' ? 'approved' : st)
+        && c.get('qrConsentById', null) == request.auth.uid
+        && jobs_isoOk(c.get('at', null)) && jobs_nearNow(jobs_isoTime(c.at))
+        && (st == 'active' ? (notes_seg(c.get('consentId', null))
+                                ? cust_signOk(eqId, getAfter(cust_conPath(cid, c.consentId)).data) : false)
+                           : !('consentId' in c));
+    }
+    function cust_signOk(eqId, s) {
+      return s.get('equipmentId', null) == eqId
+        && s.get('result', null) == 'approved'
+        && s.get('byId', null) == request.auth.uid
+        && s.get('serverAt', null) is timestamp && s.serverAt > request.time - duration.value(10, 'm');
     }
     // siteCustomerId: none, or a real customer of this company (the form lists S.customers, 05-equipment.js:66-73).
     // exists() only (no get() after it).
     function cust_eqCustOk(cid, d) {
       return d.get('siteCustomerId', null) == null ? true : exists(cust_custPath(cid, d.siteCustomerId));
     }
+    // Office / Solo: any customer (or none). Technician (owner decision D1, Dec 16 2026): only for the customer of an
+    // open job he is on now: viaJobId names that job; it must be his (technician on it), writable (SR21) and inside its
+    // visit window, and siteCustomerId = the job's customerId (one job read; the job's customer was checked when the job
+    // was written). viaJobId stays on the record and never changes.
     function cust_eqCreateOk(cid) {
       let d = request.resource.data;
-      return jobs_role(cid) in cust_eqWriterRoles()
-        && cust_eqShapeOk(d)
+      let r = jobs_role(cid);
+      return cust_eqShapeOk(d)
         && d.get('qrStatus', null) == 'not_active'
         && !('qrConsent' in d) && !('ratingChanges' in d) && !('input' in d)
         && jobs_isoOk(d.get('createdAt', null))
-        && cust_eqCustOk(cid, d);
+        && (r in cust_eqWriterRoles()
+              ? (!('viaJobId' in d) && cust_eqCustOk(cid, d))
+              : (r == 'technician' && notes_seg(d.get('viaJobId', null))
+                   ? cust_eqViaJobOk(r, d, get(jobs_path(cid, d.viaJobId)).data) : false));
     }
-    // Office / Solo: any record (the app has no scope on equipment). Technician: his pass, and siteCustomerId unchanged.
+    function cust_eqViaJobOk(r, d, j) {
+      return jobs_isTechOnJobAs(r, j)
+        && jobs_writable(j)
+        && jobs_windowOpen(j)
+        && j.get('customerId', null) is string
+        && d.get('siteCustomerId', null) == j.customerId;
+    }
+    // Office / Solo: any record (the app has no scope on equipment). Technician: his pass, siteCustomerId unchanged, the
+    // pass job writable; a change of the rating or the QR also needs that job's visit window (D4, finding 1).
     function cust_eqUpdateOk(cid, eqId) {
       let r = jobs_role(cid);
       let d = request.resource.data;
       let ch = changedKeys();
-      return cust_eqUpdShapeOk(d, ch)
-        && !ch.hasAny(['createdAt', 'input'])
-        && cust_ratingOk(resource.data, d, ch)
+      let rt = ch.hasAny(['inputBtuh', 'ratingChanges']);
+      let qr = ch.hasAny(['qrStatus', 'qrToken', 'qrConsent']);
+      return cust_eqUpdShapeOk(d, ch, qr)
+        && (!rt || cust_ratingOk(resource.data, d, ch))
+        && (!qr || cust_qrChangeOk(cid, eqId, d))
         && (r in cust_eqWriterRoles()
               ? (!ch.hasAny(['siteCustomerId']) || cust_eqCustOk(cid, d))
               : (r == 'technician' && !ch.hasAny(['siteCustomerId'])
-                   ? cust_eqTechOk(cid, r, eqId, resource.data, false) : false));
+                   ? cust_eqTechOk(cid, r, eqId, resource.data, false, rt || qr) : false));
     }
     // COST: an update checks only the groups of fields that change (a full check of every field, the QR consent and the
     // rating log in one write came close to the 1000-expression limit). A field that is added or removed is a changed
     // key too, so a required field cannot be removed. Old records keep any unchanged old value.
-    function cust_eqUpdShapeOk(d, ch) {
-      return ch.hasOnly(cust_eqKeys())
+    // The keys an update may change: cust_eqKeys() without createdAt, input and viaJobId (never changed).
+    function cust_eqUpdShapeOk(d, ch, qr) {
+      return ch.hasOnly(['manufacturer', 'model', 'serial', 'type', 'fuel', 'refrigerant', 'filterSize', 'installDate',
+                         'warrantyUntil', 'notes', 'siteCustomerId', 'inputBtuh', 'qrStatus', 'qrToken', 'qrConsent',
+                         'ratingChanges'])
         && (!ch.hasAny(['manufacturer', 'model', 'serial'])
               || (cust_reqStr(d, 'manufacturer', 200) && cust_reqStr(d, 'model', 200) && cust_reqStr(d, 'serial', 200)))
         && (!ch.hasAny(['type', 'fuel', 'refrigerant', 'filterSize', 'notes', 'siteCustomerId'])
-              || (optStr(d, 'type', 100) && optStr(d, 'fuel', 100) && optStr(d, 'refrigerant', 100)
-                    && optStr(d, 'filterSize', 100) && optStr(d, 'notes', 5000) && optStrOrNull(d, 'siteCustomerId', 128)))
-        && (!ch.hasAny(['installDate', 'warrantyUntil']) || (cust_dateOk(d, 'installDate') && cust_dateOk(d, 'warrantyUntil')))
+              || (cust_s(d, 'type', 100) && cust_s(d, 'fuel', 100) && cust_s(d, 'refrigerant', 100)
+                    && cust_s(d, 'filterSize', 100) && cust_s(d, 'notes', 5000)
+                    && (d.get('siteCustomerId', null) == null || cust_s(d, 'siteCustomerId', 128))))
+        && (!ch.hasAny(['installDate', 'warrantyUntil']) || (cust_d(d, 'installDate') && cust_d(d, 'warrantyUntil')))
         && (!ch.hasAny(['inputBtuh']) || d.get('inputBtuh', null) == null || (d.inputBtuh is int && d.inputBtuh >= 1000))
-        && (!ch.hasAny(['qrStatus', 'qrToken', 'qrConsent']) || cust_qrShapeOk(d));
+        && (!qr || cust_qrShapeOk(d));
     }
     // 05-equipment.js:119-127: a change of the rating is logged in ratingChanges {from, to, fromRaw, toRaw, by, byId, at}.
     // Rule: ratingChanges changes only by ONE new entry at the end (old entries stay as they were), and only together
-    // with a change of inputBtuh; a change of inputBtuh always brings that entry. The entry: byId = me, toRaw = the new
-    // inputBtuh, at = ISO text (phone time, a list item cannot hold a server time).
+    // with a change of inputBtuh; a change of inputBtuh always brings that entry. The entry (W3): byId = me, toRaw = the
+    // new inputBtuh, fromRaw = the OLD stored value as the app writes it (rawRating,
+    // 04-job-detail/05-safety-notices-hazard-cards-removal.js:601: String(inputBtuh), else the old text "input" trimmed,
+    // else ""), at = ISO text within 5 minutes of server time (a list item cannot hold a server time). from / to / by
+    // are display text only (size checked; the app builds them with toLocaleString, which rules cannot repeat).
+    // Called only when inputBtuh or ratingChanges changes: both must change.
     function cust_ratingOk(o, d, ch) {
-      return ch.hasAny(['inputBtuh']) || ch.hasAny(['ratingChanges'])
-        ? (ch.hasAny(['inputBtuh']) && ch.hasAny(['ratingChanges']) && cust_ratingAppendOk(o.get('ratingChanges', []), d, d.ratingChanges))
-        : true;
+      return ch.hasAll(['inputBtuh', 'ratingChanges'])
+        && cust_ratingAppendOk(o.get('ratingChanges', []), o, d, d.ratingChanges);
     }
-    function cust_ratingAppendOk(a, d, b) {
-      return a is list && b is list
-        && b.size() == a.size() + 1 && b.size() <= 500
+    function cust_ratingAppendOk(a, o, d, b) {
+      // (no "is list" checks: a non-list a or b cannot pass "b[0:a.size()] == a" and "the new item is a map";
+      // b[0:0] is an error in rules, so an empty old log is tested apart)
+      return b.size() == a.size() + 1 && b.size() <= 500
         && (a.size() == 0 || b[0:a.size()] == a)
-        && cust_ratingItemOk(b[a.size()], d.get('inputBtuh', null));
+        && cust_ratingItemOk(b[a.size()], cust_rawRating(o), d.get('inputBtuh', null));
     }
-    function cust_ratingItemOk(x, n) {
+    function cust_rawRating(o) {
+      let v = o.get('inputBtuh', null);
+      return v is int ? string(v) : cust_rawOld(o, v);
+    }
+    function cust_rawOld(o, v) {
+      let t = o.get('input', '');
+      return (v is string && v.trim() != '') ? v : (t is string ? t.trim() : '');
+    }
+    function cust_ratingItemOk(x, f, n) {
       return x is map
         && x.keys().hasOnly(['from', 'to', 'fromRaw', 'toRaw', 'by', 'byId', 'at'])
         && x.get('byId', null) == request.auth.uid
         && x.get('toRaw', null) == n
-        && jobs_isoOk(x.get('at', null))
-        && optStr(x, 'by', 200) && optStr(x, 'from', 200) && optStr(x, 'to', 200);
+        && x.get('fromRaw', null) == f
+        && jobs_isoOk(x.get('at', null)) && jobs_nearNow(jobs_isoTime(x.at))
+        // COST: one check for the three display texts: each must be text (else "+" is an evaluation error = refused) and
+        // together at most 600 characters (the app's texts are short: a name and two "60,000 BTU/h" style values).
+        && (x.get('by', '') + x.get('from', '') + x.get('to', '')).size() <= 600;
+    }
+
+    // ---- consent records (D5) ----
+    // Record (saveQr, 05-equipment.js:198): type, equipmentId, policyVersion, at, by, method, result, signedName + NEW:
+    // byId (= me, D3), serverAt (= server time, D2), signatureImage (moved here from the equipment record, D5).
+    function cust_conPath(cid, conId) {
+      return /databases/$(database)/documents/companies/$(cid)/consent/$(conId);
+    }
+    function cust_conGetOk(cid) {
+      let r = jobs_role(cid);
+      return cust_readOk(r)
+        || (r == 'technician' && resource != null
+              && notes_seg(resource.data.get('equipmentId', null))
+              ? cust_conTechOk(cid, r, resource.data.equipmentId, false) : false);
+    }
+    // The technician: his pass for that appliance names a job he is on; a read inside its visit window (SR25,
+    // jobs_windowOpen); a write as his QR change on the equipment record (cust_visitNow); the appliance is a real record
+    // of the job's customer (safety_eqOfCust, one get()).
+    function cust_conTechOk(cid, r, eqId, write) {
+      return cust_conTechJobOk(cid, r, eqId, write, get(jobs_path(cid, get(safety_eqPassPath(cid, eqId)).data.jobId)).data);
+    }
+    function cust_conTechJobOk(cid, r, eqId, write, j) {
+      return (j.get('equipmentId', null) == eqId && jobs_isTechOnJobAs(r, j)
+                && (write ? cust_visitNow(j) : jobs_windowOpen(j)))
+        ? safety_eqOfCust(cid, eqId, j.get('customerId', null)) : false;
+    }
+    // An approval holds the signed name (required, 05-equipment.js:251) and the signature PNG (cv.toDataURL, :260; size:
+    // Claude, technical); a decline / withdrawal holds neither. Writer: who may write the equipment record's QR.
+    function cust_conCreateOk(cid) {
+      let d = request.resource.data;
+      let r = jobs_role(cid);
+      return d.keys().hasOnly(['type', 'equipmentId', 'policyVersion', 'at', 'by', 'byId', 'serverAt', 'method', 'result',
+                               'signedName', 'signatureImage'])
+        && d.get('type', null) == 'qr_activation'
+        && d.get('byId', null) == request.auth.uid
+        && d.get('serverAt', null) == request.time
+        && d.get('by', null) is string && d.by.size() <= 200
+        && jobs_isoOk(d.get('at', null))
+        && optStr(d, 'method', 60) && optStr(d, 'policyVersion', 60)
+        && (d.get('result', null) == 'approved'
+              ? (cust_reqStr(d, 'signedName', 200) && d.get('signatureImage', null) is string
+                   && d.signatureImage.size() <= 300000
+                   && d.signatureImage.matches('^data:image/png;base64,[A-Za-z0-9+/=]+$'))
+              : (d.get('result', null) in ['declined', 'withdrawn'] && !('signedName' in d) && !('signatureImage' in d)))
+        && notes_seg(d.get('equipmentId', null))
+        && (r in cust_eqWriterRoles()
+              ? exists(safety_eqPath(cid, d.equipmentId))
+              : (r == 'technician' ? cust_conTechOk(cid, r, d.equipmentId, true) : false));
     }
 
     // ---- teams ----

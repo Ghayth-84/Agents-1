@@ -10,7 +10,7 @@ const fs = require("fs");
 const path = require("path");
 const { initializeTestEnvironment, assertSucceeds } = require("@firebase/rules-unit-testing");
 const {
-  doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, serverTimestamp,
+  doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, serverTimestamp, writeBatch, Timestamp,
 } = require("firebase/firestore");
 
 const PROJECT = "demo-saferoutine-jobsubs";
@@ -43,9 +43,38 @@ const SEED = {
   "companies/A/members/acctA": { name: "Ann", role: "accountant", active: true },
   "companies/A/members/soloA": { name: "Sol", role: "solo", active: true },
   "companies/A/members/offTechA": { name: "Off", role: "technician", active: false },
+  // Licence levels for the gas-trade clear (W6 (a)): G2 active, G2 turned off. Others have no gasLicence ("none").
+  "companies/A/members/techG2": { name: "Gina", role: "technician", active: true, gasLicence: "G2" },
+  "companies/A/members/techG2off": { name: "Gil", role: "technician", active: false, gasLicence: "G2" },
   "companies/A/teams/t1": { name: "North", managerIds: ["dispA", "supA"], memberIds: ["techA", "tech2A", "supTechA", "offTechA"], active: true },
   "companies/A/teams/t2": { name: "South", managerIds: ["supOther"], memberIds: ["techB"], active: true },
-  "companies/A/jobs/jA": job(),
+  "companies/A/jobs/jA": job({ equipmentId: "e1" }),
+  // Another technician's open job on the same appliance e1 (red tag clear, D3), and a job on another appliance.
+  "companies/A/jobs/jSame": job({ refNumber: "JOB-1010", technicianId: "tech2A", equipmentId: "e1" }),
+  "companies/A/jobs/jE2": job({ refNumber: "JOB-1011", technicianId: "tech2A", equipmentId: "e2" }),
+  "companies/A/jobs/jSameClosed": job({ refNumber: "JOB-1012", technicianId: "tech2A", equipmentId: "e1", status: "completed" }),
+  // A plumbing job (not gas): the job form may switch it to a gas trade (W6 (a)).
+  "companies/A/jobs/jP": job({ refNumber: "JOB-1013", requiredTrade: "plumbing" }),
+  "companies/A/jobs/jP/statements/sNone": { kind: "leftSafe", value: true, at: iso(-H), by: "Tariq", byId: "techA", lic: "" },
+  "companies/A/jobs/jP/statements/sG2": { kind: "leftSafe", value: true, at: iso(-H), by: "Gina", byId: "techG2", lic: "G2" },
+  "companies/A/jobs/jP/statements/sG2off": { kind: "leftSafe", value: true, at: iso(-H), by: "Gil", byId: "techG2off", lic: "G2" },
+  "companies/A/jobs/jP/statements/sGhost": { kind: "leftSafe", value: true, at: iso(-H), by: "Gone", byId: "ghost", lic: "G2" },
+  // Statements already written (W6 (b)).
+  "companies/A/jobs/jA/statements/sT": { kind: "leftSafe", value: true, at: iso(-H), by: "Tariq", byId: "techA", lic: "G2" },
+  "companies/A/jobs/jA/statements/sOff": { kind: "leftSafe", value: false, at: iso(-H), by: "Tariq", byId: "techA", lic: "G2" },
+  "companies/A/jobs/jCx/statements/sNW": { kind: "noWork", value: true, at: iso(-H), by: "Tariq", byId: "techA", lic: "G2" },
+  "companies/A/jobs/jOcx/statements/sO": { kind: "leftSafe", value: true, at: iso(-2 * H), by: "Tariq", byId: "techA", lic: "G2" },
+  "companies/A/jobs/jClosed/statements/sC": { kind: "leftSafe", value: true, at: iso(-2 * H), by: "Tariq", byId: "techA", lic: "G2" },
+  // Red tags (D3), as stored (only the fields the statement rule reads matter here).
+  "companies/A/hazards/hzI": { jobId: "jA", equipmentId: "e1", customerId: "c1", status: "open", hazardLevel: "immediate", byId: "techA", by: "Tariq", at: iso(-H) },
+  "companies/A/hazards/hzN": { jobId: "jA", equipmentId: "e1", customerId: "c1", status: "open", hazardLevel: "unsafe", byId: "techA", by: "Tariq", at: iso(-H) },
+  "companies/A/hazards/hzO": { jobId: "jA", equipmentId: "e1", customerId: "c1", status: "open", hazardLevel: "immediate", byId: "tech2A", by: "Tom", at: iso(-H) },
+  "companies/A/hazards/hzNoTag": { jobId: "jA", equipmentId: "e1", customerId: "c1", status: "no_tag", hazardLevel: "", byId: "techA", by: "Tariq", at: iso(-H) },
+  "companies/A/hazards/hzNoTag/updates/reopen": { at: iso(-H), by: "Tariq", byId: "techA", change: { status: "open", tagOutcome: "attached", hazardLevel: "immediate" } },
+  "companies/A/hazards/hzUp": { jobId: "jSame", equipmentId: "e1", customerId: "c1", status: "open", hazardLevel: "unsafe", byId: "tech2A", by: "Tom", at: iso(-H) },
+  "companies/A/hazards/hzUp/updates/u1": { at: iso(-H), by: "Tariq", byId: "techA", change: { hazardLevel: "immediate" } },
+  "companies/A/hazards/hzUp/updates/u2": { at: iso(-H), by: "Tom", byId: "tech2A", change: { hazardLevel: "immediate" } },
+  "companies/A/hazards/hzUp/updates/u3": { at: iso(-H), by: "Tariq", byId: "techA", change: { description: "x" } },
   "companies/A/jobs/jRev": job({ refNumber: "JOB-1002", status: "completion_review" }),
   "companies/A/jobs/jClosed": job({ refNumber: "JOB-1003", status: "completed", closedAt: iso(-H) }),
   // Office cancel waiting for the technician's answer (SR21: no field records).
@@ -88,6 +117,18 @@ async function deny(p) {
   throw new Error("Expected request to fail, but it succeeded.");
 }
 const seed = (p, data) => env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), p), data));
+// A red tag as the red tag page writes it (same as tests/safety.test.js hzRec): immediate, on appliance e1.
+const at0 = iso(-2 * H);
+const hzRec = (by, jobId, extra) => Object.assign({
+  rtv: 2, tagOutcome: "attached", noTagReason: "", noTagNote: "", equipmentId: "e1", hazardLevel: "immediate",
+  description: "Flue disconnected at the draft hood.", codeRef: "", tssaNotified: false,
+  shutoff: { appliance: true, at: at0 }, told: { copyLeft: true, utilityVerbal: { done: true, at: at0, method: "phone" } },
+  gasShutOff: true, gasShutOffAt: at0, customerInformedAt: null, distributorNotifiedAt: at0, writtenNoticeSentAt: null,
+  tagAffixed: true, userNoticeGiven: true, jobId, customerId: "c1", attachments: [], status: "open", by: "Name", byId: by,
+  at: at0, createdAt: at0, history: [], gasShutOffBy: "Name", gasShutOffRecordedAt: at0,
+  distributorNotifiedRecordedBy: "Name", distributorNotifiedRecordedAt: at0, writtenNoticeDueAt: iso(14 * 24 * H),
+  incomplete: false, missingAtSave: [], serverAt: serverTimestamp(),
+}, extra || {});
 const SUB = (db, jobId, kind, id) => doc(db, `${A}/jobs/${jobId}/${kind}/${id}`);
 const filePath = (jobId, uid, id) => `companies/A/jobs/${jobId}/files/${uid}/${id || "f_abcdef12"}`;
 
@@ -231,6 +272,13 @@ describe("materials: replace an earlier try (W6)", () => {
     await seed(`${A}/jobs/jClosed/materials/x3`, mat("jClosed", "techA", { at: iso(-H) }));
     await deny(updateDoc(SUB(as("techA"), "jClosed", "materials", "x3"), patch("techA", mat("jClosed", "techA"))));
   });
+  test("S9 refused: a history entry whose name is not text or is over 200 characters", async () => {
+    await seed(`${A}/jobs/jA/materials/x1`, old());
+    const bad = patch("techA", old()); bad.history[0].by = "x".repeat(201);
+    await deny(updateDoc(SUB(as("techA"), "jA", "materials", "x1"), bad));
+    const bad2 = patch("techA", old()); bad2.history[0].by = 5;
+    await deny(updateDoc(SUB(as("techA"), "jA", "materials", "x1"), bad2));
+  });
   test("refused: nobody deletes an expense", async () => {
     await seed(`${A}/jobs/jA/materials/x1`, old());
     await deny(deleteDoc(SUB(as("ownerA"), "jA", "materials", "x1")));
@@ -297,14 +345,17 @@ describe("SR12 statements: add-only", () => {
     await deny(setDoc(SUB(as("techA"), "jClosed", "statements", "s8"), st("techA", "leftSafe", true)));
     await deny(setDoc(SUB(as("techA"), "jOcx", "statements", "s9"), st("techA", "leftSafe", true)));
   });
-  test("allowed: a clear (value false) by the dispatcher in scope (job form trade change) or the technician (readings)", async () => {
-    await assertSucceeds(setDoc(SUB(as("dispA"), "jA", "statements", "s10"), st("dispA", "leftSafe", false)));
-    await assertSucceeds(setDoc(SUB(as("techA"), "jA", "statements", "s11"), st("techA", "leftSafe", false)));
-    await assertSucceeds(setDoc(SUB(as("dispA"), "jCx", "statements", "s12"), st("dispA", "noWork", false)));
+  test("W6 refused (probe): nobody clears at will: the dispatcher in scope, the owner, the Team Leader, no clearsId / viaTagId", async () => {
+    await deny(setDoc(SUB(as("dispA"), "jA", "statements", "s10"), st("dispA", "leftSafe", false)));
+    await deny(setDoc(SUB(as("dispA"), "jA", "statements", "s10b"), st("dispA", "leftSafe", false, { clearsId: "sT" })));
+    await deny(setDoc(SUB(as("ownerA"), "jA", "statements", "s10c"), st("ownerA", "leftSafe", false, { clearsId: "sT" })));
+    await deny(setDoc(SUB(as("supA"), "jA", "statements", "s10d"), st("supA", "leftSafe", false, { clearsId: "sT" })));
+    await deny(setDoc(SUB(as("dispA"), "jCx", "statements", "s12"), st("dispA", "noWork", false, { clearsId: "sNW" })));
+    await deny(setDoc(SUB(as("techA"), "jA", "statements", "s10e"), st("techA", "leftSafe", false)));
   });
   test("refused: a clear on a closed job, by the accountant, by a dispatcher out of scope (another team's job)", async () => {
-    await deny(setDoc(SUB(as("ownerA"), "jClosed", "statements", "s13"), st("ownerA", "leftSafe", false)));
-    await deny(setDoc(SUB(as("acctA"), "jA", "statements", "s14"), st("acctA", "leftSafe", false)));
+    await deny(setDoc(SUB(as("techA"), "jClosed", "statements", "s13"), st("techA", "leftSafe", false, { clearsId: "sC" })));
+    await deny(setDoc(SUB(as("acctA"), "jA", "statements", "s14"), st("acctA", "leftSafe", false, { clearsId: "sT" })));
     await deny(setDoc(SUB(as("dispA"), "jT2", "statements", "s15"), st("dispA", "leftSafe", false)));
   });
   test("allowed: 'did not work on it' / 'left OFF' by the person who recorded the on-site cancel, the named supervisor, the technician it was reported for", async () => {
@@ -346,8 +397,100 @@ describe("SR12 statements: add-only", () => {
   });
 });
 
-// COST GUARD: the heaviest writes of 45-jobsubs.rules. Spare measured with pad units (a function of ten "1 == 1" joined by
-// &&) added to the rule in a scratch copy: the numbers are in the COST note at the top of 45-jobsubs.rules.
+describe("W6 statement clears (owner decision Dec 16 2026): only the app's three cases", () => {
+  test("(b) allowed: the writer unticks his own statement on a writable job (readings), also 'did not work on it'", async () => {
+    await assertSucceeds(setDoc(SUB(as("techA"), "jA", "statements", "c1"), st("techA", "leftSafe", false, { clearsId: "sT" })));
+    await assertSucceeds(setDoc(SUB(as("techA"), "jCx", "statements", "c2"), st("techA", "noWork", false, { clearsId: "sNW" })));
+  });
+  test("(b) refused: on an office-canceled or closed job; a statement of another kind, a clear (value false), a missing one, a bad id; extra via fields", async () => {
+    await deny(setDoc(SUB(as("techA"), "jOcx", "statements", "c3"), st("techA", "leftSafe", false, { clearsId: "sO" })));
+    await deny(setDoc(SUB(as("techA"), "jClosed", "statements", "c4"), st("techA", "leftSafe", false, { clearsId: "sC" })));
+    await deny(setDoc(SUB(as("techA"), "jA", "statements", "c5"), st("techA", "noWork", false, { clearsId: "sT" })));
+    await deny(setDoc(SUB(as("techA"), "jA", "statements", "c6"), st("techA", "leftSafe", false, { clearsId: "sOff" })));
+    await deny(setDoc(SUB(as("techA"), "jA", "statements", "c7"), st("techA", "leftSafe", false, { clearsId: "sNope" })));
+    await deny(setDoc(SUB(as("techA"), "jA", "statements", "c8"), st("techA", "leftSafe", false, { clearsId: "../jP/statements/sNone" })));
+    await deny(setDoc(SUB(as("techA"), "jA", "statements", "c9"), st("techA", "leftSafe", false, { clearsId: "sT", viaUpdId: "u1" })));
+    await deny(setDoc(SUB(as("tech2A"), "jA", "statements", "c10"), st("tech2A", "leftSafe", false, { clearsId: "sT" })));
+  });
+  test("refused: a NEW statement (value true) with clearsId / viaTagId", async () => {
+    await deny(setDoc(SUB(as("techA"), "jA", "statements", "c11"), st("techA", "leftSafe", true, { clearsId: "sT" })));
+    await deny(setDoc(SUB(as("techA"), "jA", "statements", "c12"), st("techA", "leftSafe", true, { viaTagId: "hzI" })));
+  });
+  // (a): the job form switches a non-gas job to a gas trade in the SAME batch.
+  const gasBatch = (uid, jobId, stId, clearsId, trade, extra) => {
+    const db = as(uid); const b = writeBatch(db);
+    if (trade) b.update(doc(db, `${A}/jobs/${jobId}`), { requiredTrade: trade });
+    b.set(SUB(db, jobId, "statements", stId), st(uid, "leftSafe", false, Object.assign({ clearsId }, extra || {})));
+    return b.commit();
+  };
+  test("(a) allowed: the office in scope switches the trade to gas and clears a statement by someone below G2 (none, turned-off G2, missing member)", async () => {
+    await assertSucceeds(gasBatch("dispA", "jP", "g1", "sNone", "hvac"));
+    await seed(`${A}/jobs/jP`, job({ refNumber: "JOB-1013", requiredTrade: "plumbing" }));
+    await assertSucceeds(gasBatch("supA", "jP", "g2", "sG2off", "hvac"));
+    await seed(`${A}/jobs/jP`, job({ refNumber: "JOB-1013", requiredTrade: "plumbing" }));
+    await assertSucceeds(gasBatch("ownerA", "jP", "g3", "sGhost", "hvac"));
+  });
+  test("(a) refused: no trade change in the batch, a switch to a non-gas trade, the writer is an active G2, a technician, out of scope", async () => {
+    await deny(gasBatch("dispA", "jP", "g4", "sNone", null));
+    await deny(gasBatch("dispA", "jP", "g5", "sNone", "electrical"));
+    await deny(gasBatch("dispA", "jP", "g6", "sG2", "hvac"));
+    await deny(gasBatch("techA", "jP", "g7", "sG2", "hvac"));
+    await deny(gasBatch("supOther", "jP", "g8", "sNone", "hvac"));
+    // a gas job already: a trade change between gas trades is not a switch to gas
+    await seed(`${A}/jobs/jP`, job({ refNumber: "JOB-1013", requiredTrade: "hvac" }));
+    await deny(gasBatch("dispA", "jP", "g9", "sNone", "plumbing"));
+  });
+  // (c) owner decision D3: an IMMEDIATE red tag clears "left safe" on its job and other jobs of the same appliance.
+  const viaTag = (uid, jobId, stId, extra) => setDoc(SUB(as(uid), jobId, "statements", stId), st(uid, "leftSafe", false, extra));
+  test("(c) allowed: the writer of an immediate red tag clears on the tag's job and on another open job of the same appliance", async () => {
+    await assertSucceeds(viaTag("techA", "jA", "t1", { viaTagId: "hzI" }));
+    await assertSucceeds(viaTag("techA", "jSame", "t2", { viaTagId: "hzI" }));
+  });
+  test("(c) allowed: through the update that made it immediate (upgrade on an open tag; reopen on the tag's own job)", async () => {
+    await assertSucceeds(viaTag("techA", "jSame", "t3", { viaTagId: "hzUp", viaUpdId: "u1" }));
+    await assertSucceeds(viaTag("techA", "jA", "t4", { viaTagId: "hzNoTag", viaUpdId: "reopen" }));
+  });
+  test("(c) allowed: the red tag and the clear in ONE batch (getAfter)", async () => {
+    const db = as("techA"); const b = writeBatch(db);
+    b.set(doc(db, `${A}/hazards/hzNew1`), hzRec("techA", "jA"));
+    b.set(SUB(db, "jSame", "statements", "t5"), st("techA", "leftSafe", false, { viaTagId: "hzNew1" }));
+    await assertSucceeds(b.commit());
+  });
+  test("(c) refused: a tag that is not immediate, written by someone else, a no-tag record without its reopen, another appliance, a closed job, kind not leftSafe, a missing tag", async () => {
+    await deny(viaTag("techA", "jA", "t6", { viaTagId: "hzN" }));
+    await deny(viaTag("techA", "jA", "t7", { viaTagId: "hzO" }));
+    await deny(viaTag("techA", "jA", "t8", { viaTagId: "hzNoTag" }));
+    await deny(viaTag("techA", "jSame", "t9", { viaTagId: "hzNoTag", viaUpdId: "reopen" }));   // reopened record: own job only
+    await deny(viaTag("techA", "jE2", "t10", { viaTagId: "hzI" }));
+    await deny(viaTag("techA", "jSameClosed", "t11", { viaTagId: "hzI" }));
+    await deny(setDoc(SUB(as("techA"), "jA", "statements", "t12"), st("techA", "noWork", false, { viaTagId: "hzI" })));
+    await deny(viaTag("techA", "jA", "t13", { viaTagId: "hzMissing" }));
+    await deny(viaTag("techA", "jA", "t14", { viaTagId: "hzI", clearsId: "sT" }));
+  });
+  test("(c) refused: an update written by someone else, an update that did not make it immediate, a bad update id", async () => {
+    await deny(viaTag("techA", "jSame", "t15", { viaTagId: "hzUp", viaUpdId: "u2" }));
+    await deny(viaTag("techA", "jSame", "t16", { viaTagId: "hzUp", viaUpdId: "u3" }));
+    await deny(viaTag("techA", "jSame", "t17", { viaTagId: "hzUp", viaUpdId: "u1/x" }));
+    await deny(viaTag("tech2A", "jSame", "t18", { viaTagId: "hzUp", viaUpdId: "u1" }));
+  });
+});
+
+describe("S8 / S9: ids in the file pattern, history names", () => {
+  test("S8 refused: a job id with regex characters cannot widen the storage path pattern", async () => {
+    // "|" splits the pattern; "\x2f" is "/" inside the pattern (a doc id cannot hold "/" itself).
+    const evil = "jX|.*files\\x2ftechB\\x2f.*|y";
+    const evil2 = "jX|.*";
+    await seed(`${A}/jobs/${evil}`, job({ refNumber: "JOB-9" }));
+    await seed(`${A}/jobs/${evil2}`, job({ refNumber: "JOB-9b" }));
+    // another person's file on another job
+    await deny(setDoc(SUB(as("techA"), evil, "media", "m1"), media(evil, "techA", { url: "companies/A/jobs/jT2/files/techB/f_abcdef12" })));
+    // my own file, but under another job
+    await deny(setDoc(SUB(as("techA"), evil2, "media", "m2"), media(evil2, "techA", { url: filePath("jT2", "techA") })));
+    await seed(`${A}/jobs/jX`, job({ refNumber: "JOB-10" }));
+    await assertSucceeds(setDoc(SUB(as("techA"), "jX", "media", "m3"), media("jX", "techA")));
+  });
+});
+
 describe("COST GUARD: heaviest job sub-collection writes stay under the limits", () => {
   test("COST GUARD materials replace: the Team Leader (team scope) replaces his own expense with a 49-entry history", async () => {
     const hist = Array.from({ length: 49 }, (_, i) => ({ at: iso(-H), by: "Sami", byId: "supA", replaced: { description: "d" + i } }));
@@ -361,8 +504,24 @@ describe("COST GUARD: heaviest job sub-collection writes stay under the limits",
         receiptType: o.receiptType, attachments: o.attachments } }]),
       updatedAt: serverTimestamp(), updatedBy: "Sami", updatedById: "supA" }));
   });
-  test("COST GUARD statement clear: the Team Leader in team scope clears 'left OFF'", async () => {
-    await assertSucceeds(setDoc(SUB(as("supA"), "jCx", "statements", "s1"), st("supA", "leftOff", false)));
+  test("COST GUARD statement clear (a): the Team Leader in team scope switches the trade to gas and clears in one batch", async () => {
+    const db = as("supA"); const b = writeBatch(db);
+    b.update(doc(db, `${A}/jobs/jP`), { requiredTrade: "hvac" });
+    b.set(SUB(db, "jP", "statements", "s1"), st("supA", "leftSafe", false, { clearsId: "sG2off" }));
+    await assertSucceeds(b.commit());
+  });
+  test("COST GUARD statement clear (b): the writer unticks his own statement", async () => {
+    await assertSucceeds(setDoc(SUB(as("techA"), "jA", "statements", "s2"), st("techA", "leftSafe", false, { clearsId: "sT" })));
+  });
+  test("COST GUARD statement clear (c): through the upgrade update, on another job of the same appliance", async () => {
+    await assertSucceeds(setDoc(SUB(as("techA"), "jSame", "statements", "s3"), st("techA", "leftSafe", false, { viaTagId: "hzUp", viaUpdId: "u1" })));
+  });
+  test("COST GUARD statement clear (c): a new immediate red tag + the clear on another job in ONE batch", async () => {
+    const db = as("techA"); const b = writeBatch(db);
+    b.set(doc(db, `${A}/hazards/hzNew2`), hzRec("techA", "jA"));
+    b.set(SUB(db, "jSame", "statements", "s4"), st("techA", "leftSafe", false, { viaTagId: "hzNew2" }));
+    b.set(SUB(db, "jA", "statements", "s5"), st("techA", "leftSafe", false, { viaTagId: "hzNew2" }));
+    await assertSucceeds(b.commit());
   });
   test("COST GUARD media: the Team Leader in team scope adds a photo record", async () => {
     await assertSucceeds(setDoc(SUB(as("supA"), "jA", "media", "m1"), media("jA", "supA")));
