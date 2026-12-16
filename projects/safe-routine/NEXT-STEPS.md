@@ -81,3 +81,27 @@ Tests: rules 781/781, app-on-emulator browser 296/296, unit 29/29.
   S-auth, measured with the writer's member doc holding signOutAt): the 3-day notice and the job Forward. At 1 unit: the
   technician form save with a whole-number inputBtuh. The same save on an old record with no inputBtuh and the old text
   field `input` (legacy branch cust_rawOld) has 0 units spare. Do not add checks on these paths without trimming first."
+
+## Review of the rules commit 5363019 = Ready (rules 781/781; worst-case cost probe with signOutAt on every member 604/604; 13 of 13 mutation probes caught)
+Fix next week (after the 7-attachment change):
+1. Warning: `server/storage.rules:113-120` (st_role / st_roleOf) checks neither email_verified nor signOutAt, though it
+   already reads the member doc — add both there (no extra read). An unverified account made by redeemInvite gets file
+   access today. Fix the comment at `rules/05-helpers.rules:23-25` too.
+2. Warning: the CI cost guards for the tightest paths do not seed signOutAt on the writer (notifications.test.js:359-366,
+   jobs.test.js:1099, technician form save in customers.test.js). Seed it so CI tests the worst case.
+3. Suggestions: own private/main read → add authFresh (one read, fits); jobs_unsentDeleteOk own branch → add
+   jobs_role(cid) != ''; stale comments (signOutMember.js:11-14, invites.js:243-244, confirmMemberName.js:8, test title
+   "not 1-12 digits" in company.test.js); small tests (no auth_time with signOutAt set; signOutAt "-1").
+Owner questions next week:
+- Red-tag clear of other jobs is refused if it reaches the server > 10 min after the tag (phone offline / app killed):
+  "left safe" then stays on the other jobs. What should the app show or do?
+- Old consent records without siteCustomerId: technicians can't read them any more (office can). OK if there is no live
+  data — confirm.
+- email_verified is required: phone-number or anonymous sign-in would be locked out. Confirm only email sign-in.
+- Invite review item: a sweep that removes old unverified accounts in no company? (see above)
+
+## Order for next week
+1. Expense attachments max 7 (rules + tests + app). 2. Storage rules + cost-guard seeding + rule suggestions.
+3. Invite functions small fixes (lines 215/222 race, cancel message, tests). 4. Paste README texts.
+5. App screens (03-auth-ui.js: client list above). 6. Owner questions above. 7. Final combined check: review of all
+changes since 0fc1ae2 + full test suites (rules, functions, app on emulators, 58 browser tests).
