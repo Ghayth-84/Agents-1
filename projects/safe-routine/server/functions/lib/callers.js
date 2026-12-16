@@ -12,8 +12,26 @@ const { roleOf } = require("./access");
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // The roles an invite may give: every app role (05-helpers.rules allRoles()) except "owner" (owner answer (c), Dec 16
-// 2026). There is no "manager" role yet.
-const INVITE_ROLES = ["dispatcher", "supervisor", "technician", "accountant", "solo"];
+// 2026) and "solo" (owner's technical decision, Dec 16 2026: a Solo is a one-person company made by the operator tool).
+// There is no "manager" role yet.
+const INVITE_ROLES = ["dispatcher", "supervisor", "technician", "accountant"];
+
+// The member holds the role "owner" (main role or an extra role): holdsRole(m, 'owner') in 05-helpers.rules.
+const holdsOwner = (m) => m != null && (m.role === "owner" || (Array.isArray(m.roles) && m.roles.includes("owner")));
+
+// The caller's IP for the failure counters (review W5). NOT the left-most X-Forwarded-For entry (the client can write
+// it). The RIGHT-most entry is the one the last proxy (Google's front end) added; else the socket address. Which hop
+// that really is on Cloud Functions / Cloud Run must be checked on a real project (README "check on real Firebase").
+function clientIp(rawRequest) {
+  const r = rawRequest || {};
+  const h = r.headers && r.headers["x-forwarded-for"];
+  const xff = Array.isArray(h) ? h.join(",") : h;
+  if (typeof xff === "string") {
+    const parts = xff.split(",").map((x) => x.trim()).filter(Boolean);
+    if (parts.length) return parts[parts.length - 1].slice(0, 100);
+  }
+  return typeof r.ip === "string" ? r.ip.slice(0, 100) : "";
+}
 
 // auth = request.auth of a callable (or null). Returns { uid, token }.
 function verifiedCaller(auth) {
@@ -67,4 +85,4 @@ function addAudit(tx, db, cid, { by, byId, type, what, nowMs }) {
   return ref.id;
 }
 
-module.exports = { ID_RE, INVITE_ROLES, verifiedCaller, checkCid, cleanEmail, cleanName, ownerMember, addAudit };
+module.exports = { ID_RE, INVITE_ROLES, holdsOwner, clientIp, verifiedCaller, checkCid, cleanEmail, cleanName, ownerMember, addAudit };

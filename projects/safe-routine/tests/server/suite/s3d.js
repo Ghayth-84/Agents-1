@@ -96,15 +96,16 @@ main('s3d invite codes (real callable functions on the Functions emulator)', asy
     check('setup: an account already exists for one invited email', r.ok);
   }
   const forLong = await invite(co, longEmail);
-  for (let i = 0; i < 10; i++) await E.callFn('redeemInvite', { code: 'ZZZZ-' + i + 'ZZZ', email: limitEmail, name: 'X', password }, null);
-  const forLimit = await invite(co, limitEmail);
+  // Failed tries count for an email only when the code is a REAL invite's (review W4): 10 tries of another person's
+  // code with limitEmail fill that email's counter.
+  for (let i = 0; i < 10; i++) await E.callFn('redeemInvite', { code: forOther.code, email: limitEmail, name: 'X', password }, null);
   const answers = [
     ['NOT_FOUND (unknown code)', { code: 'ABCD-2345', email: newEmail('unknown') }, /not valid/],
     ['FAILED_PRECONDITION (canceled invite)', { code: canceled.code, email: canceledEmail }, /already used or has expired/],
     ['PERMISSION_DENIED (invite for another email)', { code: forOther.code, email: wrongEmail }, /another email/],
     ['ALREADY_EXISTS (account exists)', { code: forExisting.code, email: existsEmail }, /already exists\. Sign in/],
     ['INVALID_ARGUMENT (name over 100)', { code: forLong.code, email: longEmail, name: 'N'.repeat(101) }, /did not accept/],
-    ['RESOURCE_EXHAUSTED (10 failed tries for this email)', { code: forLimit.code, email: limitEmail }, /Too many tries/],
+    ['RESOURCE_EXHAUSTED (10 failed tries for this email)', { code: forOther.code, email: limitEmail }, /Too many tries/],
   ];
   for (const [what, chg, rx] of answers) {
     const before = calls.length;

@@ -12,8 +12,8 @@
 //   userCompanies/{uid}               {companies: {<cid>: {role: "owner", active: true}}} (other companies kept)
 //   companies/{cid}/auditlog/{id}     one line "Company created by the operator"
 // The owner's Auth account is made first (email not verified, NO password) or an existing account with that email is
-// used. The result carries a password-reset link (new account) and a verify-email link (not verified yet); never a
-// password. If the transaction fails, an account made here is deleted again.
+// used. If the transaction fails, an account made here is deleted again. makeOwnerLinks then makes a password-reset
+// link (new account) and a verify-email link (not verified yet); never a password.
 const crypto = require("crypto");
 const { FieldValue } = require("firebase-admin/firestore");
 const { ID_RE, cleanEmail, cleanName } = require("./callers");
@@ -84,12 +84,20 @@ async function createCompany(db, auth, opts) {
     throw e;
   }
 
-  // 3. Links for the owner (sent by the operator; never a password).
-  const out = { cid, ownerUid: uid, createdAccount: created, emailVerified: !!user.emailVerified, pledgeSet: o.pledgeText != null };
-  const settings = o.continueUrl ? { url: o.continueUrl } : undefined;
-  if (created) out.resetLink = await auth.generatePasswordResetLink(email, settings);
+  // The links are made apart (makeOwnerLinks), AFTER the caller has shown the company id: if they fail, the company is
+  // already made and a re-run must not make a second one.
+  return { cid, ownerUid: uid, ownerEmail: email, createdAccount: created, emailVerified: !!user.emailVerified, pledgeSet: o.pledgeText != null };
+}
+
+// Links for the owner (sent by the operator; never a password): set a password (only for an account made here, or
+// always with forReset) and verify the email (while not verified).
+async function makeOwnerLinks(auth, email, { createdAccount = false, continueUrl } = {}) {
+  const user = await auth.getUserByEmail(email);
+  const settings = continueUrl ? { url: continueUrl } : undefined;
+  const out = {};
+  if (createdAccount) out.resetLink = await auth.generatePasswordResetLink(email, settings);
   if (!user.emailVerified) out.verifyLink = await auth.generateEmailVerificationLink(email, settings);
   return out;
 }
 
-module.exports = { createCompany, PATHS };
+module.exports = { createCompany, makeOwnerLinks, PATHS };

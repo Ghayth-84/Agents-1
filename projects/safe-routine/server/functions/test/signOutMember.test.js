@@ -113,12 +113,21 @@ test("refused: main owner, himself, not an owner (or owner in another role), unv
   assert.strictEqual((await db.collection(`${co.C}/auditlog`).get()).size, 0);
 });
 
-test("allowed: the main owner signs out a second owner; a second owner signs out another second owner (as asked)", async () => {
+test("owners (owner decision 2): only the MAIN owner signs out an owner; a second owner is refused for any owner", async () => {
   const co = await company();
-  const r = await signOutMember(db, auth, { caller: owner("owner2"), data: { cid: co.cid, uid: co.owner3.uid } });
-  assert.strictEqual(r.signedOut, true);
+  // A second owner -> another second owner: refused, nothing revoked or written.
+  assert.strictEqual(await errCode(signOutMember(db, auth, { caller: owner("owner2"), data: { cid: co.cid, uid: co.owner3.uid } })), "permission-denied");
+  // ... also an owner who works as technician just now (holds the owner role).
+  assert.strictEqual(await errCode(signOutMember(db, auth, { caller: owner("owner2"), data: { cid: co.cid, uid: "ownerAsTech" } })), "permission-denied");
+  const u = await auth.getUser(co.owner3.uid);
+  assert.ok(Date.parse(u.tokensValidAfterTime) <= Date.parse(u.metadata.creationTime) + 1000, "tokens not revoked");
+  assert.strictEqual((await db.doc(`${co.C}/members/${co.owner3.uid}`).get()).data().signOutAt, undefined);
+  // A second owner still signs out a non-owner.
+  assert.strictEqual((await signOutMember(db, auth, { caller: owner("owner2"), data: { cid: co.cid, uid: "disp1" } })).signedOut, true);
+  // The main owner signs out a second owner.
   const r2 = await signOutMember(db, auth, { caller: owner("mainO"), data: { cid: co.cid, uid: co.owner3.uid } });
   assert.strictEqual(r2.signedOut, true);
+  assert.strictEqual((await db.doc(`${co.C}/members/${co.owner3.uid}`).get()).data().signOutAt, r2.signOutAt);
 });
 
 test("a member with no Auth account (e.g. imported, turned off): signOutAt still written", async () => {

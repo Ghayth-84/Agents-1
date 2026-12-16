@@ -3,6 +3,8 @@
 //   - caller: email verified, active member of cid working as owner (lib/callers.js);
 //   - target: a member of cid (doc exists; turned-off members too), not the caller himself and not the company's main
 //     owner (companies/{cid}.ownerUid); else permission-denied / not-found;
+//   - a target who holds the role "owner" (main or extra role) only by the MAIN owner (owner decision 2, Dec 16 2026);
+//     a second owner signs out non-owners only;
 //   - revokes the target's refresh tokens (Auth: every device of that account must sign in again; this is for the whole
 //     account, so also in other companies), then writes members/{uid}.signOutAt and an audit line in one transaction.
 // signOutAt = the revoke time as Firebase Auth recorded it (tokensValidAfterTime), in WHOLE SECONDS since 1970, stored
@@ -13,7 +15,7 @@
 // itself treats a token with auth_time < tokensValidAfterTime as revoked). Claude, technical.
 // A member with no Auth account (e.g. imported, not signed in yet): nothing to revoke; signOutAt is still written.
 const { HttpsError } = require("firebase-functions/v2/https");
-const { verifiedCaller, checkCid, ownerMember, addAudit, ID_RE } = require("./callers");
+const { verifiedCaller, checkCid, ownerMember, addAudit, holdsOwner, ID_RE } = require("./callers");
 
 async function signOutMember(db, auth, { caller, data, nowMs = Date.now() }) {
   const { uid } = verifiedCaller(caller);
@@ -29,6 +31,9 @@ async function signOutMember(db, auth, { caller, data, nowMs = Date.now() }) {
     const [co, m] = await Promise.all([tx.get(db.doc(`companies/${cid}`)), tx.get(db.doc(`companies/${cid}/members/${target}`))]);
     if (co.exists && co.data().ownerUid === target) throw new HttpsError("permission-denied", "The company's main owner can't be signed out this way.");
     if (!m.exists) throw new HttpsError("not-found", "No such member.");
+    if (holdsOwner(m.data()) && !(co.exists && co.data().ownerUid === uid)) {
+      throw new HttpsError("permission-denied", "Only the company's main owner can sign out an owner.");
+    }
     return { me, m: m.data() };
   };
   await db.runTransaction(checkTarget, { readOnly: true });

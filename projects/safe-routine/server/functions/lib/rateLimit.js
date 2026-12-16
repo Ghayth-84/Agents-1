@@ -1,45 +1,51 @@
 "use strict";
-// A simple failure counter for redeemInvite (step A3): failed tries per email and per IP address, in fixed one-hour
-// windows. Docs: ops/rateLimits/redeem/{key} = { count, windowStartMs, kind }, key = SHA-256 of "email:<email>" or
-// "ip:<ip>" (the raw email / IP is not stored). The app cannot read or write ops/** (no rule allows it:
-// 90-deny-all.rules). Claude, technical (owner asked "e.g. 10 failures per hour").
-//   - email: 10 failures per hour, then "resource-exhausted" for the rest of that hour.
-//   - IP: 30 failures per hour (higher: several people of one office can share one IP).
-// A failure = a code that is not found, used, expired or for another email. A refused call (over the limit) is not
-// counted again, so the window ends one hour after its first failure.
+// Failure counters for redeemInvite (step A3; fix round 1 W4, W5, W6). Fixed one-hour windows.
+// Docs: ops/rateLimits/redeem/{key} = { kind, count, windowStartMs, expireAt }, key = SHA-256 of "email:<email>" or
+// "ip:<ip>" (the raw email / IP is not stored). expireAt = last write + 2 days: a Firestore TTL policy on the
+// collection group "redeem", field "expireAt", deletes old counters (must be set on the real project, README).
+// The app cannot read or write ops/** (no rule allows it: 90-deny-all.rules).
+//
+// What counts (review W4, so nobody can lock another person out by typing junk codes with his email):
+//   - a code that matches NO invite: counts only for the IP;
+//   - a REAL invite's code with the wrong email, or a used / canceled / expired invite: counts for the IP and the
+//     typed email.
+// What is refused: a try that would FAIL, while the IP (30) or the email (10) is over its limit, gets
+// "resource-exhausted" instead of its real answer (no more information for a guesser). A correct, usable code with
+// its own email is never refused by a counter (Claude, technical: the codes have 140 bits, so guessing one is not the
+// risk; refusing good codes would let anyone behind the same IP, or anyone who knows the email, block a real person).
+// The read, the decision and the count happen in the caller's Firestore transaction (W6).
+const { Timestamp } = require("firebase-admin/firestore");
 const { sha256Hex } = require("./inviteCode");
 
 const WINDOW_MS = 60 * 60 * 1000;
+const TTL_MS = 2 * 24 * 60 * 60 * 1000;
 const LIMITS = { email: 10, ip: 30 };
+const COLLECTION = "ops/rateLimits/redeem";
 
 const keyOf = (kind, value) => sha256Hex(`${kind}:${value}`);
-const refOf = (db, kind, value) => db.doc(`ops/rateLimits/redeem/${keyOf(kind, value)}`);
 
-// The counters to use for one call: [{kind, value}] (an empty IP is skipped).
-function subjects(email, ip) {
-  const out = [{ kind: "email", value: email }];
-  if (typeof ip === "string" && ip !== "") out.push({ kind: "ip", value: ip });
+// The counters of one call, read in the transaction tx: [{kind, ref, data|null}] (an empty IP is skipped).
+async function read(tx, db, email, ip) {
+  const subs = [{ kind: "email", value: email }];
+  if (typeof ip === "string" && ip !== "") subs.push({ kind: "ip", value: ip });
+  const out = subs.map((s) => ({ kind: s.kind, ref: db.collection(COLLECTION).doc(keyOf(s.kind, s.value)) }));
+  const snaps = await Promise.all(out.map((c) => tx.get(c.ref)));
+  out.forEach((c, i) => { c.data = snaps[i].exists ? snaps[i].data() : null; });
   return out;
 }
-
-// true when any counter is at its limit in the current window.
-async function overLimit(db, email, ip, nowMs, limits = LIMITS) {
-  const snaps = await Promise.all(subjects(email, ip).map((s) => refOf(db, s.kind, s.value).get()));
-  return subjects(email, ip).some((s, i) => {
-    const d = snaps[i].exists ? snaps[i].data() : null;
-    return d != null && nowMs - d.windowStartMs < WINDOW_MS && d.count >= limits[s.kind];
-  });
+const live = (c, nowMs) => c.data != null && nowMs - c.data.windowStartMs < WINDOW_MS;
+// true when any counter is at its limit in its current window.
+function over(counters, nowMs, limits = LIMITS) {
+  return counters.some((c) => live(c, nowMs) && c.data.count >= limits[c.kind]);
+}
+// Count one failure (writes in tx). countEmail false: only the IP counter.
+function bump(tx, counters, { countEmail }, nowMs) {
+  const expireAt = Timestamp.fromMillis(nowMs + TTL_MS);
+  for (const c of counters) {
+    if (c.kind === "email" && !countEmail) continue;
+    if (live(c, nowMs)) tx.update(c.ref, { count: c.data.count + 1, expireAt });
+    else tx.set(c.ref, { kind: c.kind, count: 1, windowStartMs: nowMs, expireAt });
+  }
 }
 
-// Count one failure on each counter (a transaction each, so two failures at the same moment both count).
-async function recordFailure(db, email, ip, nowMs) {
-  await Promise.all(subjects(email, ip).map((s) => db.runTransaction(async (tx) => {
-    const ref = refOf(db, s.kind, s.value);
-    const snap = await tx.get(ref);
-    const d = snap.exists ? snap.data() : null;
-    if (d == null || !(nowMs - d.windowStartMs < WINDOW_MS)) tx.set(ref, { kind: s.kind, count: 1, windowStartMs: nowMs });
-    else tx.update(ref, { count: d.count + 1 });
-  })));
-}
-
-module.exports = { WINDOW_MS, LIMITS, overLimit, recordFailure, keyOf };
+module.exports = { WINDOW_MS, TTL_MS, LIMITS, COLLECTION, keyOf, read, over, bump };

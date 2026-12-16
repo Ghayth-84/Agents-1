@@ -9,6 +9,8 @@
 //   catchUpTagFileCopies                         daily: make record copies that are still missing.
 //   createInvite / redeemInvite / cancelInvite / listInvites   step A3: invite codes (lib/invites.js).
 //   signOutMember                                step A3: lost-phone sign-out (lib/signOutMember.js).
+//   confirmMemberName                            step A3: the owner confirms a joined person's typed name.
+//   cleanupStaleRedeems                          daily: undo invite redeems that stopped half-way (lib/invites.js).
 // Every callable with a signed-in caller needs a verified email (request.auth.token.email_verified, owner answer 4).
 
 const { initializeApp } = require("firebase-admin/app");
@@ -25,11 +27,12 @@ const { stripDownloadTokens, sweepDownloadTokens } = require("./lib/tokens");
 const { cleanupOrphanTagFiles } = require("./lib/orphans");
 const { closeProject } = require("./lib/closeProject");
 const { copyRecordTagFiles, catchUpAllCopies } = require("./lib/copyTagFiles");
-const { firestoreStore } = require("./lib/sweepState");
+const { firestoreStore, makeDeadline } = require("./lib/sweepState");
 const { withEventAgeGuard } = require("./lib/events");
-const { createInvite, redeemInvite, cancelInvite, listInvites } = require("./lib/invites");
+const { createInvite, redeemInvite, cancelInvite, listInvites, cleanupStaleRedeems } = require("./lib/invites");
+const { confirmMemberName } = require("./lib/confirmMemberName");
 const { signOutMember } = require("./lib/signOutMember");
-const { verifiedCaller } = require("./lib/callers");
+const { verifiedCaller, clientIp } = require("./lib/callers");
 
 initializeApp();
 // Region: Toronto (northamerica-northeast2), ARCH2-PLAN. Emulator only for now.
@@ -115,11 +118,16 @@ exports.createInvite = onCall((request) => createInvite(db(), getAuth(), { calle
 exports.cancelInvite = onCall((request) => cancelInvite(db(), { caller: request.auth, data: request.data }));
 exports.listInvites = onCall((request) => listInvites(db(), { caller: request.auth, data: request.data }));
 exports.signOutMember = onCall((request) => signOutMember(db(), getAuth(), { caller: request.auth, data: request.data }));
-// The IP for the failure counter: what the hosting reports for the request (rawRequest.ip). NOT PROVEN on real Firebase
-// which address that is (see the A3 report); "" when unknown (then only the per-email counter applies).
-const ipOf = (request) => {
-  const r = request.rawRequest;
-  const ip = r && typeof r.ip === "string" ? r.ip : "";
-  return ip.slice(0, 100);
-};
-exports.redeemInvite = onCall((request) => redeemInvite(db(), getAuth(), { data: request.data, ip: ipOf(request), log: logger }));
+exports.confirmMemberName = onCall((request) => confirmMemberName(db(), { caller: request.auth, data: request.data }));
+// redeemInvite: with no sign-in (a new account) or signed in with the invited, verified email (an existing account).
+// timeoutSeconds 60: lib/invites.js STALE_MS (2 min) must stay longer than this.
+// The IP for the failure counters: lib/callers.js clientIp (right-most X-Forwarded-For hop, else the socket address).
+// NOT PROVEN on real Firebase which address that is (README "check on real Firebase").
+exports.redeemInvite = onCall({ timeoutSeconds: 60 }, (request) => redeemInvite(db(), getAuth(), {
+  data: request.data, caller: request.auth || null, ip: clientIp(request.rawRequest), log: logger }));
+// Daily at 03:47 Toronto time: redeems that stopped half-way more than 24 h ago (their new account goes, the invite
+// opens again).
+exports.cleanupStaleRedeems = onSchedule({ schedule: "47 3 * * *", ...DAILY }, async () => {
+  await cleanupStaleRedeems({ db: db(), auth: getAuth(), log: logger, store: firestoreStore(db(), "cleanupStaleRedeems"),
+    deadline: makeDeadline() });
+});

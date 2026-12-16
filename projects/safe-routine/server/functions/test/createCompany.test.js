@@ -27,6 +27,11 @@ function run(args, envOver = {}) {
     });
   });
 }
+// --json prints one line per step: {step:"company", ...} first, then {step:"links", ...}. Merged here.
+function outOf(stdout) {
+  const lines = stdout.trim().split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l));
+  return Object.assign({}, ...lines, { steps: lines.map((l) => l.step) });
+}
 const base = (email, extra = []) => ["--company-name", "Acme Heating", "--owner-email", email, "--owner-name", "Ann Owner", ...extra];
 
 before(async () => {
@@ -45,7 +50,8 @@ test("creates the company, config, owner account (unverified, no password), memb
   const email = `${uniq("ann")}@Example.test`;
   const r = await run([...base(email, ["--paths", "gas,nolicence", "--pledge-file", pledgeFile]), "--json"]);
   assert.strictEqual(r.code, 0, r.stderr + r.stdout);
-  const out = JSON.parse(r.stdout.trim().split("\n").pop());
+  const out = outOf(r.stdout);
+  assert.deepStrictEqual(out.steps, ["company", "links"], "the company id is printed before the links are made");
   assert.strictEqual(out.projectId, PROJECT);
   assert.strictEqual(out.emulator, true);
   assert.strictEqual(out.createdAccount, true);
@@ -92,11 +98,11 @@ test("creates the company, config, owner account (unverified, no password), memb
 
 test("an existing account (by email) is used, not made again; its other companies are kept; no reset link", async () => {
   const email = `${uniq("multi")}@example.test`;
-  const first = JSON.parse((await run([...base(email, ["--no-pledge"]), "--json"])).stdout.trim().split("\n").pop());
+  const first = outOf((await run([...base(email, ["--no-pledge"]), "--json"])).stdout);
   await auth.updateUser(first.ownerUid, { emailVerified: true });
   const r = await run([...base(email, ["--no-pledge", "--paths", "electrical"]), "--json"]);
   assert.strictEqual(r.code, 0, r.stderr);
-  const second = JSON.parse(r.stdout.trim().split("\n").pop());
+  const second = outOf(r.stdout);
   assert.strictEqual(second.ownerUid, first.ownerUid);
   assert.strictEqual(second.createdAccount, false);
   assert.strictEqual(second.resetLink, undefined);
@@ -150,4 +156,22 @@ test("target choice (unit): default = emulator demo project; real only with --pr
   assert.throws(() => chooseTarget({ project: "real-x" }, {}), /without --yes/);
   assert.throws(() => parseArgs(["--project"]), /needs a value/);
   assert.throws(() => parseArgs(["--bogus", "1"]), /unknown option/);
+});
+
+test("--links-only makes the links again for an existing owner (after a failed link step); unknown email refused", async () => {
+  const email = `${uniq("links")}@example.test`;
+  const first = outOf((await run([...base(email, ["--no-pledge"]), "--json"])).stdout);
+  const r = await run(["--links-only", "--owner-email", email, "--reset-link", "--json"]);
+  assert.strictEqual(r.code, 0, r.stderr + r.stdout);
+  const l = outOf(r.stdout);
+  assert.deepStrictEqual(l.steps, ["links"]);
+  assert.match(l.resetLink, /oobCode=/);
+  assert.match(l.verifyLink, /oobCode=/);
+  // Nothing new was made.
+  assert.strictEqual((await auth.getUserByEmail(email)).uid, first.ownerUid);
+  const noReset = outOf((await run(["--links-only", "--owner-email", email, "--json"])).stdout);
+  assert.strictEqual(noReset.resetLink, undefined);
+  assert.match(noReset.verifyLink, /oobCode=/);
+  const bad = await run(["--links-only", "--owner-email", `${uniq("nobody")}@example.test`, "--json"]);
+  assert.notStrictEqual(bad.code, 0);
 });

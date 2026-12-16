@@ -15,8 +15,11 @@
 //   node tools/create-company.js --company-name "Acme Heating" --owner-email owner@acme.ca --owner-name "Ann Owner" \
 //     [--paths gas,nolicence] [--cid <id>] (--pledge-file <file> | --no-pledge) [--continue-url <https url>] \
 //     [--project <id> --yes] [--json]
-// Prints the company id, the owner's uid and the links to send to the owner (set a password / verify the email).
-// Never prints or sets a password.
+// Prints the company id and the owner's uid FIRST, then the links to send to the owner (set a password / verify the
+// email). Never prints or sets a password. If making the links fails, the company is already made: make the links
+// again with
+//   node tools/create-company.js --links-only --owner-email <email> [--reset-link] [--project <id> --yes]
+// (never run the full command again: it would make a second company, unless you pass the same --cid, which is refused).
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -25,10 +28,12 @@ const { createRequire } = require("module");
 const USAGE = `Usage: node tools/create-company.js --company-name <name> --owner-email <email> --owner-name <name>
   (--pledge-file <file> | --no-pledge) [--paths gas,electrical,plumbing,nolicence] [--cid <id>]
   [--continue-url <url>] [--project <id> [--yes]] [--json]
+   or: node tools/create-company.js --links-only --owner-email <email> [--reset-link] [--continue-url <url>]
+  [--project <id> [--yes]] [--json]
 Default target: the local emulators (demo-* project). A real project needs --project <id> AND --yes.`;
 
 function parseArgs(argv) {
-  const flags = new Set(["--yes", "--no-pledge", "--json", "--help"]);
+  const flags = new Set(["--yes", "--no-pledge", "--json", "--help", "--links-only", "--reset-link"]);
   const a = {};
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
@@ -38,7 +43,7 @@ function parseArgs(argv) {
     a[k.slice(2)] = argv[++i];
   }
   const known = ["company-name", "owner-email", "owner-name", "paths", "cid", "pledge-file", "no-pledge", "continue-url",
-    "project", "yes", "json", "help"];
+    "project", "yes", "json", "help", "links-only", "reset-link"];
   const bad = Object.keys(a).filter((k) => !known.includes(k));
   if (bad.length) throw new Error(`unknown option(s): ${bad.map((k) => "--" + k).join(", ")}`);
   return a;
@@ -64,9 +69,14 @@ function chooseTarget(a, env) {
 async function main(argv) {
   const a = parseArgs(argv);
   if (a.help) { console.log(USAGE); return 0; }
-  for (const k of ["company-name", "owner-email", "owner-name"]) if (!a[k]) throw new Error(`--${k} is required\n${USAGE}`);
-  if (!!a["pledge-file"] === !!a["no-pledge"]) throw new Error("give exactly one of --pledge-file <file> or --no-pledge");
-  const pledgeText = a["pledge-file"] ? fs.readFileSync(path.resolve(a["pledge-file"]), "utf8") : null;
+  const linksOnly = !!a["links-only"];
+  if (linksOnly) {
+    if (!a["owner-email"]) throw new Error("--links-only needs --owner-email");
+  } else {
+    for (const k of ["company-name", "owner-email", "owner-name"]) if (!a[k]) throw new Error(`--${k} is required\n${USAGE}`);
+    if (!!a["pledge-file"] === !!a["no-pledge"]) throw new Error("give exactly one of --pledge-file <file> or --no-pledge");
+  }
+  const pledgeText = !linksOnly && a["pledge-file"] ? fs.readFileSync(path.resolve(a["pledge-file"]), "utf8") : null;
   const target = chooseTarget(a, process.env);
 
   const fnDir = path.join(__dirname, "..", "functions");
@@ -74,28 +84,49 @@ async function main(argv) {
   const { initializeApp } = fnRequire("firebase-admin/app");
   const { getFirestore } = fnRequire("firebase-admin/firestore");
   const { getAuth } = fnRequire("firebase-admin/auth");
-  const { createCompany } = require(path.join(fnDir, "lib", "createCompany"));
+  const { createCompany, makeOwnerLinks } = require(path.join(fnDir, "lib", "createCompany"));
   const app = initializeApp({ projectId: target.projectId }, "create-company");
   const where = target.emulator
     ? `EMULATOR project ${target.projectId} (Firestore ${process.env.FIRESTORE_EMULATOR_HOST}, Auth ${process.env.FIREBASE_AUTH_EMULATOR_HOST})`
     : `REAL project ${target.projectId}`;
   if (!a.json) console.log(`Target: ${where}`);
 
-  const r = await createCompany(getFirestore(app), getAuth(app), {
+  const auth = getAuth(app);
+  const say = (o, text) => console.log(a.json ? JSON.stringify(o) : text);
+  const again = `node tools/create-company.js --links-only --owner-email ${a["owner-email"]}`
+    + (target.emulator ? "" : ` --project ${target.projectId} --yes`);
+  if (linksOnly) {
+    const l = await makeOwnerLinks(auth, a["owner-email"].trim().toLowerCase(), { createdAccount: !!a["reset-link"], continueUrl: a["continue-url"] });
+    say(Object.assign({ step: "links" }, l), linkText(l));
+    return 0;
+  }
+  const r = await createCompany(getFirestore(app), auth, {
     cid: a.cid, companyName: a["company-name"], ownerEmail: a["owner-email"], ownerName: a["owner-name"],
     paths: a.paths ? a.paths.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
-    pledgeText, continueUrl: a["continue-url"],
+    pledgeText,
   });
-  if (a.json) {
-    console.log(JSON.stringify(Object.assign({ projectId: target.projectId, emulator: target.emulator }, r)));
-  } else {
-    console.log(`Company created: ${r.cid}`);
-    console.log(`Main owner uid: ${r.ownerUid} (${r.createdAccount ? "new account, no password yet" : "existing account used"})`);
-    if (!r.pledgeSet) console.log("WARNING: no pledge set (pledgeVersion missing): nobody can accept the pledge until the owner sets it.");
-    if (r.resetLink) console.log(`Send to the owner - set a password:\n  ${r.resetLink}`);
-    if (r.verifyLink) console.log(`Send to the owner - verify the email:\n  ${r.verifyLink}`);
+  // FIRST the company id (it exists now), THEN the links.
+  say(Object.assign({ step: "company", projectId: target.projectId, emulator: target.emulator }, r),
+    `Company created: ${r.cid}\nMain owner uid: ${r.ownerUid} (${r.createdAccount ? "new account, no password yet" : "existing account used"})`
+    + (r.pledgeSet ? "" : "\nWARNING: no pledge set (pledgeVersion missing): nobody can accept the pledge until the owner sets it."));
+  let l;
+  try {
+    l = await makeOwnerLinks(auth, r.ownerEmail, { createdAccount: r.createdAccount, continueUrl: a["continue-url"] });
+  } catch (e) {
+    const cmd = again + (r.createdAccount ? " --reset-link" : "");
+    say({ step: "links", error: String(e && e.message || e), retry: cmd },
+      `The company IS made, but the links failed (${e && e.message}). Do NOT run the full command again. Make the links with:\n  ${cmd}`);
+    return 3;
   }
+  say(Object.assign({ step: "links" }, l), linkText(l));
   return 0;
+}
+
+function linkText(l) {
+  const lines = [];
+  if (l.resetLink) lines.push(`Send to the owner - set a password:\n  ${l.resetLink}`);
+  if (l.verifyLink) lines.push(`Send to the owner - verify the email:\n  ${l.verifyLink}`);
+  return lines.length ? lines.join("\n") : "No link needed (the account has a password and a verified email).";
 }
 
 if (require.main === module) {
