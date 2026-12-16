@@ -96,7 +96,7 @@ jobs:
       - name: Run functions tests on the emulators
         env:
           JAVA_TOOL_OPTIONS: -Xmx2g
-        run: npx firebase emulators:exec --only functions,firestore,storage --project demo-saferoutine-fns "node --test --test-concurrency=1 'functions/test/**/*.test.js'"
+        run: npx firebase emulators:exec --only auth,functions,firestore,storage --project demo-saferoutine-fns "node --test --test-concurrency=1 'functions/test/**/*.test.js'"
 
   browser-tests:
     name: Browser tests (shard ${{ matrix.shard }}/4)
