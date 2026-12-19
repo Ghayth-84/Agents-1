@@ -457,15 +457,18 @@ function jobTimeline(j, s){
 }
 
 /* ---- help request ---- */
+/* Owner, Dec 16 2026: a help request holds at most 20 attachments (rules: 45-jobsubs.rules subs_attsOk). */
+const HELP_MAX_ATT = 20, HELP_MAX_MSG = "At most 20 attachments on a help request.";
 function openHelpForm(j){
   const b = el(`<form>${modalHead("Ask a Team Leader", j.refNumber)}<div class="field"><label>What do you need help with? *</label><textarea name="m" required placeholder="Describe what you see and what you've tried."></textarea></div>
     <div class="field mt" data-bar><label>Add photos, video, audio or files (optional)</label></div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">${icon("send","sm")} Send</button></div></form>`);
-  const bar = addBar({textarea:b.m}); $("[data-bar]", b).appendChild(bar.node);
+  const bar = addBar({textarea:b.m, max:HELP_MAX_ATT, maxMsg:HELP_MAX_MSG}); $("[data-bar]", b).appendChild(bar.node);
   showModal(b);
   autoDraft(b, {jobId:j.id, name:"help", noConflict:true});
   onSubmit(b, async ()=>{
     const message = b.m.value.trim(); if (!message){ fieldErr(b.m, "Describe what you need help with."); return; }
+    if (bar.pending().length > HELP_MAX_ATT){ toast(HELP_MAX_MSG, "bad"); return; }
     if (!(await freshJob(j, OPEN_STATUSES))){ closeOverlay(); return; }
     if (!jobGate(j, x=> !isClosed(x) && isField() && x.technicianId===S.userId)) return;
     const up = await saveAttachments(bar.pending());

@@ -18,7 +18,7 @@
 //
 // Error codes are the ones the app maps (src/server/js/late/03-auth-ui.js redeemMsg / createMsg):
 //   redeemInvite: not-found (no such code), failed-precondition (used, canceled, expired, or being redeemed right
-//   now), permission-denied (another email; signed in with another email or an unverified email), already-exists (an
+//   now: that one has details {reason: "busy"}), permission-denied (another email; signed in with another email or an unverified email), already-exists (an
 //   account with this email exists and the call is not signed in with it: sign in first; or already a member),
 //   invalid-argument (bad form), resource-exhausted (too many failed tries, lib/rateLimit.js).
 //   unavailable (a paused earlier try of this redeem made the account meanwhile: try again in a few minutes).
@@ -168,7 +168,8 @@ async function redeemInvite(db, auth, { data, caller = null, ip = "", nowMs = Da
       if (p) fail = { ...p, countEmail: true };
       else if (v.status === "redeeming" && (v.redeemDeleting === true || nowMs - lockMs(v) < STALE_MS)) {
         // A live lock, or a half-made account being deleted (W-a: never taken over by a redeem try).
-        fail = { code: "failed-precondition", text: "This invite is being used right now.", noCount: true };
+        // details.reason "busy": the app tells this apart from "used / canceled / expired" (same code).
+        fail = { code: "failed-precondition", text: "This invite is being used right now.", noCount: true, details: { reason: "busy" } };
       }
     }
     if (fail) {
@@ -184,7 +185,7 @@ async function redeemInvite(db, auth, { data, caller = null, ip = "", nowMs = Da
       redeemUid: uid, redeemMode: signedIn ? "signedIn" : "new" });
     return { ref: snap.ref, v, uid };
   });
-  if (a.error) throw new HttpsError(a.error.code, a.error.text);
+  if (a.error) throw new HttpsError(a.error.code, a.error.text, a.error.details);
   const { ref, v, uid } = a;
   const memberRef = db.doc(`companies/${v.cid}/members/${uid}`);
 

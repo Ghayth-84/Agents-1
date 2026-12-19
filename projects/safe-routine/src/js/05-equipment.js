@@ -217,7 +217,9 @@ function newToken(){ const a = new Uint8Array(16); crypto.getRandomValues(a); re
    Decline / withdrawal: the equipment is updated first, so the QR stops working even if the record write then fails. */
 async function saveQr(e, patch, rec){
   if (needSignal()) return false; /* QR consent / signature: online only (OFFLINE-PLAN) */
-  const r = Object.assign({type:"qr_activation", equipmentId:e.id, policyVersion:QR_CONSENT_VERSION, at:now(), by:me()?.name||""}, rec);
+  /* siteCustomerId: the appliance's customer when the record is written (rules 25-customers.rules cust_conCreateOk: it
+     must equal the equipment record's siteCustomerId; for a technician that is his job's customer); null when none. */
+  const r = Object.assign({type:"qr_activation", equipmentId:e.id, siteCustomerId:e.siteCustomerId ?? null, policyVersion:QR_CONSENT_VERSION, at:now(), by:me()?.name||""}, rec);
   const writeRecord = async msg=>{ const id = await addDoc("consent", r, msg); if (id) S.consent.push(Object.assign({id}, r)); return !!id; };
   if (patch.qrStatus==="active"){
     if (!(await writeRecord())) return false;
@@ -532,7 +534,7 @@ function renderTeam(){
   $("#add", wrap).addEventListener("click", ()=>addPersonButton().open());
   S.users.slice().sort((a,b)=>(b.active!==false)-(a.active!==false) || String(a.name).localeCompare(b.name)).forEach(u=>{
     const creds = (u.credentials||[]).map(c=>{ const d = c.expires?Math.ceil((ts(c.expires)-Date.now())/DAY):null; return `<span class="pill ${d===null?"slate":d<0?"bad":d<=60?"warn":"ok"}" title="${esc(c.number||"")}">${esc(c.name)}${d!==null?` · ${d<0?"expired":"exp. "+fmtDateOnly(c.expires)}`:""}</span>`; }).join(" ");
-    const c = el(`<div class="card" style="${u.active===false?"opacity:.55":""}"><div class="row">${avatar(u,"lg")}<div style="flex:1;min-width:0"><b>${esc(u.name)}</b><div class="hint">${esc(ROLE_LABELS[u.role]||u.role)} · ${esc(THEMES[u.trade]?.label||"—")}</div></div><span class="pill nodot ${licOf(u)==="none"?"slate":"info"}" title="${esc(hasTssa(u)?"TSSA cert "+tssaClean(u.tssaCertNumber):"")}">${licOf(u)==="none"?"No gas licence":esc(licOf(u))}</span><button class="btn ghost sm" aria-label="Edit">${icon("pencil","sm")}</button></div>
+    const c = el(`<div class="card" data-userid="${esc(u.id)}" style="${u.active===false?"opacity:.55":""}"><div class="row">${avatar(u,"lg")}<div style="flex:1;min-width:0"><b>${esc(u.name)}</b><div class="hint">${esc(ROLE_LABELS[u.role]||u.role)} · ${esc(THEMES[u.trade]?.label||"—")}</div></div><span class="pill nodot ${licOf(u)==="none"?"slate":"info"}" title="${esc(hasTssa(u)?"TSSA cert "+tssaClean(u.tssaCertNumber):"")}">${licOf(u)==="none"?"No gas licence":esc(licOf(u))}</span><button class="btn ghost sm" aria-label="Edit">${icon("pencil","sm")}</button></div>
       ${[["electrical","Electrical"],["plumbing","Plumbing"]].map(([p,l])=>{ const x = tradeLicOf(u,p); return x?`<div class="hint mt" data-tradelic="${p}">${esc(l)} licence: ${esc(x.type||"—")} · ${esc(x.number||"—")}${x.expires?" · exp. "+esc(x.expires):""}${tradeLicIssue(u,p)?` <span class="pill bad">${esc(tradeLicIssue(u,p))}</span>`:""}</div>`:""; }).join("")}
       ${noFieldFlag(u)?`<div class="mt"><span class="pill ${[null,"gas"].includes(pathOfTrade(u.trade))?"bad":"slate"} incpill" data-nofieldpill>${esc(NO_FIELD_TXT)}${u.wasApprentice?" (was Apprentice)":""}</span></div>`:""}
       ${!tssaOk(u)?`<div class="mt"><span class="pill bad incpill" data-notssa>TSSA certificate number missing — no gas jobs${licOf(u)==="G3" ? "" : " or gas safety records"} (R39)</span></div>`:""}

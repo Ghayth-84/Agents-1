@@ -321,6 +321,22 @@ describe("redeemInvite", () => {
     assert.ok((await db.doc(`${I.C}/members/${ghost}`).get()).exists);
   });
 
+  test("busy (owner Dec 19 2026): a live lock answers failed-precondition with details.reason \"busy\"; a used invite has no such detail", async () => {
+    const details = async (p) => { try { await p; } catch (e) { return { code: e.code, details: e.details }; } return { code: "no error" }; };
+    const I = await invite();
+    const t0 = Date.now();
+    await db.doc(`invites/${I.inviteId}`).update({ status: "redeeming", redeemToken: "old", redeemStartedAt: Timestamp.fromMillis(t0),
+      redeemUid: uniq("ghost"), redeemMode: "new" });
+    const live = await details(redeem({ code: I.code, email: I.email, name: "P", password: PW }, { nowMs: t0 + 1000 }));
+    assert.strictEqual(live.code, "failed-precondition");
+    assert.deepStrictEqual(live.details, { reason: "busy" });
+    const U = await invite();
+    await redeem({ code: U.code, email: U.email, name: "P", password: PW });
+    const used = await details(redeem({ code: U.code, email: U.email, name: "P", password: PW }));
+    assert.strictEqual(used.code, "failed-precondition");
+    assert.ok(!(used.details && used.details.reason === "busy"), JSON.stringify(used.details));
+  });
+
   test("orphan (W3): a try that made its account and then stopped is finished by the next try; no second account", async () => {
     const I = await invite();
     const t0 = Date.now();

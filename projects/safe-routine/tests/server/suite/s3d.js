@@ -10,7 +10,9 @@ const B = require('../lib/browser');
 
 const FN = '/' + E.PROJECT + '/' + E.FN_REGION + '/';
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, OPTIONS' };
-const HTTP = { INTERNAL: 500, PERMISSION_DENIED: 403 };
+const HTTP = { INTERNAL: 500, PERMISSION_DENIED: 403, UNAVAILABLE: 503 };
+/* Owner decision Dec 19 2026 (exact text). */
+const BUSY = 'This invite is busy right now. Wait about 2 minutes, then try again with the same code.';
 const CODE_RE = /^([0-9A-HJKMNP-TV-Z]{4}-){6}[0-9A-HJKMNP-TV-Z]{4}$/;
 const isFn = (u) => u.host === E.HOSTS.functions && u.pathname.startsWith(FN);
 
@@ -27,10 +29,11 @@ function watch(page) {
   return calls;
 }
 function stubber() {
-  const st = { answer: null };
-  st.block = (u) => st.answer != null && isFn(u);
+  const st = { answer: null, only: null }; /* only: stub just this function (others reach the real server) */
+  const hit = (u) => st.answer != null && isFn(u) && (!st.only || u.pathname === FN + st.only);
+  st.block = hit;
   st.fulfil = async (u, req) => {
-    if (!isFn(u) || st.answer == null) return null;
+    if (!hit(u)) return null;
     if (req.method() === 'OPTIONS') return { status: 204, headers: CORS, body: '' };
     if (st.answer === 'abort') return null; /* the route then aborts it: like a lost connection */
     return { status: HTTP[st.answer.error] || 400, headers: Object.assign({ 'content-type': 'application/json' }, CORS), body: JSON.stringify({ error: { status: st.answer.error, message: 'server text the page must not show' } }) };
@@ -113,12 +116,29 @@ main('s3d invite codes (real callable functions on the Functions emulator)', asy
     const m = await msg(page, RSEL);
     check('redeemInvite ' + what + ': ' + rx.source, rx.test(m) && !/server text/.test(m) && (await B.bootState(page)) === 'redeemInvite' && calls.length === before + 1, m);
   }
+  // A join with the same code is still running (a fresh lock, real server): failed-precondition with details.reason
+  // "busy" -> the busy text (owner decision Dec 19 2026), not "already used".
+  {
+    const busyEmail = newEmail('busy');
+    const busyInv = await invite(co, busyEmail);
+    const row = (await E.list('invites')).find((d) => d.data.email === busyEmail);
+    await E.seed({ ['invites/' + row.id]: Object.assign({}, row.data, { status: 'redeeming', redeemToken: 'running-try', redeemMode: 'new', redeemUid: 'busyuid' + Date.now().toString(36),
+      redeemStartedAt: { $ts: new Date(Date.now() - 5000).toISOString() } }) });
+    const before = calls.length;
+    await submit(page, RSEL, Object.assign({}, good, { code: busyInv.code, email: busyEmail }));
+    const m = await msg(page, RSEL);
+    check('redeemInvite FAILED_PRECONDITION on a live lock (real, details.reason "busy"): the busy text', m === BUSY && calls.length === before + 1 && (await B.bootState(page)) === 'redeemInvite', m);
+  }
   check('no account was made by the refused redeems', !(await uidOf(wrongEmail)) && !(await uidOf(longEmail)) && !(await uidOf(limitEmail)) && !(await uidOf(canceledEmail)));
   // The two answers the real server can not give on purpose: stubbed here.
   S.answer = { error: 'INTERNAL' };
   await submit(page, RSEL, good);
   const mInt = await msg(page, RSEL);
   check('redeemInvite INTERNAL (stubbed): /Try signing in with this email and password first/', /Try signing in with this email and password first/.test(mInt) && !/server text/.test(mInt) && (await B.bootState(page)) === 'redeemInvite', mInt);
+  S.answer = { error: 'UNAVAILABLE' };
+  await submit(page, RSEL, good);
+  const mUna = await msg(page, RSEL);
+  check('redeemInvite UNAVAILABLE (stubbed; a kept lock or HTTP 503): the busy text, never "was not used"', mUna === BUSY && !/not used/.test(mUna), mUna);
   S.answer = 'abort';
   await submit(page, RSEL, good);
   const mAbort = await msg(page, RSEL);
@@ -157,31 +177,76 @@ main('s3d invite codes (real callable functions on the Functions emulator)', asy
   check('join: no page errors', !log.some((l) => l.startsWith('pageerror')), log.filter((l) => l.startsWith('pageerror')));
   await ctx.close();
 
+  // 3b. Signed in, in no company (owner decision Dec 16 2026: an existing account joins with the same account): the
+  //     "No company" screen offers "I have an invite code"; the form sends only {code, name?} with the sign-in token;
+  //     after the join the boot reads userCompanies again and opens the company (lock setup first).
+  let samUid = null;
+  {
+    const sam = await E.account('Sam Signed');
+    samUid = sam.uid;
+    const samInv = await invite(co, sam.email);
+    const { page: p, ctx: c3, log: log3 } = await B.open(B.PHONE);
+    const calls3 = watch(p);
+    await B.waitBoot(p, 30000, true);
+    await B.signIn(p, sam);
+    const st0 = await B.waitBoot(p, 30000);
+    check('signed in with no company: the "No company" screen with "I have an invite code"', st0 === 'noCompany' && await p.$('#setup[data-srsboot=noCompany] [data-invite]') != null, st0);
+    await p.click('#setup[data-srsboot=noCompany] [data-invite]');
+    const SSEL = 'form[data-srsauth=redeemSignedIn]';
+    await p.waitForSelector(SSEL, { timeout: 10000 });
+    const fields = await p.evaluate((sel) => [...document.querySelectorAll(sel + ' input')].map((i) => i.name), SSEL);
+    check('signed-in join form: only code and (optional) name, no email or password', fields.join() === 'code,name', fields);
+    await submit(p, SSEL, { code: 'a!', name: '' });
+    check('signed-in join form refuses a bad code before sending', /invite code/.test(await msg(p, SSEL)) && calls3.length === 0, await msg(p, SSEL));
+    await submit(p, SSEL, { code: forOther.code, name: '' });
+    const mOther = await msg(p, SSEL);
+    check('signed-in join, invite for another email (real PERMISSION_DENIED): "for another email, or verify your email first"', mOther === 'This invite is for another email, or verify your email first.' && (await B.bootState(p)) === 'redeemSignedIn', mOther);
+    await submit(p, SSEL, { code: 'ABCD-2345', name: '' });
+    const mNf = await msg(p, SSEL);
+    check('signed-in join, unknown code (real NOT_FOUND): "not valid"', /not valid/.test(mNf), mNf);
+    await p.evaluate(([sel, c]) => { const f = document.querySelector(sel); f.code.value = c; f.name.value = 'Sam Signed-In'; f.requestSubmit(); }, [SSEL, samInv.code]);
+    await p.waitForFunction(() => SRS.bootState !== 'redeemSignedIn', null, { timeout: 30000 }).catch(() => null);
+    const st = await B.afterSignIn(p);
+    const last = calls3[calls3.length - 1];
+    check('signed-in join: redeemInvite gets {code, name} with the sign-in token (no email, no password)', last && last.name === 'redeemInvite' && Object.keys(last.data).sort().join() === 'code,name'
+      && last.data.name === 'Sam Signed-In' && /^Bearer \S+/.test(last.auth || ''), last);
+    check('signed-in join: then the app opens in that company as this person', st === 'ready' && await p.evaluate((u) => S.userId === u && mode === 'live', sam.uid), st);
+    const mem = await E.read('companies/' + co.cid + '/members/' + sam.uid);
+    check('signed-in join: member made with the typed name, the owner\'s name kept, not confirmed yet', mem && mem.name === 'Sam Signed-In' && mem.inviteName === 'Invited technician' && mem.nameConfirmed === false, mem);
+    check('signed-in join: no page errors', !log3.some((l) => l.startsWith('pageerror')), log3.filter((l) => l.startsWith('pageerror')));
+    await c3.close();
+  }
+
+  let dinaEmail4 = null;
   // 4. Team → "Invite person" (owner): the real createInvite gets {cid, email, name, role} with the owner's token and
   //    answers with a code; the page shows it.
   {
     const C = stubber();
     const { page: p, ctx: c2, log: log2 } = await B.openAs(co.owner, B.DESK, { block: C.block, fulfil: C.fulfil });
     const calls2 = watch(p);
+    const made = () => calls2.filter((c) => c.name === 'createInvite'); /* the Team page also reads the invite list (listInvites) */
     await p.evaluate(() => go('users'));
     await p.waitForFunction(() => document.querySelector('#main #add'), null, { timeout: 15000 });
     await p.click('#main #add');
     const ISEL = 'form[data-srsauth=invite]';
     await p.waitForSelector(ISEL, { timeout: 10000 });
     await submit(p, ISEL, { name: '', email: 'x@example.test' });
-    check('invite form refuses before sending (no name)', /full name/.test(await msg(p, ISEL)) && calls2.length === 0);
+    check('invite form refuses before sending (no name)', /full name/.test(await msg(p, ISEL)) && made().length === 0);
     const roles = await p.evaluate((s) => [...document.querySelectorAll(s + ' [name=role] option')].map((o) => o.value), ISEL);
-    check('invite form: the role list has no "owner" (an invite never gives the owner role)', roles.length > 0 && !roles.includes('owner') && roles.includes('technician'), roles);
+    check('invite form: the role list has no "owner" and no "solo" (the server refuses both)', roles.length > 0 && !roles.includes('owner') && !roles.includes('solo') && roles.includes('technician'), roles);
+    await p.evaluate((s) => { const sel = document.querySelector(s + ' [name=role]'); const o = document.createElement('option'); o.value = 'solo'; sel.appendChild(o); sel.value = 'solo'; }, ISEL);
+    await submit(p, ISEL, { name: 'Sol Solo', email: 'sol@example.test' });
+    check('invite form: a forced "solo" role is refused before sending', /Choose a role/.test(await msg(p, ISEL)) && made().length === 0);
     await p.evaluate((s) => { const sel = document.querySelector(s + ' [name=role]'); const o = document.createElement('option'); o.value = 'owner'; sel.appendChild(o); sel.value = 'owner'; }, ISEL);
     await submit(p, ISEL, { name: 'Oscar Owner', email: 'oscar@example.test' });
-    check('invite form: a forced "owner" role is refused before sending', /Choose a role/.test(await msg(p, ISEL)) && calls2.length === 0);
+    check('invite form: a forced "owner" role is refused before sending', /Choose a role/.test(await msg(p, ISEL)) && made().length === 0);
     const ownerTry = await E.callFn('createInvite', { cid: co.cid, email: newEmail('oscar'), name: 'Oscar', role: 'owner' }, co.owner);
     check('the server refuses an "owner" invite too (INVALID_ARGUMENT)', ownerTry.body.error && ownerTry.body.error.status === 'INVALID_ARGUMENT', ownerTry.body);
-    const dinaEmail = newEmail('dina');
+    const dinaEmail = newEmail('dina'); dinaEmail4 = dinaEmail;
     await p.evaluate((s) => { document.querySelector(s + ' [name=role]').value = 'dispatcher'; }, ISEL);
     await p.evaluate(([s, v]) => { const f = document.querySelector(s); for (const [k, x] of Object.entries(v)) f.querySelector('[name=' + k + ']').value = x; f.requestSubmit(); }, [ISEL, { name: 'Dina Dispatch', email: dinaEmail }]);
     const code = await p.waitForFunction(() => { const b = document.querySelector('[data-invitecode]'); return b && b.textContent.trim(); }, null, { timeout: 30000 }).then((h) => h.jsonValue(), () => null);
-    const call = calls2[calls2.length - 1];
+    const call = made().pop();
     check('createInvite gets {cid, email, name, role} with the owner\'s sign-in token', call && call.name === 'createInvite' && call.data.cid === co.cid && call.data.email === dinaEmail
       && call.data.name === 'Dina Dispatch' && call.data.role === 'dispatcher' && /^Bearer \S+/.test(call.auth || ''), call);
     check('the real invite code is shown once made', CODE_RE.test(code || ''), code);
@@ -214,10 +279,87 @@ main('s3d invite codes (real callable functions on the Functions emulator)', asy
     await c2.close();
   }
 
+  // 4b. Team for the owner: "Name not confirmed (owner typed: X)" + Confirm name (real confirmMemberName), and the
+  //     invite list (real listInvites) with Cancel (real cancelInvite; a joining invite only after 10 minutes).
+  {
+    const C = stubber();
+    const { page: p, ctx: c4, log: log4 } = await B.openAs(co.owner, B.DESK, { block: C.block, fulfil: C.fulfil });
+    p.on('dialog', (d) => d.accept());
+    const calls4 = watch(p);
+    // Invites to show: one open, one joining 2 minutes (young), one joining 11 minutes (old) whose person is already a
+    // member (the server marks it used), one joining 11 minutes with a half-made account that no longer exists.
+    const openEmail = newEmail('listopen'), youngEmail = newEmail('young'), usedEmail = newEmail('usedjoin'), oldEmail = newEmail('oldjoin');
+    for (const em of [openEmail, youngEmail, usedEmail, oldEmail]) await invite(co, em);
+    const all = await E.list('invites');
+    const rowOf = (em) => all.find((d) => d.data.email === em);
+    const lock = (em, msAgo, uid) => E.seed({ ['invites/' + rowOf(em).id]: Object.assign({}, rowOf(em).data, { status: 'redeeming', redeemToken: 'stopped-' + msAgo, redeemMode: 'new', redeemUid: uid,
+      redeemStartedAt: { $ts: new Date(Date.now() - msAgo).toISOString() } }) });
+    await lock(youngEmail, 2 * 60 * 1000, 'younguid' + Date.now().toString(36));
+    await lock(usedEmail, 11 * 60 * 1000, co.tech.uid);
+    await lock(oldEmail, 11 * 60 * 1000, 'gone' + Date.now().toString(36));
+    await p.evaluate(() => go('users'));
+    await p.waitForFunction(() => document.querySelector('#main [data-invitescard] [data-inviteid]'), null, { timeout: 30000 });
+    const listCall = calls4.find((c) => c.name === 'listInvites');
+    check('Team (owner): the invite list is read with listInvites {cid} and the owner\'s token', listCall && listCall.data.cid === co.cid && Object.keys(listCall.data).join() === 'cid' && /^Bearer \S+/.test(listCall.auth || ''), listCall);
+    const rowInfo = (em) => p.evaluate((id) => { const r = document.querySelector('#main [data-inviteid="' + id + '"]'); if (!r) return null; const b = r.querySelector('[data-cancelinvite]');
+      return { status: r.dataset.status, text: r.textContent.replace(/\s+/g, ' ').trim(), cancel: b ? (b.disabled ? 'grey' : 'on') : 'none' }; }, rowOf(em).id);
+    const rOpen = await rowInfo(openEmail), rYoung = await rowInfo(youngEmail), rDina = await rowInfo(dinaEmail4);
+    check('invite list: an open invite shows "Open" with Cancel', rOpen && rOpen.status === 'open' && /Open/.test(rOpen.text) && rOpen.cancel === 'on', rOpen);
+    check('invite list: a joining invite shows "Joining… since HH:MM", Cancel grey until 10 minutes', rYoung && rYoung.status === 'joining' && /Joining… since \d{1,2}:\d\d/.test(rYoung.text) && rYoung.cancel === 'grey' && /Cancel possible from/.test(rYoung.text), rYoung);
+    check('invite list: a used invite shows "Joined", no Cancel', rDina && rDina.status === 'used' && /Joined/.test(rDina.text) && rDina.cancel === 'none', rDina);
+    // Cancel an open invite (real).
+    await p.click('#main [data-inviteid="' + rowOf(openEmail).id + '"] [data-cancelinvite]');
+    await p.waitForFunction((id) => { const r = document.querySelector('#main [data-inviteid="' + id + '"]'); return r && r.dataset.status === 'canceled'; }, rowOf(openEmail).id, { timeout: 30000 }).catch(() => null);
+    const cCall = calls4.filter((c) => c.name === 'cancelInvite').pop();
+    check('Cancel (open invite): cancelInvite {cid, inviteId}; "Invite canceled."; the list shows it canceled; the server agrees',
+      cCall && cCall.data.cid === co.cid && cCall.data.inviteId === rowOf(openEmail).id && (await B.toasts(p)).includes('Invite canceled.')
+        && (await rowInfo(openEmail)).status === 'canceled' && (await E.read('invites/' + rowOf(openEmail).id)).status === 'canceled', { cCall, t: await B.toasts(p) });
+    // A joining invite older than 10 minutes whose person is already a member: {canceled:false, used:true}.
+    await p.click('#main [data-inviteid="' + rowOf(usedEmail).id + '"] [data-cancelinvite]');
+    await p.waitForFunction((id) => { const r = document.querySelector('#main [data-inviteid="' + id + '"]'); return r && r.dataset.status === 'used'; }, rowOf(usedEmail).id, { timeout: 30000 }).catch(() => null);
+    check('Cancel (joining > 10 min, the person is a member): "This person has already joined." and the list reloads (used)', (await B.toasts(p)).includes('This person has already joined.') && (await rowInfo(usedEmail)).status === 'used', await B.toasts(p));
+    // The server refusals the page maps (stubbed: the real ones need a race).
+    C.only = 'cancelInvite';
+    for (const [err, want] of [['FAILED_PRECONDITION', 'Someone is joining with this invite right now. Try again in a few minutes.'], ['UNAVAILABLE', 'Could not finish the cancel. Try again in 10 minutes.'], ['INTERNAL', 'Couldn\'t cancel the invite. Try again later.']]) {
+      C.answer = { error: err };
+      await p.click('#main [data-inviteid="' + rowOf(oldEmail).id + '"] [data-cancelinvite]');
+      await p.waitForFunction((w) => [...document.querySelectorAll('#toasts > *')].some((t) => t.textContent.includes(w)), want, { timeout: 15000 }).catch(() => null);
+      C.answer = null;
+      const t = await B.toasts(p);
+      check('Cancel refused (stubbed ' + err + '): "' + want + '" (no server text)', t.includes(want) && !t.some((x) => /server text/.test(x)), t);
+      await p.waitForFunction((id) => { const b = document.querySelector('#main [data-inviteid="' + id + '"] [data-cancelinvite]'); return b && !b.disabled; }, rowOf(oldEmail).id, { timeout: 15000 }).catch(() => null);
+    }
+    // The real stuck cancel (> 10 min, the half-made account is gone): canceled.
+    await p.click('#main [data-inviteid="' + rowOf(oldEmail).id + '"] [data-cancelinvite]');
+    await p.waitForFunction((id) => { const r = document.querySelector('#main [data-inviteid="' + id + '"]'); return r && r.dataset.status === 'canceled'; }, rowOf(oldEmail).id, { timeout: 30000 }).catch(() => null);
+    check('Cancel (joining > 10 min, real): canceled', (await rowInfo(oldEmail)).status === 'canceled' && (await E.read('invites/' + rowOf(oldEmail).id)).status === 'canceled', await rowInfo(oldEmail));
+
+    // Name not confirmed: Sam (3b) typed "Sam Signed-In", the owner wrote "Invited technician".
+    const samCard = () => p.evaluate((u) => { const c = document.querySelector('#main [data-userid="' + u + '"]'); if (!c) return null; const n = c.querySelector('[data-nameunconfirmed]');
+      return { note: n ? n.textContent.replace(/\s+/g, ' ').trim() : '', btn: !!c.querySelector('[data-confirmname]') }; }, samUid);
+    const sc = await samCard();
+    check('Team card: "Name not confirmed (owner typed: Invited technician)" with Confirm name (owner)', sc && /Name not confirmed \(owner typed: Invited technician\)/.test(sc.note) && sc.btn, sc);
+    const techCard = await p.evaluate((u) => { const c = document.querySelector('#main [data-userid="' + u + '"]'); return c && !c.querySelector('[data-nameunconfirmed]'); }, co.tech.uid);
+    check('Team card: a seeded member (no nameConfirmed field) has no note', techCard === true);
+    await p.click('#main [data-userid="' + samUid + '"] [data-confirmname]');
+    const FSEL = 'form[data-srsteam=confirmName]';
+    await p.waitForSelector(FSEL, { timeout: 10000 });
+    await p.evaluate((sel) => { const f = document.querySelector(sel); f.name.value = 'Sam Corrected'; f.requestSubmit(); }, FSEL);
+    await p.waitForFunction(() => !document.querySelector('form[data-srsteam=confirmName]'), null, { timeout: 30000 }).catch(() => null);
+    const nCall = calls4.filter((c) => c.name === 'confirmMemberName').pop();
+    const memS = await E.read('companies/' + co.cid + '/members/' + samUid);
+    check('Confirm name: confirmMemberName {cid, uid, name} (name only when corrected); the server saved it', nCall && nCall.data.cid === co.cid && nCall.data.uid === samUid && nCall.data.name === 'Sam Corrected'
+      && memS && memS.nameConfirmed === true && memS.name === 'Sam Corrected', { nCall, memS });
+    const sc2 = await samCard();
+    check('Confirm name: the note is gone and the card shows the new name', sc2 && !sc2.note && await p.evaluate((u) => /Sam Corrected/.test(document.querySelector('#main [data-userid="' + u + '"]').textContent), samUid), sc2);
+    check('Team (owner) invites / name: no page errors', !log4.some((l) => l.startsWith('pageerror')), log4.filter((l) => l.startsWith('pageerror')));
+    await c4.close();
+  }
+
   // 5. A stuck invite (owner decision, Dec 16 2026), through the real callables: a join that stopped half-way shows as
   //    "joining" with since-when; the owner can cancel it only after 10 minutes; the cancel removes the half-made account
-  //    (new account, in no company, no member doc) and the owner can invite that email again. (The page itself has no
-  //    "joining" view or stuck-cancel button yet: 03-auth-ui.js change, see the report.)
+  //    (new account, in no company, no member doc) and the owner can invite that email again. (The page's own
+  //    "Joining…" view and Cancel button are checked in 4b.)
   {
     const stuckEmail = newEmail('stuck');
     await invite(co, stuckEmail);

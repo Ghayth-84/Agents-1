@@ -4,7 +4,8 @@
    The server boot NEVER shows example data: no MemDB, no seedPreview, no first-start setup screen. Order:
      signed out -> the sign-in screen (03-auth-ui.js: sign in, forgot password, redeem an invite)
      -> email not verified -> the "verify your email" screen; nothing loads until it is verified
-     -> read userCompanies/{uid} -> exactly one active company (else a stop screen; the picker comes later)
+     -> read userCompanies/{uid} -> exactly one active company (else a stop screen; the picker comes later; with no
+        company the stop screen offers "I have an invite code" for this signed-in account, then reads it again)
      -> the app lock (04-app-lock.js): first-time passcode setup after a sign-in on this page, else unlock
      -> open the company, window.claude.use("db") = the adapter -> loadAll()
      -> a failed load (or the team list could not be read) -> "Can't reach the server" + Reload
@@ -91,11 +92,17 @@
     if (!user.emailVerified){ await SRS.authUi.verifyEmail(user); }
     screen("connecting");
     /* 3. Which company: userCompanies/{uid} (only this person can read it, server/rules/10-company.rules). */
-    let uc;
-    try{ const s = await SRS.authDb().doc("userCompanies/" + user.uid).get(); uc = s.exists ? (s.data() || {}) : {}; }
-    catch(e){ console.error("company list", e); screen("offline"); return; }
-    const list = Object.entries((uc && typeof uc.companies === "object" && uc.companies) || {}).filter(([, v])=> v && v.active === true).map(([k])=> k);
-    if (!list.length){ screen("noCompany"); return; }
+    let list;
+    for (;;){
+      let uc;
+      try{ const s = await SRS.authDb().doc("userCompanies/" + user.uid).get(); uc = s.exists ? (s.data() || {}) : {}; }
+      catch(e){ console.error("company list", e); screen("offline"); return; }
+      list = Object.entries((uc && typeof uc.companies === "object" && uc.companies) || {}).filter(([, v])=> v && v.active === true).map(([k])=> k);
+      if (list.length) break;
+      /* No company: the stop screen offers "I have an invite code" (signed in, 03-auth-ui.js); after a join, read again. */
+      await SRS.authUi.joinSignedIn();
+      screen("connecting");
+    }
     if (list.length > 1){ screen("manyCompanies"); return; }
     const cid = list[0];
     /* 4. The app lock (owner decision 14), before any company data is read. */

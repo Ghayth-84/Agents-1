@@ -19,17 +19,22 @@
     if (c === "network-request-failed") return NET;
     return "Couldn't sign in. Try again.";
   }
-  /* The answer of redeemInvite (codes as the callable function sends them). */
+  /* Owner decision Dec 19 2026 (exact text): a join with the same code is still running, or the server is busy with it. */
+  const BUSY = "This invite is busy right now. Wait about 2 minutes, then try again with the same code.";
+  /* The answer of redeemInvite (codes as the callable function sends them). failed-precondition is also the answer for a
+     live lock: the server marks that one with details.reason "busy" (server/functions/lib/invites.js). unavailable: a
+     race kept the lock (or an HTTP 503 from the server): the invite may be half used, so never "was not used". */
   function redeemMsg(e){
     const c = authCode(e);
     if (c === "not-found") return "This invite code is not valid. Check it, or ask the owner for a new one.";
-    if (c === "failed-precondition") return "This invite was already used or has expired. Ask the owner for a new one.";
+    if (c === "failed-precondition") return e && e.details && e.details.reason === "busy" ? BUSY : "This invite was already used or has expired. Ask the owner for a new one.";
     if (c === "permission-denied") return "This invite is for another email address. Use the email the owner invited.";
-    if (c === "already-exists") return "An account with this email already exists. Sign in instead.";
+    if (c === "already-exists") return "An account with this email already exists. Sign in first, then use the code.";
     if (c === "invalid-argument") return "The server did not accept the form. Check each field.";
     if (c === "resource-exhausted") return "Too many tries. Wait a while, then try again.";
     if (c === "deadline-exceeded") return "No answer from the server. The invite may have been used: try signing in with this email and password first.";
-    if (c === "unavailable" || c === "network-request-failed") return NET + " Your invite was not used.";
+    if (c === "unavailable") return BUSY;
+    if (c === "network-request-failed") return NET + " Your invite was not used.";
     /* "internal" is also what the functions SDK gives for a lost connection, so the invite may or may not be used. */
     return "Something went wrong (the server or the connection). Try signing in with this email and password first; if that does not work, try the code again later.";
   }
@@ -142,6 +147,53 @@
     w.querySelector("[data-back]").addEventListener("click", ()=> showSignIn("", f.email.value.trim()));
   }
 
+  /* "I have an invite code" for a person who is SIGNED IN (verified email) and in no active company (owner decision
+     Dec 16 2026: an existing account joins with the same account). Shown on the "No company for this account" stop
+     screen. redeemInvite {code, name?} on the sign-in app (its token is sent; no email, no password): the server checks
+     that the account's email is the invite's email. Resolves once the person has joined (the boot then reads
+     userCompanies again). Joining a SECOND company from inside the app needs a company picker (not built). */
+  function joinSignedInMsg(e){
+    const c = authCode(e);
+    if (c === "permission-denied") return "This invite is for another email, or verify your email first.";
+    if (c === "already-exists") return "This account is already in that company. Ask the company owner.";
+    if (c === "deadline-exceeded" || !["not-found", "failed-precondition", "invalid-argument", "resource-exhausted", "unavailable", "network-request-failed"].includes(c))
+      return "Something went wrong (the server or the connection). Try the code again in a few minutes.";
+    return redeemMsg(e);
+  }
+  function joinSignedIn(){
+    return new Promise((resolve)=>{
+      const showStop = ()=>{
+        const w = SRS.ui.screen("noCompany");
+        const mf = w.querySelector(".mf") || w.querySelector(".card");
+        const b = el(`<button type="button" class="btn primary" data-invite>I have an invite code</button>`);
+        b.addEventListener("click", showForm);
+        mf.appendChild(b);
+      };
+      const showForm = ()=>{
+        const u = SRS.auth().currentUser;
+        const w = SRS.ui.card("redeemSignedIn", "Join with an invite code", `<div class="hint mt">Signed in as <b>${esc(u && u.email || "")}</b>. The code must be for this email.</div>
+          <form data-srsauth="redeemSignedIn" class="stack mt" novalidate>
+            <div class="field"><label for="srSCode">Invite code</label><input id="srSCode" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="64"></div>
+            <div class="field"><label for="srSName">Full name (optional)</label><input id="srSName" name="name" autocomplete="name" maxlength="100"><div class="hint">Leave it empty to use the name on your account.</div></div>
+            ${MSGBOX}
+            <div class="mf"><button type="button" class="btn" data-back>Back</button><button class="btn primary">Join</button></div>
+          </form>`);
+        const f = w.querySelector("form");
+        f.addEventListener("submit", async (ev)=>{
+          ev.preventDefault();
+          const code = f.code.value.replace(/\s+/g, ""), name = f.name.value.trim();
+          if (!/^[A-Za-z0-9-]{4,64}$/.test(code)){ say(f, "Enter the invite code as the owner sent it.", true); return; }
+          busy(f, true); say(f, "");
+          try{ await SRS.callable("redeemInvite", name ? {code, name} : {code}); }
+          catch(e){ console.error("redeem invite (signed in)", e); busy(f, false); say(f, joinSignedInMsg(e), true); return; }
+          resolve();
+        });
+        w.querySelector("[data-back]").addEventListener("click", showStop);
+      };
+      showStop();
+    });
+  }
+
   /* "Verify your email": resolves once the email is verified (the token is refreshed, so the rules see it). */
   function verifyEmail(user){
     return new Promise((resolve)=>{
@@ -171,7 +223,9 @@
   }
 
   /* "Invite person" (Team, owner): createInvite makes a one-use code (7 days, bound to the email, role set here; never
-     "owner"). */
+     "owner" (owner decision c, Dec 16 2026) and never "solo" (Solo companies are made by the operator tool, ROADMAP
+     Dec 16 2026); the callable refuses both). */
+  const NO_INVITE_ROLES = ["owner", "solo"];
   function createMsg(e){
     const c = authCode(e);
     if (c === "permission-denied") return "Only an owner can invite people.";
@@ -188,7 +242,7 @@
       <div class="stack">
         <div class="field"><label for="srIName">Full name</label><input id="srIName" name="name" maxlength="100"></div>
         <div class="field"><label for="srIEmail">Email</label><input id="srIEmail" name="email" type="email"></div>
-        <div class="field"><label for="srIRole">Role</label><select id="srIRole" name="role">${Object.entries(ROLE_LABELS).filter(([k])=> k !== "owner").map(([k, v])=> `<option value="${esc(k)}" ${k === "technician" ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
+        <div class="field"><label for="srIRole">Role</label><select id="srIRole" name="role">${Object.entries(ROLE_LABELS).filter(([k])=> !NO_INVITE_ROLES.includes(k)).map(([k, v])=> `<option value="${esc(k)}" ${k === "technician" ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
         ${MSGBOX}<div data-code hidden></div>
       </div>
       <div class="mf"><button type="button" class="btn" data-close>Close</button><button class="btn primary" data-make>Make invite code</button></div></form>`);
@@ -198,8 +252,8 @@
       const name = b.name.value.trim(), email = b.email.value.trim(), role = b.role.value;
       if (!name){ say(b, "Enter the person's full name.", true); return; }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ say(b, "Enter a valid email address.", true); return; }
-      /* An invite never gives the owner role (owner decision c, Dec 16 2026; the callable will refuse it too). */
-      if (!ROLE_LABELS[role] || role === "owner"){ say(b, "Choose a role.", true); return; }
+      /* An invite never gives the owner or solo role (the callable refuses them too). */
+      if (!ROLE_LABELS[role] || NO_INVITE_ROLES.includes(role)){ say(b, "Choose a role.", true); return; }
       const mk = b.querySelector("[data-make]"); mk.disabled = true; say(b, "");
       let r;
       try{ r = await SRS.callable("createInvite", {cid:SRS.session.cid, email, name, role}, {company:true}); }
@@ -215,5 +269,5 @@
     return b;
   }
 
-  SRS.authUi = {signIn, verifyEmail, inviteForm, redeemMsg, signInMsg, MIN_PW};
+  SRS.authUi = {signIn, verifyEmail, joinSignedIn, inviteForm, redeemMsg, signInMsg, MIN_PW};
 })();

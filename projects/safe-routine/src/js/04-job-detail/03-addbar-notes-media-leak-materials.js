@@ -1,7 +1,9 @@
 /* ---- Add bar: Photo / Video / Audio / File / Text / Speak-to-write ---- */
 /* Nothing is uploaded or written when something is added here: the items wait in the form until it is saved
    (saveAttachments, after the person and permission checks). opts.labels: label choices (red tag); opts.defaultLabel;
-   opts.textarea: where Speak-to-write types (else it adds a Text item). */
+   opts.textarea: where Speak-to-write types (else it adds a Text item). opts.max / opts.maxMsg: at most this many items
+   (owner, Dec 16 2026: 7 on an expense, 20 on a help request; the server rules refuse more): one more is not added and
+   maxMsg is shown. The form's Save checks the count again (items put back from a phone draft are not stopped here). */
 const attKind = t=> /^image\//i.test(t||"") ? "photo" : /^video\//i.test(t||"") ? "video" : /^audio\//i.test(t||"") ? "audio" : "file";
 const ATT_KINDS = new Set(["photo","video","audio","file"]);
 const KIND_ICON = {photo:"camera", video:"image", audio:"mic", file:"file", text:"pencil"};
@@ -56,11 +58,14 @@ function addBar(opts){
   const hardStop = ()=>{ try{ recState?.stop(); }catch(e){} try{ micStream?.getTracks().forEach(t=>t.stop()); }catch(e){} try{ dict?.stop(); }catch(e){}
     if (!node.isConnected) items.forEach(it=>{ revokeLocalBlob(it.preview); it.preview = null; }); };
   const bar = {node, hardStop};
+  const full = ()=>{ if (!opts.max || items.length < opts.max) return false; toast(opts.maxMsg || `At most ${opts.max} attachments here.`, "bad"); return true; };
   const addFiles = files=>{
-    files.forEach(f=>{
-      const bad = fileProblem(f); if (bad){ toast(bad, "bad"); return; }
+    files.some(f=>{
+      if (full()) return true;
+      const bad = fileProblem(f); if (bad){ toast(bad, "bad"); return false; }
       const kind = attKind(f.type);
       items.push({kind, file:f, label:opts.defaultLabel || (opts.labels ? "Other" : ""), note:"", preview: kind==="photo" && /^image\/(jpeg|png|webp|gif)$/i.test(f.type) ? localBlobUrl(f) : null});
+      return false;
     });
     draw();
   };
@@ -94,14 +99,14 @@ function addBar(opts){
     try{ rec.start(); }catch(e){ stream.getTracks().forEach(t=>t.stop()); toast("Recording couldn't start here.", "bad"); return; }
     recState = rec; micStream = stream; markRec(); aBtn.innerHTML = icon("mic","sm")+" Stop recording"; aBtn.classList.add("rec");
   });
-  const addText = ()=>{ const it = {kind:"text", text:"", label:opts.labels?"Other":"", note:""}; items.push(it); draw(); return it; };
-  $("[data-k=text]", node).addEventListener("click", ()=>{ const it = addText(); setTimeout(()=>$("[data-text]", it.row)?.focus(), 0); });
+  const addText = ()=>{ if (full()) return null; const it = {kind:"text", text:"", label:opts.labels?"Other":"", note:""}; items.push(it); draw(); return it; };
+  $("[data-k=text]", node).addEventListener("click", ()=>{ const it = addText(); if (it) setTimeout(()=>$("[data-text]", it.row)?.focus(), 0); });
   const sBtn = $("[data-k=speak]", node); let dict = null;
   sBtn.addEventListener("click", ()=>{
     if (!SRc){ toast(SPEAK_NA, "bad"); return; }
     if (dict){ try{ dict.stop(); }catch(e){} return; }
     let ta = opts.textarea;
-    if (!ta){ const it = addText(); ta = $("[data-text]", it.row); }
+    if (!ta){ const it = addText(); if (!it) return; ta = $("[data-text]", it.row); }
     try{
       const rec = new SRc(); rec.lang = navigator.language || "en-CA"; rec.interimResults = true; rec.continuous = true;
       const base = ta.value ? ta.value.trim()+" " : "";
@@ -583,6 +588,9 @@ function jobMaterials(j, s){
   });
   return wrap;
 }
+/* Owner, Dec 16 2026: an expense holds at most 7 attachments (new and replace; the receipt is apart). The rules refuse more
+   (server/rules/45-jobsubs.rules subs_matFilesOk). A replace (expLateChoice) writes the list this form saved. */
+const EXP_MAX_ATT = 7, EXP_MAX_MSG = "At most 7 attachments on an expense.";
 function materialForm(j){
   const b = el(`<form>${modalHead("Add material or expense", j.refNumber)}
     <div class="grid g2"><div class="field" style="grid-column:1/-1"><label>Description *</label><datalist id="vanlist">${vanItems(S.userId).filter(i=>!i.removed).map(i=>`<option value="${esc(i.name)}">`).join("")}</datalist><input name="description" list="vanlist" required placeholder="e.g. Flame sensor, 1/2&quot; gas cock"></div>
@@ -592,7 +600,7 @@ function materialForm(j){
     <div class="field"><label>Receipt photo</label><input type="file" name="receipt" accept="image/*,application/pdf"></div>
     <div class="field" style="grid-column:1/-1" data-bar><label>More photos, video, audio, files or text (optional)</label></div></div>
     <div class="mf"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
-  const bar = addBar(); $("[data-bar]", b).appendChild(bar.node);
+  const bar = addBar({max:EXP_MAX_ATT, maxMsg:EXP_MAX_MSG}); $("[data-bar]", b).appendChild(bar.node);
   showModal(b);
   autoDraft(b, {jobId:j.id, name:"material", noConflict:true}); /* offline round 1 (the receipt file is not kept) */
   onSubmit(b, async ()=>{
@@ -605,6 +613,7 @@ function materialForm(j){
     if (unitCost===null){ fieldErr(b.unitCost, "Unit cost must be a number, 0 or more."); return; }
     if (b.qty.validity.stepMismatch){ fieldErr(b.qty, "Quantity: use at most 2 decimal places."); return; }
     if (b.unitCost.validity.stepMismatch){ fieldErr(b.unitCost, "Unit cost: use at most 2 decimal places (cents)."); return; }
+    if (bar.pending().length > EXP_MAX_ATT){ toast(EXP_MAX_MSG, "bad"); return; }
     if (!(await freshJob(j, OPEN_STATUSES))){ closeOverlay(); return; }
     if (!jobGate(j)) return;
     const file = b.receipt.files[0]; let up = {url:null, assetId:null};

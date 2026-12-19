@@ -1081,6 +1081,12 @@ Claude's notes (honest):
     so a Team Leader's edit never fails); a help request keeps at most 20.
   - Stuck invite (owner, Dec 16 2026): if a join stops half-way, the invite list shows "Joining…"; after 10 minutes
     the owner may cancel it (the half-made account is cleaned up safely, as the daily job does) and send a new invite.
+  - Busy invite text (owner, Dec 19 2026): when a join with the same code is still running (or the server is busy with
+    it), the join screen says "This invite is busy right now. Wait about 2 minutes, then try again with the same code."
+  - Signed-in join (owner, Dec 19 2026): only a signed-in person with NO company gets "I have an invite code" (on the
+    "No company" screen). No in-app button for a second company until a company picker exists (later, A4/A5). Texts
+    approved: "This account is already in that company. Ask the company owner." and "Something went wrong (the server
+    or the connection). Try the code again in a few minutes."
   - App lock (owner, Dec 16 2026): required for everyone, nobody can turn it off. Locks when the app opens, after 5
     minutes without use, and when the person leaves the app. Unlock with Face ID / fingerprint when the phone has it
     and the person turned it on (WebAuthn, platform authenticator, user verification required), and always a
