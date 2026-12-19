@@ -240,8 +240,8 @@ async function redeemInvite(db, auth, { data, caller = null, ip = "", nowMs = Da
       if (m.exists) throw new HttpsError("already-exists", "This account is already a member of this company.");
       const logRef = memberRef.collection("roleLog").doc();
       // Member doc (owner decision 3, Dec 16 2026): name = what the person typed; inviteName = what the owner typed;
-      // nameConfirmed false until the owner confirms (confirmMemberName). NOTE: inviteName / nameConfirmed are not in
-      // publicMemberFields() yet (rules change needed, see the report).
+      // nameConfirmed false until the owner confirms (confirmMemberName). Both are in publicMemberFields() and are
+      // server-only (10-company.rules memberServerFields: the app can never set or change them).
       tx.create(memberRef, { name, role: cur.role, active: true, createdAt: new Date(nowMs).toISOString(), roleLogId: logRef.id,
         inviteName: typeof cur.name === "string" ? cur.name : "", nameConfirmed: false });
       // roleLog "create" entry (roleLogOk shape: at, byId, role, change). byId = the owner who made the invite.

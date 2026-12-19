@@ -5,7 +5,7 @@
 //   - caller: email verified, active member of cid working as owner (lib/callers.js);
 //   - target: a member of cid (else not-found); name (when sent): 1-100 characters, trimmed;
 //   - writes name (when sent) and nameConfirmed: true, and an audit line, in one transaction.
-// NOTE: nameConfirmed / inviteName are not in the rules' publicMemberFields() yet (rules change needed, see the report).
+// nameConfirmed / inviteName are server-only in the rules (10-company.rules memberServerFields).
 const { HttpsError } = require("firebase-functions/v2/https");
 const { verifiedCaller, checkCid, cleanName, ownerMember, addAudit, ID_RE } = require("./callers");
 

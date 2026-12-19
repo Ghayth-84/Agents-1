@@ -83,6 +83,7 @@ Tests: rules 781/781, app-on-emulator browser 296/296, unit 29/29.
   field `input` (legacy branch cust_rawOld) has 0 units spare. Do not add checks on these paths without trimming first."
 
 ## Review of the rules commit 5363019 = Ready (rules 781/781; worst-case cost probe with signOutAt on every member 604/604; 13 of 13 mutation probes caught)
+DONE Dec 19: items 1 and 2 below, and the stale comments / test title of item 3 (rules 783/783).
 Fix next week (after the 7-attachment change):
 1. Warning: `server/storage.rules:113-120` (st_role / st_roleOf) checks neither email_verified nor signOutAt, though it
    already reads the member doc — add both there (no extra read). An unverified account made by redeemInvite gets file

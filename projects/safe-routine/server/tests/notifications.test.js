@@ -357,6 +357,14 @@ describe("SR19 notices: Forward (written by the person who forwarded, old and ne
 // missing docs), after S8b fix round 1 (notice time checked against server time): 3-day 1 unit / 2 reads spare
 // (before: 2 / 2); Forward notice 5 units / 5 reads (before: 6 / 5).
 describe("COST GUARD: heaviest notice writes stay under the limits", () => {
+  // Worst case (S-auth): every member of company A was signed out once before (signOutAt older than the sign-in), so
+  // authFresh takes its dearer branch on every member read (review of 5363019).
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore(); const s = await getDocs(collection(db, `${A}/members`));
+      for (const d of s.docs) await updateDoc(d.ref, { signOutAt: String(Math.floor(Date.now() / 1000) - 3600) });
+    });
+  });
   test("COST GUARD 3-day notice, unassigned job, Team Leader writer, team recipient", async () => {
     await assertSucceeds(send("supA", BU, note("pause3d", "jU", "dispA", "supA", { teamId: "t1", message: "x".repeat(600) })));
   });

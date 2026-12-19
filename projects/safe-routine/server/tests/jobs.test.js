@@ -1082,6 +1082,14 @@ describe("Round 4: a Forward write carries only the Forward's own fields", () =>
 // S8b fix round 1 (forwarded.at = now, paused.byId = me on a new pause), in pad units (a function of ten "1 == 1"):
 // Forward 1 unit spare (before: 2), Forward of a project job + card 3 (before: 4), new pause 5 (unchanged).
 describe("COST GUARD: heaviest real app write per route stays under the 1000-expression limit", () => {
+  // Worst case (S-auth): every member of company A was signed out once before (signOutAt older than the sign-in), so
+  // authFresh takes its dearer branch on every member read (review of 5363019).
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore(); const s = await getDocs(collection(db, `${A}/members`));
+      for (const d of s.docs) await updateDoc(d.ref, { signOutAt: String(Math.floor(Date.now() / 1000) - 3600) });
+    });
+  });
   test("COST GUARD status route: the office closes a paused unassigned job at once (H7, 02-office-cancel.js:221-231)", async () => {
     await seed(`${A}/jobs/jUn`, job({ refNumber: "JOB-1004", technicianId: null, status: "en_route", paused: { at: iso(-H) } }));
     await assertSucceeds(stepAs("dispA", "jUn", "en_route", { status: "completed", closedAt: iso(0), paused: null, lastPause: { at: iso(-H) },

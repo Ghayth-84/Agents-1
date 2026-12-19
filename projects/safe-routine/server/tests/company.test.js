@@ -637,7 +637,7 @@ describe("S-auth: verified e-mail, sign-out time (signOutAt) and W2 server-only 
     await assertSucceeds(getDoc(doc(as("techA"), "companies/A")));
     await assertSucceeds(getDoc(doc(as("techA"), "companies/A/jobs/j1")));
   });
-  test("refused (fail safe): a signOutAt that is not 1-12 digits ('x', ISO text, a number)", async () => {
+  test("refused (fail safe): a signOutAt that int() cannot read, or not text ('x', ISO text, a number)", async () => {
     for (const v of ["x", "2026-02-01T10:00:00Z", 5]) {
       await setSignOut("techA", v);
       await deny(getDoc(doc(as("techA"), "companies/A")));

@@ -539,6 +539,14 @@ describe("round 2: paused job (owner), consent customer (S4)", () => {
 // COST GUARD: the heaviest writes of 25-customers.rules. Spare measured with pad units (a function of ten "1 == 1" joined
 // by &&) added to the rule in a scratch copy: the numbers are in the COST note at the top of 25-customers.rules.
 describe("COST GUARD: heaviest customer / equipment / team writes stay under the limits", () => {
+  // Worst case (S-auth): every member of company A was signed out once before (signOutAt older than the sign-in), so
+  // authFresh takes its dearer branch on every member read (review of 5363019).
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore(); const s = await getDocs(collection(db, `${A}/members`));
+      for (const d of s.docs) await updateDoc(d.ref, { signOutAt: String(Math.floor(Date.now() / 1000) - 3600) });
+    });
+  });
   // The app writes the equipment form (05-equipment.js:128) and the QR (saveQr, :224 / :227) as SEPARATE writes.
   const allForm = (extra) => Object.assign({ manufacturer: "Carrier", model: "59TP6", serial: "SN-9", type: "Boiler",
     fuel: "Propane", refrigerant: "R-410A", filterSize: "20x25x1", installDate: "2016-06-02", warrantyUntil: "2030-01-01",

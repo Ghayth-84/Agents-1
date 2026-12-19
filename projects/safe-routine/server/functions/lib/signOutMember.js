@@ -8,11 +8,11 @@
 //   - revokes the target's refresh tokens (Auth: every device of that account must sign in again; this is for the whole
 //     account, so also in other companies), then writes members/{uid}.signOutAt and an audit line in one transaction.
 // signOutAt = the revoke time as Firebase Auth recorded it (tokensValidAfterTime), in WHOLE SECONDS since 1970, stored
-// as decimal TEXT (e.g. "1765900000"). Why text: the member rule (10-company.rules memberFieldsOk) accepts signOutAt
-// only as null or text up to 40 characters, and checks it again on every later owner edit of that person's details; a
-// Timestamp would make those edits refused. Whole seconds: the same unit as request.auth.token.auth_time, so a rule can
-// later refuse a token signed in before the sign-out with `request.auth.token.auth_time >= int(m.signOutAt)` (Firebase
-// itself treats a token with auth_time < tokensValidAfterTime as revoked). Claude, technical.
+// as decimal TEXT (e.g. "1765900000"). signOutAt is server-only (10-company.rules memberServerFields: the app can
+// never set, change or delete it). Whole seconds, as text: the rules (05-helpers.rules authFresh, storage.rules
+// st_authFresh) refuse a token signed in before the sign-out with `request.auth.token.auth_time >= int(signOutAt)`;
+// a value that is not text, or text int() cannot read, is refused (fail safe). Firebase itself treats a token with
+// auth_time < tokensValidAfterTime as revoked. Claude, technical.
 // A member with no Auth account (e.g. imported, not signed in yet): nothing to revoke; signOutAt is still written.
 const { HttpsError } = require("firebase-functions/v2/https");
 const { verifiedCaller, checkCid, ownerMember, addAudit, holdsOwner, ID_RE } = require("./callers");

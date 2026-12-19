@@ -22,7 +22,7 @@
 
     // S-auth (Dec 2026): only a VERIFIED e-mail counts as signed in (token claim email_verified). Every rule reaches the
     // company through signedIn() (directly, or via isMember / company_isOwner / jobs_role / projects_role), so an unverified
-    // account reads and writes nothing. get(..., false): a token without the claim is refused, never an error.
+    // account reads and writes nothing (Storage: the same checks in storage.rules st_role). get(..., false): a token without the claim is refused, never an error.
     function signedIn() {
       return request.auth != null && request.auth.uid is string
         && request.auth.token.get('email_verified', false) == true;

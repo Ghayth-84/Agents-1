@@ -228,6 +228,41 @@ describe("SR13 upload: who may upload a job file", () => {
   });
 });
 
+describe("S-auth in Storage: verified e-mail and signOutAt (copy of signedIn / authFresh)", () => {
+  const now = () => Math.floor(Date.now() / 1000);
+  const stAs = (uid, claims) => env.authenticatedContext(uid, claims).storage();
+  const putAs = (uid, claims, p) => uploadBytes(ref(stAs(uid, claims), p), bytes(16), JPG);
+  const readAs = (uid, claims, p) => getMetadata(ref(stAs(uid, claims), p));
+  test("refused: an unverified account (claim false or missing) uploads or reads; the same account verified: allowed", async () => {
+    await seedFile(FILE("jA", "techA"));
+    await deny(putAs("techA", { email_verified: false, auth_time: now() }, FILE("jA", "techA", "f_unver001")));
+    await deny(putAs("techA", { auth_time: now() }, FILE("jA", "techA", "f_unver002")));
+    await deny(readAs("ownerA", { email_verified: false, auth_time: now() }, FILE("jA", "techA")));
+    await deny(readAs("techA", { auth_time: now() }, FILE("jA", "techA")));
+    await assertSucceeds(putAs("techA", { email_verified: true, auth_time: now() }, FILE("jA", "techA", "f_unver003")));
+    await assertSucceeds(readAs("ownerA", { email_verified: true, auth_time: now() }, FILE("jA", "techA")));
+  });
+  test("signOutAt: a token signed in before it is refused (upload, read by technician and owner); after it allowed; null allowed; a bad value refused", async () => {
+    await seedFile(FILE("jA", "techA"));
+    const t = now();
+    await seedDoc("companies/A/members/techA", { name: "Tariq", role: "technician", active: true, signOutAt: String(t - 60) });
+    await seedDoc("companies/A/members/ownerA", { name: "Olga", role: "owner", active: true, signOutAt: String(t - 60) });
+    const old = { email_verified: true, auth_time: t - 3600 }, fresh = { email_verified: true, auth_time: t };
+    await deny(putAs("techA", old, FILE("jA", "techA", "f_sout0001")));
+    await deny(readAs("techA", old, FILE("jA", "techA")));
+    await deny(readAs("ownerA", old, FILE("jA", "techA")));
+    await deny(readAs("ownerA", { email_verified: true }, FILE("jA", "techA")));
+    await assertSucceeds(putAs("techA", fresh, FILE("jA", "techA", "f_sout0002")));
+    await assertSucceeds(readAs("ownerA", fresh, FILE("jA", "techA")));
+    await seedDoc("companies/A/members/techA", { name: "Tariq", role: "technician", active: true, signOutAt: null });
+    await assertSucceeds(putAs("techA", old, FILE("jA", "techA", "f_sout0003")));
+    for (const bad of [12345, "x", "2026-12-01T00:00:00Z"]) {
+      await seedDoc("companies/A/members/techA", { name: "Tariq", role: "technician", active: true, signOutAt: bad });
+      await deny(putAs("techA", fresh, FILE("jA", "techA", "f_sout0004")));
+    }
+  });
+});
+
 describe("SR13 upload limits (fileProblem, 03-offline-drafts.js:390-396)", () => {
   test("allowed: photo up to 10 MiB, PDF, audio, video; type in capitals", async () => {
     await assertSucceeds(put("techA", FILE("jA", "techA", "f_photo_10"), 10 * MB, { contentType: "image/png" }));

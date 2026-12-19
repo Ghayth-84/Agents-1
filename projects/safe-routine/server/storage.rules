@@ -110,13 +110,23 @@ service firebase.storage {
 
     // ---- my active role (copy of jobs_role / jobs_roleOf, 20-jobs.rules): '' = not an active member or a stored
     // activeRole the person does not hold (SR15). ----
+    // S-auth (copy of signedIn() and authFresh(), 05-helpers.rules): a VERIFIED e-mail only, and a token signed in
+    // after members/{uid}.signOutAt (written only by server code). Every allow in this file goes through st_role, so an
+    // unverified or signed-out account reads and uploads nothing. No extra read: the member doc is read anyway.
     function st_role(cid) {
-      return request.auth != null && request.auth.uid is string && firestore.exists(st_memberPath(cid))
+      return request.auth != null && request.auth.uid is string
+          && request.auth.token.get('email_verified', false) == true
+          && firestore.exists(st_memberPath(cid))
         ? st_roleOf(firestore.get(st_memberPath(cid)).data) : '';
     }
     function st_roleOf(m) {
       let a = m.get('activeRole', m.role);
-      return m.active == true && (a == m.role || m.get('roles', []).hasAny([a])) ? a : '';
+      return m.active == true && st_authFresh(m) && (a == m.role || m.get('roles', []).hasAny([a])) ? a : '';
+    }
+    function st_authFresh(m) {
+      let s = m.get('signOutAt', null);
+      return s == null
+        || (s is string && request.auth.token.get('auth_time', 0) >= int(s));
     }
 
     // ---- upload ----
