@@ -189,7 +189,7 @@
     // The values the writer types (create and replace). qty / unitCost: numbers, 0 or more (03-addbar-...:597-603); the
     // upper limits are Claude, technical. receiptUrl: none, or a storage path of mine under this job (S9: no data: link).
     // COST: the receipt and the attachments share one id check and one pattern (subs_matFilesOk): the expense replace by
-    // a Team Leader had no room for 20 attachments otherwise.
+    // a Team Leader had no room for 7 attachments otherwise (W4 cap).
     function subs_matValuesOk(cid, jobId, d) {
       return d.get('description', null) is string && d.description.size() > 0 && d.description.size() <= 500
         && d.get('qty', null) is number && d.qty >= 0 && d.qty <= 1000000
