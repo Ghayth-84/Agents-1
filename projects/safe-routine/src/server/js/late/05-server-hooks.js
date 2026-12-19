@@ -22,11 +22,16 @@
      company (owner decision d, Dec 16 2026). No names, no details.
    - rtKeepDraft(d) / rtDrafts(): a red tag or hazard report kept on this phone (localStorage sr_rtdraft_ / sr_hzdraft_)
      carries the company id (cid) of the session it was saved in, and the app lists ONLY the signed-in person's own
-     drafts of THIS company (byId = him; cid = this company, or no cid: saved before the stamp). So another person on a
+     drafts of THIS company (byId = him; cid = this company, or no cid: saved before the stamp AND its job is loaded in
+     this company, review S2 Dec 19 2026: an unstamped draft could be from any company). So another person on a
      shared phone never sees or sends them (owner decision d, Dec 16 2026: they wait for that person; he gets only the
      plain warning above), a person paused / removed in company A does not see his A drafts while he works in company B,
      and his drafts wait (hidden) until he is active in their company again: resumed, or back with a new invite (owner
-     decision f, Dec 19 2026; the wipe in 07-member-state.js never deletes them). */
+     decision f, Dec 19 2026; the wipe in 07-member-state.js never deletes them). A draft whose job is no longer his
+     (08-kept-safety.js: the server refuses him the job) is left out too: it can't be sent the normal way, and Home
+     offers "Send to the office" for it (owner decision h, Dec 19 2026).
+   - SRS.otherWorkWarn(): shown at most once per app start (review S3, Dec 19 2026); "tell the office" is the main action
+     (a removed person's kept work may wait on a shared phone for a long time). */
 // @overrides: draftWs, axLineMine, addPersonButton, setUser, drawSide, openMoreSheet, restoreUser, pickPersonCard, userOptions, axDropEntry, loginWarning, renderSettings, whoPickerExtra, rtKeepDraft, rtDrafts
 (function(){
   "use strict";
@@ -41,10 +46,14 @@
     return appKeepDraft(d);
   };
   /* Mine here: written by the signed-in person, in this company (or before the stamp). No session: nothing. */
-  const draftHere = (d)=>{ const s = SRS.session; return !!s && !!s.uid && !!d && d.byId === s.uid && (d.cid == null || d.cid === s.cid); };
+  const draftHere = (d)=>{ const s = SRS.session; return !!s && !!s.uid && !!d && d.byId === s.uid
+    && (d.cid == null ? (typeof d.jobId === "string" && !!jobById(d.jobId)) : d.cid === s.cid); };
+  const goneJob = (d)=> !!(SRS.keptSafety && SRS.keptSafety.gone(d));
   window.rtDrafts = function rtDrafts(pred, any, prefix){
-    return appRtDrafts((d)=> draftHere(d) && pred(d), any, prefix);
+    return appRtDrafts((d)=> draftHere(d) && !goneJob(d) && pred(d), any, prefix);
   };
+  /* 08-kept-safety.js: this person's drafts of this company, gone jobs included (prefix: RT_DRAFT or HZ_DRAFT). */
+  SRS.myDraftsHere = (prefix)=> appRtDrafts((d)=> draftHere(d), false, prefix);
   window.axLineMine = function axLineMine(x){
     const s = SRS.session;
     return !!(s && x && x.rec && typeof x.rec.byId === "string" && x.rec.byId === s.uid);
@@ -150,9 +159,12 @@
     try{ if (appRtDrafts(other, true).length || appRtDrafts(other, false, HZ_DRAFT).length) return true; }catch(e){ console.error("other work check", e); }
     return false;
   };
+  let otherWarned = false;
   SRS.otherWorkWarn = async function otherWorkWarn(){
-    if (!(await SRS.otherWork())) return false;
-    const b = el(`<div data-otherwork>${modalHead("Unsent work on this phone")}<div class="callout warn" role="alert">${icon("alert","sm")}<div>This phone has unsent safety work from another person. Ask them to sign in to send it, or tell the office.</div></div>
+    if (otherWarned) return false;
+    if (!(await SRS.otherWork()) || otherWarned) return false;
+    otherWarned = true;
+    const b = el(`<div data-otherwork>${modalHead("Unsent work on this phone")}<div class="callout warn" role="alert">${icon("alert","sm")}<div><b>Tell the office:</b> this phone has unsent safety work of another person. Only that person can send it, by signing in on this phone.</div></div>
       <div class="mf"><button type="button" class="btn primary" data-close>OK</button></div></div>`);
     showModal(b);
     return true;

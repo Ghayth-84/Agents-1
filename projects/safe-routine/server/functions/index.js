@@ -11,6 +11,7 @@
 //   signOutMember                                step A3: lost-phone sign-out (lib/signOutMember.js).
 //   confirmMemberName                            step A3: the owner confirms a joined person's typed name.
 //   setMemberState                               pause / resume / remove a worker (lib/memberState.js, Dec 19 2026).
+//   sendKeptSafety / keptSafetyOffice            kept safety work for a job no longer his -> the office (lib/keptSafety.js).
 //   cleanupStaleRedeems                          daily: undo invite redeems that stopped half-way (lib/invites.js).
 // Every callable with a signed-in caller needs a verified email (request.auth.token.email_verified, owner answer 4).
 
@@ -34,6 +35,7 @@ const { createInvite, redeemInvite, cancelInvite, listInvites, cleanupStaleRedee
 const { confirmMemberName } = require("./lib/confirmMemberName");
 const { signOutMember } = require("./lib/signOutMember");
 const { setMemberState } = require("./lib/memberState");
+const { sendKeptSafety, keptSafetyOffice } = require("./lib/keptSafety");
 const { verifiedCaller, clientIp } = require("./lib/callers");
 
 initializeApp();
@@ -80,6 +82,7 @@ exports.closeProject = onCall(async (request) => {
   const data = request.data || {};
   return closeProject(db(), {
     uid: request.auth.uid,
+    token: request.auth.token || {},
     companyId: data.companyId,
     projectId: data.projectId,
     op: data.op == null ? null : data.op,
@@ -122,6 +125,10 @@ exports.listInvites = onCall((request) => listInvites(db(), { caller: request.au
 exports.signOutMember = onCall((request) => signOutMember(db(), getAuth(), { caller: request.auth, data: request.data }));
 exports.confirmMemberName = onCall((request) => confirmMemberName(db(), { caller: request.auth, data: request.data }));
 exports.setMemberState = onCall((request) => setMemberState(db(), getAuth(), { caller: request.auth, data: request.data }));
+// Owner decision (h), Dec 19 2026: a red tag / hazard report kept on a worker's phone for a job that is no longer his goes
+// to the office (lib/keptSafety.js). The draft may hold photos (up to 8,000,000 characters in all): 512 MiB memory.
+exports.sendKeptSafety = onCall({ memory: "512MiB" }, (request) => sendKeptSafety(db(), { caller: request.auth, data: request.data }));
+exports.keptSafetyOffice = onCall({ memory: "512MiB" }, (request) => keptSafetyOffice(db(), { caller: request.auth, data: request.data }));
 // redeemInvite: with no sign-in (a new account) or signed in with the invited, verified email (an existing account).
 // timeoutSeconds 60: lib/invites.js STALE_MS (2 min) must stay longer than this.
 // The IP for the failure counters: lib/callers.js clientIp (right-most X-Forwarded-For hop, else the socket address).

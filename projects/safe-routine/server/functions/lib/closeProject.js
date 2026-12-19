@@ -19,6 +19,7 @@
 
 const { HttpsError } = require("firebase-functions/v2/https");
 const { roleOf, projectEditAs, jobCanReadAs, isClosed, getF, cachedReader } = require("./access");
+const { signedOutBefore } = require("./callers");
 
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -32,9 +33,12 @@ function openJobsText(numbers, outside) {
     + " confirmation is not closed yet). Nothing was saved.";
 }
 
-// db = Admin Firestore. uid = the signed-in caller (from the callable's auth, never from the data).
+// db = Admin Firestore. uid = the signed-in caller (from the callable's auth, never from the data). token = the caller's
+// ID token claims (request.auth.token): a member signed out on every device (members/{uid}.signOutAt, signOutMember /
+// setMemberState) is refused with a token from before that sign-out, as the rules refuse it (callers.js
+// signedOutBefore; review W3, Dec 19 2026): permission-denied with details {reason: "signedOut"}.
 // Returns { closed: true } or { closed: true, already: true } (a retry of the same op). Throws HttpsError.
-async function closeProject(db, { uid, companyId, projectId, op, nowIso }) {
+async function closeProject(db, { uid, token, companyId, projectId, op, nowIso }) {
   if (typeof uid !== "string" || uid === "") throw new HttpsError("unauthenticated", "Sign in first.");
   if (typeof companyId !== "string" || !ID_RE.test(companyId)) throw new HttpsError("invalid-argument", "Bad company id.");
   if (typeof projectId !== "string" || !ID_RE.test(projectId)) throw new HttpsError("invalid-argument", "Bad project id.");
@@ -59,7 +63,12 @@ async function closeProject(db, { uid, companyId, projectId, op, nowIso }) {
     // Not an active member, a missing project, or a project I may not edit: ONE answer, so the call never tells which
     // project ids exist (review S7).
     const denied = () => new HttpsError("permission-denied", "You can't close this project.");
-    if (r === "" || !projectSnap.exists) throw denied();
+    if (r === "") throw denied();
+    // Before the project check, so a signed-out token never learns whether a project id exists.
+    if (signedOutBefore(memberSnap.data(), token)) {
+      throw new HttpsError("permission-denied", "You were signed out on every device. Sign in again.", { reason: "signedOut" });
+    }
+    if (!projectSnap.exists) throw denied();
     const p = projectSnap.data();
     if (!(await projectEditAs(uid, r, p, getTeam))) throw denied();
 

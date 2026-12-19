@@ -342,7 +342,25 @@ From `server/`: `npx firebase emulators:exec --config firebase.apptest.json --on
   write transaction, only the teams that list him). A rejoin starts clean (owner decision g, Dec 19 2026): teamId,
   teamIds, supervisorId, skillsSignOffs and setupDuplicateOf are cleared, every team that still lists him is cleaned
   again, licence / TSSA details are kept, and rejoinedAt (server-only) makes the Team card say "Rejoined — check licence,
-  TSSA and teams" until the owner confirms the name (confirmMemberName removes it).
+  TSSA and teams" until the owner presses its own button "Licence, TSSA and teams checked" (owner decision i, Dec 19
+  2026: confirmMemberName {cid, uid, rejoinChecked: true} removes it and writes an audit line; "Confirm name" no longer
+  touches it).
+- sendKeptSafety / keptSafetyOffice (functions/lib/keptSafety.js; owner decision h, Dec 19 2026): a red tag or hazard
+  report kept on a worker's phone for a job that is no longer his (he can't read the job, so the normal send fails).
+  sendKeptSafety {cid, key, draft}: an active member (not the accountant, token not older than signOutAt) sends it; the
+  server writes companies/{cid}/keptSafety/{<uid>__<draft key>} (+ files/{n}, one data URL each) and an audit line; a
+  retry finds it. Limits: 20 files of at most 1,040,000 characters, 8,000,000 in all; allowed file types as Storage
+  (image jpeg/png/webp/gif/heic/heif/bmp, pdf, video/*, audio/*). keptSafetyOffice {cid, op: list | files | resolve,
+  id}: owner, dispatcher or Team Leader who may read the item's job (jobCanReadAs); never a technician or the accountant.
+  resolve writes the job's timeline line jobs/{jobId}/events/keptsafety_<id> (type hazard, by / byId = the worker,
+  recordedBy / recordedById = the office person, note = the draft's content, eventAt = the draft's time) and closes the
+  item. keptSafety has no client rules (90-deny-all): only the callables read or write it. Known limits: the photos
+  stay in keptSafety (Firestore), not in Storage, and the timeline line says how many there are; the office sees them
+  only in the item ("Review"). A safety timeline entry (~pend) for such a job is not covered: the rules refuse
+  the line (not his job; the last-technician route needs a hazardId, which these lines do not carry), it stays on the
+  phone marked refused, and the office "missing line" notice (kind pendwarn) is refused in the server build until the
+  notifications step (S12).
+- closeProject also refuses a token older than the caller's signOutAt (review W3, Dec 19 2026; same check as below).
 - Every owner callable (createInvite, cancelInvite, listInvites, signOutMember, confirmMemberName, setMemberState)
   refuses an owner whose member doc has signOutAt when the caller's token was signed in before it (auth_time <
   int(signOutAt); no auth_time counts as old): permission-denied, details {reason: "signedOut"} ("Sign in again").
@@ -359,9 +377,12 @@ From `server/`: `npx firebase emulators:exec --config firebase.apptest.json --on
     duplicate person) is refused by the rules now (no client update may change `active`). It is not reached in the
     server build (companies are made by the operator tool and people join by invite), so nothing is lost today; if a
     server first-setup is ever built, that clean-up must go through setMemberState.
-  - The phone's wipe (src/server/js/late/07-member-state.js) keeps the person's unsent safety work (owner decision f):
-    red tag / hazard report drafts saved before the company stamp (no cid; only in test builds so far) are shown to him
-    in ANY of his companies, not only the one they were made in.
+  - The phone's wipe (src/server/js/late/07-member-state.js) keeps the person's unsent safety work (owner decision f).
+    A red tag / hazard report draft saved before the company stamp (no cid; only in test builds so far) is shown to him
+    only in a company where its job is loaded (review S2), and never offered for "Send to the office".
+  - A waiting safety timeline entry whose write is refused is marked "refused for good" only after a server read shows
+    the person is still active with a sign-in newer than signOutAt (review W2); a refusal caused by the pause itself
+    leaves it waiting (sent after Resume / rejoin).
 - signOutMember revokes the WHOLE Auth account (every device, every company). Only the company's main owner can sign out
   another owner. The rules then refuse any token signed in before members/{uid}.signOutAt (authFresh; Storage:
   st_authFresh). Not checked against signOutAt (no read budget): a person's own private/main and userCompanies reads.

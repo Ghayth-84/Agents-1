@@ -1104,6 +1104,14 @@ Claude's notes (honest):
     (g) (owner, Dec 19 2026) A rejoin starts clean: his old jobs and records stay linked to him, but teams,
         team-manager power, supervisor and skills sign-offs start empty (the owner sets them again); licence / TSSA
         details are kept but shown as "check again".
+    (h) (owner, Dec 19 2026, after the re-review) Kept safety work for a job that is no longer his (reassigned while he
+        was away): on Home he sees "You have saved safety work for a job that is no longer yours" with "Send to the
+        office". It reaches the office (owner / dispatcher) as a safety notice they must review and attach to the
+        job. Nothing stays hidden.
+        Built Dec 19 (callables sendKeptSafety / keptSafetyOffice). Not yet covered: a pending safety TIMELINE entry
+        for a reassigned job (waits for S12 office notices); a draft with no company stamp (test builds only).
+    (i) (owner, Dec 19 2026) The "Rejoined - check licence, TSSA and teams" note has its own button "Licence, TSSA
+        and teams checked"; Confirm name only confirms the name.
   - Technician's proof after he leaves (owner, Dec 19 2026, option D of the research): while employed he gets a
     REDUCED proof copy automatically (job no., record no., date, city, customer initials, readings, photos of the
     equipment and tags, fingerprint/hash; no house numbers, no customer names). The employment agreement binds the

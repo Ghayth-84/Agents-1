@@ -3,7 +3,9 @@
    - A person who joined by invite typed his own name (owner decision 3, Dec 16 2026): the member doc has
      nameConfirmed false and inviteName (what the owner typed). The card says "Name not confirmed (owner typed: X)";
      an owner gets "Confirm name" (confirmMemberName {cid, uid, name?}: name only when the owner corrects it).
-   - A rejoined person (rejoinedAt): "Rejoined — check licence, TSSA and teams" until the owner confirms the name.
+   - A rejoined person (rejoinedAt): "Rejoined — check licence, TSSA and teams" until the owner presses its own button
+     "Licence, TSSA and teams checked" (owner decision i, Dec 19 2026: confirmMemberName {cid, uid, rejoinChecked: true});
+     "Confirm name" is about the name only and does not end it.
    - "Invites" (owner only): listInvites {cid} -> {invites: [...]} with status open / expired / joining / used / canceled.
      "Cancel" on open and joining invites (cancelInvite {cid, inviteId}). A joining invite can be canceled only 10 minutes
      after joiningSince (owner decision, Dec 16 2026): the button is grey until then, and the server's refusal has its own
@@ -45,7 +47,7 @@
       try{ r = await SRS.callable("confirmMemberName", data, {company:true}); }
       catch(e){ console.error("confirm name", e); say(confirmMsg(e)); return; }
       const x = S.users.find((p)=> p.id === u.id);
-      if (x){ x.nameConfirmed = true; delete x.rejoinedAt; if (r && typeof r.name === "string") x.name = r.name; }
+      if (x){ x.nameConfirmed = true; if (r && typeof r.name === "string") x.name = r.name; }
       closeOverlay(); toast("Name confirmed."); render();
     });
     showModal(b);
@@ -64,10 +66,31 @@
 
   /* A removed person who came back with a new invite (owner decision g, Dec 19 2026): teams, supervisor and skills
      sign-offs start empty; licence / TSSA details were kept and must be checked again. rejoinedAt (server-only) is set
-     by redeemInvite and cleared by confirmMemberName ("Confirm name" above). */
+     by redeemInvite and cleared only by the owner's own button here (owner decision i, Dec 19 2026). */
+  function checkedMsg(e){
+    const c = code(e);
+    if (c === "permission-denied") return "Only an owner can do this.";
+    if (c === "not-found") return "This person is no longer in the company.";
+    if (c === "unavailable" || c === "network-request-failed") return NET;
+    return "The server had a problem. Try again later.";
+  }
   function rejoinNote(card, u){
     if (!u || !u.rejoinedAt) return;
-    card.appendChild(el(`<div class="mt" data-rejoined><span class="pill warn nodot">Rejoined — check licence, TSSA and teams</span></div>`));
+    const box = el(`<div class="mt" data-rejoinbox><span data-rejoined><span class="pill warn nodot">Rejoined — check licence, TSSA and teams</span></span></div>`);
+    if (can.manage()){
+      const b = el(`<button type="button" class="btn sm" data-rejoinchecked data-online style="margin-left:6px">Licence, TSSA and teams checked</button>`);
+      b.addEventListener("click", withBusy(b, async ()=>{
+        if (!can.manage()){ toast("Only an owner can do this.", "bad"); return; }
+        if (!(await confirmBox(`Checked for ${u.name || "this person"}?`, "You checked their gas licence, TSSA details and teams (team-manager power, supervisor and skills sign-offs start empty after a rejoin). The note on the card goes away.", "Checked"))) return;
+        try{ await SRS.callable("confirmMemberName", {cid:SRS.session.cid, uid:u.id, rejoinChecked:true}, {company:true}); }
+        catch(e){ console.error("rejoin check", e); toast(checkedMsg(e), "bad"); return; }
+        const x = S.users.find((p)=> p.id === u.id);
+        if (x) delete x.rejoinedAt;
+        toast("Marked as checked."); render();
+      }));
+      box.appendChild(b);
+    }
+    card.appendChild(box);
   }
 
   /* ---- invites (owner) ---- */

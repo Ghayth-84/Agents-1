@@ -158,9 +158,12 @@ main('s3b app lock', async () => {
   await page.evaluate(() => SRS.otherWorkWarn());
   await page.waitForFunction(() => !!document.querySelector('[data-otherwork]'), null, { timeout: 15000 }).catch(() => null);
   const ow = await page.evaluate(() => { const b = document.querySelector('[data-otherwork]'); return b ? b.textContent.replace(/\s+/g, ' ').trim() : ''; });
-  check('another person of the company: plain warning "unsent safety work from another person", no names or details',
-    /This phone has unsent safety work from another person\. Ask them to sign in to send it, or tell the office\./.test(ow) && !/Tariq|lockTestForm|typed before|s3btest/.test(ow), ow);
+  check('another person of the company: plain warning, "tell the office" first (review S3), no names or details',
+    /Tell the office: this phone has unsent safety work of another person\. Only that person can send it, by signing in on this phone\./.test(ow) && !/Tariq|lockTestForm|typed before|s3btest/.test(ow), ow);
   await page.evaluate(() => closeOverlay());
+  // Review S3: at most once per app start.
+  const again = await page.evaluate(async () => { const r = await SRS.otherWorkWarn(); return { r, shown: !!document.querySelector('[data-otherwork]') }; });
+  check('another person: the warning shows at most once per app start (a second call shows nothing)', again.r === false && !again.shown, again);
   await page.evaluate(async (k) => { await (await idb()).del('drafts', k); }, pk);
   // A red tag kept on the phone by the technician (localStorage), then nothing.
   const rtk = await page.evaluate((uid) => { localStorage.setItem('sr_rtdraft_s3btest', JSON.stringify({ mode: 'live', at: new Date().toISOString(), by: 'Tariq Tech', byId: uid, jobId: 'job_not_loaded', items: [] })); return SRS.otherWork(); }, T.uid);

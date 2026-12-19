@@ -117,7 +117,8 @@ async function createInvite(db, auth, { caller, data, nowMs = Date.now() }) {
 //      nameConfirmed false as for a new join; roleLog "rejoin" with from = his old role; private/main merged, never
 //      replaced). A rejoin starts clean (owner decision (g), Dec 19 2026): teamId, teamIds, supervisorId,
 //      skillsSignOffs and setupDuplicateOf are cleared, his uid leaves every team's memberIds / managerIds, and
-//      rejoinedAt (server-only, ISO) is set until the owner confirms the name (the "check again" note).
+//      rejoinedAt (server-only, ISO) is set until the owner presses "Licence, TSSA and teams checked" (the "check again"
+//      note; confirmMemberName {rejoinChecked: true}).
 //      A paused member: failed-precondition {reason: "paused"}; any other member: already-exists.
 //   On an error after B: if the member doc exists, the save happened (answer lost): success. Else a NEW-account
 //   redeem runs settleLock (W-a): one transaction checks the lock is still ours, no member doc, the account in no
@@ -283,7 +284,7 @@ async function redeemInvite(db, auth, { data, caller = null, ip = "", nowMs = Da
         // Starts clean (owner decision (g), Dec 19 2026): teams, team-manager power, supervisor and skills sign-offs are
         // cleared (the owner sets them again); setupDuplicateOf too. Licence / TSSA details (gasLicence, tssaOnFile,
         // trade, private/main) are KEPT, but rejoinedAt (server-only) makes the Team card say "Rejoined — check licence,
-        // TSSA and teams" until the owner confirms the name (lib/confirmMemberName.js clears it).
+        // TSSA and teams" until the owner's separate rejoin check (lib/confirmMemberName.js rejoinChecked clears it).
         tx.update(memberRef, { name, role: cur.role, active: true, roleLogId: logRef.id, inviteName, nameConfirmed: false,
           roles: FieldValue.delete(), activeRole: FieldValue.delete(), memberState: FieldValue.delete(),
           memberStateAt: FieldValue.delete(), memberStateBy: FieldValue.delete(),

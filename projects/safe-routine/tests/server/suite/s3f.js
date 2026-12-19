@@ -16,6 +16,10 @@
 //     licence, TSSA and teams" until the owner confirms the name.
 //   - Removed from A, active in B: the boot never wipes his B work (B red tag draft, B drafts) nor his per-person keys,
 //     and his A drafts stay hidden in B.
+//   - Owner decision i: "Confirm name" does not end the "Rejoined" note; its own button "Licence, TSSA and teams checked" does.
+//   - Review W2: a waiting safety timeline entry refused BECAUSE of a pause is not marked refused; sent after Resume.
+//   - Owner decision h: a red tag kept for a job given to someone else meanwhile -> Home card -> "Send to the office" ->
+//     the office reviews it (photo shown) and adds it to the job's timeline; gone from his phone.
 'use strict';
 const { check, main } = require('../lib/check');
 const E = require('../lib/emu');
@@ -225,10 +229,24 @@ main('s3f pause / resume / remove a worker (real setMemberState on the Functions
   await O.page.click(card(co.tech.uid) + ' [data-confirmname]');
   await O.page.waitForSelector('form[data-srsteam=confirmName] [data-ok]', { timeout: 10000 });
   await O.page.click('form[data-srsteam=confirmName] [data-ok]');
-  await O.page.waitForFunction((u) => { const c = document.querySelector(`[data-userid="${u}"]`); return c && !c.querySelector('[data-rejoined]') && !c.querySelector('[data-nameunconfirmed]'); }, co.tech.uid, { timeout: 20000 }).catch(() => null);
+  await O.page.waitForFunction((u) => { const c = document.querySelector(`[data-userid="${u}"]`); return c && !c.querySelector('[data-nameunconfirmed]'); }, co.tech.uid, { timeout: 20000 }).catch(() => null);
   const m6 = await E.read('companies/' + co.cid + '/members/' + co.tech.uid);
   const rj2 = await O.page.evaluate((u) => !!document.querySelector(`[data-userid="${u}"] [data-rejoined]`), co.tech.uid);
-  check('Confirm name ends the "Rejoined" note (server rejoinedAt removed, card note gone)', m6.nameConfirmed === true && m6.rejoinedAt === undefined && !rj2, { m6, rj2 });
+  check('owner decision i: Confirm name is about the name only (name confirmed; rejoinedAt and the "Rejoined" note stay)',
+    m6.nameConfirmed === true && typeof m6.rejoinedAt === 'string' && rj2, { m6, rj2 });
+  // Its own button: "Licence, TSSA and teams checked" (confirm first), then the note goes.
+  const btnTxt = await O.page.evaluate((u) => { const b = document.querySelector(`[data-userid="${u}"] [data-rejoinbox] [data-rejoinchecked]`); return b ? b.textContent.trim() : ''; }, co.tech.uid);
+  check('Team card: the "Rejoined" note has the owner button "Licence, TSSA and teams checked"', btnTxt === 'Licence, TSSA and teams checked', btnTxt);
+  await O.page.click(card(co.tech.uid) + ' [data-rejoinchecked]');
+  await O.page.waitForSelector('#overlays [data-yes]', { timeout: 10000 });
+  await O.page.click('#overlays [data-yes]');
+  await O.page.waitForFunction((u) => { const c = document.querySelector(`[data-userid="${u}"]`); return c && !c.querySelector('[data-rejoined]'); }, co.tech.uid, { timeout: 20000 }).catch(() => null);
+  const m6b = await E.read('companies/' + co.cid + '/members/' + co.tech.uid);
+  const rj3 = await O.page.evaluate((u) => !!document.querySelector(`[data-userid="${u}"] [data-rejoined]`), co.tech.uid);
+  check('"Licence, TSSA and teams checked" ends the note (server rejoinedAt removed, card note gone, name untouched)',
+    m6b.rejoinedAt === undefined && !rj3 && m6b.nameConfirmed === true && m6b.name === m6.name, { m6b, rj3 });
+  const audit7 = (await E.list('companies/' + co.cid + '/auditlog')).map((d) => d.data.what);
+  check('audit log: the rejoin check is written', audit7.some((w) => /^Rejoin checked \(licence, TSSA and teams\)/.test(w)), audit7);
 
   // 8. Removed from A, active in company B: the boot never wipes his B work or his per-person keys, and runs A's wipe once.
   const r8 = await E.callFn('setMemberState', { cid: co.cid, uid: co.tech.uid, action: 'remove' }, co.owner);
@@ -277,7 +295,118 @@ main('s3f pause / resume / remove a worker (real setMemberState on the Functions
     !s9.aSentinel && s9.aPend === 1 && s9.aRt && s9.bRt && s9.bDraft === 1 && s9.pinned === '["job_s3fbB"]' && s9.user === co.tech.uid, s9);
   check('A\'s mark written again', (await T.page.evaluate(([c, u]) => localStorage.getItem('sr_wiped_' + c + '_' + u), [co.cid, co.tech.uid])) === 'left|' + (await E.read('companies/' + co.cid + '/members/' + co.tech.uid)).memberStateAt);
 
-  const errs = T.log.concat(O.log).filter((l) => l.startsWith('pageerror'));
+  // 9. In company B (A left): review W2 and owner decision h.
+  //    W2: a waiting safety timeline entry whose write is refused BECAUSE of a pause (the retry runs before the member-doc
+  //    listener ends the session) is NOT marked "refused for good": after Resume it is retried and sent.
+  //    h: a red tag kept on the phone for a job given to someone else meanwhile: after Resume, Home says "You have saved
+  //    safety work for a job that is no longer yours"; "Send to the office" sends it; the office sees it, reviews it and adds
+  //    it to the job's timeline; it is gone from his phone.
+  const W2 = 'immkept_s3fw2', JT = 'job_s3fbT', JG = 'job_s3fbG';
+  const jobDoc = (tech) => ({ refNumber: 'JOB-B9', status: 'assigned', customerId: 'cust1', siteShort: '9 B Road, Testville', scheduledAt: E.iso(0, 15),
+    durationMin: 60, tz: 'America/Toronto', createdAt: E.iso(-1), createdBy: coB.owner.name, technicianId: tech, priority: 'normal', requiredTrade: 'hvac',
+    jobType: 'maintenance', leakTest: { status: 'not_set' } });
+  await E.seed({ ['companies/' + coB.cid + '/jobs/' + JT]: jobDoc(co.tech.uid), ['companies/' + coB.cid + '/jobs/' + JG]: jobDoc(co.tech.uid),
+    // His TSSA number in B too (as in A), so he is a G2 who may record red tags there (can.redTag: the retry runs for him).
+    ['companies/' + coB.cid + '/members/' + co.tech.uid + '/private/main']: { email: co.tech.email, address: '2 Tech Street', tssaCertNumber: 'T-TECH-1', credentials: [] } });
+  const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  await T.page.evaluate(([c, u, jg, png, kb]) => {
+    localStorage.removeItem(kb); // step 8's B red tag (its job was never seeded): not part of this step
+    localStorage.setItem('sr_rtdraft_s3fgone', JSON.stringify({ byId: u, cid: c, mode: 'live', jobId: jg, at: now(), by: 'Tariq Tech', hazardId: null,
+      r: { rtv: 2, description: 'Cracked heat exchanger (s3f)', hazardLevel: 'immediate', tagOutcome: 'attached', shutoff: { appliance: true, at: now() } }, leave: null,
+      items: [{ kind: 'photo', url: png, type: 'image/png', name: 'tag.png', label: 'Tag front', note: '' }, { kind: 'text', text: 'CO 410 ppm in the flue', label: 'Reading', note: '' }],
+      itemsDropped: 0 }));
+  }, [coB.cid, co.tech.uid, JG, PNG, kB.key]);
+  // The pause, with the page open; the listener is held back so the retry runs first (as when its tick wins the race).
+  await T.page.evaluate(() => SRS.memberState._stopWatch());
+  const pB = await E.callFn('setMemberState', { cid: coB.cid, uid: co.tech.uid, action: 'pause' }, coB.owner);
+  check('W2 setup: paused in B (page still open)', pB.body.result && pB.body.result.state === 'paused', pB.body);
+  const w2 = await T.page.evaluate(async ([jid, nid, uid]) => {
+    const x = { jid, note: 'W2 line (s3f)', by: 'Tariq Tech', byId: uid, keptId: 'hz_s3fw2', causeId: null, mode: 'live', ws: draftWs(), gen: PEND_GEN, loaded: true,
+      eventAt: '', firstFailAt: new Date().toISOString(), skey: pendKey(jid, nid) };
+    HZ_IMMLOG.set(nid, x); await pendSave(nid, x);
+    const ok = await logEventOnce(jid, nid, 'hazard', { note: x.note, hzReportId: x.keptId }, true, x);
+    const stored = await (await idb()).get('drafts', x.skey);
+    return { ok, refused: !!x.refused, lineRefused: LINE_REFUSED.has(nid), stored: !!stored, storedRefused: !!(stored && stored.refused), retryRefused: !!(NOTE_RETRY.get(nid) || {}).refused };
+  }, [JT, W2, co.tech.uid]);
+  check('W2: the write refused by the pause is NOT marked refused for good (memory, retry state and the stored copy)',
+    w2.ok === false && !w2.refused && !w2.lineRefused && w2.stored && !w2.storedRefused && !w2.retryRefused, w2);
+  // Meanwhile the office gives job JG to someone else (the owner of B).
+  await E.seed({ ['companies/' + coB.cid + '/jobs/' + JG]: Object.assign(jobDoc(coB.owner.uid), { lastTechId: co.tech.uid }) });
+  // Now the page learns of the pause: wipe (safety work kept) and sign out.
+  await T.page.evaluate(() => SRS.memberState.checkList());
+  const noteB = await signedOutNote(T.page);
+  check('W2: then his phone signs out as paused', noteB.startsWith('Your access to Test Co s3fb was paused by the owner.'), noteB);
+  const keptB = await T.page.evaluate(async ([c, u, nid, jid]) => {
+    const k = 'live|' + encodeURIComponent('c:' + c + ':' + u) + '|~pend|' + encodeURIComponent(jid) + '|' + encodeURIComponent('~nlog:' + nid);
+    const d = await (await idb()).get('drafts', k);
+    return { pend: !!d, refused: !!(d && d.refused), gone: localStorage.getItem('sr_rtdraft_s3fgone') != null };
+  }, [coB.cid, co.tech.uid, W2, JT]);
+  check('W2 / f: after the wipe the entry is still kept and NOT refused; the red tag for job JG is kept', keptB.pend && !keptB.refused && keptB.gone, keptB);
+  const rB = await E.callFn('setMemberState', { cid: coB.cid, uid: co.tech.uid, action: 'resume' }, coB.owner);
+  check('setup: resumed in B', rB.body.result && rB.body.result.state === 'active', rB.body);
+  check('after Resume in B: his phone opens company B', (await signInAgain(T.page, co.tech)) === 'ready' && await T.page.evaluate((c) => SRS.session.cid === c, coB.cid));
+  await T.page.waitForFunction((n) => HZ_IMMLOG.has(n) || NOTE_LOGGED.has(n), W2, { timeout: 20000 }).catch(() => null);
+  const ld = await T.page.evaluate((n) => { const x = HZ_IMMLOG.get(n); return { loaded: !!x || NOTE_LOGGED.has(n), refused: !!(x && x.refused) }; }, W2);
+  check('W2: after Resume the entry is back on the retry list, not refused', ld.loaded && !ld.refused, ld);
+  // The retry (hzRelinkPending, what the sync tick runs) tries the write again. NOTE: the server build cannot write any
+  // timeline line yet (src/server/js/head/03-values.js SERVER_TIME has only the access log; events' `at` waits for step
+  // A5w-notes), so the server refuses this write for a real reason. Now he IS active and freshly signed in, so this true
+  // refusal is marked "refused" (the normal path; the office is told). Once A5w-notes is built, the same retry sends it.
+  let rt = null;
+  for (let i = 0; i < 10 && !(rt && rt.tried); i++) {
+    rt = await T.page.evaluate(async (n) => { await hzRelinkPending().catch(() => 0); const x = HZ_IMMLOG.get(n), st = NOTE_RETRY.get(n);
+      return { tried: !!st || NOTE_LOGGED.has(n), logged: NOTE_LOGGED.has(n), refused: !!(x && x.refused), lineRefused: LINE_REFUSED.has(n) }; }, W2);
+    if (!rt.tried) await new Promise((r) => setTimeout(r, 2000));
+  }
+  const ev = await E.read('companies/' + coB.cid + '/jobs/' + JT + '/events/' + W2);
+  check('W2: after Resume the entry is retried; refused again now for a real reason (no timeline writes before A5w-notes) it IS marked refused for an active, freshly signed-in person',
+    !!rt && rt.tried && (rt.logged ? !!ev : (rt.refused && rt.lineRefused && !ev)), { rt, ev });
+
+  // Owner decision h: Home shows the card for the red tag whose job is no longer his.
+  await T.page.evaluate(() => go('dashboard'));
+  await T.page.waitForSelector('[data-keptsafety] [data-keptsend]', { timeout: 30000 }).catch(() => null);
+  const kc = await T.page.evaluate(() => { const c = document.querySelector('[data-keptsafety]');
+    return c ? { t: c.textContent.replace(/\s+/g, ' ').trim(), keys: [...c.querySelectorAll('[data-keptkey]')].map((x) => x.dataset.keptkey),
+      listed: rtDrafts(() => true).map((d) => d.key) } : null; });
+  check('h: Home says "You have saved safety work for a job that is no longer yours" with "Send to the office", for that red tag',
+    !!kc && /You have saved safety work for a job that is no longer yours/.test(kc.t) && /Send to the office/.test(kc.t) && kc.keys.join() === 'sr_rtdraft_s3fgone', kc);
+  check('h: that red tag is left out of the normal "Send saved red tag" lists (it would fail there)', !!kc && !kc.listed.includes('sr_rtdraft_s3fgone'), kc && kc.listed);
+  await T.page.click('[data-keptsafety] [data-keptsend]');
+  await T.page.waitForFunction(() => localStorage.getItem('sr_rtdraft_s3fgone') == null, null, { timeout: 30000 }).catch(() => null);
+  const ksList = await E.list('companies/' + coB.cid + '/keptSafety');
+  const ks = ksList[0] ? ksList[0].data : null;
+  check('h: "Send to the office" sends it (server: his name, the job, the record, the reading, 1 photo; open)',
+    ksList.length === 1 && ks.byId === co.tech.uid && ks.jobId === JG && ks.status === 'open' && /Cracked heat exchanger/.test(ks.recordJson)
+      && ks.texts.length === 1 && ks.texts[0].text === 'CO 410 ppm in the flue' && ks.files.length === 1, ks);
+  const after = await T.page.evaluate(() => ({ draft: localStorage.getItem('sr_rtdraft_s3fgone') != null, card: !!document.querySelector('[data-keptsafety]') }));
+  check('h: then his draft is gone from the phone and the Home card with it', !after.draft && !after.card, after);
+  // The office (B's owner) sees it on Home, reviews it (photo shown) and adds it to the job.
+  const OB = await B.openAs(coB.owner, B.DESK);
+  check('setup: B\'s owner opens the app', OB.state === 'ready', OB.state);
+  await OB.page.evaluate(() => go('dashboard'));
+  await OB.page.waitForSelector('[data-keptoffice] [data-keptopen]', { timeout: 30000 }).catch(() => null);
+  const oc = await OB.page.evaluate(() => { const c = document.querySelector('[data-keptoffice]'); return c ? c.textContent.replace(/\s+/g, ' ').trim() : ''; });
+  check('h: the office sees "Safety work sent from a worker\'s phone" with the job, red tag, IMMEDIATE and his name',
+    /Safety work sent from a worker's phone/.test(oc) && /JOB-B9/.test(oc) && /Red tag/.test(oc) && /IMMEDIATE/.test(oc) && /Tariq Tech/.test(oc), oc);
+  await OB.page.click('[data-keptoffice] [data-keptopen]');
+  await OB.page.waitForSelector('[data-keptreview] [data-keptphoto] img', { timeout: 20000 }).catch(() => null);
+  const rv = await OB.page.evaluate(() => { const b = document.querySelector('[data-keptreview]');
+    return b ? { t: b.textContent.replace(/\s+/g, ' '), img: (b.querySelector('[data-keptphoto] img') || {}).src || '' } : null; });
+  check('h: Review shows what was found, the reading, the level and the tag photo',
+    !!rv && /Cracked heat exchanger \(s3f\)/.test(rv.t) && /CO 410 ppm in the flue/.test(rv.t) && /immediate/.test(rv.t) && rv.img.startsWith('data:image/png;base64,'), rv);
+  await OB.page.click('[data-keptreview] [data-keptresolve]');
+  const evId = 'keptsafety_' + ksList[0].id;
+  let evG = null;
+  for (let i = 0; i < 20 && !evG; i++) { evG = await E.read('companies/' + coB.cid + '/jobs/' + JG + '/events/' + evId); if (!evG) await new Promise((r) => setTimeout(r, 1000)); }
+  const ks2 = await E.read('companies/' + coB.cid + '/keptSafety/' + ksList[0].id);
+  check('h: "Reviewed — add to the job\'s timeline" writes the line on the job (his name as actor, the owner as recorder) and closes the item',
+    !!evG && evG.type === 'hazard' && evG.byId === co.tech.uid && evG.recordedById === coB.owner.uid && /Cracked heat exchanger/.test(evG.note) && ks2.status === 'attached', { evG, ks2 });
+  await OB.page.waitForFunction(() => !document.querySelector('[data-keptoffice] [data-keptitem]'), null, { timeout: 20000 }).catch(() => null);
+  check('h: the office card shows no open item afterwards', await OB.page.evaluate(() => !document.querySelector('[data-keptoffice] [data-keptitem]')));
+  check('h: never shown to a technician (the office list is refused for him)', /permission-denied/.test(await T.page.evaluate(async (c) => {
+    try { await SRS.callable('keptSafetyOffice', { cid: c, op: 'list' }, { company: true }); return 'listed'; } catch (e) { return String(e.code); } }, coB.cid)));
+
+  const errs = T.log.concat(O.log, OB.log).filter((l) => l.startsWith('pageerror'));
   check('no page errors', errs.length === 0, errs);
-  await T.ctx.close(); await O.ctx.close();
+  await T.ctx.close(); await O.ctx.close(); await OB.ctx.close();
 });

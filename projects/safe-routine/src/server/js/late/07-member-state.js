@@ -33,8 +33,13 @@
    Once per change (review, Dec 19 2026): a finished wipe writes the mark sr_wiped_<cid>_<uid> = "<state>|<at>" (at = the
    time of the pause / remove: userCompanies entry `at` = member memberStateAt). The boot skips a company whose mark
    matches, so a later start (e.g. while he works in another company) never runs it again; a new pause / remove (new at)
-   runs it once more. */
-// @overrides: renderTeam, userForm
+   runs it once more.
+   Review W2 (Dec 19 2026): pendLineRefused (a waiting safety timeline entry whose write the server refused) is marked
+   "refused for good" only after a server read shows that this person is still an ACTIVE member here and that his
+   sign-in is newer than his signOutAt. A refusal caused by a pause / remove itself (the retry ran before the member-doc
+   listener ended the session) leaves the entry waiting, so it is sent after a Resume or a rejoin. A failed read: also
+   left waiting (tried again with the normal backoff). The plain build is unchanged. */
+// @overrides: renderTeam, userForm, pendLineRefused
 var SRS = window.SRS = window.SRS || {};
 (function(){
   "use strict";
@@ -132,6 +137,31 @@ var SRS = window.SRS = window.SRS || {};
     if (v && v.active !== true && STATES.includes(v.state)) endHere(v.state, v.name || coName(), v.at);
     /* else: still a member (e.g. "signed out on every device" for a lost phone, or a refused read): nothing here. */
   }
+  /* Test hook (s3f): stop the listener, so a test can run the moment between a pause and its notice on this page. */
+  function stopWatch(){ if (unsub){ try{ unsub(); }catch(e){ /* already stopped */ } unsub = null; } }
+
+  /* ---- review W2: a refused safety line is "refused for good" only for a person who is still active and freshly signed in. ---- */
+  async function activeFreshNow(){
+    const s = SRS.session; if (!s || !s.fs || !s.uid || ending) return false;
+    try{
+      const snap = await s.fs.doc("companies/" + s.cid + "/members/" + s.uid).get({source:"server"});
+      const d = snap.exists ? (snap.data() || {}) : null;
+      if (!d || d.active !== true) return false;
+      if (d.signOutAt != null && d.signOutAt !== ""){
+        const u = SRS.auth && SRS.auth().currentUser;
+        const t = u ? await u.getIdTokenResult() : null;
+        const at = Number(t && t.claims && t.claims.auth_time), cut = Number.parseInt(String(d.signOutAt), 10);
+        if (!Number.isFinite(cut) || !(Number.isFinite(at) && at >= cut)) return false;
+      }
+      return true;
+    }catch(e){ console.error("member check (refused safety line)", e); return false; }
+  }
+  const appLineRefused = window.pendLineRefused;
+  window.pendLineRefused = async function pendLineRefused(nid){
+    if (!(await activeFreshNow())){ console.warn("safety line refused while this person is not active / signed out: kept waiting", nid); return; }
+    return appLineRefused(nid);
+  };
+
   function watch(){
     const s = SRS.session; if (!s || !s.fs || ending) return;
     if (unsub){ try{ unsub(); }catch(e){ /* ignore */ } }
@@ -177,8 +207,9 @@ var SRS = window.SRS = window.SRS || {};
       const what = pause
         ? `Access stops at once and ${name} is signed out on every phone. You can resume them later; no invite code is needed. Their records stay.`
         : `Access stops at once and ${name} is signed out on every phone. To come back, they need a new invite code. Their name stays on old records.`;
-      /* Owner decision f (Dec 19 2026): unsent safety work is kept (hidden) and sent if they come back. */
-      const phone = "SafeRoutine deletes its saved data for this company from their phone when the app learns of it. Unsent safety work (red tags, hazard reports, safety timeline entries) stays hidden on that phone and is sent if they come back.";
+      /* Owner decisions f and h (Dec 19 2026): unsent safety work is kept (hidden); when they come back it is sent for
+         their own jobs, and red tags / hazard reports for a job given to someone else go to the office (08-kept-safety.js). */
+      const phone = "SafeRoutine deletes its saved data for this company from their phone when the app learns of it. Unsent safety work (red tags, hazard reports, safety timeline entries) stays hidden on that phone until they come back. Then it is sent for jobs that are still theirs. A red tag or hazard report for a job you gave to someone else meanwhile: the app asks them to send it to the office, and you review it and add it to the job. A safety timeline entry for such a job is not sent: ask them about it. If they never come back, nothing is sent: ask them for it.";
       const list = jobs.length ? `<div class="callout warn mt" data-openjobs>${icon("alert","sm")}<div><b>Open jobs of ${esc(name)} (${jobs.length}):</b>
           <ul style="margin:6px 0 6px 18px;padding:0">${jobs.map((j)=> `<li data-jobid="${esc(j.id)}">${esc(jobLine(j, u))}</li>`).join("")}</ul>
           <div>Give these jobs to someone else first.</div></div></div>` : "";
@@ -282,5 +313,5 @@ var SRS = window.SRS = window.SRS || {};
     return r;
   };
 
-  SRS.memberState = {goneText, wipe, wipeOnce, wipeDone, watch, checkList, STATES, _endHere:endHere};
+  SRS.memberState = {goneText, wipe, wipeOnce, wipeDone, watch, checkList, STATES, _endHere:endHere, _stopWatch:stopWatch, _activeFreshNow:activeFreshNow};
 })();

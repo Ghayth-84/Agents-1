@@ -9,6 +9,7 @@ const { PROJECT, admin, adminAuth, callFn, seedDocs, rulesText, hostPort } = req
 const { setMemberState } = require("../lib/memberState");
 const { confirmMemberName } = require("../lib/confirmMemberName");
 const { signOutMember } = require("../lib/signOutMember");
+const { closeProject } = require("../lib/closeProject");
 const inv = require("../lib/invites");
 
 let db, auth, env;
@@ -245,9 +246,9 @@ test("callable on the Functions emulator: setMemberState pauses (main owner), re
 });
 
 // Owner decision (g), Dec 19 2026: Remove takes him off every team (memberIds / managerIds); a rejoin starts clean
-// (teams, supervisor, skills sign-offs, setupDuplicateOf cleared; licence / TSSA kept with rejoinedAt until the owner
-// confirms the name).
-test("remove takes him off every team; rejoin starts clean (fields cleared, teams cleaned again, licence kept, rejoinedAt); confirm name clears rejoinedAt", async () => {
+// (teams, supervisor, skills sign-offs, setupDuplicateOf cleared; licence / TSSA kept with rejoinedAt until the owner's
+// separate rejoin check, owner decision (i)).
+test("remove takes him off every team; rejoin starts clean (fields cleared, teams cleaned again, licence kept, rejoinedAt); only the rejoin check clears rejoinedAt", async () => {
   const co = await company();
   const T = `${co.C}/teams`;
   const signOffs = [{ taskType: "install", at: "2026-12-02T00:00:00.000Z", byId: "mainO", byName: "Olga Main" }];
@@ -287,10 +288,22 @@ test("remove takes him off every team; rejoin starts clean (fields cleared, team
   await new Promise((x) => setTimeout(x, 1100));
   const fresh = env.authenticatedContext(co.tech.uid, { email_verified: true, auth_time: Math.floor(Date.now() / 1000) }).firestore();
   assert.ok((await getDoc(doc(fresh, `${co.C}/members/${co.tech.uid}`))).data().rejoinedAt);
-  // confirmMemberName ends the note.
+  // Owner decision (i): Confirm name does NOT end the note; the separate rejoin check does (and only that).
   await confirmMemberName(db, { caller: owner("mainO"), data: { cid: co.cid, uid: co.tech.uid } });
   const m2 = await member(co, co.tech.uid);
-  assert.deepStrictEqual([m2.nameConfirmed, m2.rejoinedAt], [true, undefined]);
+  assert.deepStrictEqual([m2.nameConfirmed, typeof m2.rejoinedAt], [true, "string"], "Confirm name keeps rejoinedAt");
+  assert.strictEqual(await errCode(confirmMemberName(db, { caller: owner("mainO"), data: { cid: co.cid, uid: co.tech.uid, rejoinChecked: true, name: "X" } })),
+    "invalid-argument", "rejoin check with a name: refused");
+  assert.strictEqual(await errCode(confirmMemberName(db, { caller: owner("mainO"), data: { cid: co.cid, uid: co.tech.uid, rejoinChecked: "yes" } })), "invalid-argument");
+  assert.strictEqual(await errCode(confirmMemberName(db, { caller: owner("disp1"), data: { cid: co.cid, uid: co.tech.uid, rejoinChecked: true } })),
+    "permission-denied", "only an owner");
+  assert.strictEqual(typeof (await member(co, co.tech.uid)).rejoinedAt, "string", "refused calls changed nothing");
+  assert.deepStrictEqual(await confirmMemberName(db, { caller: owner("mainO"), data: { cid: co.cid, uid: co.tech.uid, rejoinChecked: true } }), { checked: true });
+  const m3 = await member(co, co.tech.uid);
+  assert.deepStrictEqual([m3.rejoinedAt, m3.nameConfirmed, m3.name], [undefined, true, m2.name], "rejoin check: rejoinedAt removed, name untouched");
+  assert.ok((await audit(co)).some((a) => a.byId === "mainO" && /^Rejoin checked \(licence, TSSA and teams\)/.test(a.what)), "audit line");
+  assert.deepStrictEqual(await confirmMemberName(db, { caller: owner("mainO"), data: { cid: co.cid, uid: co.tech.uid, rejoinChecked: true } }),
+    { checked: true, already: true }, "a second press: nothing to do");
   // A plain join (never removed) has no rejoinedAt.
   const e2 = `${uniq("new")}@example.test`;
   const r2 = await inv.createInvite(db, auth, { caller: owner("mainO"), data: { cid: co.cid, email: e2, name: "New One", role: "technician" } });
@@ -313,6 +326,8 @@ test("owner signed out on every device: every owner callable refuses his OLD tok
     signOutMember: () => signOutMember(db, auth, { caller, data: { cid: co.cid, uid: "disp1" } }),
     confirmMemberName: () => confirmMemberName(db, { caller, data: { cid: co.cid, uid: "disp1" } }),
     setMemberState: () => setMemberState(db, auth, { caller, data: { cid: co.cid, uid: "disp1", action: "pause" } }),
+    // Review W3 (Dec 19 2026, second round): closeProject is not owner-only, but checks signOutAt the same way.
+    closeProject: () => closeProject(db, { uid: caller.uid, token: caller.token, companyId: co.cid, projectId: "noSuchProject" }),
   });
   for (const [name, fn] of Object.entries(calls(tok(so - 5)))) {
     assert.deepStrictEqual(await errOf(fn()), { code: "permission-denied", reason: "signedOut" }, name + " (old token)");
@@ -328,11 +343,15 @@ test("owner signed out on every device: every owner callable refuses his OLD tok
   assert.strictEqual(await errCode(ok.cancelInvite()), "not-found", "past the owner check");
   assert.deepStrictEqual(await ok.confirmMemberName(), { confirmed: true, name: "Dina" });
   assert.strictEqual((await ok.setMemberState()).state, "paused");
+  assert.deepStrictEqual(await errOf(ok.closeProject()), { code: "permission-denied", reason: undefined }, "closeProject: past the signed-out check (no such project)");
   // Through the Functions emulator (real request.auth): old token refused.
   await db.doc(`${co.C}/members/owner2`).update({ signOutAt: String(so + 3600) });
   const no = await callFn("listInvites", { cid: co.cid }, "owner2");
   assert.strictEqual(no.body.error && no.body.error.status, "PERMISSION_DENIED", JSON.stringify(no.body));
   assert.deepStrictEqual(no.body.error.details, { reason: "signedOut" });
+  const noCp = await callFn("closeProject", { companyId: co.cid, projectId: "noSuchProject" }, "owner2");
+  assert.strictEqual(noCp.body.error && noCp.body.error.status, "PERMISSION_DENIED", JSON.stringify(noCp.body));
+  assert.deepStrictEqual(noCp.body.error.details, { reason: "signedOut" }, "closeProject through the emulator: old token refused");
 });
 
 // Review W4: the sign-out happens first; when the state write then fails, the error is logged for the operator.
