@@ -1,12 +1,14 @@
 "use strict";
 // Pause / Resume / Remove a worker (owner decisions, ROADMAP "Removing a worker", Dec 19 2026).
 // Callable setMemberState, data {cid, uid, action: "pause" | "resume" | "remove"}.
-//   - caller: exactly as signOutMember (lib/callers.js): email verified, active member of cid working as owner; not
+//   - caller: exactly as signOutMember (lib/callers.js): email verified, active member of cid working as owner (and not
+//     signed out on every device after his token was made: ownerMember's signOutAt check); not
 //     himself; never the company's main owner (companies/{cid}.ownerUid); a member who holds the role "owner" (main or
 //     extra role) only by the MAIN owner. Else permission-denied; no such member: not-found.
 //   - "pause" (leave, vacation, suspension): active false, memberState "paused". The owner can "resume" (no code).
 //   - "remove" (he left the company): active false, memberState "left". Coming back needs a NEW invite code
 //     (lib/invites.js re-activates the SAME uid, so his old records stay connected). A removed member is never resumed.
+//     Remove also takes him off every team of the company (memberIds / managerIds; owner decision (g), teamsOf below).
 //   - "resume": only from "paused" (or an old turned-off member with no memberState, e.g. turned off before this step):
 //     active true, memberState removed. signOutAt stays (his old tokens stay refused; he signs in again).
 //   - pause and remove sign him out on every device at once, the same way as signOutMember: revokeRefreshTokens, then
@@ -42,8 +44,31 @@ function stateProblem(action, m) {
   return null;
 }
 
-async function setMemberState(db, auth, { caller, data, nowMs = Date.now() }) {
-  const { uid } = verifiedCaller(caller);
+// Owner decision (g), Dec 19 2026: "Remove" also takes him off every team of the company (teams/{id} memberIds and
+// managerIds), so a removed person is never listed as a team member or manager (team-manager power) and a rejoin starts
+// with no teams. Reads (in the transaction): the teams whose memberIds or managerIds hold him (array-contains queries,
+// only those teams). Pause keeps his teams (he comes back).
+// The same clean-up runs again on a rejoin (lib/invites.js), for a person removed before this step.
+async function teamsOf(tx, db, cid, uid) {
+  const col = db.collection(`companies/${cid}/teams`);
+  const [a, b] = await Promise.all([tx.get(col.where("memberIds", "array-contains", uid)), tx.get(col.where("managerIds", "array-contains", uid))]);
+  const byId = new Map();
+  for (const s of a.docs.concat(b.docs)) byId.set(s.id, s);
+  return [...byId.values()];
+}
+// The writes for teamsOf's result: his uid out of memberIds and managerIds (only the lists that hold him).
+function dropFromTeams(tx, teams, uid) {
+  for (const s of teams) {
+    const t = s.data(), patch = {};
+    if (Array.isArray(t.memberIds) && t.memberIds.includes(uid)) patch.memberIds = t.memberIds.filter((x) => x !== uid);
+    if (Array.isArray(t.managerIds) && t.managerIds.includes(uid)) patch.managerIds = t.managerIds.filter((x) => x !== uid);
+    if (Object.keys(patch).length) tx.update(s.ref, patch);
+  }
+  return teams.length;
+}
+
+async function setMemberState(db, auth, { caller, data, nowMs = Date.now(), log = console }) {
+  const { uid, token } = verifiedCaller(caller);
   const d = data || {};
   const cid = checkCid(d.cid);
   if (typeof d.uid !== "string" || !ID_RE.test(d.uid)) throw new HttpsError("invalid-argument", "Bad member id.");
@@ -53,7 +78,7 @@ async function setMemberState(db, auth, { caller, data, nowMs = Date.now() }) {
 
   // Checks first (read only), so nothing is revoked for a refused call. Repeated inside the write transaction.
   const checkTarget = async (tx) => {
-    const me = await ownerMember(tx, db, cid, uid);
+    const me = await ownerMember(tx, db, cid, uid, token);
     const [co, m] = await Promise.all([tx.get(db.doc(`companies/${cid}`)), tx.get(db.doc(`companies/${cid}/members/${target}`))]);
     if (co.exists && co.data().ownerUid === target) throw new HttpsError("permission-denied", "The company's main owner can't be paused or removed.");
     if (!m.exists) throw new HttpsError("not-found", "No such member.");
@@ -82,30 +107,43 @@ async function setMemberState(db, auth, { caller, data, nowMs = Date.now() }) {
 
   const at = new Date(nowMs).toISOString();
   const state = action === "pause" ? "paused" : action === "remove" ? "left" : null;
-  await db.runTransaction(async (tx) => {
-    const ucRef = db.doc(`userCompanies/${target}`);
-    const { me, m, coName } = await checkTarget(tx);
-    const uc = await tx.get(ucRef);
-    const memberRef = db.doc(`companies/${cid}/members/${target}`);
-    const who = nameOf(m, target);
-    if (state) {
-      tx.update(memberRef, { active: false, memberState: state, memberStateAt: at, memberStateBy: uid, signOutAt });
-    } else {
-      const patch = { active: true, memberState: FieldValue.delete(), memberStateAt: FieldValue.delete(), memberStateBy: FieldValue.delete() };
-      // As the app's Team form when a person is turned back on (src/js/05-equipment.js "Turning an account back on").
-      if (m.setupDuplicateOf != null) patch.setupDuplicateOf = null;
-      tx.update(memberRef, patch);
+  // Known limit (README): pause / remove signs him out FIRST (safer: access stops even if the rest fails). If this
+  // transaction then fails, he is signed out but still active, with no audit line: logged here for the operator; the
+  // owner sees the error and presses Pause / Remove again (the sign-out is simply repeated).
+  try {
+    await db.runTransaction(async (tx) => {
+      const ucRef = db.doc(`userCompanies/${target}`);
+      const { me, m, coName } = await checkTarget(tx);
+      const uc = await tx.get(ucRef);
+      const teams = action === "remove" ? await teamsOf(tx, db, cid, target) : [];
+      const memberRef = db.doc(`companies/${cid}/members/${target}`);
+      const who = nameOf(m, target);
+      if (state) {
+        tx.update(memberRef, { active: false, memberState: state, memberStateAt: at, memberStateBy: uid, signOutAt });
+      } else {
+        const patch = { active: true, memberState: FieldValue.delete(), memberStateAt: FieldValue.delete(), memberStateBy: FieldValue.delete() };
+        // As the app's Team form when a person is turned back on (src/js/05-equipment.js "Turning an account back on").
+        if (m.setupDuplicateOf != null) patch.setupDuplicateOf = null;
+        tx.update(memberRef, patch);
+      }
+      // userCompanies: this company's entry replaced; other companies kept (mergeFields: the whole companies map is written).
+      const old = uc.exists && uc.data().companies && typeof uc.data().companies === "object" ? uc.data().companies : {};
+      const entry = state ? { role: m.role, active: false, state, at, name: coName } : { role: m.role, active: true };
+      tx.set(ucRef, { companies: Object.assign({}, old, { [cid]: entry }) }, { mergeFields: ["companies"] });
+      const nTeams = dropFromTeams(tx, teams, target);
+      const what = action === "pause" ? `Paused (access stopped, signed out on every device): ${who}.`
+        : action === "remove" ? `Removed from the company (access stopped, signed out on every device; coming back needs a new invite code${nTeams ? `; taken off ${nTeams} team(s)` : ""}): ${who}.`
+        : `Resumed (access back on): ${who}.`;
+      addAudit(tx, db, cid, { by: me.name, byId: uid, type: "member", nowMs, what });
+    });
+  } catch (e) {
+    if (signOutAt != null) {
+      log.error("setMemberState: signed out on every device, but the state was NOT saved (still active, no audit line); "
+        + "the owner must press the button again", { cid, uid: target, action, signOutAt, err: String(e) });
     }
-    // userCompanies: this company's entry replaced; other companies kept (mergeFields: the whole companies map is written).
-    const old = uc.exists && uc.data().companies && typeof uc.data().companies === "object" ? uc.data().companies : {};
-    const entry = state ? { role: m.role, active: false, state, at, name: coName } : { role: m.role, active: true };
-    tx.set(ucRef, { companies: Object.assign({}, old, { [cid]: entry }) }, { mergeFields: ["companies"] });
-    const what = action === "pause" ? `Paused (access stopped, signed out on every device): ${who}.`
-      : action === "remove" ? `Removed from the company (access stopped, signed out on every device; coming back needs a new invite code): ${who}.`
-      : `Resumed (access back on): ${who}.`;
-    addAudit(tx, db, cid, { by: me.name, byId: uid, type: "member", nowMs, what });
-  });
+    throw e;
+  }
   return state ? { ok: true, state, signOutAt } : { ok: true, state: "active" };
 }
 
-module.exports = { setMemberState, ACTIONS };
+module.exports = { setMemberState, ACTIONS, teamsOf, dropFromTeams };

@@ -116,7 +116,7 @@
       return ['name', 'role', 'roles', 'activeRole', 'active', 'roleLogId', 'phone', 'teamId', 'teamIds',
               'trade', 'gasLicence', 'skillsSignOffs', 'supervisorId', 'tssaOnFile',
               'createdAt', 'setupOwner', 'setupDuplicateOf', 'signOutAt', 'inviteName', 'nameConfirmed',
-              'memberState', 'memberStateAt', 'memberStateBy'];
+              'memberState', 'memberStateAt', 'memberStateBy', 'rejoinedAt'];
     }
     // The ONLY field names private/main may hold (whitelist; DATA-MODEL.md "members/{uid}/private/main").
     function privateMemberFields() {

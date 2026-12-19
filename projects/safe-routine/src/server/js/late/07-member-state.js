@@ -15,15 +15,25 @@
    change from the app (server/rules/10-company.rules memberUpdateLockedFields). Error texts never show the server's text.
    What the wipe deletes (Claude, technical; only the app's own storage, never anything else on the phone):
      - the drafts store (IndexedDB "sr_offline", or its localStorage fallback): every key of this person in this company
-       ("live|c:<cid>:<uid>|…": typing drafts, pending ids, and the waiting safety timeline entries);
-     - localStorage: red tags / hazard reports kept on the phone by this person (sr_rtdraft_ / sr_hzdraft_ with his byId),
-       his per-person keys (sr_seen_<uid>_…, sr_units_<uid>_…, sr_opened_live_<uid>, sr_pinned_live_<uid>,
-       sr_axnote_live_<uid>, sr_rttip_live_<uid>), and sr_user / sr_role when they name him;
+       ("live|c:<cid>:<uid>|…": typing drafts, pending ids) EXCEPT his waiting safety timeline entries ("…|~pend|…");
+     - his per-person keys with no company in their name (sr_seen_<uid>_…, sr_units_<uid>_…, sr_opened_live_<uid>,
+       sr_pinned_live_<uid>, sr_axnote_live_<uid>, sr_rttip_live_<uid>, and sr_user / sr_role when they name him) ONLY
+       when he has no other ACTIVE company (they are his in every company: keepPerson);
      - the app lock record of this person in this company (IndexedDB "sr_lock");
      - the company's Firestore on this page: terminate + clearPersistence (the server build has no disk cache today).
-     Kept: other people's keys (a shared phone: their unsent work waits for them, owner decision d of Dec 16 2026), the
-     device-wide queues (sr_d12q_, sr_d12od_, sr_pz3d_: notice ids for the office) and the access-log queue (sr_accq: ids
-     and times of what he opened; the company's record of his views). */
+     Kept (owner decision f, Dec 19 2026): his UNSENT SAFETY WORK — red tags / hazard reports kept on the phone
+     (sr_rtdraft_ / sr_hzdraft_) and the waiting safety timeline entries (~pend). They stay hidden: the app lists only the
+     signed-in person's own drafts of the open company (05-server-hooks.js rtDrafts; the ~pend key names his company and
+     uid), a paused / removed person cannot open that company, and another person gets only the plain "unsent work of
+     another person" warning. They are sent by the normal ways once he is active there again (resumed, or back with a
+     new invite: the same uid).
+     Kept too: other people's keys (a shared phone: their unsent work waits for them, owner decision d of Dec 16 2026),
+     the device-wide queues (sr_d12q_, sr_d12od_, sr_pz3d_: notice ids for the office) and the access-log queue (sr_accq:
+     ids and times of what he opened; the company's record of his views).
+   Once per change (review, Dec 19 2026): a finished wipe writes the mark sr_wiped_<cid>_<uid> = "<state>|<at>" (at = the
+   time of the pause / remove: userCompanies entry `at` = member memberStateAt). The boot skips a company whose mark
+   matches, so a later start (e.g. while he works in another company) never runs it again; a new pause / remove (new at)
+   runs it once more. */
 // @overrides: renderTeam, userForm
 var SRS = window.SRS = window.SRS || {};
 (function(){
@@ -42,35 +52,54 @@ var SRS = window.SRS = window.SRS || {};
 
   /* ---- (d) the wipe ---- */
   const reEsc = (s)=> String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  async function wipe(cid, uid){
+  const PEND_PART = ()=> encodeURIComponent(typeof PEND_USER === "string" ? PEND_USER : "~pend") + "|";
+  const doneKey = (cid, uid)=> "sr_wiped_" + cid + "_" + uid;
+  const doneVal = (state, at)=> String(state || "") + "|" + String(at || "");
+  /* The wipe of this (company, person, state change) already finished on this phone. */
+  function wipeDone(cid, uid, state, at){ try{ return !!at && localStorage.getItem(doneKey(cid, uid)) === doneVal(state, at); }catch(e){ return false; } }
+  function markDone(cid, uid, state, at){ if (!at) return; try{ localStorage.setItem(doneKey(cid, uid), doneVal(state, at)); }catch(e){ console.error("wipe mark", e); } }
+  /* opts.keepPerson: he still has another ACTIVE company: his per-person keys (no company in their name) stay. */
+  async function wipe(cid, uid, opts){
+    const keepPerson = !!(opts && opts.keepPerson);
     const failed = [];
     const step = async (name, fn)=>{ try{ await fn(); }catch(e){ console.error("wipe " + name, e); failed.push(name); } };
     await step("drafts", async ()=>{
       const api = await idb();
-      const pre = "live|" + encodeURIComponent("c:" + cid + ":" + uid) + "|";
-      for (const k of await api.keys("drafts", pre)) await api.del("drafts", k);
+      const pre = "live|" + encodeURIComponent("c:" + cid + ":" + uid) + "|", safety = pre + PEND_PART();
+      for (const k of await api.keys("drafts", pre)) if (!k.startsWith(safety)) await api.del("drafts", k);
     });
-    await step("local", async ()=>{
+    if (!keepPerson) await step("local", async ()=>{
       const ks = []; for (let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if (k) ks.push(k); }
       const u = reEsc(uid);
       const mine = new RegExp("^sr_(seen|units)_" + u + "_|^sr_(opened|pinned|axnote|rttip)_live_" + u + "$");
-      for (const k of ks){
-        if (mine.test(k)){ localStorage.removeItem(k); continue; }
-        if (k.startsWith("sr_rtdraft_") || k.startsWith("sr_hzdraft_")){
-          let d = null; try{ d = JSON.parse(localStorage.getItem(k)); }catch(e){ /* not ours to read */ }
-          if (d && typeof d === "object" && d.byId === uid && d.mode !== "preview") localStorage.removeItem(k);
-        }
-      }
+      for (const k of ks) if (mine.test(k)) localStorage.removeItem(k);
       if (localStorage.getItem("sr_user") === uid){ localStorage.removeItem("sr_user"); localStorage.removeItem("sr_role"); }
     });
     await step("lock", async ()=>{ if (SRS.lock && SRS.lock.forget) await SRS.lock.forget(uid, cid); });
     await step("firestore", async ()=>{ await SRS.closeCompany(cid); });
     return failed;
   }
+  /* The boot's wipe of one paused / removed company entry v ({state, at}): once per change. others = he has another
+     active company. Returns the failed steps ([] also when it was already done). */
+  async function wipeOnce(cid, uid, v, others){
+    if (wipeDone(cid, uid, v.state, v.at)) return [];
+    const f = await wipe(cid, uid, {keepPerson:!!others});
+    if (!f.length) markDone(cid, uid, v.state, v.at);
+    return f;
+  }
 
   /* Live: the person was paused / removed while the app is open. Wipe, then sign out; the sign-in screen shows the text. */
   let ending = false;
-  async function endHere(state, name){
+  /* The list of his companies (server read): {others: another active company?, entry: this company's entry} or null. */
+  async function listNow(s){
+    try{
+      const snap = await SRS.authDb().doc("userCompanies/" + s.uid).get({source:"server"});
+      const c = snap.exists && snap.data() && typeof snap.data().companies === "object" && snap.data().companies ? snap.data().companies : {};
+      return {others:Object.entries(c).some(([k, v])=> k !== s.cid && v && v.active === true), entry:c[s.cid] || null};
+    }catch(e){ console.error("company list (wipe)", e); return null; }
+  }
+  /* at: the time of the pause / remove (memberStateAt / userCompanies at), for the once-only mark. */
+  async function endHere(state, name, at){
     const s = SRS.session;
     if (ending || !s || !s.cid || !s.uid) return; ending = true;
     const text = goneText(state, name);
@@ -80,7 +109,12 @@ var SRS = window.SRS = window.SRS || {};
     try{ S.userId = null; }catch(e){ console.error(e); }
     SRS.ui.card("memberGone", state === "paused" ? "Access paused" : "Access ended",
       `<div class="callout bad mt" role="alert">${icon("alert","sm")}<div>${esc(text)}</div></div><div class="hint mt" data-wipestatus>Removing this company's data from this phone…</div>`);
-    const failed = await wipe(s.cid, s.uid);
+    /* His other companies decide whether his per-person keys go. Unknown (no answer): they stay and no mark is written,
+       so the next boot (which reads the list) finishes the wipe. */
+    const l = await listNow(s);
+    const when = at || (l && l.entry && l.entry.state === state ? l.entry.at : null);
+    const failed = await wipe(s.cid, s.uid, {keepPerson:!l || l.others});
+    if (!failed.length && l) markDone(s.cid, s.uid, state, when);
     SRS.memberGoneWiped = {cid:s.cid, failed};
     await SRS.signOutNow(text);
   }
@@ -95,7 +129,7 @@ var SRS = window.SRS = window.SRS || {};
     try{ const snap = await SRS.authDb().doc("userCompanies/" + s.uid).get({source:"server"}); uc = snap.exists ? (snap.data() || {}) : {}; }
     catch(e){ console.error("company list check", e); if (++ucTries <= 20) setTimeout(checkList, 30000); return; }
     const v = uc && uc.companies && typeof uc.companies === "object" ? uc.companies[s.cid] : null;
-    if (v && v.active !== true && STATES.includes(v.state)) endHere(v.state, v.name || coName());
+    if (v && v.active !== true && STATES.includes(v.state)) endHere(v.state, v.name || coName(), v.at);
     /* else: still a member (e.g. "signed out on every device" for a lost phone, or a refused read): nothing here. */
   }
   function watch(){
@@ -104,7 +138,7 @@ var SRS = window.SRS = window.SRS || {};
     unsub = s.fs.doc("companies/" + s.cid + "/members/" + s.uid).onSnapshot((snap)=>{
       if (!snap.exists || snap.metadata.fromCache) return;
       const d = snap.data() || {};
-      if (d.active !== true && STATES.includes(d.memberState)) endHere(d.memberState, coName());
+      if (d.active !== true && STATES.includes(d.memberState)) endHere(d.memberState, coName(), d.memberStateAt);
     }, (e)=>{ console.error("member watch", e); unsub = null; checkList(); });
   }
 
@@ -143,7 +177,8 @@ var SRS = window.SRS = window.SRS || {};
       const what = pause
         ? `Access stops at once and ${name} is signed out on every phone. You can resume them later; no invite code is needed. Their records stay.`
         : `Access stops at once and ${name} is signed out on every phone. To come back, they need a new invite code. Their name stays on old records.`;
-      const phone = "SafeRoutine deletes its saved data for this company from their phone when the app learns of it, also work they have not sent yet.";
+      /* Owner decision f (Dec 19 2026): unsent safety work is kept (hidden) and sent if they come back. */
+      const phone = "SafeRoutine deletes its saved data for this company from their phone when the app learns of it. Unsent safety work (red tags, hazard reports, safety timeline entries) stays hidden on that phone and is sent if they come back.";
       const list = jobs.length ? `<div class="callout warn mt" data-openjobs>${icon("alert","sm")}<div><b>Open jobs of ${esc(name)} (${jobs.length}):</b>
           <ul style="margin:6px 0 6px 18px;padding:0">${jobs.map((j)=> `<li data-jobid="${esc(j.id)}">${esc(jobLine(j, u))}</li>`).join("")}</ul>
           <div>Give these jobs to someone else first.</div></div></div>` : "";
@@ -247,5 +282,5 @@ var SRS = window.SRS = window.SRS || {};
     return r;
   };
 
-  SRS.memberState = {goneText, wipe, watch, checkList, STATES, _endHere:endHere};
+  SRS.memberState = {goneText, wipe, wipeOnce, wipeDone, watch, checkList, STATES, _endHere:endHere};
 })();

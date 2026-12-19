@@ -7,6 +7,8 @@ const { initializeTestEnvironment } = require("@firebase/rules-unit-testing");
 const { doc, getDoc, updateDoc } = require("firebase/firestore");
 const { PROJECT, admin, adminAuth, callFn, seedDocs, rulesText, hostPort } = require("./helpers");
 const { setMemberState } = require("../lib/memberState");
+const { confirmMemberName } = require("../lib/confirmMemberName");
+const { signOutMember } = require("../lib/signOutMember");
 const inv = require("../lib/invites");
 
 let db, auth, env;
@@ -175,8 +177,10 @@ test("remove -> new invite -> the SAME account rejoins (signed in): same uid, ro
   // Signed in: rejoins with the same uid.
   assert.deepStrictEqual(await inv.redeemInvite(db, auth, { data: { code: r.code }, caller: signed(co.tech.uid, co.tech.email), ip: uniq("ip") }), { ok: true });
   m = await member(co, co.tech.uid);
+  // teamId: cleared (owner decision (g), Dec 19 2026: a rejoin starts clean).
   assert.deepStrictEqual([m.active, m.role, m.roles, m.activeRole, m.memberState, m.memberStateAt, m.memberStateBy, m.inviteName, m.nameConfirmed, m.createdAt, m.teamId],
-    [true, "dispatcher", undefined, undefined, undefined, undefined, undefined, "Tariq (back)", false, "2026-12-01T00:00:00.000Z", "t1"]);
+    [true, "dispatcher", undefined, undefined, undefined, undefined, undefined, "Tariq (back)", false, "2026-12-01T00:00:00.000Z", undefined]);
+  assert.match(m.rejoinedAt, /^\d{4}-\d\d-\d\dT/, "rejoinedAt set (the 'check again' note)");
   assert.strictEqual(m.name, "Tariq Tech", "name = the account's display name (as for a signed-in join)");
   assert.ok(typeof m.signOutAt === "string", "signOutAt stays");
   const log = (await db.doc(`${co.C}/members/${co.tech.uid}/roleLog/${m.roleLogId}`).get()).data();
@@ -238,4 +242,119 @@ test("callable on the Functions emulator: setMemberState pauses (main owner), re
   const again = await callFn("setMemberState", { cid: co.cid, uid: co.tech.uid, action: "resume" }, "mainO");
   assert.strictEqual(again.body.error.status, "FAILED_PRECONDITION");
   assert.deepStrictEqual(again.body.error.details, { reason: "left" });
+});
+
+// Owner decision (g), Dec 19 2026: Remove takes him off every team (memberIds / managerIds); a rejoin starts clean
+// (teams, supervisor, skills sign-offs, setupDuplicateOf cleared; licence / TSSA kept with rejoinedAt until the owner
+// confirms the name).
+test("remove takes him off every team; rejoin starts clean (fields cleared, teams cleaned again, licence kept, rejoinedAt); confirm name clears rejoinedAt", async () => {
+  const co = await company();
+  const T = `${co.C}/teams`;
+  const signOffs = [{ taskType: "install", at: "2026-12-02T00:00:00.000Z", byId: "mainO", byName: "Olga Main" }];
+  await seedDocs(db, {
+    [`${T}/tA`]: { name: "A", memberIds: [co.tech.uid, "disp1"], managerIds: [co.tech.uid], active: true },
+    [`${T}/tB`]: { name: "B", memberIds: ["disp1"], managerIds: [co.tech.uid, "mainO"], active: true },
+    [`${T}/tC`]: { name: "C", memberIds: ["disp1"], managerIds: ["mainO"], active: true },
+  });
+  await db.doc(`${co.C}/members/${co.tech.uid}`).update({ teamIds: ["tA"], supervisorId: "disp1", skillsSignOffs: signOffs,
+    setupDuplicateOf: "dupX", gasLicence: "G2", tssaOnFile: true, trade: "gas" });
+  // Pause keeps his teams.
+  await call("mainO", co.cid, co.tech.uid, "pause");
+  assert.deepStrictEqual((await db.doc(`${T}/tA`).get()).data().memberIds, [co.tech.uid, "disp1"], "pause keeps teams");
+  // Remove: off every team (member and manager lists), other people and teams untouched.
+  await call("mainO", co.cid, co.tech.uid, "remove");
+  const team = async (id) => (await db.doc(`${T}/${id}`).get()).data();
+  assert.deepStrictEqual([(await team("tA")).memberIds, (await team("tA")).managerIds], [["disp1"], []]);
+  assert.deepStrictEqual([(await team("tB")).memberIds, (await team("tB")).managerIds], [["disp1"], ["mainO"]]);
+  assert.deepStrictEqual([(await team("tC")).memberIds, (await team("tC")).managerIds], [["disp1"], ["mainO"]]);
+  assert.ok((await audit(co)).some((a) => /^Removed from the company.*taken off 2 team\(s\).*Tariq Tech/.test(a.what)));
+  // A team that lists him again while removed (e.g. removed before this step): the rejoin cleans it too.
+  await db.doc(`${T}/tC`).update({ memberIds: ["disp1", co.tech.uid] });
+
+  const r = await inv.createInvite(db, auth, { caller: owner("mainO"), data: { cid: co.cid, email: co.tech.email, name: "Tariq", role: "technician" } });
+  await inv.redeemInvite(db, auth, { data: { code: r.code }, caller: signed(co.tech.uid, co.tech.email), ip: uniq("ip") });
+  const m = await member(co, co.tech.uid);
+  assert.deepStrictEqual([m.teamId, m.teamIds, m.supervisorId, m.skillsSignOffs, m.setupDuplicateOf], [undefined, undefined, undefined, undefined, undefined],
+    "teams, supervisor, sign-offs, duplicate mark cleared");
+  assert.deepStrictEqual([m.gasLicence, m.tssaOnFile, m.trade], ["G2", true, "gas"], "licence / TSSA kept");
+  assert.strictEqual((await db.doc(`${co.C}/members/${co.tech.uid}/private/main`).get()).data().tssaCertNumber, "TEST-77");
+  assert.match(m.rejoinedAt, /^\d{4}-\d\d-\d\dT/);
+  assert.deepStrictEqual((await team("tC")).memberIds, ["disp1"], "rejoin cleaned the team that still listed him");
+  // The owner can edit the rejoined member through the rules (the doc passes the shape checks with rejoinedAt).
+  const as = (uid) => env.authenticatedContext(uid, { email_verified: true }).firestore();
+  await updateDoc(doc(as("mainO"), `${co.C}/members/${co.tech.uid}`), { phone: "555-3" });
+  // A fresh sign-in of the rejoined person reads his member doc (with rejoinedAt) and the company.
+  await new Promise((x) => setTimeout(x, 1100));
+  const fresh = env.authenticatedContext(co.tech.uid, { email_verified: true, auth_time: Math.floor(Date.now() / 1000) }).firestore();
+  assert.ok((await getDoc(doc(fresh, `${co.C}/members/${co.tech.uid}`))).data().rejoinedAt);
+  // confirmMemberName ends the note.
+  await confirmMemberName(db, { caller: owner("mainO"), data: { cid: co.cid, uid: co.tech.uid } });
+  const m2 = await member(co, co.tech.uid);
+  assert.deepStrictEqual([m2.nameConfirmed, m2.rejoinedAt], [true, undefined]);
+  // A plain join (never removed) has no rejoinedAt.
+  const e2 = `${uniq("new")}@example.test`;
+  const r2 = await inv.createInvite(db, auth, { caller: owner("mainO"), data: { cid: co.cid, email: e2, name: "New One", role: "technician" } });
+  await inv.redeemInvite(db, auth, { data: { code: r2.code, email: e2, name: "New One", password: PW }, ip: uniq("ip") });
+  const nu = await auth.getUserByEmail(e2);
+  assert.strictEqual((await member(co, nu.uid)).rejoinedAt, undefined);
+});
+
+// Review W3 (Dec 19 2026): an owner signed out on every device ("lost phone") is refused by every owner callable with a
+// token from before the sign-out (callers.js ownerMember), as the rules refuse it. A token signed in after it works.
+test("owner signed out on every device: every owner callable refuses his OLD token (reason signedOut); a token after the sign-out works", async () => {
+  const co = await company();
+  const so = Math.floor(Date.now() / 1000);
+  await db.doc(`${co.C}/members/owner2`).update({ signOutAt: String(so) });
+  const tok = (authTime) => ({ uid: "owner2", token: authTime == null ? { email_verified: true } : { email_verified: true, auth_time: authTime } });
+  const calls = (caller) => ({
+    createInvite: () => inv.createInvite(db, auth, { caller, data: { cid: co.cid, email: `${uniq("x")}@example.test`, name: "X", role: "technician" } }),
+    cancelInvite: () => inv.cancelInvite(db, auth, { caller, data: { cid: co.cid, inviteId: "noSuchInvite" } }),
+    listInvites: () => inv.listInvites(db, { caller, data: { cid: co.cid } }),
+    signOutMember: () => signOutMember(db, auth, { caller, data: { cid: co.cid, uid: "disp1" } }),
+    confirmMemberName: () => confirmMemberName(db, { caller, data: { cid: co.cid, uid: "disp1" } }),
+    setMemberState: () => setMemberState(db, auth, { caller, data: { cid: co.cid, uid: "disp1", action: "pause" } }),
+  });
+  for (const [name, fn] of Object.entries(calls(tok(so - 5)))) {
+    assert.deepStrictEqual(await errOf(fn()), { code: "permission-denied", reason: "signedOut" }, name + " (old token)");
+  }
+  for (const [name, fn] of Object.entries(calls(tok(null)))) {
+    assert.deepStrictEqual(await errOf(fn()), { code: "permission-denied", reason: "signedOut" }, name + " (no auth_time)");
+  }
+  // Nothing was written by the refused calls.
+  assert.deepStrictEqual([(await member(co, "disp1")).active, (await member(co, "disp1")).signOutAt, (await audit(co)).length], [true, undefined, 0]);
+  // Signed in again (auth_time >= signOutAt): allowed.
+  const ok = calls(tok(so));
+  assert.ok(Array.isArray((await ok.listInvites()).invites));
+  assert.strictEqual(await errCode(ok.cancelInvite()), "not-found", "past the owner check");
+  assert.deepStrictEqual(await ok.confirmMemberName(), { confirmed: true, name: "Dina" });
+  assert.strictEqual((await ok.setMemberState()).state, "paused");
+  // Through the Functions emulator (real request.auth): old token refused.
+  await db.doc(`${co.C}/members/owner2`).update({ signOutAt: String(so + 3600) });
+  const no = await callFn("listInvites", { cid: co.cid }, "owner2");
+  assert.strictEqual(no.body.error && no.body.error.status, "PERMISSION_DENIED", JSON.stringify(no.body));
+  assert.deepStrictEqual(no.body.error.details, { reason: "signedOut" });
+});
+
+// Review W4: the sign-out happens first; when the state write then fails, the error is logged for the operator.
+test("pause: signed out but the state write fails -> log.error for the operator, error to the owner, no audit line", async () => {
+  const co = await company();
+  const logged = [];
+  const log = { error: (...a) => logged.push(a) };
+  // The caller loses the owner role between the checks and the write (here: during the sign-out).
+  const auth2 = {
+    revokeRefreshTokens: async (u) => { await auth.revokeRefreshTokens(u); await db.doc(`${co.C}/members/owner2`).update({ role: "dispatcher" }); },
+    getUser: (u) => auth.getUser(u),
+  };
+  const e = await errOf(setMemberState(db, auth2, { caller: owner("owner2"), data: { cid: co.cid, uid: co.tech.uid, action: "pause" }, log }));
+  assert.strictEqual(e.code, "permission-denied");
+  assert.strictEqual(logged.length, 1);
+  assert.match(String(logged[0][0]), /signed out on every device, but the state was NOT saved/);
+  assert.deepStrictEqual([logged[0][1].cid, logged[0][1].uid, logged[0][1].action], [co.cid, co.tech.uid, "pause"]);
+  const m = await member(co, co.tech.uid);
+  assert.deepStrictEqual([m.active, m.memberState], [true, undefined], "still active (the known limit)");
+  assert.strictEqual((await audit(co)).length, 0);
+  // A refused call before the sign-out logs nothing.
+  logged.length = 0;
+  await errOf(setMemberState(db, auth, { caller: owner("disp1"), data: { cid: co.cid, uid: co.tech.uid, action: "pause" }, log }));
+  assert.strictEqual(logged.length, 0);
 });

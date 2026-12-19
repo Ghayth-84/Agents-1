@@ -3,6 +3,7 @@
    - A person who joined by invite typed his own name (owner decision 3, Dec 16 2026): the member doc has
      nameConfirmed false and inviteName (what the owner typed). The card says "Name not confirmed (owner typed: X)";
      an owner gets "Confirm name" (confirmMemberName {cid, uid, name?}: name only when the owner corrects it).
+   - A rejoined person (rejoinedAt): "Rejoined — check licence, TSSA and teams" until the owner confirms the name.
    - "Invites" (owner only): listInvites {cid} -> {invites: [...]} with status open / expired / joining / used / canceled.
      "Cancel" on open and joining invites (cancelInvite {cid, inviteId}). A joining invite can be canceled only 10 minutes
      after joiningSince (owner decision, Dec 16 2026): the button is grey until then, and the server's refusal has its own
@@ -44,7 +45,7 @@
       try{ r = await SRS.callable("confirmMemberName", data, {company:true}); }
       catch(e){ console.error("confirm name", e); say(confirmMsg(e)); return; }
       const x = S.users.find((p)=> p.id === u.id);
-      if (x){ x.nameConfirmed = true; if (r && typeof r.name === "string") x.name = r.name; }
+      if (x){ x.nameConfirmed = true; delete x.rejoinedAt; if (r && typeof r.name === "string") x.name = r.name; }
       closeOverlay(); toast("Name confirmed."); render();
     });
     showModal(b);
@@ -59,6 +60,14 @@
       box.appendChild(b);
     }
     card.appendChild(box);
+  }
+
+  /* A removed person who came back with a new invite (owner decision g, Dec 19 2026): teams, supervisor and skills
+     sign-offs start empty; licence / TSSA details were kept and must be checked again. rejoinedAt (server-only) is set
+     by redeemInvite and cleared by confirmMemberName ("Confirm name" above). */
+  function rejoinNote(card, u){
+    if (!u || !u.rejoinedAt) return;
+    card.appendChild(el(`<div class="mt" data-rejoined><span class="pill warn nodot">Rejoined — check licence, TSSA and teams</span></div>`));
   }
 
   /* ---- invites (owner) ---- */
@@ -148,7 +157,7 @@
   const appTeam = window.renderTeam;
   window.renderTeam = function renderTeam(){
     const w = appTeam();
-    w.querySelectorAll("[data-userid]").forEach((card)=>{ nameCheck(card, S.users.find((u)=> u.id === card.dataset.userid)); });
+    w.querySelectorAll("[data-userid]").forEach((card)=>{ const u = S.users.find((x)=> x.id === card.dataset.userid); nameCheck(card, u); rejoinNote(card, u); });
     if (can.manage() && SRS.session && SRS.session.cid){
       if (inv.cid && inv.cid !== SRS.session.cid){ inv.list = null; inv.cid = null; }
       w.appendChild(invitesCard());

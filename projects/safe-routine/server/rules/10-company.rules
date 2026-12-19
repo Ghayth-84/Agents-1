@@ -131,17 +131,19 @@
     // SERVER-ONLY fields (written only by server code with the Admin SDK): signOutAt (W2, S-auth,
     // functions/lib/signOutMember.js), inviteName and nameConfirmed (PART 3, redeemInvite / confirmMemberName),
     // memberState / memberStateAt / memberStateBy (Pause / Remove a worker, functions/lib/memberState.js, Dec 19 2026).
+    // rejoinedAt (a removed member came back with a new invite: "check licence, TSSA and teams" until the owner confirms
+    // the name; functions/lib/invites.js, confirmMemberName.js; owner decision (g), Dec 19 2026).
     // Never in a client create, never changed by a client update (memberUpdateShapeOk); the self route changes only
     // activeRole.
     function memberServerFields() {
-      return ['signOutAt', 'inviteName', 'nameConfirmed', 'memberState', 'memberStateAt', 'memberStateBy'];
+      return ['signOutAt', 'inviteName', 'nameConfirmed', 'memberState', 'memberStateAt', 'memberStateBy', 'rejoinedAt'];
     }
     // Pause / Remove (owner decisions, ROADMAP "Removing a worker", Dec 19 2026): turning a person off or back on goes
     // ONLY through the callable setMemberState (it signs him out on every device, writes memberState and the audit line).
     // So no client update may change `active` (a paused or removed person can never be made active again by the app, and
     // the app can never turn someone off without the sign-out and the audit line). A client create still sets it.
     function memberUpdateLockedFields() {
-      return ['signOutAt', 'inviteName', 'nameConfirmed', 'memberState', 'memberStateAt', 'memberStateBy', 'active'];
+      return ['signOutAt', 'inviteName', 'nameConfirmed', 'memberState', 'memberStateAt', 'memberStateBy', 'rejoinedAt', 'active'];
     }
     function memberShapeOk(d) {
       return d.keys().hasOnly(publicMemberFields())

@@ -62,10 +62,25 @@ function cleanName(name) {
 }
 
 // Reads the caller's member doc in the transaction; returns its data when the caller works as owner, else throws.
-async function ownerMember(tx, db, cid, uid) {
+// token = the caller's verified ID token claims (verifiedCaller). An owner signed out on every device ("lost phone",
+// signOutMember / setMemberState: members/{uid}.signOutAt) is refused with a token from before that sign-out, as the
+// rules refuse it (authFresh: auth_time >= int(signOutAt)). Callables do not check token revocation themselves, so
+// without this an old token kept working here for up to 1 hour. A token with no auth_time counts as old.
+// Refused: permission-denied with details {reason: "signedOut"} ("Sign in again.").
+function signedOutBefore(m, token) {
+  const so = m && m.signOutAt;
+  if (so == null || so === "") return false;
+  const at = Number(token && token.auth_time), cut = Number.parseInt(String(so), 10);
+  if (!Number.isFinite(cut)) return true; // a bad mark never lets an old token through
+  return !(Number.isFinite(at) && at >= cut);
+}
+async function ownerMember(tx, db, cid, uid, token) {
   const snap = await tx.get(db.doc(`companies/${cid}/members/${uid}`));
   if (!snap.exists || roleOf(snap.data()) !== "owner") {
     throw new HttpsError("permission-denied", "Only an owner can do this.");
+  }
+  if (signedOutBefore(snap.data(), token)) {
+    throw new HttpsError("permission-denied", "You were signed out on every device. Sign in again.", { reason: "signedOut" });
   }
   return snap.data();
 }
@@ -85,4 +100,4 @@ function addAudit(tx, db, cid, { by, byId, type, what, nowMs }) {
   return ref.id;
 }
 
-module.exports = { ID_RE, INVITE_ROLES, holdsOwner, clientIp, verifiedCaller, checkCid, cleanEmail, cleanName, ownerMember, addAudit };
+module.exports = { ID_RE, INVITE_ROLES, holdsOwner, clientIp, verifiedCaller, checkCid, cleanEmail, cleanName, ownerMember, signedOutBefore, addAudit };

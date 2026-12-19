@@ -338,6 +338,30 @@ From `server/`: `npx firebase emulators:exec --config firebase.apptest.json --on
   member gets failed-precondition {reason: "paused"} from createInvite and redeemInvite (the owner resumes him).
   The rules: memberState* are server-only, and NO client update may change `active` (memberUpdateLockedFields): turning a
   person off or on is only possible through setMemberState (so never without the sign-out and the audit line).
+  Remove also takes him off every team of the company (teams/{id} memberIds / managerIds; array-contains queries in the
+  write transaction, only the teams that list him). A rejoin starts clean (owner decision g, Dec 19 2026): teamId,
+  teamIds, supervisorId, skillsSignOffs and setupDuplicateOf are cleared, every team that still lists him is cleaned
+  again, licence / TSSA details are kept, and rejoinedAt (server-only) makes the Team card say "Rejoined — check licence,
+  TSSA and teams" until the owner confirms the name (confirmMemberName removes it).
+- Every owner callable (createInvite, cancelInvite, listInvites, signOutMember, confirmMemberName, setMemberState)
+  refuses an owner whose member doc has signOutAt when the caller's token was signed in before it (auth_time <
+  int(signOutAt); no auth_time counts as old): permission-denied, details {reason: "signedOut"} ("Sign in again").
+  Callables do not check token revocation, so before this an owner signed out with "lost phone" could still use them
+  for up to 1 hour (lib/callers.js ownerMember).
+- Known limits (Pause / Remove, Dec 19 2026):
+  - pause / remove signs the person out FIRST (revoke + signOutAt), then writes the state in a transaction (safer: access
+    stops even if the rest fails). If that transaction fails, he is signed out but still active, with no audit line. It
+    is logged with log.error ("setMemberState: signed out on every device, but the state was NOT saved", with cid, uid,
+    action) for the operator; the owner gets the error and presses the button again.
+  - Remove takes him off the teams in ONE transaction: a person on several hundred teams would go over the transaction
+    write limit (500) and Remove would fail (logged as above). Not expected in practice.
+  - The plain app's first-setup duplicate clean-up (src/js/01-core-data/02-data-layer.js:196, writes active:false on the
+    duplicate person) is refused by the rules now (no client update may change `active`). It is not reached in the
+    server build (companies are made by the operator tool and people join by invite), so nothing is lost today; if a
+    server first-setup is ever built, that clean-up must go through setMemberState.
+  - The phone's wipe (src/server/js/late/07-member-state.js) keeps the person's unsent safety work (owner decision f):
+    red tag / hazard report drafts saved before the company stamp (no cid; only in test builds so far) are shown to him
+    in ANY of his companies, not only the one they were made in.
 - signOutMember revokes the WHOLE Auth account (every device, every company). Only the company's main owner can sign out
   another owner. The rules then refuse any token signed in before members/{uid}.signOutAt (authFresh; Storage:
   st_authFresh). Not checked against signOutAt (no read budget): a person's own private/main and userCompanies reads.

@@ -19,13 +19,31 @@
    - renderSettings(): Settings → Company gets the owner's switch "Face ID / fingerprint for the app lock"
      (config/main.allowBiometric, default on; 04-app-lock.js).
    - SRS.otherWorkWarn(): after the boot, a plain warning when this phone keeps unsent work of another person of this
-     company (owner decision d, Dec 16 2026). No names, no details. */
-// @overrides: draftWs, axLineMine, addPersonButton, setUser, drawSide, openMoreSheet, restoreUser, pickPersonCard, userOptions, axDropEntry, loginWarning, renderSettings, whoPickerExtra
+     company (owner decision d, Dec 16 2026). No names, no details.
+   - rtKeepDraft(d) / rtDrafts(): a red tag or hazard report kept on this phone (localStorage sr_rtdraft_ / sr_hzdraft_)
+     carries the company id (cid) of the session it was saved in, and the app lists ONLY the signed-in person's own
+     drafts of THIS company (byId = him; cid = this company, or no cid: saved before the stamp). So another person on a
+     shared phone never sees or sends them (owner decision d, Dec 16 2026: they wait for that person; he gets only the
+     plain warning above), a person paused / removed in company A does not see his A drafts while he works in company B,
+     and his drafts wait (hidden) until he is active in their company again: resumed, or back with a new invite (owner
+     decision f, Dec 19 2026; the wipe in 07-member-state.js never deletes them). */
+// @overrides: draftWs, axLineMine, addPersonButton, setUser, drawSide, openMoreSheet, restoreUser, pickPersonCard, userOptions, axDropEntry, loginWarning, renderSettings, whoPickerExtra, rtKeepDraft, rtDrafts
 (function(){
   "use strict";
   window.draftWs = function draftWs(){
     const s = SRS.session;
     return s && s.cid && s.uid ? "c:" + s.cid + ":" + s.uid : "c:-";
+  };
+  const appKeepDraft = window.rtKeepDraft, appRtDrafts = window.rtDrafts;
+  window.rtKeepDraft = function rtKeepDraft(d){
+    const s = SRS.session;
+    if (d && typeof d === "object" && s && s.cid) d.cid = s.cid;
+    return appKeepDraft(d);
+  };
+  /* Mine here: written by the signed-in person, in this company (or before the stamp). No session: nothing. */
+  const draftHere = (d)=>{ const s = SRS.session; return !!s && !!s.uid && !!d && d.byId === s.uid && (d.cid == null || d.cid === s.cid); };
+  window.rtDrafts = function rtDrafts(pred, any, prefix){
+    return appRtDrafts((d)=> draftHere(d) && pred(d), any, prefix);
   };
   window.axLineMine = function axLineMine(x){
     const s = SRS.session;
@@ -126,8 +144,10 @@
     try{ const api = await idb(); const ks = await api.keys("drafts", company); if (ks.some((k)=> !k.startsWith(mine) && pend(k))) return true; }
     catch(e){ console.error("other work check", e); }
     const team = new Set((S.users || []).map((u)=> u.id));
-    const other = (d)=> d && d.mode === "live" && typeof d.byId === "string" && d.byId !== s.uid && team.has(d.byId);
-    try{ if (rtDrafts(other, true).length || hzDrafts(other).length) return true; }catch(e){ console.error("other work check", e); }
+    /* The app's own list (every person's drafts, not only mine): another person's draft of THIS company (its cid, or a
+       team member's draft saved before the stamp). */
+    const other = (d)=> d && d.mode === "live" && typeof d.byId === "string" && d.byId !== s.uid && (d.cid != null ? d.cid === s.cid : team.has(d.byId));
+    try{ if (appRtDrafts(other, true).length || appRtDrafts(other, false, HZ_DRAFT).length) return true; }catch(e){ console.error("other work check", e); }
     return false;
   };
   SRS.otherWorkWarn = async function otherWorkWarn(){

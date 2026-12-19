@@ -39,6 +39,7 @@ const { newCode, formatCode, normalizeCode, codeHash } = require("./inviteCode")
 const { INVITE_ROLES, verifiedCaller, checkCid, cleanEmail, cleanName, ownerMember, addAudit, ID_RE } = require("./callers");
 const rate = require("./rateLimit");
 const { NEVER } = require("./sweepState");
+const { teamsOf, dropFromTeams } = require("./memberState");
 
 const INVITE_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -52,7 +53,7 @@ const isOpen = (d, nowMs) => (d.status === "open" || d.status === "redeeming") &
 // ---- createInvite ----
 // data {cid, email, name, role} -> {code, expiresAt (ISO)}. The code is returned ONCE and never stored.
 async function createInvite(db, auth, { caller, data, nowMs = Date.now() }) {
-  const { uid } = verifiedCaller(caller);
+  const { uid, token } = verifiedCaller(caller);
   const d = data || {};
   const cid = checkCid(d.cid);
   const email = cleanEmail(d.email);
@@ -71,7 +72,7 @@ async function createInvite(db, auth, { caller, data, nowMs = Date.now() }) {
   const expiresMs = nowMs + INVITE_DAYS * DAY_MS;
   const ref = invitesCol(db).doc();
   await db.runTransaction(async (tx) => {
-    const me = await ownerMember(tx, db, cid, uid);
+    const me = await ownerMember(tx, db, cid, uid, token);
     if (existingUid != null) {
       const m = await tx.get(db.doc(`companies/${cid}/members/${existingUid}`));
       // A removed member ("left") may be invited again; a paused one is resumed by the owner instead (no code).
@@ -114,7 +115,10 @@ async function createInvite(db, auth, { caller, data, nowMs = Date.now() }) {
 //      audit line. A member doc that exists with memberState "left" (removed, lib/memberState.js) is RE-ACTIVATED (the
 //      same doc: role from the invite, extra roles and activeRole cleared, memberState cleared, inviteName +
 //      nameConfirmed false as for a new join; roleLog "rejoin" with from = his old role; private/main merged, never
-//      replaced). A paused member: failed-precondition {reason: "paused"}; any other member: already-exists.
+//      replaced). A rejoin starts clean (owner decision (g), Dec 19 2026): teamId, teamIds, supervisorId,
+//      skillsSignOffs and setupDuplicateOf are cleared, his uid leaves every team's memberIds / managerIds, and
+//      rejoinedAt (server-only, ISO) is set until the owner confirms the name (the "check again" note).
+//      A paused member: failed-precondition {reason: "paused"}; any other member: already-exists.
 //   On an error after B: if the member doc exists, the save happened (answer lost): success. Else a NEW-account
 //   redeem runs settleLock (W-a): one transaction checks the lock is still ours, no member doc, the account in no
 //   company, and marks the lock "deleting"; then the delete; then the invite opens again. A lock taken over by a newer
@@ -264,6 +268,9 @@ async function redeemInvite(db, auth, { data, caller = null, ip = "", nowMs = Da
       const ucRef = db.doc(`userCompanies/${uid}`);
       const [m, uc] = await Promise.all([tx.get(memberRef), tx.get(ucRef)]);
       const old = m.exists ? m.data() : null;
+      // Rejoin starts clean (owner decision (g), Dec 19 2026): the teams that still list him (a person removed before
+      // Remove took him off the teams; lib/memberState.js teamsOf) are read here, before any write.
+      const oldTeams = old && old.memberState === "left" ? await teamsOf(tx, db, cur.cid, uid) : [];
       if (old && old.memberState === "paused") {
         throw new HttpsError("failed-precondition", "You are paused in this company. Ask the owner to resume you.", { reason: "paused" });
       }
@@ -273,9 +280,16 @@ async function redeemInvite(db, auth, { data, caller = null, ip = "", nowMs = Da
       const inviteName = typeof cur.name === "string" ? cur.name : "";
       if (old) {
         // Rejoin: the same member doc (his old records point to this uid). createdAt stays (first join).
+        // Starts clean (owner decision (g), Dec 19 2026): teams, team-manager power, supervisor and skills sign-offs are
+        // cleared (the owner sets them again); setupDuplicateOf too. Licence / TSSA details (gasLicence, tssaOnFile,
+        // trade, private/main) are KEPT, but rejoinedAt (server-only) makes the Team card say "Rejoined — check licence,
+        // TSSA and teams" until the owner confirms the name (lib/confirmMemberName.js clears it).
         tx.update(memberRef, { name, role: cur.role, active: true, roleLogId: logRef.id, inviteName, nameConfirmed: false,
           roles: FieldValue.delete(), activeRole: FieldValue.delete(), memberState: FieldValue.delete(),
-          memberStateAt: FieldValue.delete(), memberStateBy: FieldValue.delete() });
+          memberStateAt: FieldValue.delete(), memberStateBy: FieldValue.delete(),
+          teamId: FieldValue.delete(), teamIds: FieldValue.delete(), supervisorId: FieldValue.delete(),
+          skillsSignOffs: FieldValue.delete(), setupDuplicateOf: FieldValue.delete(), rejoinedAt: new Date(nowMs).toISOString() });
+        dropFromTeams(tx, oldTeams, uid);
         // roleLog "rejoin" (server-written; the rules' roleLogOk is for app writes and never sees it). from = the old role.
         tx.create(logRef, { at: FieldValue.serverTimestamp(), byId: cur.createdById, role: cur.role, change: "rejoin",
           from: typeof old.role === "string" ? old.role : null });
@@ -500,7 +514,7 @@ function tallyCleanup(summary, res, log, id) {
 // account in no company and with no member doc is deleted; a signed-in account or one in a company is kept.
 const CANCEL_STUCK_MS = 10 * 60 * 1000;
 async function cancelInvite(db, auth, { caller, data, nowMs = Date.now(), log = console }) {
-  const { uid } = verifiedCaller(caller);
+  const { uid, token } = verifiedCaller(caller);
   const d = data || {};
   const cid = checkCid(d.cid);
   if (typeof d.inviteId !== "string" || !ID_RE.test(d.inviteId)) throw new HttpsError("invalid-argument", "Bad invite id.");
@@ -510,7 +524,7 @@ async function cancelInvite(db, auth, { caller, data, nowMs = Date.now(), log = 
   const auditLine = (tx, me, v) => addAudit(tx, db, cid, { by: me.name, byId: uid, type: "invite", nowMs,
     what: `Invite canceled: ${v.name} (${v.email}) as ${v.role}. Invite ${ref.id}.` });
   const first = await db.runTransaction(async (tx) => {
-    const me = await ownerMember(tx, db, cid, uid);
+    const me = await ownerMember(tx, db, cid, uid, token);
     const s = await tx.get(ref);
     // An invite of another company answers the same as a missing one.
     if (!s.exists || s.data().cid !== cid) throw new HttpsError("not-found", "No such invite.");
@@ -552,9 +566,9 @@ async function cancelInvite(db, auth, { caller, data, nowMs = Date.now(), log = 
 // joiningSince = the ISO time of the newest lock event (an owner may cancel it CANCEL_STUCK_MS after that; else null).
 // Never the code hash or the lock fields.
 async function listInvites(db, { caller, data, nowMs = Date.now() }) {
-  const { uid } = verifiedCaller(caller);
+  const { uid, token } = verifiedCaller(caller);
   const cid = checkCid((data || {}).cid);
-  await db.runTransaction(async (tx) => { await ownerMember(tx, db, cid, uid); }, { readOnly: true });
+  await db.runTransaction(async (tx) => { await ownerMember(tx, db, cid, uid, token); }, { readOnly: true });
   // Needs a composite index (invites: cid ASC, createdAt DESC) on the real project (README).
   const snap = await invitesCol(db).where("cid", "==", cid).orderBy("createdAt", "desc").limit(200).get();
   const iso = (t) => (t && typeof t.toMillis === "function" ? new Date(t.toMillis()).toISOString() : null);

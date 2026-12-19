@@ -748,6 +748,20 @@ describe("Pause / Remove: memberState fields are server-only; active changes onl
       await deny(updateDoc(doc(as(who), `companies/A/members/${who}`), { memberState: deleteField() }));
     }
   });
+  test("rejoinedAt (rejoin 'check again' note) is server-only: an owner can't set, change or remove it; a create can't carry it", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), "companies/A/members/multiA"), { rejoinedAt: "2026-12-19T10:00:00.000Z" });
+    });
+    for (const o of ["ownerA", "owner2A"]) {
+      await deny(updateDoc(doc(as(o), "companies/A/members/multiA"), { rejoinedAt: deleteField() }));
+      await deny(updateDoc(doc(as(o), "companies/A/members/multiA"), { rejoinedAt: "2027-01-01T00:00:00.000Z" }));
+      await deny(updateDoc(doc(as(o), "companies/A/members/techA"), { rejoinedAt: "2027-01-01T00:00:00.000Z" }));
+    }
+    await deny(createBatch(as("ownerA"), "companies/A/members/newA", { name: "N", role: "technician", active: true, rejoinedAt: "2026-12-19T10:00:00.000Z" },
+      "c1", CLOG("ownerA", "technician")));
+    // The other fields of that member can still be edited by the owner (the marker does not lock the card).
+    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/multiA"), { trade: "gas" }));
+  });
   test("refused: a client create with memberState, memberStateAt or memberStateBy", async () => {
     for (const extra of [{ memberState: "left" }, { memberState: "paused" }, { memberStateAt: "2026-12-19T10:00:00.000Z" }, { memberStateBy: "ownerA" }]) {
       await deny(createBatch(as("ownerA"), "companies/A/members/newA", Object.assign({ name: "N", role: "technician", active: true }, extra),

@@ -18,7 +18,7 @@ const { HttpsError } = require("firebase-functions/v2/https");
 const { verifiedCaller, checkCid, ownerMember, addAudit, holdsOwner, ID_RE } = require("./callers");
 
 async function signOutMember(db, auth, { caller, data, nowMs = Date.now() }) {
-  const { uid } = verifiedCaller(caller);
+  const { uid, token } = verifiedCaller(caller);
   const d = data || {};
   const cid = checkCid(d.cid);
   if (typeof d.uid !== "string" || !ID_RE.test(d.uid)) throw new HttpsError("invalid-argument", "Bad member id.");
@@ -27,7 +27,7 @@ async function signOutMember(db, auth, { caller, data, nowMs = Date.now() }) {
 
   // Checks first (read only), so nothing is revoked for a refused call.
   const checkTarget = async (tx) => {
-    const me = await ownerMember(tx, db, cid, uid);
+    const me = await ownerMember(tx, db, cid, uid, token);
     const [co, m] = await Promise.all([tx.get(db.doc(`companies/${cid}`)), tx.get(db.doc(`companies/${cid}/members/${target}`))]);
     if (co.exists && co.data().ownerUid === target) throw new HttpsError("permission-denied", "The company's main owner can't be signed out this way.");
     if (!m.exists) throw new HttpsError("not-found", "No such member.");

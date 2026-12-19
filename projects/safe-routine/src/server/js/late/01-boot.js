@@ -106,9 +106,11 @@
       catch(e){ console.error("company list", e); screen("offline"); return; }
       const all = Object.entries((uc && typeof uc.companies === "object" && uc.companies) || {});
       list = all.filter(([, v])=> v && v.active === true).map(([k])=> k);
-      /* Paused / removed in a company: delete the app's own data of this person there (only on the server's word). */
+      /* Paused / removed in a company: delete the app's own data of this person there (only on the server's word), ONCE
+         per pause / remove (07-member-state.js wipeOnce); his unsent safety work is kept. While he has another active
+         company, his per-person keys stay. */
       const gone = all.filter(([, v])=> v && v.active !== true && SRS.memberState.STATES.includes(v.state));
-      for (const [gcid] of gone){ const f = await SRS.memberState.wipe(gcid, user.uid); if (f.length) console.error("wipe incomplete", gcid, f); }
+      for (const [gcid, v] of gone){ const f = await SRS.memberState.wipeOnce(gcid, user.uid, v, list.length > 0); if (f.length) console.error("wipe incomplete", gcid, f); }
       if (list.length) break;
       /* No company: the stop screen offers "I have an invite code" (signed in, 03-auth-ui.js); after a join, read again.
          Paused / removed: the newest such entry's text on that screen. */
@@ -136,7 +138,7 @@
     }
     axBootDone(); /* access log: the queue starts once the data has loaded and the mode is final (as in the app's boot) */
     const me = S.users.find((u)=> u.id === user.uid);
-    if (me && me.active === false && SRS.memberState.STATES.includes(me.memberState)){ await SRS.memberState._endHere(me.memberState, S.config && S.config.companyName); return; }
+    if (me && me.active === false && SRS.memberState.STATES.includes(me.memberState)){ await SRS.memberState._endHere(me.memberState, S.config && S.config.companyName, me.memberStateAt); return; }
     if (!me || me.active === false || !setUser(user.uid, true)){ screen("notMember"); return; }
     clearScreen();
     SRS.bootState = "ready";
