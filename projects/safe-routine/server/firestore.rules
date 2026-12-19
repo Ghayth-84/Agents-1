@@ -120,7 +120,8 @@ service cloud.firestore {
     function publicMemberFields() {
       return ['name', 'role', 'roles', 'activeRole', 'active', 'roleLogId', 'phone', 'teamId', 'teamIds',
               'trade', 'gasLicence', 'skillsSignOffs', 'supervisorId', 'tssaOnFile',
-              'createdAt', 'setupOwner', 'setupDuplicateOf', 'signOutAt', 'inviteName', 'nameConfirmed'];
+              'createdAt', 'setupOwner', 'setupDuplicateOf', 'signOutAt', 'inviteName', 'nameConfirmed',
+              'memberState', 'memberStateAt', 'memberStateBy'];
     }
     // The ONLY field names private/main may hold (whitelist; DATA-MODEL.md "members/{uid}/private/main").
     function privateMemberFields() {
@@ -211,7 +212,8 @@ service cloud.firestore {
         allow create: if company_isOwner(cid) ? memberCreateOk(cid, uid) : false;
 
         // Update: (a) the owner (Team screen, 05-equipment.js:697), or (b) the person himself,
-        // only to switch his active role (SR15).
+        // only to switch his active role (SR15). Nobody changes `active` here (Dec 19 2026: Pause / Resume / Remove go
+        // through the callable setMemberState only; memberUpdateLockedFields).
         // COST: the route is chosen on facts that need no document read (selfRoleSwitchShapeOk), so only one
         // route is evaluated. Same result as "(isOwner && ownerEditOk) || selfRoleSwitchOk": when the
         // self-switch shape holds, the self route needs only "active member", and every owner is an active member.
@@ -219,7 +221,7 @@ service cloud.firestore {
           ? isMember(cid)
           : (company_isOwner(cid) ? ownerEditOk(cid, uid) : false);
 
-        // Delete: nobody. The app never deletes a person; "Active" off keeps the history
+        // Delete: nobody. The app never deletes a person; Pause / Remove (setMemberState) keep the history
         // (05-equipment.js:606). This also keeps the company owner from being removed (SR16).
 
         // SR15 role log: add-only. Written by the owner in the SAME batch as the role change.
@@ -283,10 +285,19 @@ service cloud.firestore {
     // 01-core-data/02-data-layer.js:173-174 first setup, :196), DATA-MODEL.md "members/{uid}".
     // Member create: every field is checked.
     // SERVER-ONLY fields (written only by server code with the Admin SDK): signOutAt (W2, S-auth,
-    // functions/lib/signOutMember.js), inviteName and nameConfirmed (PART 3, redeemInvite / confirmMemberName). Never in a
-    // client create, never changed by a client update (memberUpdateShapeOk); the self route changes only activeRole.
+    // functions/lib/signOutMember.js), inviteName and nameConfirmed (PART 3, redeemInvite / confirmMemberName),
+    // memberState / memberStateAt / memberStateBy (Pause / Remove a worker, functions/lib/memberState.js, Dec 19 2026).
+    // Never in a client create, never changed by a client update (memberUpdateShapeOk); the self route changes only
+    // activeRole.
     function memberServerFields() {
-      return ['signOutAt', 'inviteName', 'nameConfirmed'];
+      return ['signOutAt', 'inviteName', 'nameConfirmed', 'memberState', 'memberStateAt', 'memberStateBy'];
+    }
+    // Pause / Remove (owner decisions, ROADMAP "Removing a worker", Dec 19 2026): turning a person off or back on goes
+    // ONLY through the callable setMemberState (it signs him out on every device, writes memberState and the audit line).
+    // So no client update may change `active` (a paused or removed person can never be made active again by the app, and
+    // the app can never turn someone off without the sign-out and the audit line). A client create still sets it.
+    function memberUpdateLockedFields() {
+      return ['signOutAt', 'inviteName', 'nameConfirmed', 'memberState', 'memberStateAt', 'memberStateBy', 'active'];
     }
     function memberShapeOk(d) {
       return d.keys().hasOnly(publicMemberFields())
@@ -303,7 +314,7 @@ service cloud.firestore {
     // (Only a doc written outside the rules - server code, console - could keep a bad unchanged value.)
     function memberUpdateShapeOk(d, ch) {
       return d.keys().hasOnly(publicMemberFields())
-        && !ch.hasAny(memberServerFields())
+        && !ch.hasAny(memberUpdateLockedFields())
         && (!ch.hasAny(['role', 'roles', 'activeRole', 'active']) || memberRolesShapeOk(d))
         && company_str(d.get('roleLogId', ''), 100)
         && (!ch.hasAny(['name', 'phone', 'teamId', 'teamIds', 'trade', 'gasLicence', 'supervisorId',

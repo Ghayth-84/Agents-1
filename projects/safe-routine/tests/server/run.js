@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SafeRoutine SERVER-build tests (steps A2, A3).
 //   node run.js --unit           unit tests only (no emulators): 02-paths, 03-values, 06-view-members, build.js --server
-//   node run.js                  unit tests + the browser suites s2a-s2f, s3a-s3e on the app-test emulators
+//   node run.js                  unit tests + the browser suites s2a-s2f, s3a-s3f on the app-test emulators
 //   (s3d calls the real redeemInvite / createInvite callables on the Functions emulator)
 //   node run.js s2b s2c          only these browser suites (and the unit tests)
 // The browser suites need the emulators of server/firebase.apptest.json. From server/ (or `npm run test:app`):
@@ -15,7 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const { ROOT } = require('./lib/req');
 
-const SUITES = ['s2a', 's2b', 's2c', 's2d', 's2e', 's2f', 's3a', 's3b', 's3c', 's3d', 's3e'];
+const SUITES = ['s2a', 's2b', 's2c', 's2d', 's2e', 's2f', 's3a', 's3b', 's3c', 's3d', 's3e', 's3f'];
 const OUT = path.join(__dirname, 'out');
 const LOGS = path.join(OUT, 'logs');
 const APP = path.join(OUT, 'saferoutine-server.html');

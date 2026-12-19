@@ -155,11 +155,14 @@ Open points for these parts:
   `A && B` does NOT stop early when `A` reads a document (`get`/`exists`/`getAfter`); write `A ? B : false` instead.
   Each write in a batch has its own 1000 budget. Every test file's refusals go through `deny()`, which fails a test
   that was refused only by the limit.
-- Step A5 (Team screen on the server): any change to `role`, `roles`, `active` or `activeRole` (incl. turning a person
-  off or back on) must be saved as its OWN write, apart from the other member details. Measured: a role-group change
-  plus any one detail field plus 3-4 skill sign-off rows goes over the limit (e.g. turning a person back on, which also
-  sets `setupDuplicateOf: null`, `05-equipment.js:693`, plus name plus 4 rows). Claude, technical; the owner sees the
-  same screen. `tests/company.test.js` has a boundary test for this.
+- Step A5 (Team screen on the server): any change to `role`, `roles` or `activeRole` must be saved as its OWN write,
+  apart from the other member details. (`active` can no longer be changed by the app at all since Dec 19 2026: Pause /
+  Resume / Remove go through the callable setMemberState.) Measured: a role-group change
+  plus any one detail field plus 3-4 skill sign-off rows goes over the limit (e.g. an active-role switch plus
+  `setupDuplicateOf: null` plus name plus 4 rows). Claude, technical; the owner sees the same screen.
+  `tests/company.test.js` has a boundary test for this. Measured Dec 19 2026 (pad units in memberUpdateShapeOk): the
+  heaviest member update (all 4 sign-off rows + every detail field, and the boundary test) has 1 pad unit spare (same as
+  before the Pause / Remove change); a main-role change 3 (was 4); giving an extra role 4 (unchanged).
 - Note: the `config/main` write also needs `pledge_configWriteOk()` (step S8); that part IS a behaviour change of S2.
 - Step A4 (import): owner edits re-check only the field groups they change, so the import must write clean, valid
   member docs (an old bad value in an untouched field would stay).
@@ -314,7 +317,7 @@ than one company stops on a screen (picker later); the person picker stays until
 yet (customers, equipment, teams, notifications, ...) show the "Some data couldn't be loaded" banner until S11-S13.
 
 ### Server-build tests (A2 / A3)
-From `server/`: `npx firebase emulators:exec --config firebase.apptest.json --only auth,firestore,storage --project demo-saferoutine-app "node ../tests/server/run.js"` (use a private `TMPDIR`; the Storage emulator shares `/tmp/firebase`). Suites s2a-s2f cover the A2 adapter; s3a-s3e cover sign-in, verify email, forgot password, the app lock (passcode, idle / hidden lock, 30 s grace, clock changes, passcode once a day / 8 h, 5 wrong = sign out, several tabs, WebAuthn with Chromium's virtual authenticator, the company Face ID switch) and invite codes. s3d runs against the real invite callables on the Functions emulator (`npm run test:app` starts auth, firestore, storage and functions). The emu build alone holds `src/server/js/emu/` (test hooks such as a short idle time); staging and prod builds never do (unit test).
+From `server/`: `npx firebase emulators:exec --config firebase.apptest.json --only auth,firestore,storage --project demo-saferoutine-app "node ../tests/server/run.js"` (use a private `TMPDIR`; the Storage emulator shares `/tmp/firebase`). Suites s2a-s2f cover the A2 adapter; s3a-s3f cover sign-in, verify email, forgot password, the app lock (passcode, idle / hidden lock, 30 s grace, clock changes, passcode once a day / 8 h, 5 wrong = sign out, several tabs, WebAuthn with Chromium's virtual authenticator, the company Face ID switch), invite codes, and Pause / Resume / Remove a worker (s3f: the open phone wipes and signs out, the rejoin keeps the same uid). s3d and s3f run against the real callables on the Functions emulator (`npm run test:app` starts auth, firestore, storage and functions). The emu build alone holds `src/server/js/emu/` (test hooks such as a short idle time); staging and prod builds never do (unit test).
 - Still to do on the server side for A3: Firebase Auth password policy minimum 10 characters (real project setting).
   Still to do in the app: see projects/safe-routine/NEXT-STEPS.md ("Client changes still needed").
 
@@ -326,6 +329,15 @@ From `server/`: `npx firebase emulators:exec --config firebase.apptest.json --on
 - Redeem without sign-in makes a NEW account; signed in (verified email = invite email) it adds the EXISTING account.
   The member gets name (typed by the person), inviteName (typed by the owner) and nameConfirmed:false until the owner
   confirms with confirmMemberName. signOutAt, inviteName and nameConfirmed are server-only (rules memberServerFields).
+- setMemberState {cid, uid, action: pause | resume | remove} (functions/lib/memberState.js; owner decisions, ROADMAP
+  "Removing a worker", Dec 19 2026). Same caller rules as signOutMember. pause / remove: active false, memberState
+  "paused" / "left" (+ memberStateAt, memberStateBy), the sign-out of signOutMember (revoke + signOutAt), the
+  userCompanies entry {role, active: false, state, at, name}, an audit line. resume: only from "paused" (or an old
+  turned-off member with no memberState). A removed member comes back only with a new invite: createInvite accepts his
+  email, a signed-in redeem re-activates the SAME member doc (roleLog change "rejoin", written by the server); a paused
+  member gets failed-precondition {reason: "paused"} from createInvite and redeemInvite (the owner resumes him).
+  The rules: memberState* are server-only, and NO client update may change `active` (memberUpdateLockedFields): turning a
+  person off or on is only possible through setMemberState (so never without the sign-out and the audit line).
 - signOutMember revokes the WHOLE Auth account (every device, every company). Only the company's main owner can sign out
   another owner. The rules then refuse any token signed in before members/{uid}.signOutAt (authFresh; Storage:
   st_authFresh). Not checked against signOutAt (no read budget): a person's own private/main and userCompanies reads.

@@ -260,10 +260,14 @@ describe("members: create (owner only)", () => {
 });
 
 describe("members: owner edits and SR16 company owner never locked out", () => {
-  test("allowed: the owner changes a technician's licence number (private doc), level and active flag (member doc)", async () => {
+  test("allowed: the owner changes a technician's licence number (private doc) and level (member doc)", async () => {
     await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/techA/private/main"), { tssaCertNumber: "TEST-9" }));
     await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { gasLicence: "G1", trade: "hvac" }));
-    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { active: false }));
+  });
+  // Dec 19 2026 (Pause / Remove a worker): the active flag is changed ONLY by the callable setMemberState.
+  test("refused: the owner changes the active flag from the app (off or back on); only setMemberState does it", async () => {
+    await deny(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { active: false }));
+    await deny(updateDoc(doc(as("ownerA"), "companies/A/members/offA"), { active: true }));
   });
   test("allowed: the main owner demotes a second owner (not the company owner), with a roleLog entry", async () => {
     await assertSucceeds(mainBatch(as("ownerA"), "A", "owner2A", "dispatcher", "log1", MAINLOG("ownerA", "dispatcher", "owner")));
@@ -585,12 +589,13 @@ describe("owner decision: only the main owner turns off or switches another owne
     await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), "companies/A/members/ownerTechA"), { activeRole: "owner" }));
     await deny(updateDoc(doc(as("owner2A"), "companies/A/members/ownerTechA"), { activeRole: "technician" }));
   });
-  test("allowed: the main owner does both; a second owner still turns off a non-owner", async () => {
+  test("allowed: the main owner switches another owner's active role; turning off is refused for both owners (setMemberState only)", async () => {
     await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), "companies/A/members/ownerTechA"), { activeRole: "owner" }));
     await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/ownerTechA"), { activeRole: "technician" }));
-    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/owner2A"), { active: false }));
+    // Dec 19 2026: the active flag is changed only by the callable setMemberState (before: allowed here).
+    await deny(updateDoc(doc(as("ownerA"), "companies/A/members/owner2A"), { active: false }));
     await assertSucceeds(updateDoc(doc(as("ownerTechA"), "companies/A/members/ownerTechA"), { activeRole: "owner" }));
-    await assertSucceeds(updateDoc(doc(as("ownerTechA"), "companies/A/members/techA"), { active: false }));
+    await deny(updateDoc(doc(as("ownerTechA"), "companies/A/members/techA"), { active: false }));
   });
   test("allowed: the main owner gives another owner an extra role and switches him to it (with roleLog)", async () => {
     await assertSucceeds(roleBatch(as("ownerA"), "A", "owner2A", ["technician"], "log1", LOG("ownerA", "technician", "given"), { activeRole: "technician" }));
@@ -676,11 +681,11 @@ describe("S-auth: verified e-mail, sign-out time (signOutAt) and W2 server-only 
 describe("PART 3: inviteName / nameConfirmed are server-only member fields", () => {
   const seedInv = () => env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), "companies/A/members/techA"),
     { inviteName: "Tariq K", nameConfirmed: false }));
-  test("allowed: the owners edit the name, phone, extra role and turn off a member who has inviteName + nameConfirmed false", async () => {
+  test("allowed: the owners edit the name, phone, extra role and active role of a member who has inviteName + nameConfirmed false", async () => {
     await seedInv();
     await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { name: "Tariq Khan", phone: "1" }));
     await assertSucceeds(roleBatch(as("owner2A"), "A", "techA", ["dispatcher"], "log1", LOG("owner2A", "dispatcher", "given")));
-    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { active: false }));
+    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { activeRole: "dispatcher" }));
   });
   test("refused: an owner (main or second) or the person sets nameConfirmed true, changes or removes inviteName", async () => {
     await seedInv();
@@ -697,6 +702,73 @@ describe("PART 3: inviteName / nameConfirmed are server-only member fields", () 
       await deny(createBatch(as("ownerA"), "companies/A/members/newA", Object.assign({ name: "N", role: "technician", active: true }, extra),
         "c1", CLOG("ownerA", "technician")));
     }
+  });
+});
+
+// Pause / Remove a worker (owner decisions, ROADMAP "Removing a worker", Dec 19 2026): the callable setMemberState
+// (functions/lib/memberState.js) writes active, memberState, memberStateAt, memberStateBy and signOutAt. The app can
+// never write memberState*, and never change `active` (so a paused or removed person can't be turned back on by the app,
+// and nobody can be turned off without the sign-out and the audit line).
+describe("Pause / Remove: memberState fields are server-only; active changes only through setMemberState", () => {
+  const NOW = Math.floor(Date.now() / 1000);
+  const seedStates = () => env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await updateDoc(doc(db, "companies/A/members/techA"), { active: false, memberState: "paused", memberStateAt: "2026-12-19T10:00:00.000Z",
+      memberStateBy: "ownerA", signOutAt: String(NOW - 60) });
+    await updateDoc(doc(db, "companies/A/members/dispA"), { active: false, memberState: "left", memberStateAt: "2026-12-19T10:00:00.000Z",
+      memberStateBy: "ownerA", signOutAt: String(NOW - 60) });
+  });
+  test("refused: the main owner and a second owner turn a paused or removed member back on (also with memberState removed)", async () => {
+    await seedStates();
+    for (const o of ["ownerA", "owner2A"]) {
+      for (const who of ["techA", "dispA"]) {
+        await deny(updateDoc(doc(as(o), `companies/A/members/${who}`), { active: true }));
+        await deny(updateDoc(doc(as(o), `companies/A/members/${who}`), { active: true, memberState: deleteField() }));
+        await deny(updateDoc(doc(as(o), `companies/A/members/${who}`), { active: true, memberState: deleteField(), memberStateAt: deleteField(), memberStateBy: deleteField() }));
+      }
+    }
+  });
+  test("refused: an owner sets, changes or removes memberState / memberStateAt / memberStateBy", async () => {
+    await seedStates();
+    for (const o of ["ownerA", "owner2A"]) {
+      await deny(updateDoc(doc(as(o), "companies/A/members/techA"), { memberState: "left" }));
+      await deny(updateDoc(doc(as(o), "companies/A/members/dispA"), { memberState: "paused" }));
+      await deny(updateDoc(doc(as(o), "companies/A/members/techA"), { memberState: deleteField() }));
+      await deny(updateDoc(doc(as(o), "companies/A/members/techA"), { memberStateAt: "2027-01-01T00:00:00.000Z" }));
+      await deny(updateDoc(doc(as(o), "companies/A/members/techA"), { memberStateBy: "owner2A-x" }));
+      // on an active member: no "pause" from the app (with or without turning him off)
+      await deny(updateDoc(doc(as(o), "companies/A/members/multiA"), { memberState: "paused" }));
+      await deny(updateDoc(doc(as(o), "companies/A/members/multiA"), { active: false, memberState: "paused" }));
+    }
+  });
+  test("refused: the paused or removed person turns himself back on, or clears memberState (fresh token)", async () => {
+    await seedStates();
+    for (const who of ["techA", "dispA"]) {
+      await deny(updateDoc(doc(as(who), `companies/A/members/${who}`), { active: true }));
+      await deny(updateDoc(doc(as(who), `companies/A/members/${who}`), { memberState: deleteField() }));
+    }
+  });
+  test("refused: a client create with memberState, memberStateAt or memberStateBy", async () => {
+    for (const extra of [{ memberState: "left" }, { memberState: "paused" }, { memberStateAt: "2026-12-19T10:00:00.000Z" }, { memberStateBy: "ownerA" }]) {
+      await deny(createBatch(as("ownerA"), "companies/A/members/newA", Object.assign({ name: "N", role: "technician", active: true }, extra),
+        "c1", CLOG("ownerA", "technician")));
+    }
+  });
+  test("refused: a paused or removed person reads the company, the member list or a job (fresh token); allowed: his own member doc", async () => {
+    await seedStates();
+    for (const who of ["techA", "dispA"]) {
+      await deny(getDoc(doc(as(who), "companies/A")));
+      await deny(getDocs(collection(as(who), "companies/A/members")));
+      await deny(getDoc(doc(as(who), "companies/A/jobs/j1")));
+      // The boot reads his own doc to tell "paused / removed" from "no connection" (src/server/js/late/01-boot.js).
+      await assertSucceeds(getDoc(doc(as(who), `companies/A/members/${who}`)));
+    }
+  });
+  test("allowed: owners still edit the name / phone of a paused or removed member (his card and history stay); members list them", async () => {
+    await seedStates();
+    await assertSucceeds(updateDoc(doc(as("ownerA"), "companies/A/members/techA"), { name: "Tariq K.", phone: "2" }));
+    await assertSucceeds(updateDoc(doc(as("owner2A"), "companies/A/members/dispA"), { name: "Dina K." }));
+    await assertSucceeds(getDocs(collection(as("multiA"), "companies/A/members")));
   });
 });
 
@@ -747,23 +819,26 @@ describe("cost: the heaviest allowed member writes stay under the 1000-expressio
     await seedFull();
     await assertSucceeds(updateDoc(doc(as("fullA"), "companies/A/members/fullA"), { activeRole: "accountant" }));
   });
-  // Boundary: a role-group change (here: active) with detail fields and 2 sign-off rows still fits.
-  test("allowed (boundary): the owner turns a fully filled person off, changes the name and sets 2 sign-off rows", async () => {
+  // Boundary: a role-group change (here: activeRole; before Dec 19 2026 it was `active`, which the app may no longer
+  // change) with detail fields and 2 sign-off rows still fits.
+  test("allowed (boundary): the owner switches a fully filled person's active role, changes the name and sets 2 sign-off rows", async () => {
     await seedFull();
     await assertSucceeds(updateDoc(doc(as("owner2A"), "companies/A/members/fullA"), {
-      active: false, name: "Full Person Off", skillsSignOffs: ROWS("owner2A", "Omar", "2026-04-01").slice(0, 2) }));
+      activeRole: "dispatcher", name: "Full Person Off", skillsSignOffs: ROWS("owner2A", "Omar", "2026-04-01").slice(0, 2) }));
   });
   // KNOWN LIMIT (documented on purpose): a change to the role group (role, roles, active, activeRole) together with the
   // detail fields AND 4 full sign-off rows costs more than 1000 expressions, so Firestore refuses it BY THE COST LIMIT,
   // not by a rule. Step A5 must save role / roles / active / activeRole changes as their own write (server/README.md).
   // This test asserts the limit message: if a later step makes the rules cheaper (or the A5 split lands), it fails -
   // then update or remove it.
-  test("known limit: turning a person back on + setupDuplicateOf null + name + 4 sign-off rows in ONE write hits the cost limit", async () => {
+  // Dec 19 2026: the app may no longer change `active` (setMemberState only), so the role-group change here is activeRole
+  // (before: turning a person back on).
+  test("known limit: switching the active role + setupDuplicateOf null + name + 4 sign-off rows in ONE write hits the cost limit", async () => {
     await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), "companies/A/members/fullA"),
       Object.assign({ role: "technician", roles: ["dispatcher", "accountant"], activeRole: "technician", roleLogId: "old" },
-        FULL, { active: false, setupDuplicateOf: "dupOf1" })));
+        FULL, { active: true, setupDuplicateOf: "dupOf1" })));
     const e = await assertFails(updateDoc(doc(as("owner2A"), "companies/A/members/fullA"), {
-      active: true, setupDuplicateOf: null, name: "Full Person Back", skillsSignOffs: ROWS("owner2A", "Omar", "2026-05-01") }));
+      activeRole: "dispatcher", setupDuplicateOf: null, name: "Full Person Back", skillsSignOffs: ROWS("owner2A", "Omar", "2026-05-01") }));
     assert.ok(String((e && e.message) || "").includes("maximum of 1000"),
       "expected a refusal by the 1000-expression cost limit (see the comment above); got: " + (e && e.message));
   });

@@ -12,6 +12,11 @@
      -> the signed-in person is the user (setUser(uid)); not found or turned off -> a message, never someone else
      -> the lock watches for 5 minutes idle; leaving the app is watched from the lock on (also during the load)
      -> a warning when this phone keeps unsent work of another person of this company.
+   Pause / Remove (07-member-state.js, Dec 19 2026): a company whose userCompanies entry says the person was paused or
+   removed (state "paused" / "left", written by setMemberState) gets the app's own data of this person deleted from this
+   phone (SRS.memberState.wipe); with no active company left, the stop screen says why and still offers "I have an invite
+   code" (a removed person comes back with a new code). The same when the company's load finds his member doc paused /
+   removed. While the app is open, a listener on his member doc does the same (07-member-state.js watch).
    After the first signed-in user is known, a sign-out or another sign-in reloads the page (no data of one person stays
    for the next). SRS.ui.screen() is the one full-screen card all server screens use. */
 // @overrides: boot, seedPreview
@@ -75,7 +80,9 @@
   async function whyNotLoaded(sess){
     try{
       const s = await sess.fs.doc("companies/" + sess.cid + "/members/" + sess.uid).get({source:"server"});
-      return !s.exists || (s.data() || {}).active !== true;
+      const d = s.exists ? (s.data() || {}) : null;
+      if (d && d.active !== true && SRS.memberState.STATES.includes(d.memberState)) return d.memberState;
+      return !s.exists || (d || {}).active !== true;
     }catch(e){ console.error("member check", e); return false; }
   }
 
@@ -97,10 +104,16 @@
       let uc;
       try{ const s = await SRS.authDb().doc("userCompanies/" + user.uid).get(); uc = s.exists ? (s.data() || {}) : {}; }
       catch(e){ console.error("company list", e); screen("offline"); return; }
-      list = Object.entries((uc && typeof uc.companies === "object" && uc.companies) || {}).filter(([, v])=> v && v.active === true).map(([k])=> k);
+      const all = Object.entries((uc && typeof uc.companies === "object" && uc.companies) || {});
+      list = all.filter(([, v])=> v && v.active === true).map(([k])=> k);
+      /* Paused / removed in a company: delete the app's own data of this person there (only on the server's word). */
+      const gone = all.filter(([, v])=> v && v.active !== true && SRS.memberState.STATES.includes(v.state));
+      for (const [gcid] of gone){ const f = await SRS.memberState.wipe(gcid, user.uid); if (f.length) console.error("wipe incomplete", gcid, f); }
       if (list.length) break;
-      /* No company: the stop screen offers "I have an invite code" (signed in, 03-auth-ui.js); after a join, read again. */
-      await SRS.authUi.joinSignedIn();
+      /* No company: the stop screen offers "I have an invite code" (signed in, 03-auth-ui.js); after a join, read again.
+         Paused / removed: the newest such entry's text on that screen. */
+      const last = gone.map(([, v])=> v).sort((a, b)=> String(b.at || "").localeCompare(String(a.at || "")))[0];
+      await SRS.authUi.joinSignedIn(last ? {title:last.state === "paused" ? "Access paused" : "Access ended", text:SRS.memberState.goneText(last.state, last.name)} : null);
       screen("connecting");
     }
     if (list.length > 1){ screen("manyCompanies"); return; }
@@ -116,13 +129,19 @@
     assets = null; /* use("assets") is refused until A5w-files (10-assets.js) */
     mode = "live";
     const ok = await loadAll();
-    if (!ok || (S.loadErrors || []).includes("users")){ screen(await whyNotLoaded(sess) ? "notMember" : "offline"); return; }
+    if (!ok || (S.loadErrors || []).includes("users")){
+      const why = await whyNotLoaded(sess);
+      if (why === "paused" || why === "left"){ await SRS.memberState._endHere(why, S.config && S.config.companyName); return; }
+      screen(why ? "notMember" : "offline"); return;
+    }
     axBootDone(); /* access log: the queue starts once the data has loaded and the mode is final (as in the app's boot) */
     const me = S.users.find((u)=> u.id === user.uid);
+    if (me && me.active === false && SRS.memberState.STATES.includes(me.memberState)){ await SRS.memberState._endHere(me.memberState, S.config && S.config.companyName); return; }
     if (!me || me.active === false || !setUser(user.uid, true)){ screen("notMember"); return; }
     clearScreen();
     SRS.bootState = "ready";
     SRS.lock.watch(); /* the page hidden at this moment is covered at once (fix round 1 W4) */
+    SRS.memberState.watch(); /* paused / removed while the app is open: wipe and sign out (07-member-state.js) */
     /* Owner decision d: unsent work of another person of this company on this phone: a plain warning (no names). */
     SRS.otherWorkWarn().catch((e)=> console.error("other work", e));
   }

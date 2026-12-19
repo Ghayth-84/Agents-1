@@ -90,6 +90,17 @@ var SRS = window.SRS = window.SRS || {};
   };
   SRS.FN_REGION = FN_REGION;
 
+  /* Pause / Remove (late/07-member-state.js): stop company cid's Firestore on this page and delete its saved copy. The
+     server build keeps a memory cache only (no enablePersistence, above), so today there is nothing on disk; this is the
+     safe way if a disk cache is ever turned on (clearPersistence works only after terminate). A company never opened on
+     this page: nothing to do. */
+  SRS.closeCompany = async function(cid){
+    const c = companies[cid]; if (!c) return false;
+    await c.fs.terminate();
+    await c.fs.clearPersistence();
+    return true;
+  };
+
   /* Sign out everywhere on this page: the sign-in app and every company app (no token stays in memory). */
   SRS.signOut = async function(){
     const all = [SRS.authApp()].concat(Object.values(companies).map((c)=> c.app));

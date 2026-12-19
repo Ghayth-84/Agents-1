@@ -27,7 +27,12 @@
   function redeemMsg(e){
     const c = authCode(e);
     if (c === "not-found") return "This invite code is not valid. Check it, or ask the owner for a new one.";
-    if (c === "failed-precondition") return e && e.details && e.details.reason === "busy" ? BUSY : "This invite was already used or has expired. Ask the owner for a new one.";
+    if (c === "failed-precondition"){
+      const r = e && e.details && e.details.reason;
+      /* Paused in that company (setMemberState, Dec 19 2026): the owner resumes him; an invite code does not. */
+      if (r === "paused") return "Your access to this company is paused. Ask the owner to resume it; an invite code is not needed.";
+      return r === "busy" ? BUSY : "This invite was already used or has expired. Ask the owner for a new one.";
+    }
     if (c === "permission-denied") return "This invite is for another email address. Use the email the owner invited.";
     if (c === "already-exists") return "An account with this email already exists. Sign in first, then use the code.";
     if (c === "invalid-argument") return "The server did not accept the form. Check each field.";
@@ -151,7 +156,10 @@
      Dec 16 2026: an existing account joins with the same account). Shown on the "No company for this account" stop
      screen. redeemInvite {code, name?} on the sign-in app (its token is sent; no email, no password): the server checks
      that the account's email is the invite's email. Resolves once the person has joined (the boot then reads
-     userCompanies again). Joining a SECOND company from inside the app needs a company picker (not built). */
+     userCompanies again). Joining a SECOND company from inside the app needs a company picker (not built).
+     stop (optional, Pause / Remove): {title, text} shown on the stop screen in place of "No company for this account"
+     (e.g. "Your access to X was ended by the owner."); the invite code button stays (a removed person comes back with a
+     new code). */
   function joinSignedInMsg(e){
     const c = authCode(e);
     if (c === "permission-denied") return "This invite is for another email, or verify your email first.";
@@ -168,10 +176,15 @@
       return Object.values((uc && typeof uc.companies === "object" && uc.companies) || {}).some((v)=> v && v.active === true);
     }catch(e){ console.error("company list after a failed join", e); return false; }
   }
-  function joinSignedIn(){
+  function joinSignedIn(stop){
     return new Promise((resolve)=>{
       const showStop = ()=>{
         const w = SRS.ui.screen("noCompany");
+        if (stop && stop.text){
+          const h = w.querySelector("#srsH"); if (h && stop.title) h.textContent = stop.title;
+          const t = w.querySelector(".callout > div"); if (t) t.textContent = stop.text;
+          w.dataset.memberstate = "1";
+        }
         const mf = w.querySelector(".mf") || w.querySelector(".card");
         const b = el(`<button type="button" class="btn primary" data-invite>I have an invite code</button>`);
         b.addEventListener("click", showForm);
@@ -245,6 +258,8 @@
     const c = authCode(e);
     if (c === "permission-denied") return "Only an owner can invite people.";
     if (c === "already-exists") return "This person is already in the company, or has an open invite.";
+    /* Paused (setMemberState, Dec 19 2026): no new code; the owner resumes the person on the Team screen. */
+    if (c === "failed-precondition" && e && e.details && e.details.reason === "paused") return "This person is paused. Use Resume on their team card instead of a new invite.";
     if (c === "invalid-argument") return "The server did not accept the form. Check each field.";
     if (c === "not-found" || c === "unimplemented") return "Inviting is not available yet on this server.";
     if (c === "resource-exhausted") return "Too many invites. Wait a while, then try again.";

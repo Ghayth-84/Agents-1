@@ -24,7 +24,12 @@
 //   unavailable (a paused earlier try of this redeem made the account meanwhile: try again in a few minutes).
 //   cancelInvite: unavailable (the half-made account could not be removed: try again in 10 minutes).
 //   createInvite: permission-denied (not an owner working as owner, or email not verified), already-exists (already a
-//   member of this company, or an open invite for this email), invalid-argument, resource-exhausted (50 open invites).
+//   member of this company, or an open invite for this email), invalid-argument, resource-exhausted (50 open invites),
+//   failed-precondition {reason: "paused"} (the person is paused: the owner resumes him, no code).
+//   redeemInvite also: failed-precondition {reason: "paused"} (signed in, and paused in that company).
+// Rejoin (owner decision, ROADMAP "Removing a worker", Dec 19 2026): a member REMOVED by setMemberState (memberState
+// "left", lib/memberState.js) may get a new invite; redeeming it (signed in: he already has an account) re-activates the
+// SAME member doc and uid, so his old records stay his.
 // Audit lines (companies/{cid}/auditlog, read by the owner only, 80-roles.rules) name the person, the email and the role;
 // never a code, a code hash or a password.
 const crypto = require("crypto");
@@ -69,7 +74,11 @@ async function createInvite(db, auth, { caller, data, nowMs = Date.now() }) {
     const me = await ownerMember(tx, db, cid, uid);
     if (existingUid != null) {
       const m = await tx.get(db.doc(`companies/${cid}/members/${existingUid}`));
-      if (m.exists) throw new HttpsError("already-exists", "This person is already in the company.");
+      // A removed member ("left") may be invited again; a paused one is resumed by the owner instead (no code).
+      if (m.exists && m.data().memberState === "paused") {
+        throw new HttpsError("failed-precondition", "This person is paused. Resume them instead.", { reason: "paused" });
+      }
+      if (m.exists && m.data().memberState !== "left") throw new HttpsError("already-exists", "This person is already in the company.");
     }
     const open = await tx.get(invitesCol(db).where("cid", "==", cid).where("status", "in", ["open", "redeeming"]));
     const live = open.docs.map((s) => s.data()).filter((x) => isOpen(x, nowMs));
@@ -102,7 +111,10 @@ async function createInvite(db, auth, { caller, data, nowMs = Date.now() }) {
 //   B. the Auth account: made with that uid; or, when an account with that email exists and IS that uid (an earlier try
 //      of this same redeem made it and then stopped), reused with the new password;
 //   C. one transaction: the lock is still ours -> member, roleLog "create", private/main, userCompanies, invite "used",
-//      audit line.
+//      audit line. A member doc that exists with memberState "left" (removed, lib/memberState.js) is RE-ACTIVATED (the
+//      same doc: role from the invite, extra roles and activeRole cleared, memberState cleared, inviteName +
+//      nameConfirmed false as for a new join; roleLog "rejoin" with from = his old role; private/main merged, never
+//      replaced). A paused member: failed-precondition {reason: "paused"}; any other member: already-exists.
 //   On an error after B: if the member doc exists, the save happened (answer lost): success. Else a NEW-account
 //   redeem runs settleLock (W-a): one transaction checks the lock is still ours, no member doc, the account in no
 //   company, and marks the lock "deleting"; then the delete; then the invite opens again. A lock taken over by a newer
@@ -238,6 +250,7 @@ async function redeemInvite(db, auth, { data, caller = null, ip = "", nowMs = Da
   }
 
   // C. The membership, in one transaction with the invite.
+  let rejoin = false;
   try {
     if (hooks.afterAccount) await hooks.afterAccount(uid);
     await db.runTransaction(async (tx) => {
@@ -250,25 +263,44 @@ async function redeemInvite(db, auth, { data, caller = null, ip = "", nowMs = Da
       if (p) throw new HttpsError(p.code, p.text);
       const ucRef = db.doc(`userCompanies/${uid}`);
       const [m, uc] = await Promise.all([tx.get(memberRef), tx.get(ucRef)]);
-      if (m.exists) throw new HttpsError("already-exists", "This account is already a member of this company.");
+      const old = m.exists ? m.data() : null;
+      if (old && old.memberState === "paused") {
+        throw new HttpsError("failed-precondition", "You are paused in this company. Ask the owner to resume you.", { reason: "paused" });
+      }
+      if (old && old.memberState !== "left") throw new HttpsError("already-exists", "This account is already a member of this company.");
+      rejoin = !!old;
       const logRef = memberRef.collection("roleLog").doc();
-      // Member doc (owner decision 3, Dec 16 2026): name = what the person typed; inviteName = what the owner typed;
-      // nameConfirmed false until the owner confirms (confirmMemberName). Both are in publicMemberFields() and are
-      // server-only (10-company.rules memberServerFields: the app can never set or change them).
-      tx.create(memberRef, { name, role: cur.role, active: true, createdAt: new Date(nowMs).toISOString(), roleLogId: logRef.id,
-        inviteName: typeof cur.name === "string" ? cur.name : "", nameConfirmed: false });
-      // roleLog "create" entry (roleLogOk shape: at, byId, role, change). byId = the owner who made the invite.
-      tx.create(logRef, { at: FieldValue.serverTimestamp(), byId: cur.createdById, role: cur.role, change: "create" });
-      // Personal details (privateMemberFields): the login email only. Never the code.
-      tx.set(memberRef.collection("private").doc("main"), { email });
-      // userCompanies (DATA-MODEL: companies: {<cid>: {role, active}}); other companies are kept.
+      const inviteName = typeof cur.name === "string" ? cur.name : "";
+      if (old) {
+        // Rejoin: the same member doc (his old records point to this uid). createdAt stays (first join).
+        tx.update(memberRef, { name, role: cur.role, active: true, roleLogId: logRef.id, inviteName, nameConfirmed: false,
+          roles: FieldValue.delete(), activeRole: FieldValue.delete(), memberState: FieldValue.delete(),
+          memberStateAt: FieldValue.delete(), memberStateBy: FieldValue.delete() });
+        // roleLog "rejoin" (server-written; the rules' roleLogOk is for app writes and never sees it). from = the old role.
+        tx.create(logRef, { at: FieldValue.serverTimestamp(), byId: cur.createdById, role: cur.role, change: "rejoin",
+          from: typeof old.role === "string" ? old.role : null });
+        // His private details stay (address, licences ...); the login email is written again.
+        tx.set(memberRef.collection("private").doc("main"), { email }, { merge: true });
+      } else {
+        // Member doc (owner decision 3, Dec 16 2026): name = what the person typed; inviteName = what the owner typed;
+        // nameConfirmed false until the owner confirms (confirmMemberName). Both are in publicMemberFields() and are
+        // server-only (10-company.rules memberServerFields: the app can never set or change them).
+        tx.create(memberRef, { name, role: cur.role, active: true, createdAt: new Date(nowMs).toISOString(), roleLogId: logRef.id,
+          inviteName, nameConfirmed: false });
+        // roleLog "create" entry (roleLogOk shape: at, byId, role, change). byId = the owner who made the invite.
+        tx.create(logRef, { at: FieldValue.serverTimestamp(), byId: cur.createdById, role: cur.role, change: "create" });
+        // Personal details (privateMemberFields): the login email only. Never the code.
+        tx.set(memberRef.collection("private").doc("main"), { email });
+      }
+      // userCompanies (DATA-MODEL: companies: {<cid>: {role, active}}); other companies are kept. mergeFields: the whole
+      // companies map is written, so a removed entry's state / at / name go.
       const companies = Object.assign({}, uc.exists && uc.data().companies && typeof uc.data().companies === "object"
         ? uc.data().companies : {}, { [cur.cid]: { role: cur.role, active: true } });
-      tx.set(ucRef, { companies }, { merge: true });
+      tx.set(ucRef, { companies }, { mergeFields: ["companies"] });
       tx.update(ref, { status: "used", usedAt: Timestamp.fromMillis(nowMs), usedByUid: uid,
         redeemToken: FieldValue.delete(), redeemStartedAt: FieldValue.delete() });
       addAudit(tx, db, cur.cid, { by: name, byId: uid, type: "invite", nowMs,
-        what: `Invite used: ${name} (${email}) joined as ${cur.role}${signedIn ? " with an existing account" : ""}`
+        what: `Invite used: ${name} (${email}) ${rejoin ? "rejoined (removed earlier; same account, old records kept)" : "joined"} as ${cur.role}${signedIn && !rejoin ? " with an existing account" : ""}`
           + `${name !== cur.name ? ` (the owner wrote "${cur.name}")` : ""}. Invite ${ref.id}.` });
     });
     if (hooks.afterCommit) await hooks.afterCommit();
@@ -346,7 +378,8 @@ async function settleLock(db, auth, { ref, token, nowMs, onMember, onKept, end }
     const uid = typeof cur.redeemUid === "string" && cur.redeemUid ? cur.redeemUid : null;
     const [m, uc] = uid ? await Promise.all([tx.get(db.doc(`companies/${cur.cid}/members/${uid}`)), tx.get(db.doc(`userCompanies/${uid}`))])
       : [null, null];
-    if (m && m.exists) {
+    // A removed member's doc ("left") is not a join by this invite (a signed-in rejoin that stopped half-way).
+    if (m && m.exists && m.data().memberState !== "left") {
       if (onMember !== "used") return { r: "member", uid };
       tx.update(ref, { status: "used", usedAt: Timestamp.fromMillis(nowMs), usedByUid: uid, redeemToken: FieldValue.delete(),
         redeemStartedAt: FieldValue.delete(), redeemDeleting: FieldValue.delete(), deletingAt: FieldValue.delete() });

@@ -526,7 +526,9 @@
   }
   /* Sign-out: this person's lock record here goes (the next sign-in sets a new passcode). Drafts are not touched. */
   async function forgetCurrent(){ if (cur) await delRec(keyOf(cur.uid, cur.cid)); }
+  /* Pause / Remove (07-member-state.js): the lock record of this person in that company goes (also before any gate). */
+  async function forget(uid, cid){ await delRec(keyOf(uid, cid)); }
 
-  SRS.lock = {gate, watch, lockNow, forgetCurrent, bioOffer, bioTurnOn, isLocked:()=> locked, IDLE_MS, MAX_FAILS, PBKDF2_ITER, GRACE_MS, PIN_MAX_MS,
+  SRS.lock = {gate, watch, lockNow, forgetCurrent, forget, bioOffer, bioTurnOn, isLocked:()=> locked, IDLE_MS, MAX_FAILS, PBKDF2_ITER, GRACE_MS, PIN_MAX_MS,
     _hashPin:hashPin, _weakPin:weakPin, _needPin:needPin};
 })();
