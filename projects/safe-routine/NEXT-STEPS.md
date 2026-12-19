@@ -76,6 +76,12 @@ owner). To build: member state "paused" / "left" + who/when (rules + add-only lo
 a "left" member and re-activate the SAME uid; Pause/Remove buttons in Team call signOutMember too; open-jobs warning
 list; app wipes its own local data when it sees it is paused/removed; tests. Lawyer: D18.
 
+## Invite screens: DONE Dec 19 (741d496 + fix round 58e74ca), re-review = Ready
+Small test suggestions left (not blocking): s3d S1 test could pass without the fix if the cancel answer arrives after
+the 3 s stubbed load (make the delay 8 s or check the order of requests); s3d 3c joined case should assert the stub
+answered INTERNAL; joinedAnyway's extra read may keep the Join button busy ~10 s offline (cap with a 5 s race).
+Not done on purpose: in-app join of a SECOND company (waits for a company picker, owner Dec 19).
+
 ## Order for next week
 1. Expense attachments max 7 (rules + tests + app). 2. Storage rules + cost-guard seeding + rule suggestions.
 3. Invite functions small fixes (lines 215/222 race, cancel message, tests). 4. Paste README texts.

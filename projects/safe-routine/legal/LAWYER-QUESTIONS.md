@@ -485,6 +485,9 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
 - Q6: Is a time-stamped fingerprint receipt (RFC 3161) useful as evidence (Evidence Act s.34.1)?
 - Q7: What must the employment agreement say so it is fair to both sides (what he gets and when, how long the
   originals are kept, how he asks for them later, how the company may use his records)?
+- Owner's choice (Dec 19 2026), for the lawyer to check: option D above is the base the app supports; anything not
+  covered by it is left to each company to decide (it may give more, or refuse). Q8: Is it lawful and fair that the
+  company may refuse requests outside this base for any reason, and what must the agreement say about that?
 - Lawyer's answer:
 
 ## E. Records as evidence

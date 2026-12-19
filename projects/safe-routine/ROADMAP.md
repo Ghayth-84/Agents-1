@@ -1098,6 +1098,13 @@ Claude's notes (honest):
         lawyer answers D18-Q6.
     (e) History is never deleted: his name stays on old records; an add-only log keeps who paused/removed/re-invited
         whom, and when. Legal questions: LAWYER-QUESTIONS D18.
+  - Technician's proof after he leaves (owner, Dec 19 2026, option D of the research): while employed he gets a
+    REDUCED proof copy automatically (job no., record no., date, city, customer initials, readings, photos of the
+    equipment and tags, fingerprint/hash; no house numbers, no customer names). The employment agreement binds the
+    company to keep the full original (time set by the lawyer, e.g. 15 years) and to give it on his request to him,
+    his lawyer, TSSA, an insurer or a court. He may use the copy only for his defence, never to take customers. This
+    is the base the app supports. Any other request or reason not covered here is the company's own decision (it may
+    give more, or refuse). Build only after the lawyer answers D2, D18-Q4 and D19.
   - App lock (owner, Dec 16 2026): required for everyone, nobody can turn it off. Locks when the app opens, after 5
     minutes without use, and when the person leaves the app. Unlock with Face ID / fingerprint when the phone has it
     and the person turned it on (WebAuthn, platform authenticator, user verification required), and always a
