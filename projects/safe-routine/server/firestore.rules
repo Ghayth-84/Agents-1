@@ -2936,9 +2936,9 @@ service cloud.firestore {
     //                    363-366). Writer byId = me; url = a storage PATH under this job's "files" folder of the writer
     //                    (storage.rules: companies/{cid}/jobs/{jobId}/files/{uid}/{fileId}; S9: records keep the path).
     //            update / delete: nobody (the app never changes or deletes a photo record).
-    //            attachments of materials / help (W4, owner Dec 16 2026): at most 20 items; each url = my storage path
-    //                    under this job (subs_attsOk). APP CHANGE: addBar / saveAttachments (03-addbar-notes-media-leak-
-    //                    materials.js:60-66, :131-156) must stop at 20 items.
+    //            attachments of materials / help (W4, owner Dec 16 2026): at most 7 items on an expense, 20 on a help
+    //                    request; each url = my storage path under this job (subs_attsOk). APP CHANGE: addBar /
+    //                    saveAttachments (03-addbar-notes-media-leak-materials.js:60-66, :131-156) must stop at 7 / 20.
     // materials  read  : whoever may read the job (Materials tab; Expenses screen for owner / accountant / Solo,
     //                    05-equipment.js:401).
     //            create: can.fieldWork as for media (materialForm 03-addbar-...:604-621), status "pending", byId = me.
@@ -3025,7 +3025,7 @@ service cloud.firestore {
       return p is string && notes_seg(cid) && notes_seg(jobId) && notes_seg(request.auth.uid)
         && p.matches('^companies/' + cid + '/jobs/' + jobId + '/files/' + request.auth.uid + '/[A-Za-z0-9_-]{8,64}$');
     }
-    // W4 (owner, Dec 16 2026): at most 20 attachments per expense / help request; each item's url is missing, "" or a
+    // W4 (owner, Dec 16 2026): at most 7 attachments per expense, 20 per help request; each item's url is missing, "" or a
     // storage path of mine under this job (the same path rule as media url / receiptUrl, subs_myFilePath). Text items have
     // no url (saveAttachments, 03-addbar-notes-media-leak-materials.js:142, :153). Rules cannot loop: 20 fixed steps. The
     // other item keys (id, kind, label, note, at, by, byId, text, assetId, contentType, name) are not checked. An item that is
@@ -3033,7 +3033,7 @@ service cloud.firestore {
     // COST: kept small on purpose (one get + one matches per item, the size read once): the emulator evaluates a REFUSED
     // write without short cuts, and a dearer step put every refused expense / help request over the 1000-expression limit.
     function subs_attsOk(cid, jobId, l) {
-      return l == null || (subs_segsOk(cid, jobId) && subs_attList(l, subs_pathRe(cid, jobId)));
+      return l == null || (subs_segsOk(cid, jobId) && subs_attList(l, subs_pathRe(cid, jobId), 20));
     }
     // cid, jobId and my uid are plain id segments (S8: they go INTO the pattern below).
     function subs_segsOk(cid, jobId) {
@@ -3043,8 +3043,10 @@ service cloud.firestore {
     function subs_pathRe(cid, jobId) {
       return '^(companies/' + cid + '/jobs/' + jobId + '/files/' + request.auth.uid + '/[A-Za-z0-9_-]{8,64})?$';
     }
-    function subs_attList(l, p) {
-      return l == null || (l is list && l.size() <= 20 && subs_attsAt(l, l.size(), p));
+    // max: 20 for a help request, 7 for an expense (owner, Dec 16 2026: an expense with more could not be replaced by a
+    // Team Leader within the 1000-expression limit, so expenses are capped at 7 on create AND replace).
+    function subs_attList(l, p, max) {
+      return l == null || (l is list && l.size() <= max && subs_attsAt(l, l.size(), p));
     }
     // Item by item, stopping at the end of the list (n == i): an empty list costs one step.
     function subs_attsAt(l, n, p) {
@@ -3113,7 +3115,7 @@ service cloud.firestore {
     // EXP_KEYS_REPL key, 03-addbar-...:653) or the W4 list.
     function subs_matFilesOk(d, p) {
       return (d.get('receiptUrl', null) == null || (d.receiptUrl != '' && d.receiptUrl.matches(p)))
-        && subs_attList(d.get('attachments', null), p);
+        && subs_attList(d.get('attachments', null), p, 7);
     }
     function subs_matCreateOk(cid, jobId) {
       let d = request.resource.data;

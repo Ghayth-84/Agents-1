@@ -519,20 +519,22 @@ describe("round 2: W1 red tag clear only right after the tag / update is recorde
     await seed(`${A}/jobs/jA`, job({ technicianId: "tech2A", equipmentId: "e1" }));
     await deny(setDoc(SUB(as("techA"), "jA", "statements", "w7"), st("techA", "leftSafe", false, { clearsId: "sT" })));
   });
-  // W4 (owner): 20 attachments at most, each url my own path under this job.
+  // W4 (owner, Dec 16 2026): at most 7 attachments on an expense, 20 on a help request; each url my own path under this job.
   const fileAtt = (jobId, uid, i) => ({ id: "att_" + i, kind: "photo", label: "", note: "", at: iso(), by: "X", byId: uid,
     url: filePath(jobId, uid, "f_abcdef" + String(i).padStart(2, "0")), assetId: "as_" + i, contentType: "image/jpeg", name: "p.jpg" });
   const textAtt = (uid, i) => ({ id: "att_t" + i, kind: "text", label: "", note: "", at: iso(), by: "X", byId: uid, text: "note " + i });
   const atts = (jobId, uid, n) => Array.from({ length: n }, (_, i) => (i % 4 === 3 ? textAtt(uid, i) : fileAtt(jobId, uid, i)));
-  test("W4 allowed: 20 attachments (files of mine under this job + text items) on an expense and a help request", async () => {
-    await assertSucceeds(setDoc(SUB(as("techA"), "jA", "materials", "a1"), mat("jA", "techA", { attachments: atts("jA", "techA", 20) })));
+  test("W4 allowed: 7 attachments on an expense, 20 on a help request (files of mine under this job + text items)", async () => {
+    await assertSucceeds(setDoc(SUB(as("techA"), "jA", "materials", "a1"), mat("jA", "techA", { attachments: atts("jA", "techA", 7) })));
     await assertSucceeds(setDoc(SUB(as("techA"), "jA", "help", "a2"), help("techA", { attachments: atts("jA", "techA", 20) })));
   });
-  test("W4 refused: 21 items; another person's path; another job's path; a data: picture; a web link; an item that is not a map", async () => {
-    const last = (v) => { const l = atts("jA", "techA", 20); l[19] = Object.assign({}, fileAtt("jA", "techA", 19), { url: v }); return l; };
+  test("W4 refused: 8 items on an expense / 21 on a help request; another person's path; another job's path; a data: picture; a web link; an item that is not a map", async () => {
     for (const kind of ["materials", "help"]) {
+      const max = kind === "materials" ? 7 : 20;
+      const last = (v) => { const l = atts("jA", "techA", max); l[max - 1] = Object.assign({}, fileAtt("jA", "techA", max - 1), { url: v }); return l; };
       const rec = (l) => kind === "materials" ? mat("jA", "techA", { attachments: l }) : help("techA", { attachments: l });
-      await deny(setDoc(SUB(as("techA"), "jA", kind, "b1"), rec(atts("jA", "techA", 21))));
+      await deny(setDoc(SUB(as("techA"), "jA", kind, "b1"), rec(atts("jA", "techA", max + 1))));
+      await assertSucceeds(setDoc(SUB(as("techA"), "jA", kind, "b0"), rec(atts("jA", "techA", max))));
       await deny(setDoc(SUB(as("techA"), "jA", kind, "b2"), rec(last(filePath("jA", "tech2A", "f_zzzzzz99")))));
       await deny(setDoc(SUB(as("techA"), "jA", kind, "b3"), rec(last(filePath("jT2", "techA", "f_zzzzzz99")))));
       await deny(setDoc(SUB(as("techA"), "jA", kind, "b4"), rec(last("data:image/png;base64,AAAA"))));
@@ -563,20 +565,20 @@ describe("COST GUARD: heaviest job sub-collection writes stay under the limits",
         receiptType: o.receiptType, attachments: o.attachments } }]),
       updatedAt: serverTimestamp(), updatedBy: "Sami", updatedById: "supA" });
   };
-  // W4 COST (round 2): the Team Leader's expense replace has room for 7 attachments only (measured: 7 fits, 8 does not,
-  // with signOutAt set; 8 fits without it, 10 does not). The rules keep the owner's 20; a replace with more than 7 is refused by the
-  // 1000-expression limit (the earlier expense stays). OWNER DECISION needed (server/README.md). If the rules get cheaper,
-  // the "known limit" test fails: then raise the guard number.
+  // W4 COST: the Team Leader's expense replace has room for 7 attachments only (measured in round 2: 7 fits, 8 does not,
+  // with signOutAt set). Owner decision (Dec 16 2026): expenses are capped at 7 attachments (create AND replace), so a
+  // replace never reaches the 1000-expression limit; 8 is refused by the rule itself.
   test("COST GUARD materials replace: the Team Leader (team scope, signed out once) replaces his own expense with a 49-entry history and 7 attachments", async () => {
     await assertSucceeds(replaceN(7));
   });
-  test("known limit: the same replace with 20 attachments hits the 1000-expression limit", async () => {
+  test("cap: the same replace with 8 attachments is refused by the rule (not by the expression limit)", async () => {
     let msg = "";
-    try { await replaceN(20); } catch (e) { msg = String(e.message); }
-    assert.match(msg, /maximum of 1000/);
+    try { await replaceN(8); } catch (e) { msg = String(e.message); }
+    assert.match(msg, /PERMISSION_DENIED|permission/i);
+    assert.doesNotMatch(msg, /maximum of 1000/);
   });
-  test("COST GUARD materials create: the Team Leader adds an expense with 20 file attachments", async () => {
-    const l = Array.from({ length: 20 }, (_, i) => ({ id: "a" + i, kind: "photo", url: filePath("jA", "supA", "f_abcdef" + String(i).padStart(2, "0")) }));
+  test("COST GUARD materials create: the Team Leader adds an expense with 7 file attachments", async () => {
+    const l = Array.from({ length: 7 }, (_, i) => ({ id: "a" + i, kind: "photo", url: filePath("jA", "supA", "f_abcdef" + String(i).padStart(2, "0")) }));
     await assertSucceeds(setDoc(SUB(as("supA"), "jA", "materials", "xc"), mat("jA", "supA", { attachments: l })));
   });
   test("COST GUARD help: the technician asks for help with 20 file attachments", async () => {

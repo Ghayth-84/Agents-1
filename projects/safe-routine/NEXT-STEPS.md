@@ -71,7 +71,7 @@ Tests by the reviewer: test:functions 168/168 twice, s3d 45/45 (scratch copy, po
 
 ## Rules (commit 5363019): S11/S13 round 2 + S-auth + server-only member fields
 Tests: rules 781/781, app-on-emulator browser 296/296, unit 29/29.
-- FIRST TASK next week: owner decision (Dec 16) — expense attachments max 7 (create AND replace), help requests stay 20.
+- DONE Dec 19 (rules + tests): expense attachments max 7 (create AND replace), help requests stay 20. App part still to do:
   Change 45-jobsubs.rules (the shared attachment pattern), tests, re-measure the expense replace cost; app addBar /
   saveAttachments must stop at 7 (expense) / 20 (help).
 - App changes the rules now need: write `siteCustomerId` on consent records; the red-tag clear of other jobs must happen
