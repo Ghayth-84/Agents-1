@@ -181,7 +181,7 @@ describe("D. the cursor doc in Firestore (emulator)", () => {
   test("firestore.rules: no app user (signed in or not) reads, lists or writes the cursor docs", async () => {
     await firestoreStore(db, "testStoreRules").save({ from: "x" });
     const p = `${STATE_COLLECTION}/testStoreRules`;
-    for (const ctx of [env.authenticatedContext("anyUser"), env.unauthenticatedContext()]) {
+    for (const ctx of [env.authenticatedContext("anyUser", { email_verified: true }), env.unauthenticatedContext()]) {
       const fs = ctx.firestore();
       await assert.rejects(getDoc(doc(fs, p)), /PERMISSION_DENIED|permission/i);
       await assert.rejects(getDocs(collection(fs, STATE_COLLECTION)), /PERMISSION_DENIED|permission/i);

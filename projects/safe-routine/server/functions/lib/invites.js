@@ -21,6 +21,8 @@
 //   now), permission-denied (another email; signed in with another email or an unverified email), already-exists (an
 //   account with this email exists and the call is not signed in with it: sign in first; or already a member),
 //   invalid-argument (bad form), resource-exhausted (too many failed tries, lib/rateLimit.js).
+//   unavailable (a paused earlier try of this redeem made the account meanwhile: try again in a few minutes).
+//   cancelInvite: unavailable (the half-made account could not be removed: try again in 10 minutes).
 //   createInvite: permission-denied (not an owner working as owner, or email not verified), already-exists (already a
 //   member of this company, or an open invite for this email), invalid-argument, resource-exhausted (50 open invites).
 // Audit lines (companies/{cid}/auditlog, read by the owner only, 80-roles.rules) name the person, the email and the role;
@@ -211,15 +213,25 @@ async function redeemInvite(db, auth, { data, caller = null, ip = "", nowMs = Da
       else await auth.createUser({ uid, email, password: d.password, displayName: name, emailVerified: false });
     } catch (e) {
       const known = e && e.code;
-      // Not made: unlock. (uid-already-exists would be an account with this uid and ANOTHER email: never deleted.)
-      if (known === "auth/email-already-exists") { await unlock(db, ref, token, true); throw new HttpsError("already-exists", "An account with this email exists."); }
+      // email- / uid-already-exists (review of round 2): a PAUSED earlier try of this same redeem (same redeemUid) may
+      // have made the account between our lookup and createUser. Look again: if the email now belongs to our uid, or
+      // the lookup fails (unknown = it may), keep the lock WITH redeemUid so a later try reuses that account (or the
+      // cleanup / an owner cancel removes it). Otherwise it is someone else's account: unlock as before (never deleted).
+      if (known === "auth/email-already-exists" || known === "auth/uid-already-exists") {
+        const again = await userByEmail(auth, email).catch(() => undefined);
+        if (again === undefined || (again && again.uid === uid)) {
+          throw new HttpsError("unavailable", "The invite is busy. Try again in a few minutes.");
+        }
+        await unlock(db, ref, token, true);
+        if (known === "auth/email-already-exists") throw new HttpsError("already-exists", "An account with this email exists.");
+        throw e;
+      }
       if (["auth/invalid-password", "auth/invalid-email", "auth/invalid-display-name"].includes(known)) {
         // No account was made: unlock. An account of an earlier try exists (updateUser refused): the lock stays as it
         // is, with redeemUid (W-c), so that account is reused by a later try or removed by the cleanup / an owner cancel.
         if (!existing) await unlock(db, ref, token, true);
         throw new HttpsError("invalid-argument", "The server did not accept the form.");
       }
-      if (known === "auth/uid-already-exists") { await unlock(db, ref, token, true); }
       throw e; // anything else: the invite stays locked with redeemUid (a later try or the daily job sorts it out)
     }
   }
@@ -481,8 +493,16 @@ async function cancelInvite(db, auth, { caller, data, nowMs = Date.now() }) {
     return { done: false, me };
   });
   if (first.done) return { canceled: true };
-  const res = await settleLock(db, auth, { ref, token: myToken, nowMs, onMember: "used", onKept: "end",
-    end: (tx, cur) => { tx.update(ref, { ...cancelPatch, ...CLEAR_LOCK }); auditLine(tx, first.me, cur); } });
+  let res;
+  try {
+    res = await settleLock(db, auth, { ref, token: myToken, nowMs, onMember: "used", onKept: "end",
+      end: (tx, cur) => { tx.update(ref, { ...cancelPatch, ...CLEAR_LOCK }); auditLine(tx, first.me, cur); } });
+  } catch (e) {
+    if (e instanceof HttpsError) throw e;
+    // The half-made account could not be removed (Auth error): the lock is ours again with a fresh time, so a new
+    // cancel is possible CANCEL_STUCK_MS later. Say so instead of a bare INTERNAL error (review of round 2).
+    throw new HttpsError("unavailable", "Could not finish the cancel. Try again in 10 minutes.");
+  }
   if (res.r === "markedUsed") return { canceled: false, used: true };
   if (!res.ended) throw new HttpsError("failed-precondition", "This invite changed meanwhile. Load the list again.");
   return { canceled: true };

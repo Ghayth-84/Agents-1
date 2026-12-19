@@ -223,7 +223,7 @@ describe("through the callable on the Functions emulator", () => {
 
 describe("the Firestore rule still refuses a close from the app", () => {
   test("owner, all jobs closed, client write status 'closed': refused by the rules", async () => {
-    const cdb = env.authenticatedContext("ownerA").firestore();
+    const cdb = env.authenticatedContext("ownerA", { email_verified: true, auth_time: Math.floor(Date.now() / 1000) }).firestore();
     await assert.rejects(updateDoc(doc(cdb, `${C}/projects/pEmpty`), {
       status: "closed", active: true, closedAt: NOW_ISO, closedBy: "Olga", closedById: "ownerA",
     }), (e) => /permission|PERMISSION_DENIED/i.test(String(e.code || e.message)));

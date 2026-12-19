@@ -231,7 +231,7 @@ describe("the copy (real triggers)", () => {
 });
 
 describe("storage.rules: who reads the record's copies (= the record's address, SR25)", () => {
-  const st = (uid) => env.authenticatedContext(uid).storage(`gs://${BUCKET}`);
+  const st = (uid) => env.authenticatedContext(uid, { email_verified: true, auth_time: Math.floor(Date.now() / 1000) }).storage(`gs://${BUCKET}`);
   const read = (uid, p) => getMetadata(ref(st(uid), p));
   const P1 = COPY("hazards", "hz1", "jA", "techA", "photo001");
   const PRM = COPY("hazards", "hz1", "jB", "techB", "remove01");

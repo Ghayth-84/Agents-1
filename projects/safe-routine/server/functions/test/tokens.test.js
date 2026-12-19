@@ -187,7 +187,7 @@ describe("B. the real functions on the emulators", () => {
 
   test("upload by a technician through the rules with his own token: handled, then stops", async () => {
     const name = `${C}/jobs/jT/tagfiles/techT/tok_client_01`;
-    const st = env.authenticatedContext("techT").storage(`gs://${BUCKET}`);
+    const st = env.authenticatedContext("techT", { email_verified: true, auth_time: Math.floor(Date.now() / 1000) }).storage(`gs://${BUCKET}`);
     await uploadBytes(ref(st, name), new Uint8Array(16), {
       contentType: "image/jpeg", customMetadata: { [TOKEN_KEY]: "my-own-token" },
     });
@@ -215,7 +215,7 @@ describe("B. the real functions on the emulators", () => {
     await bucket.file(name).save(Buffer.from("x"), { contentType: "image/jpeg" });
     const first = await handled(name);
     await settled(name);
-    const st = env.authenticatedContext("ownerT").storage(`gs://${BUCKET}`);
+    const st = env.authenticatedContext("ownerT", { email_verified: true, auth_time: Math.floor(Date.now() / 1000) }).storage(`gs://${BUCKET}`);
     await getMetadata(ref(st, name)); // allowed by the rules (owner)
     await waitFor(async () => {
       const m = await md(name);
