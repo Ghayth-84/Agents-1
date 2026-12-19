@@ -70,6 +70,12 @@ Owner questions next week:
 - email_verified is required: phone-number or anonymous sign-in would be locked out. Confirm only email sign-in.
 - Invite review item: a sweep that removes old unverified accounts in no company? (see above)
 
+## NEW (owner, Dec 19 2026): Pause / Remove a worker, come back with a new code (ROADMAP "Removing a worker")
+Research done (other apps keep history and simply reactivate; none asks for a new code; our choice is stricter, by the
+owner). To build: member state "paused" / "left" + who/when (rules + add-only log); createInvite / redeemInvite accept
+a "left" member and re-activate the SAME uid; Pause/Remove buttons in Team call signOutMember too; open-jobs warning
+list; app wipes its own local data when it sees it is paused/removed; tests. Lawyer: D18.
+
 ## Order for next week
 1. Expense attachments max 7 (rules + tests + app). 2. Storage rules + cost-guard seeding + rule suggestions.
 3. Invite functions small fixes (lines 215/222 race, cancel message, tests). 4. Paste README texts.

@@ -1087,6 +1087,17 @@ Claude's notes (honest):
     "No company" screen). No in-app button for a second company until a company picker exists (later, A4/A5). Texts
     approved: "This account is already in that company. Ask the company owner." and "Something went wrong (the server
     or the connection). Try the code again in a few minutes."
+  - Removing a worker (owner, Dec 19 2026, after the offboarding research):
+    (a) Two actions. "Pause" (leave, vacation, suspension): access stops; the owner turns it back on, no code.
+        "Remove" (he left the company): access stops; coming back needs a NEW one-time invite code (the server must
+        accept an invite for a removed member and re-link the same account, so his old records stay connected).
+    (b) Pause and Remove both sign him out on every phone at once (signOutMember; the rules check signOutAt).
+    (c) Open jobs: the owner sees the worker's open jobs and is asked to reassign them, but may remove anyway.
+    (d) The phone: when the app learns he was paused/removed (next time online), it deletes SafeRoutine's own saved
+        copy and drafts (only the app's storage). A phone that stays offline keeps its copy. Pledge text after the
+        lawyer answers D18-Q6.
+    (e) History is never deleted: his name stays on old records; an add-only log keeps who paused/removed/re-invited
+        whom, and when. Legal questions: LAWYER-QUESTIONS D18.
   - App lock (owner, Dec 16 2026): required for everyone, nobody can turn it off. Locks when the app opens, after 5
     minutes without use, and when the person leaves the app. Unlock with Face ID / fingerprint when the phone has it
     and the person turned it on (WebAuthn, platform authenticator, user verification required), and always a

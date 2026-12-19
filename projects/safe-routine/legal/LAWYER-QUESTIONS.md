@@ -442,6 +442,51 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   data under PIPEDA, and what must the app tell the business and the workers about it?
 - Lawyer's answer:
 
+**D18. Removing a worker and letting him come back** (added Dec 2026)
+- Background: the owner can remove a worker (his access ends at once; his past work stays in the company's records
+  with his name). A worker who comes back later joins again with a new one-time invite code. Research notes (not
+  legal advice): no retention period was found in O. Reg. 212/01; O. Reg. 215/01 makes employers keep training
+  records; the ESA guide says some employee records are kept 3 years after the employee stops working (vacation
+  records may be longer).
+- Q1: How long must the company keep a former technician's gas work records (red tags, readings, signatures), and
+  must they stay with the company?
+- Q2: Which records in the app (hours / punch in-out, expenses, pay-related data) fall under the ESA record rules,
+  and for how long?
+- Q3: For a provincially regulated Ontario contractor, which privacy law (if any) controls a FORMER worker's personal
+  data (PIPEDA covers employee data only at federally regulated employers; it still covers customer data)?
+- Q4: May (or must) a former worker get a copy of his own work records (e.g. to defend himself in a TSSA matter),
+  when those records hold customer data?
+- Q5: Must the worker be told before or when his access is cut? Is cutting access on the last day lawful during a
+  notice period or a dispute? Does the ESA electronic-monitoring written policy (25+ employees) need to mention the
+  removal log (who removed whom, when)?
+- Q6: When a worker is removed, may the app delete the company's data kept on his personal phone? Must he agree to
+  this in advance (e.g. in the pledge, D15)? See also C (lost phones), D12, D13.
+- Lawyer's answer:
+
+**D19. The technician's proof copy and the employment agreement** (added Dec 2026)
+- Background (research notes, not legal advice; check each source): TSSA prosecutes individual gas technicians (e.g.
+  a G2 fined $20,000 in Oct 2025 after a CO poisoning months after his job); the Limitations Act, 2002 has a 2-year
+  basic and 15-year ultimate period; no Ontario private-sector privacy law giving a worker access to his records was
+  found; Copyright Act s.13(3) gives the employer the work "in the absence of an agreement to the contrary"; a full
+  copy with addresses and visit times works as a customer list and a location history (confidentiality /
+  non-solicitation). Option the owner is weighing: a REDUCED proof copy given during employment, plus the company's
+  written promise (in the employment agreement) to keep and produce the full original. See also D2, D18-Q4.
+- Q1: Is a reduced copy (job number, record number, fingerprint/hash, customer initials, city, date, readings, photos of
+  the equipment and tags only) enough proof for the technician, without the full original?
+- Q2: Can the agreement bind the company to keep the full original for a set time (15 years?) and to give it, on his
+  request, to him, his lawyer, TSSA, an insurer or a court? What if the company closes or stops using the app
+  (keeping by the app provider / escrow)?
+- Q3: Should the agreement give the technician a licence to keep and use his proof copy for his defence only? Does
+  this conflict with confidentiality or non-solicitation clauses (non-competes are banned for most employees)?
+- Q4: Must customers be told (privacy notice) that a reduced copy goes to the technician? Must photos that show house
+  numbers, faces or licence plates be blurred or left out?
+- Q5: Do O. Reg. 212/01 (reporting duties) or the written-notice duty for hazards mean the technician must keep his
+  own copy of the reports / notices he gave?
+- Q6: Is a time-stamped fingerprint receipt (RFC 3161) useful as evidence (Evidence Act s.34.1)?
+- Q7: What must the employment agreement say so it is fair to both sides (what he gets and when, how long the
+  originals are kept, how he asks for them later, how the company may use his records)?
+- Lawyer's answer:
+
 ## E. Records as evidence
 
 **E1. Can the app's records prove what happened?**
@@ -569,6 +614,8 @@ These are decided by the owner against the codes, not by the lawyer:
 - Every rule in `../CODE-RULES.md` must be marked Approved by the owner.
 
 ## Change log
+- 2026-12-19: D19 added (technician proof copy and the employment agreement; from the research).
+- 2026-12-19: D18 added (removing a worker and letting him come back; from the offboarding research).
 - 2026-12-16: D15 (pledge text), D16 (invite records and sign-in limits), D17 (app lock is not encryption) added.
 - 2026-12-15: B17 added (optional AI reading of instrument photos).
 - 2026-12-12: D14 added (worker's TSSA number on safety records).
