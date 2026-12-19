@@ -1110,6 +1110,9 @@ Claude's notes (honest):
         job. Nothing stays hidden.
         Built Dec 19 (callables sendKeptSafety / keptSafetyOffice). Not yet covered: a pending safety TIMELINE entry
         for a reassigned job (waits for S12 office notices); a draft with no company stamp (test builds only).
+        (owner, Dec 19 2026, after review 3) Who handles it: owner, dispatcher, and a Team Leader for jobs in his own
+        team. An IMMEDIATE item raises the same urgent safety alert as a new red tag. The office may close an item
+        WITHOUT adding it to the job only with a written reason, kept in the audit log.
     (i) (owner, Dec 19 2026) The "Rejoined - check licence, TSSA and teams" note has its own button "Licence, TSSA
         and teams checked"; Confirm name only confirms the name.
   - Technician's proof after he leaves (owner, Dec 19 2026, option D of the research): while employed he gets a
