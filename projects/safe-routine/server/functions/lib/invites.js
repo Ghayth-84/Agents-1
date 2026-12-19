@@ -220,11 +220,11 @@ async function redeemInvite(db, auth, { data, caller = null, ip = "", nowMs = Da
       if (known === "auth/email-already-exists" || known === "auth/uid-already-exists") {
         const again = await userByEmail(auth, email).catch(() => undefined);
         if (again === undefined || (again && again.uid === uid)) {
+          log.error("redeemInvite: createUser raced with an earlier try; lock kept", { invite: ref.id, code: known, lookup: again === undefined ? "failed" : "ours" });
           throw new HttpsError("unavailable", "The invite is busy. Try again in a few minutes.");
         }
         await unlock(db, ref, token, true);
-        if (known === "auth/email-already-exists") throw new HttpsError("already-exists", "An account with this email exists.");
-        throw e;
+        throw new HttpsError("already-exists", "An account with this email exists.");
       }
       if (["auth/invalid-password", "auth/invalid-email", "auth/invalid-display-name"].includes(known)) {
         // No account was made: unlock. An account of an earlier try exists (updateUser refused): the lock stays as it
@@ -464,7 +464,7 @@ function tallyCleanup(summary, res, log, id) {
 // takes the lock first (one transaction, with the owner check), then settleLock exactly like cleanupStaleRedeems: a new
 // account in no company and with no member doc is deleted; a signed-in account or one in a company is kept.
 const CANCEL_STUCK_MS = 10 * 60 * 1000;
-async function cancelInvite(db, auth, { caller, data, nowMs = Date.now() }) {
+async function cancelInvite(db, auth, { caller, data, nowMs = Date.now(), log = console }) {
   const { uid } = verifiedCaller(caller);
   const d = data || {};
   const cid = checkCid(d.cid);
@@ -499,7 +499,8 @@ async function cancelInvite(db, auth, { caller, data, nowMs = Date.now() }) {
       end: (tx, cur) => { tx.update(ref, { ...cancelPatch, ...CLEAR_LOCK }); auditLine(tx, first.me, cur); } });
   } catch (e) {
     if (e instanceof HttpsError) throw e;
-    // The half-made account could not be removed (Auth error): the lock is ours again with a fresh time, so a new
+    log.error("cancelInvite: settle failed", { invite: ref.id, err: String(e) });
+    // The half-made account could not be removed (an Auth or Firestore error; logged above): the lock is ours again with a fresh time, so a new
     // cancel is possible CANCEL_STUCK_MS later. Say so instead of a bare INTERNAL error (review of round 2).
     throw new HttpsError("unavailable", "Could not finish the cancel. Try again in 10 minutes.");
   }

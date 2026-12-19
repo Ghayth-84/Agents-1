@@ -57,6 +57,9 @@ them). Until then, the owner cannot edit a member who joined by invite. Must dep
 DONE Dec 19: items 1 and 2 below (createUser race keeps the lock; cancel with a failing delete says "try again in
 10 minutes"), with 4 tests. App: map the new error code `unavailable` (redeem: "The invite is busy. Try again in a few
 minutes."; cancel: "Could not finish the cancel. Try again in 10 minutes.").
+  Review of 6cbf7c1 = Ready. App warning (03-auth-ui.js:26, :32): redeemMsg shows `unavailable` as "Can't reach the
+  server" and failed-precondition on a live lock as "already used or expired" — give "busy, wait about 2 minutes and try
+  again" its own text (owner to approve the wording).
 Tests by the reviewer: test:functions 168/168 twice, s3d 45/45 (scratch copy, ports +3000).
 1. Warning (low risk), `server/functions/lib/invites.js:215` and `:222`: a request paused > 2 min between
    userByEmail and createUser can leave an unverified account that no invite names (the other try gets

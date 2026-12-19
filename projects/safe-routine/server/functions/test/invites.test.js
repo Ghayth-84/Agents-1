@@ -1064,6 +1064,20 @@ describe("review of round 2: createUser race and cancel with a failing delete", 
     assert.ok(await auth.getUser(other.uid), "kept");
   });
 
+  test("createUser says uid-already-exists and the email belongs to ANOTHER uid: unlocked, already-exists (not internal), that account kept", async () => {
+    const I = await invite();
+    let other = null;
+    let lookups = 0;
+    const racing = authWith({
+      getUserByEmail: async (e) => { lookups += 1; if (lookups === 1) throw Object.assign(new Error("none"), { code: "auth/user-not-found" }); return auth.getUserByEmail(e); },
+      createUser: async () => { other = await auth.createUser({ uid: uniq("oth2"), email: I.email, password: PW }); throw Object.assign(new Error("exists"), { code: "auth/uid-already-exists" }); } });
+    assert.strictEqual(await errCode(inv.redeemInvite(db, racing, { data: { code: I.code, email: I.email, name: "P", password: PW }, ip: uniq("ip"), log: { error() {} } })), "already-exists");
+    const v = await inviteDoc(I);
+    assert.strictEqual(v.status, "open");
+    assert.ok(!("redeemUid" in v));
+    assert.ok(await auth.getUser(other.uid), "kept");
+  });
+
   test("the lookup after createUser fails too (unknown): the lock stays (unavailable), never opened without redeemUid", async () => {
     const I = await invite();
     let lookups = 0;
@@ -1085,7 +1099,7 @@ describe("review of round 2: createUser race and cancel with a failing delete", 
       redeemStartedAt: Timestamp.fromMillis(t0 - inv.CANCEL_STUCK_MS - 1) });
     const failing = authWith({ deleteUser: async () => { throw Object.assign(new Error("down"), { code: "auth/internal-error" }); } });
     let msg = "";
-    const code = await inv.cancelInvite(db, failing, { caller: owner("mainO"), data: { cid: I.cid, inviteId: I.inviteId }, nowMs: t0 })
+    const code = await inv.cancelInvite(db, failing, { caller: owner("mainO"), data: { cid: I.cid, inviteId: I.inviteId }, nowMs: t0, log: { error() {} } })
       .then(() => "ok", (e) => { msg = e.message; return e.code; });
     assert.strictEqual(code, "unavailable");
     assert.match(msg, /Try again in 10 minutes/);
