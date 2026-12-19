@@ -1098,6 +1098,12 @@ Claude's notes (honest):
         lawyer answers D18-Q6.
     (e) History is never deleted: his name stays on old records; an add-only log keeps who paused/removed/re-invited
         whom, and when. Legal questions: LAWYER-QUESTIONS D18.
+    (f) (owner, Dec 19 2026, after the review) The wipe KEEPS his unsent safety work (red tags, hazard reports,
+        safety timeline entries saved offline): hidden on the phone, sent if he is resumed or rejoins. Everything else
+        of the app's own data is deleted. Lawyer: D18-Q7.
+    (g) (owner, Dec 19 2026) A rejoin starts clean: his old jobs and records stay linked to him, but teams,
+        team-manager power, supervisor and skills sign-offs start empty (the owner sets them again); licence / TSSA
+        details are kept but shown as "check again".
   - Technician's proof after he leaves (owner, Dec 19 2026, option D of the research): while employed he gets a
     REDUCED proof copy automatically (job no., record no., date, city, customer initials, readings, photos of the
     equipment and tags, fingerprint/hash; no house numbers, no customer names). The employment agreement binds the

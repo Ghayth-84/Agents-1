@@ -461,6 +461,9 @@ recommendation), and **Lawyer's answer**. Please write in the answer box. "Chang
   removal log (who removed whom, when)?
 - Q6: When a worker is removed, may the app delete the company's data kept on his personal phone? Must he agree to
   this in advance (e.g. in the pledge, D15)? See also C (lost phones), D12, D13.
+- Q7 (added Dec 19): The owner chose to KEEP a paused/removed worker's unsent safety work (red tags, hazard reports)
+  on his phone, hidden, so it can still reach the company if he comes back (a lost red tag is a safety risk). That
+  work can hold customer data. Is keeping it on his personal phone allowed, and what must the agreement / pledge say?
 - Lawyer's answer:
 
 **D19. The technician's proof copy and the employment agreement** (added Dec 2026)
