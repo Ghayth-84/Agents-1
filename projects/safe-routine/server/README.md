@@ -133,8 +133,8 @@ Open points for these parts:
 4. (Decided, owner, Dec 2026: public card + `private/main` split - see "Owner decisions" above. Number kept so the
    other numbers do not move.)
 5. May a person read his own `roleLog`? Today: owner only.
-6. Should the rules require a checked email (`request.auth.token.email_verified`)? ROADMAP decision 1 says login with
-   email check; how it is enforced belongs to step A3.
+6. Decided (S-auth, Dec 2026): `signedIn()` requires `email_verified == true` (Firestore) and `st_role` does the same
+   (Storage). Only e-mail sign-in is planned; a phone-number or anonymous sign-in would be locked out (owner to confirm).
 7. Decided (Claude, technical, per DATA-MODEL D2 server-time fields): `roleLog.at` is server time. The rule requires
    `at == request.time` (the app sends `serverTimestamp()`); a phone-chosen or backdated time, ISO text or a map is refused.
 8. Decided (owner decision, ROADMAP, Server rules step S2): public flag tssaOnFile; the app's tssaOk must read the flag instead of the number in step A5
@@ -174,7 +174,10 @@ The COST GUARD tests only show that a write still fits, not how close it is. Bef
    `jobs_openChainOk`), rebuild, and run the COST GUARD tests for it.
 3. The spare margin is the largest number of pad units that still passes. For spare document reads, add `exists()` of
    missing docs the same way.
-Paths at 1 unit spare today: the 3-day notice and the job Forward. Do not add checks there without trimming first.
+Paths at less than 1 pad unit spare (after S-auth, measured with the writer's member doc holding signOutAt): the 3-day
+notice and the job Forward. At 1 unit: the technician form save with a whole-number inputBtuh. The same save on an old
+record with no inputBtuh and the old text field `input` (legacy branch cust_rawOld) has 0 units spare. Do not add checks
+on these paths without trimming first. The COST GUARD tests set signOutAt on every member of company A (worst case).
 
 ## Known gaps accepted (wave 2, Dec 2026)
 - S7 P2b: a red tag first saved as no_tag (with no appliance, or later moved by the no_tag appliance edit) and then
@@ -228,10 +231,13 @@ Paths at 1 unit spare today: the 3-day notice and the job Forward. Do not add ch
   SR15 "a record keeps the role it was made under" is not built here.
 - S11: an equipment update re-checks only the fields that change, so the import (A4) must check old equipment data. It
   must also turn the old text field `input` into `inputBtuh` (a rating change without a log entry is refused). The
-  technician cannot add or list equipment yet (owner decided Dec 16 2026: add only for an open job of his, see only
-  his job's appliance; to build).
-- S13: the red tag's leftSafe clear on other jobs and the cancel statements by "someone with field work recorded" are
-  refused; the old statement fields on the job doc are still writable through 20-jobs; the expense billing lock (SR10,
+  technician adds equipment only for an open job of his (`viaJobId`) and sees only his job's appliance (owner, Dec 16
+  2026). Consent records carry `siteCustomerId`; a technician reads only those of his job's customer (old records
+  without it: office only).
+- S13: the red tag's leftSafe clear on other jobs is allowed only when the IMMEDIATE tag (or its update) was written in
+  the last 10 minutes (same session as the danger); a later clear is refused and "left safe" stays (owner question).
+  Expense attachments: at most 7 (create and replace), help requests 20 (owner, Dec 16 2026). The cancel statements by
+  "someone with field work recorded" are refused; the old statement fields on the job doc are still writable through 20-jobs; the expense billing lock (SR10,
   D7) is not built.
 - Doc-read and cost limits are tight on job create (about 4 spare document reads in a project, small expression spare). A
   lighter jobs create rule is needed before more checks are added there.
@@ -285,7 +291,9 @@ The rules are ahead of the app. Until these are done, the real app's writes on t
   `createdById`; media and receipts keep the Storage path (`companies/{cid}/jobs/{jobId}/files/{uid}/{fileId}`), never
   a URL or a data: picture, and new records' `at` is server time; statements are new docs in `jobs/{jobId}/statements`
   (a clear is a new statement with value false), never job fields; the equipment form and the QR stay separate writes;
-  the technician's equipment list shows only his job's appliance.
+  the technician's equipment list shows only his job's appliance; consent records carry `siteCustomerId`; the red-tag
+  leftSafe clear on other jobs is written in the same session as the danger (within 10 minutes); addBar /
+  saveAttachments stop at 7 attachments for an expense and 20 for a help request.
 - Audit log (step S8b): `loadAll` (`02-data-layer.js:117`) and the full sync (`10-modern-layer.js:316`) read the audit
   log only for an owner in the owner role.
 
@@ -306,5 +314,45 @@ than one company stops on a screen (picker later); the person picker stays until
 yet (customers, equipment, teams, notifications, ...) show the "Some data couldn't be loaded" banner until S11-S13.
 
 ### Server-build tests (A2 / A3)
-From `server/`: `npx firebase emulators:exec --config firebase.apptest.json --only auth,firestore,storage --project demo-saferoutine-app "node ../tests/server/run.js"` (use a private `TMPDIR`; the Storage emulator shares `/tmp/firebase`). Suites s2a-s2f cover the A2 adapter; s3a-s3e cover sign-in, verify email, forgot password, the app lock (passcode, idle / hidden lock, 30 s grace, clock changes, passcode once a day / 8 h, 5 wrong = sign out, several tabs, WebAuthn with Chromium's virtual authenticator, the company Face ID switch) and invite codes. s3d answers the `redeemInvite` / `createInvite` callables itself until they exist in `functions/`. The emu build alone holds `src/server/js/emu/` (test hooks such as a short idle time); staging and prod builds never do (unit test).
-- Still to do on the server side for A3: `redeemInvite` / `createInvite` (never the owner role) callables; rules check `email_verified` and the sign-out time; Firebase Auth password policy minimum 10 characters.
+From `server/`: `npx firebase emulators:exec --config firebase.apptest.json --only auth,firestore,storage --project demo-saferoutine-app "node ../tests/server/run.js"` (use a private `TMPDIR`; the Storage emulator shares `/tmp/firebase`). Suites s2a-s2f cover the A2 adapter; s3a-s3e cover sign-in, verify email, forgot password, the app lock (passcode, idle / hidden lock, 30 s grace, clock changes, passcode once a day / 8 h, 5 wrong = sign out, several tabs, WebAuthn with Chromium's virtual authenticator, the company Face ID switch) and invite codes. s3d runs against the real invite callables on the Functions emulator (`npm run test:app` starts auth, firestore, storage and functions). The emu build alone holds `src/server/js/emu/` (test hooks such as a short idle time); staging and prod builds never do (unit test).
+- Still to do on the server side for A3: Firebase Auth password policy minimum 10 characters (real project setting).
+  Still to do in the app: see projects/safe-routine/NEXT-STEPS.md ("Client changes still needed").
+
+### Sign-in server functions (step A3)
+- createInvite / redeemInvite / cancelInvite / listInvites (callables), cleanupStaleRedeems (daily 03:47 Toronto),
+  confirmMemberName, signOutMember. Code: functions/lib/invites.js, rateLimit.js, callers.js.
+- Invite codes have 140 bits. Only a SHA-256 hash is stored (invites/{id}, closed to the app). Guessing a code is not
+  realistic. Never the owner or solo role.
+- Redeem without sign-in makes a NEW account; signed in (verified email = invite email) it adds the EXISTING account.
+  The member gets name (typed by the person), inviteName (typed by the owner) and nameConfirmed:false until the owner
+  confirms with confirmMemberName. signOutAt, inviteName and nameConfirmed are server-only (rules memberServerFields).
+- signOutMember revokes the WHOLE Auth account (every device, every company). Only the company's main owner can sign out
+  another owner. The rules then refuse any token signed in before members/{uid}.signOutAt (authFresh; Storage:
+  st_authFresh). Not checked against signOutAt (no read budget): a person's own private/main and userCompanies reads.
+- Failure counters (ops/rateLimits/redeem, keys are hashes): a wrong code counts for the IP; a real invite's code with the
+  wrong email (or a used / canceled / expired invite) counts for the IP and the typed email. Limits per hour: 30 per IP,
+  10 per email. The counters only change WHICH error message a failing try gets ("too many tries"); a correct code
+  with its own email ALWAYS works. A call with no IP counts under one shared "no IP" key.
+- Redeem lock: a redeem marks the invite "redeeming" (a fresh token, the uid the new account will get). A lock older than
+  2 min may be taken over by a new try (it reuses the same account). When a failed redeem removes its half-made
+  account, it first marks the lock "deleting" in a transaction (only if the lock is still its own, no member doc, the
+  account in no company); no redeem try takes a "deleting" lock over. If createUser finds the account already made by a
+  paused earlier try of the same redeem, the lock is kept and the person gets `unavailable` (try again in a few minutes).
+- Stuck invites (owner decision, Dec 16 2026): listInvites shows a "redeeming" invite as "joining" (joiningSince). The
+  owner may cancel it once the lock is older than 10 minutes. The cancel removes a half-made new account (only when it
+  is in no company and has no member doc); an account that joined signed in, or is in a company, is kept. If the
+  person's member doc exists, the invite is marked used instead ({canceled:false, used:true}). If the account delete
+  fails, the cancel answers `unavailable` (try again in 10 minutes). cleanupStaleRedeems does the same after 24 h and
+  reopens the invite.
+- Operator tool: node tools/create-company.js ... prints the company id first; if the links fail, run the printed
+  --links-only command (do not run the full command again). --json prints JSON Lines: {"step":"company",...} then
+  {"step":"links",...}; on a links failure {"step":"links","error","retry"}, exit code 3.
+
+Check on the real project before going live (launch blockers):
+- Which X-Forwarded-For entry Cloud Functions (2nd gen) / Cloud Run really puts at the RIGHT-MOST place
+  (lib/callers.js clientIp uses the right-most entry; the left-most can be written by the client). If it is not the
+  client's IP, the IP counters are wrong.
+- That a revoke really ends refresh tokens (the Auth emulator does not).
+- Firestore TTL policy: collection group "redeem", field "expireAt" (old counters are deleted).
+- Composite index: invites (cid ASC, createdAt DESC); add any index the console asks for (cid + status).
+- The daily cleanup only ran as a direct call in tests, never through the scheduler.

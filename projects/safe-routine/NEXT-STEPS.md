@@ -2,40 +2,7 @@
 
 Draft — finished at the end of the session.
 
-## Waiting to be pasted into server/README.md (from A3 part 2 fix round 2, commit 17b5f72)
-```
-### Sign-in server functions (step A3)
-- createInvite / redeemInvite / cancelInvite / listInvites (callables), cleanupStaleRedeems (daily 03:47 Toronto),
-  confirmMemberName, signOutMember. Code: server/functions/lib/invites.js, rateLimit.js, callers.js.
-- Invite codes have 140 bits. Only a SHA-256 hash is stored (invites/{id}, closed to the app). Guessing a code is not
-  realistic.
-- Failure counters (ops/rateLimits/redeem, keys are hashes): a wrong code counts for the IP; a real invite's code with the
-  wrong email (or a used / canceled / expired invite) counts for the IP and the typed email. Limits per hour: 30 per IP,
-  10 per email. The counters only change WHICH error message a failing try gets ("too many tries"); a correct code
-  with its own email ALWAYS works. A call with no IP counts under one shared "no IP" key.
-- Set a TTL policy on the real project: collection group "redeem", field "expireAt" (old counters are deleted).
-- LAUNCH BLOCKER - check on the real project before going live: which X-Forwarded-For entry Cloud Functions (2nd gen) /
-  Cloud Run really puts at the RIGHT-MOST place (lib/callers.js clientIp uses the right-most entry; the left-most can be
-  written by the client). If it is not the client's IP, the IP counters are wrong.
-- signOutMember revokes the WHOLE Auth account (every device, every company). Only the company's main owner can sign out
-  another owner. Check on the real project that a revoke really ends refresh tokens (the emulator does not).
-- Redeem without sign-in makes a NEW account; signed in (verified email = invite email) it adds the EXISTING account.
-  The member gets name (typed by the person), inviteName (typed by the owner) and nameConfirmed:false until the owner
-  confirms with confirmMemberName.
-- Redeem lock: a redeem marks the invite "redeeming" (a fresh token, the uid the new account will get). A lock older than
-  2 min may be taken over by a new try (it reuses the same account). When a failed redeem removes its half-made
-  account, it first marks the lock "deleting" in a transaction (only if the lock is still its own, no member doc, the
-  account in no company); no redeem try takes a "deleting" lock over.
-- Stuck invites (owner decision, Dec 16 2026): listInvites shows a "redeeming" invite as "joining" (joiningSince). The
-  owner may cancel it once the lock is older than 10 minutes. The cancel removes a half-made new account (only when it
-  is in no company and has no member doc); an account that joined signed in, or is in a company, is kept. If the
-  person's member doc exists, the invite is marked used instead ({canceled:false, used:true}). cleanupStaleRedeems does
-  the same after 24 h and reopens the invite.
-- Needs a composite index on the real project: invites (cid ASC, createdAt DESC); add any index the console asks for.
-- Operator tool: node tools/create-company.js ... prints the company id first; if the links fail, run the printed
-  --links-only command (do not run the full command again). --json prints JSON Lines: {"step":"company",...} then
-  {"step":"links",...}; on a links failure {"step":"links","error","retry"}, exit code 3.
-```
+## README texts: DONE Dec 19 (server/README.md "Sign-in server functions (step A3)", tight paths, S-auth, gaps)
 
 ## Client changes still needed (src/server/js/late/03-auth-ui.js)
 1. redeem "already-exists" text: "An account with this email already exists. Sign in first, then use the code."
@@ -49,9 +16,7 @@ Draft — finished at the end of the session.
    handle the refusal); failed-precondition text "Someone is joining with this invite right now. Try again in a few
    minutes."; cancel answer {canceled:false, used:true} → "This person has already joined", reload.
 
-## Rules change still needed (inviteName / nameConfirmed member fields)
-publicMemberFields + memberFieldsOk + memberUpdateShapeOk must accept the two fields (the app must not be able to set
-them). Until then, the owner cannot edit a member who joined by invite. Must deploy together with the functions.
+## Rules change for inviteName / nameConfirmed: DONE in 5363019 (memberServerFields, server-only)
 
 ## Invite functions: review of round 2 (17b5f72) = Ready, open items for next week
 DONE Dec 19: items 1 and 2 below (createUser race keeps the lock; cancel with a failing delete says "try again in
@@ -82,11 +47,9 @@ Tests: rules 781/781, app-on-emulator browser 296/296, unit 29/29.
   saveAttachments must stop at 7 (expense) / 20 (help).
 - App changes the rules now need: write `siteCustomerId` on consent records; the red-tag clear of other jobs must happen
   in the same session as recording the danger (tag/update must be < 10 min old).
-- Not checked against signOutAt (no read budget): a person's own private/main and userCompanies reads, and storage.rules.
-- Paste into server/README (replaces the line about tight paths, ~line 177): "Paths at less than 1 pad unit spare (after
-  S-auth, measured with the writer's member doc holding signOutAt): the 3-day notice and the job Forward. At 1 unit: the
-  technician form save with a whole-number inputBtuh. The same save on an old record with no inputBtuh and the old text
-  field `input` (legacy branch cust_rawOld) has 0 units spare. Do not add checks on these paths without trimming first."
+- Not checked against signOutAt (no read budget): a person's own private/main and userCompanies reads. (storage.rules: done
+  Dec 19, 44790e5.)
+- DONE Dec 19: the tight-paths text is in server/README.md.
 
 ## Review of the rules commit 5363019 = Ready (rules 781/781; worst-case cost probe with signOutAt on every member 604/604; 13 of 13 mutation probes caught)
 DONE Dec 19: items 1 and 2 below, and the stale comments / test title of item 3 (rules 783/783).
@@ -110,5 +73,6 @@ Owner questions next week:
 ## Order for next week
 1. Expense attachments max 7 (rules + tests + app). 2. Storage rules + cost-guard seeding + rule suggestions.
 3. Invite functions small fixes (lines 215/222 race, cancel message, tests). 4. Paste README texts.
+   (1-4 DONE Dec 19.)
 5. App screens (03-auth-ui.js: client list above). 6. Owner questions above. 7. Final combined check: review of all
 changes since 0fc1ae2 + full test suites (rules, functions, app on emulators, 58 browser tests).
