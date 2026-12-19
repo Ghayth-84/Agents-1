@@ -338,6 +338,8 @@ From `server/`: `npx firebase emulators:exec --config firebase.apptest.json --on
   account, it first marks the lock "deleting" in a transaction (only if the lock is still its own, no member doc, the
   account in no company); no redeem try takes a "deleting" lock over. If createUser finds the account already made by a
   paused earlier try of the same redeem, the lock is kept and the person gets `unavailable` (try again in a few minutes).
+  A live lock is refused with `failed-precondition` and details {reason:"busy"} (redeemInvite and cancelInvite), so the
+  app can tell "busy, wait about 2 minutes" from "already used / canceled / changed" (the app never shows server text).
 - Stuck invites (owner decision, Dec 16 2026): listInvites shows a "redeeming" invite as "joining" (joiningSince). The
   owner may cancel it once the lock is older than 10 minutes. The cancel removes a half-made new account (only when it
   is in no company and has no member doc); an account that joined signed in, or is in a company, is kept. If the

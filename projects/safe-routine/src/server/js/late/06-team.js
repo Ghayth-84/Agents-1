@@ -62,33 +62,37 @@
   }
 
   /* ---- invites (owner) ---- */
-  const inv = {list:null, err:"", loading:false, cid:null};
+  const inv = {list:null, err:"", loading:false, again:false, cid:null};
   let invBox = null;
+  /* A call made while a load runs (e.g. after a cancel) is not lost: one more load runs when this one ends. */
   function loadInvites(){
-    if (inv.loading) return;
-    inv.loading = true; inv.err = ""; drawInvites();
+    if (inv.loading){ inv.again = true; return; }
+    inv.loading = true; inv.again = false; inv.err = ""; drawInvites();
     const cid = SRS.session.cid;
     SRS.callable("listInvites", {cid}, {company:true})
       .then((r)=>{ inv.list = r && Array.isArray(r.invites) ? r.invites : []; inv.cid = cid; })
       .catch((e)=>{ console.error("list invites", e); const c = code(e);
         inv.err = c === "unavailable" || c === "network-request-failed" ? NET : c === "permission-denied" ? "Only an owner can see the invites." : "Couldn't load the invites. Try again."; })
-      .finally(()=>{ inv.loading = false; drawInvites(); });
+      .finally(()=>{ inv.loading = false; drawInvites(); if (inv.again) loadInvites(); });
   }
   function cancelMsg(e){
     const c = code(e);
-    if (c === "failed-precondition") return "Someone is joining with this invite right now. Try again in a few minutes.";
+    /* Same code for "someone is joining" (details.reason "busy") and "already used / canceled / changed meanwhile". */
+    if (c === "failed-precondition") return e && e.details && e.details.reason === "busy" ? "Someone is joining with this invite right now. Try again in a few minutes." : "This invite changed. The list is reloaded.";
     if (c === "unavailable") return "Could not finish the cancel. Try again in 10 minutes.";
     if (c === "network-request-failed") return NET;
     if (c === "permission-denied") return "Only an owner can cancel invites.";
     return "Couldn't cancel the invite. Try again later.";
   }
+  /* Time only when it is today; else the date too. */
+  const when2 = (iso)=>{ const d = new Date(iso); return isBadIso(iso) || d.toDateString() === new Date().toDateString() ? fmtTime(iso) : fmtDateOnly(iso) + " " + fmtTime(iso); };
   const STATUS = {open:["ok","Open"], expired:["slate","Expired"], joining:["warn","Joining…"], used:["info","Joined"], canceled:["slate","Canceled"]};
   function inviteRow(x){
     const st = STATUS[x.status] || ["slate", String(x.status || "?")];
     let when = "";
     if (x.status === "open") when = x.expiresAt ? "Works until " + fmtDateOnly(x.expiresAt) : "";
     else if (x.status === "expired") when = x.expiresAt ? "Expired " + fmtDateOnly(x.expiresAt) : "";
-    else if (x.status === "joining") when = x.joiningSince ? "Joining… since " + fmtTime(x.joiningSince) : "Joining…";
+    else if (x.status === "joining") when = x.joiningSince ? "Joining… since " + when2(x.joiningSince) : "Joining…";
     else if (x.status === "used") when = x.usedAt ? "Joined " + fmtDateOnly(x.usedAt) : "";
     else if (x.status === "canceled") when = x.canceledAt ? "Canceled " + fmtDateOnly(x.canceledAt) : "";
     const r = el(`<div class="row between wrap" data-inviteid="${esc(x.id)}" data-status="${esc(x.status)}" style="padding:8px 0;border-top:1px solid var(--border)">
@@ -102,7 +106,7 @@
         const from = Date.parse(x.joiningSince || "") + CANCEL_STUCK_MS, wait = from - Date.now();
         if (Number.isFinite(from) && wait > 0){
           b.disabled = true; b.dataset.waituntil = new Date(from).toISOString();
-          const h = el(`<div class="hint" data-cancelfrom>Cancel possible from ${esc(fmtTime(new Date(from).toISOString()))}.</div>`);
+          const h = el(`<div class="hint" data-cancelfrom>Cancel possible from ${esc(when2(new Date(from).toISOString()))}.</div>`);
           r.firstElementChild.appendChild(h);
           if (wait < 30 * 60 * 1000) setTimeout(()=>{ if (b.isConnected){ b.disabled = false; delete b.dataset.waituntil; h.remove(); } }, wait + 500);
         }
@@ -113,7 +117,8 @@
         if (!confirm(`Cancel the invite for ${x.email || x.name || "this person"}?`)) return;
         let r2;
         try{ r2 = await SRS.callable("cancelInvite", {cid:SRS.session.cid, inviteId:x.id}, {company:true}); }
-        catch(e){ console.error("cancel invite", e); toast(cancelMsg(e), "bad"); if (code(e) === "failed-precondition") loadInvites(); return; }
+        catch(e){ console.error("cancel invite", e); toast(cancelMsg(e), "bad"); /* unavailable: the server gave the lock a new time; the row must show the new "Cancel possible from". */
+          if (code(e) === "failed-precondition" || code(e) === "unavailable") loadInvites(); return; }
         if (r2 && r2.canceled === true) toast("Invite canceled.");
         else if (r2 && r2.used === true) toast("This person has already joined.", "bad");
         else toast("Couldn't cancel the invite. Try again later.", "bad");

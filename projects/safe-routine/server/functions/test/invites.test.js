@@ -614,7 +614,10 @@ describe("cancelInvite and listInvites", () => {
     assert.deepStrictEqual(await inv.cancelInvite(db, auth, { caller: owner("owner2"), data: { cid, inviteId: r.inviteId } }), { canceled: true });
     const v = (await db.doc(`invites/${r.inviteId}`).get()).data();
     assert.deepStrictEqual([v.status, v.canceledById], ["canceled", "owner2"]);
-    assert.strictEqual(await errCode(inv.cancelInvite(db, auth, { caller: owner("mainO"), data: { cid, inviteId: r.inviteId } })), "failed-precondition");
+    let again = null;
+    try { await inv.cancelInvite(db, auth, { caller: owner("mainO"), data: { cid, inviteId: r.inviteId } }); } catch (e) { again = e; }
+    assert.strictEqual(again && again.code, "failed-precondition");
+    assert.ok(!(again.details && again.details.reason === "busy"), "an already canceled invite is not 'busy': " + JSON.stringify(again.details));
     assert.ok((await auditOf(cid)).some((a) => /Invite canceled: Cara/.test(a.what) && a.byId === "owner2"));
     // An invite being redeemed this minute (status "redeeming", lock under 10 min) is not canceled.
     const busy = await inv.createInvite(db, auth, { caller: owner("mainO"), data: { cid, email: mail("busy"), name: "Bea", role: "technician" } });
@@ -883,6 +886,7 @@ describe("stuck invites: cleanup of 'deleting' locks and the owner's cancel (own
     try { await cancel(I, t0); } catch (e) { err = e; }
     assert.strictEqual(err && err.code, "failed-precondition");
     assert.strictEqual(err.message, "Someone is joining with this invite right now. Try again in a few minutes.");
+    assert.deepStrictEqual(err.details, { reason: "busy" }, "the app tells 'busy' apart from 'already used / changed'");
     assert.strictEqual((await inviteDoc(I)).status, "redeeming");
     // A 'deleting' mark 5 min old (started long ago): still too young.
     const J = await invite();

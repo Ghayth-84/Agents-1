@@ -160,6 +160,14 @@
       return "Something went wrong (the server or the connection). Try the code again in a few minutes.";
     return redeemMsg(e);
   }
+  async function joinedAnyway(){
+    try{
+      const u = SRS.auth().currentUser; if (!u) return false;
+      const s = await SRS.authDb().doc("userCompanies/" + u.uid).get();
+      const uc = s.exists ? (s.data() || {}) : {};
+      return Object.values((uc && typeof uc.companies === "object" && uc.companies) || {}).some((v)=> v && v.active === true);
+    }catch(e){ console.error("company list after a failed join", e); return false; }
+  }
   function joinSignedIn(){
     return new Promise((resolve)=>{
       const showStop = ()=>{
@@ -185,7 +193,14 @@
           if (!/^[A-Za-z0-9-]{4,64}$/.test(code)){ say(f, "Enter the invite code as the owner sent it.", true); return; }
           busy(f, true); say(f, "");
           try{ await SRS.callable("redeemInvite", name ? {code, name} : {code}); }
-          catch(e){ console.error("redeem invite (signed in)", e); busy(f, false); say(f, joinSignedInMsg(e), true); return; }
+          catch(e){
+            console.error("redeem invite (signed in)", e);
+            /* The join may have worked on the server while the answer was lost (the page waits 20 s, the server up to
+               60 s): a retry would then say "already used". So read userCompanies once (as 01-boot.js does); an active
+               company there = joined. A failing read just shows the message. */
+            if (await joinedAnyway()){ resolve(); return; }
+            busy(f, false); say(f, joinSignedInMsg(e), true); return;
+          }
           resolve();
         });
         w.querySelector("[data-back]").addEventListener("click", showStop);

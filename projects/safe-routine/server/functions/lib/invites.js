@@ -461,7 +461,8 @@ function tallyCleanup(summary, res, log, id) {
 // data {cid, inviteId} -> {canceled: true}; or {canceled: false, used: true} when a stuck invite turns out to be used
 // (the person's member doc exists: the invite is marked "used", not canceled). Owner (working as owner) of that company.
 // An "open" invite (also an expired one) is canceled at once. A "redeeming" one ("joining", also "deleting") only when
-// its lock is older than CANCEL_STUCK_MS (owner decision, Dec 16 2026); younger: failed-precondition. The stuck cancel
+// its lock is older than CANCEL_STUCK_MS (owner decision, Dec 16 2026); younger: failed-precondition with details
+// {reason: "busy"} (the other failed-precondition answers have no details). The stuck cancel
 // takes the lock first (one transaction, with the owner check), then settleLock exactly like cleanupStaleRedeems: a new
 // account in no company and with no member doc is deleted; a signed-in account or one in a company is kept.
 const CANCEL_STUCK_MS = 10 * 60 * 1000;
@@ -488,7 +489,8 @@ async function cancelInvite(db, auth, { caller, data, nowMs = Date.now(), log = 
     }
     if (v.status !== "redeeming") throw new HttpsError("failed-precondition", "This invite was already used or canceled.");
     if (nowMs - lockMs(v) < CANCEL_STUCK_MS) {
-      throw new HttpsError("failed-precondition", "Someone is joining with this invite right now. Try again in a few minutes.");
+      // details.reason "busy" (same as redeemInvite): the app tells this apart from "already used / changed" (same code).
+      throw new HttpsError("failed-precondition", "Someone is joining with this invite right now. Try again in a few minutes.", { reason: "busy" });
     }
     tx.update(ref, { redeemToken: myToken, redeemStartedAt: Timestamp.fromMillis(nowMs) });
     return { done: false, me };
