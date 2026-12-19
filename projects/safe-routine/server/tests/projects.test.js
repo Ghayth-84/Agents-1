@@ -523,6 +523,14 @@ describe("S-auth: a token signed in before the member's signOutAt gets no projec
 // Not covered on purpose: a reassign AND a move in ONE write (review probe P-D6) is refused by the 1000-expression
 // limit. The app never sends that (the move is its own write, 12c-project-actions.js:360-361), and the limit fails closed.
 describe("COST GUARD: heaviest project writes stay under the 1000-expression limit", () => {
+  // Worst case (S-auth): every member of company A was signed out once before (signOutAt older than the sign-in), so
+  // authFresh takes its dearer branch on every member read.
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore(); const s = await getDocs(collection(db, `${A}/members`));
+      for (const d of s.docs) await updateDoc(d.ref, { signOutAt: String(Math.floor(Date.now() / 1000) - 3600) });
+    });
+  });
   test("COST GUARD job create: a Team Leader adds a unit with technician + named supervisor + card (job form / add units)", async () => {
     // A big project: 297 people already on the card (the card allows 300).
     const many = Array.from({ length: 297 }, (_, i) => "u" + i);

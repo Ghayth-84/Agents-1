@@ -498,6 +498,14 @@ describe("SR19: the lost reason only in officeEvents", () => {
 // last-technician red-tag line ~505, note removal ~590, its history doc ~770. The via route also makes the most document
 // reads (member, target job, its team, via job, its team, equipment record); Firestore limits reads per write.
 describe("COST GUARD: heaviest real app writes of notes / timeline stay under the 1000-expression limit", () => {
+  // Worst case (S-auth): every member of company A was signed out once before (signOutAt older than the sign-in), so
+  // authFresh takes its dearer branch on every member read.
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore(); const s = await getDocs(collection(db, `${A}/members`));
+      for (const d of s.docs) await updateDoc(d.ref, { signOutAt: String(Math.floor(Date.now() / 1000) - 3600) });
+    });
+  });
   test("COST GUARD office line: Team Leader writes the 'Mark as lost' pair with every lost field (08-pause-resume.js:157)", async () => {
     await assertSucceeds(lostPair("supA", "jA", "lost_g", { ev: { eventAt: iso(0), recordedBy: "Sami", recordedById: "supA" },
       off: { eventAt: iso(0), recordedBy: "Sami", recordedById: "supA" } }));

@@ -516,6 +516,12 @@ describe("owner decision S7 (b): the job's last technician may still UPLOAD a ta
 });
 
 describe("COST GUARD: heaviest read and upload", () => {
+  // Worst case (S-auth): every seeded member was signed out once before (signOutAt older than the sign-in).
+  beforeEach(async () => {
+    for (const [p, d] of Object.entries(SEED)) {
+      if (/\/members\/[^/]+$/.test(p)) await seedDoc(p, Object.assign({}, d, { signOutAt: String(Math.floor(Date.now() / 1000) - 3600) }));
+    }
+  });
   // Heaviest route: a dispatcher in scope reading an UNASSIGNED job's file with the company rule "team"
   // (member doc + job doc + config/main + team doc). And a named supervisor reading a tag photo (window work).
   test("COST GUARD read: dispatcher, unassigned job via the team (4 docs); named supervisor tag photo inside window", async () => {

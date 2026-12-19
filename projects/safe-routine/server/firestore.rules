@@ -38,6 +38,7 @@ service cloud.firestore {
     // text that int() cannot read ("x", ISO dates), is an evaluation error = refused (tested). No digits-only regex on
     // purpose: the 3-day notice and the job Forward have less than 1 pad unit spare (COST). A client can never write the
     // field (memberShapeOk / memberUpdateShapeOk). No extra document read: every caller already holds m.
+    // COPY: storage.rules st_role / st_authFresh repeat signedIn() / authFresh(): change them together.
     function authFresh(m) {
       let s = m.get('signOutAt', null);
       return s == null

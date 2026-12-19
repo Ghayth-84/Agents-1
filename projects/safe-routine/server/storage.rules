@@ -69,7 +69,8 @@ rules_version = '2';
 //
 // COPIES: the st_ "who" and "window" functions below are COPIES of 20-jobs.rules (Storage rules cannot call Firestore
 //   rule functions). When jobs_canReadAs, jobs_contactReadAs, jobs_teamScope or jobs_windowOpen change, change the copy
-//   here too (tests/storage.test.js tests the same cases).
+//   here too (tests/storage.test.js tests the same cases). st_role / st_authFresh copy signedIn() / authFresh() of
+//   05-helpers.rules: change them together.
 // COST: every firestore.get / exists here is a billed Firestore read on each file request (member doc, job doc, and
 //   for a dispatcher / Team Leader the team doc and maybe config/main; a record copy also reads the record doc).
 // ---------------------------------------------------------------------------------------------------
@@ -111,7 +112,7 @@ service firebase.storage {
     // ---- my active role (copy of jobs_role / jobs_roleOf, 20-jobs.rules): '' = not an active member or a stored
     // activeRole the person does not hold (SR15). ----
     // S-auth (copy of signedIn() and authFresh(), 05-helpers.rules): a VERIFIED e-mail only, and a token signed in
-    // after members/{uid}.signOutAt (written only by server code). Every allow in this file goes through st_role, so an
+    // at or after members/{uid}.signOutAt (written only by server code). Every allow in this file goes through st_role, so an
     // unverified or signed-out account reads and uploads nothing. No extra read: the member doc is read anyway.
     function st_role(cid) {
       return request.auth != null && request.auth.uid is string
